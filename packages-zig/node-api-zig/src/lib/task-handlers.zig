@@ -14,7 +14,6 @@ const database_base_dir = @import("database-base-dir.zig");
 const prefetch_database_worker = @import("prefetch-database.worker.zig");
 const consolidate_database_worker = @import("consolidate-database.worker.zig");
 const check_database_exists_worker = @import("check-database-exists.worker.zig");
-const test_job_worker = @import("test-job.worker.zig");
 const load_assets_worker = @import("load-assets.worker.zig");
 const sync_database_worker = @import("sync-database.worker.zig");
 const save_asset_worker = @import("save-asset.worker.zig");
@@ -40,7 +39,6 @@ const cleanupSourcesHandler = cleanup_sources_worker.cleanupSourcesHandler;
 const prefetchDatabaseHandler = prefetch_database_worker.prefetchDatabaseHandler;
 const consolidateDatabaseHandler = consolidate_database_worker.consolidateDatabaseHandler;
 const checkDatabaseExistsHandler = check_database_exists_worker.checkDatabaseExistsHandler;
-const testJobHandler = test_job_worker.testJobHandler;
 const loadAssetsHandler = load_assets_worker.loadAssetsHandler;
 const syncDatabaseHandler = sync_database_worker.syncDatabaseHandler;
 const saveAssetHandler = save_asset_worker.saveAssetHandler;
@@ -63,7 +61,6 @@ const resetAppStorageHandler = reset_app_storage_worker.resetAppStorageHandler;
 pub const handlers = [_]IHandlerEntry{
     // Does nothing but take a while, so the job manager can be driven from the developer section of the sidebar without staging a
     // database first.
-    .{ .type = "test-job", .handler = testJobHandler },
     .{ .type = "verify-file", .handler = verifyFileHandler },
     .{ .type = "load-assets", .handler = loadAssetsHandler },
     .{ .type = "prefetch-database", .handler = prefetchDatabaseHandler },
