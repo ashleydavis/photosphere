@@ -51,7 +51,6 @@ test "registerMediaSourceBuilders registers the folder media source builder" {
 
 test "the handler list has a handler for every task type of the application" {
     const taskTypes = [_][]const u8{
-        "test-job",
         "verify-file",
         "check-file",
         "load-assets",
@@ -82,7 +81,6 @@ test "the handler list has a handler for every task type of the application" {
     for (taskTypes) |taskType| {
         try std.testing.expect(task_queue_zig.worker.getHandler(&node_api.task_handlers.handlers, taskType) != null or node_api.task_handlers.getToolHandler(taskType) != null);
     }
-    try std.testing.expect(task_queue_zig.worker.getHandler(&node_api.task_handlers.handlers, "test-job") == node_api.test_job_worker.testJobHandler);
     try std.testing.expect(task_queue_zig.worker.getHandler(&node_api.task_handlers.handlers, "receive-share") == node_api.lan_share_worker.receiveShareHandler);
     try std.testing.expect(task_queue_zig.worker.getHandler(&node_api.task_handlers.handlers, "find-receiver") == node_api.lan_share_worker.findReceiverHandler);
     try std.testing.expect(task_queue_zig.worker.getHandler(&node_api.task_handlers.handlers, "send-payload") == node_api.lan_share_worker.sendPayloadHandler);

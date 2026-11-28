@@ -51,7 +51,6 @@ pub const import = @import("lib/import.zig");
 pub const check = @import("lib/check.zig");
 pub const check_worker = @import("lib/check.worker.zig");
 pub const check_database_exists_worker = @import("lib/check-database-exists.worker.zig");
-pub const test_job_worker = @import("lib/test-job.worker.zig");
 pub const create_database_worker = @import("lib/create-database.worker.zig");
 pub const get_database_summary_worker = @import("lib/get-database-summary.worker.zig");
 pub const get_import_record_worker = @import("lib/get-import-record.worker.zig");

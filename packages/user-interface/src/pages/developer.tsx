@@ -13,7 +13,6 @@ import { Science, Speed, BugReport, ChevronRight, PlayArrow, PlaylistPlay, Layer
 import { useDeveloper } from "../context/developer-context";
 import { useIsMobile } from "../lib/use-is-mobile";
 import { useUuidGenerator } from "../context/uuid-generator-context";
-import { planTestJob, startTestJob, TEST_JOB_KINDS } from "../lib/test-jobs";
 
 //
 // A dedicated screen listing developer tools, reachable only while developer
@@ -24,17 +23,6 @@ export function DeveloperPage(): React.JSX.Element {
     const { disableDeveloperMode, showFpsIndicator, toggleShowFpsIndicator, devToolsOpen, toggleDevTools } = useDeveloper();
     const isMobile = useIsMobile();
     const uuidGenerator = useUuidGenerator();
-
-    //
-    // Starts a synthetic job of the given kind, made of the given number of tasks.
-    //
-    // Each task runs for a random time in the twenty-to-sixty second range, so a grouped job's tasks
-    // finish at different moments and the row stays until the last of them is done.
-    //
-    function startJob(kindIndex: number, taskCount: number): void {
-        const randoms = Array.from({ length: taskCount }, () => Math.random());
-        startTestJob(uuidGenerator, planTestJob(uuidGenerator.generate(), TEST_JOB_KINDS[kindIndex], taskCount, randoms));
-    }
 
     //
     // Height of each row. Every row is a full-width tap target, as tall as a menu item a finger can
@@ -147,67 +135,6 @@ export function DeveloperPage(): React.JSX.Element {
                             <ListItemButton sx={rowSx}>
                                 <ListItemIcon><BugReport /></ListItemIcon>
                                 <ListItemText primary="Developer tools" />
-                            </ListItemButton>
-                        </ListItem>
-                    </List>
-                </Box>
-
-                <Typography
-                    variant="subtitle1"
-                    sx={{
-                        marginTop: 'var(--space-4)',
-                        fontSize: 'var(--text-lg)',
-                        fontWeight: 'var(--weight-bold)',
-                    }}
-                    >
-                    Test background jobs
-                </Typography>
-                <Typography variant="body2" sx={{ color: 'var(--color-text-muted)' }}>
-                    Synthetic work that does nothing but take twenty to sixty seconds, so the background
-                    jobs list can be watched and cancelled without staging a database first.
-                </Typography>
-
-                <Box sx={cardSx}>
-                    <List disablePadding>
-                        {TEST_JOB_KINDS.map((kind, kindIndex) => (
-                            <ListItem
-                                key={kind.name}
-                                data-id={`developer-start-job-${kindIndex}`}
-                                disablePadding
-                                onClick={() => startJob(kindIndex, 1)}
-                                >
-                                <ListItemButton sx={rowSx}>
-                                    <ListItemIcon><PlayArrow /></ListItemIcon>
-                                    <ListItemText primary={kind.name} />
-                                </ListItemButton>
-                            </ListItem>
-                        ))}
-
-                        <ListItem
-                            data-id="developer-start-grouped-job"
-                            disablePadding
-                            onClick={() => startJob(0, 4)}
-                            >
-                            <ListItemButton sx={rowSx}>
-                                <ListItemIcon><PlaylistPlay /></ListItemIcon>
-                                <ListItemText
-                                    primary="One job of four tasks"
-                                    secondary="One row that stays until the last of its four tasks finishes."
-                                    />
-                            </ListItemButton>
-                        </ListItem>
-
-                        <ListItem
-                            data-id="developer-start-all-jobs"
-                            disablePadding
-                            onClick={() => TEST_JOB_KINDS.forEach((_kind, kindIndex) => startJob(kindIndex, 1))}
-                            >
-                            <ListItemButton sx={rowSx}>
-                                <ListItemIcon><Layers /></ListItemIcon>
-                                <ListItemText
-                                    primary="All four at once"
-                                    secondary="Four separate rows, so the navbar counts them instead of naming one."
-                                    />
                             </ListItemButton>
                         </ListItem>
                     </List>
