@@ -229,14 +229,7 @@ BETTERSTACK_TEAM_TOKEN=<the query token>
 
 `bun run test:ziggy`, `bun run test:ziggy:and` and `bun run test:ziggy:ios` load it themselves, and so do `bun run tev` and the pre-commit hook, which run them. Unless both tokens are set in the shell already, the smoke runner reads `.env.local` from the repository root, or, in a worktree that has none of its own, from the main checkout's, so one file serves every worktree and a token is never copied into one.
 
-Anything else that builds the app, such as `zig build`, needs the file loaded into the shell that runs it:
-
-```shell
-set -a; source .env.local; set +a
-zig build
-```
-
-`set -a` exports every variable the file defines, and `set +a` turns that off again. An app built in a shell that has not loaded the file has no token and sends no telemetry. Make the file readable only by you (`chmod 600 .env.local`), and never paste a token anywhere else. In GitHub Actions they are the repository secrets of the same names, which every release and test workflow passes to its build and smoke test steps through `env:`. A pull request from a fork gets no secrets, so scenario 72 fails there.
+Every build of the app reads `BETTERSTACK_SOURCE_TOKEN` from `.env.local` itself when the variable is not set: `build.zig` looks for the file in the repository root and then in each directory above it, nearest first, so a worktree under the main checkout finds the main checkout's. An app built with neither has no token and sends no telemetry. Make the file readable only by you (`chmod 600 .env.local`), and never paste a token anywhere else. In GitHub Actions they are the repository secrets of the same names, which every release and test workflow passes to its build and smoke test steps through `env:`. A pull request from a fork gets no secrets, so scenario 72 fails there.
 
 ## UI stories
 
