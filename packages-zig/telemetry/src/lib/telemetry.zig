@@ -969,6 +969,14 @@ pub fn startSpan(io: std.Io, details: SpanDetails) [16]u8 {
 //
 pub fn endSpan(io: std.Io, status: SpanStatus) void {
     if (!telemetry_enabled) {
+        // A span started while telemetry was on and ended after it was turned off is dropped, so
+        // the thread's next span after telemetry is turned on again does not name it as a parent.
+        if (thread_open_span_count > 0) {
+            thread_open_span_count -= 1;
+            if (thread_open_span_count == 0) {
+                thread_current_trace_id = null;
+            }
+        }
         return;
     }
     if (thread_open_span_count == 0) {

@@ -244,6 +244,25 @@ test "a child span payload names its parent" {
     try std.testing.expect(std.mem.indexOf(u8, copied_payload(), "\"parentSpanId\"") != null);
 }
 
+test "a span ended after telemetry is turned off is dropped and is not the parent of the next span" {
+    // Method: open a span, turn telemetry off and end it, turn telemetry on and send one span, and check it has no parent.
+    const io = std.testing.io;
+    reset_test_state();
+    telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
+    _ = telemetry.startSpan(io, test_span_details());
+    telemetry.deinitTelemetry(io);
+    telemetry.endSpan(io, .success);
+    try std.testing.expectEqual(@as(usize, 0), send_count);
+    telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
+    _ = telemetry.startSpan(io, test_span_details());
+    telemetry.endSpan(io, .success);
+    telemetry.flushThread(io);
+    telemetry.deinitTelemetry(io);
+    try std.testing.expectEqual(@as(?anyerror, null), test_error);
+    try std.testing.expectEqual(@as(usize, 1), send_count);
+    try std.testing.expect(std.mem.indexOf(u8, copied_payload(), "\"parentSpanId\"") == null);
+}
+
 test "endSpan without an open span reports underflow" {
     // Method: close a span when none is open and check the reported error.
     const io = std.testing.io;
