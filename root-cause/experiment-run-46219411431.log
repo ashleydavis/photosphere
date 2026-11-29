@@ -1,0 +1,400 @@
+zlib-ios	Set up job	﻿2026-11-29T03:14:05.4252220Z Current runner version: '2.338.2'
+zlib-ios	Set up job	2026-11-29T03:14:05.4287810Z ##[group]Runner Image Provisioner
+zlib-ios	Set up job	2026-11-29T03:14:05.4288470Z Hosted Compute Agent
+zlib-ios	Set up job	2026-11-29T03:14:05.4288890Z Version: 20261111.635
+zlib-ios	Set up job	2026-11-29T03:14:05.4289320Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+zlib-ios	Set up job	2026-11-29T03:14:05.4289800Z Build Date: 2026-11-11T01:49:01Z
+zlib-ios	Set up job	2026-11-29T03:14:05.4290310Z Worker ID: {411ef48d-160b-489e-a3c0-682bd2b05493}
+zlib-ios	Set up job	2026-11-29T03:14:05.4290850Z Region: westus
+zlib-ios	Set up job	2026-11-29T03:14:05.4291190Z Cloud: MacCloud
+zlib-ios	Set up job	2026-11-29T03:14:05.4291530Z ##[endgroup]
+zlib-ios	Set up job	2026-11-29T03:14:05.4293040Z ##[group]Operating System
+zlib-ios	Set up job	2026-11-29T03:14:05.4293470Z macOS
+zlib-ios	Set up job	2026-11-29T03:14:05.4293780Z 26.7.2
+zlib-ios	Set up job	2026-11-29T03:14:05.4294100Z 25G332
+zlib-ios	Set up job	2026-11-29T03:14:05.4294450Z ##[endgroup]
+zlib-ios	Set up job	2026-11-29T03:14:05.4294780Z ##[group]Runner Image
+zlib-ios	Set up job	2026-11-29T03:14:05.4295150Z Image: macos-26-arm64
+zlib-ios	Set up job	2026-11-29T03:14:05.4295510Z Version: 20261123.0526.1
+zlib-ios	Set up job	2026-11-29T03:14:05.4296400Z Included Software: https://github.com/actions/runner-images/blob/macos-26-arm64/20261123.0526/images/macos/macos-26-arm64-Readme.md
+zlib-ios	Set up job	2026-11-29T03:14:05.4297710Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-26-arm64%2F20261123.0526
+zlib-ios	Set up job	2026-11-29T03:14:05.4298420Z ##[endgroup]
+zlib-ios	Set up job	2026-11-29T03:14:05.4300580Z ##[group]GITHUB_TOKEN Permissions
+zlib-ios	Set up job	2026-11-29T03:14:05.4302330Z Contents: read
+zlib-ios	Set up job	2026-11-29T03:14:05.4302830Z Metadata: read
+zlib-ios	Set up job	2026-11-29T03:14:05.4303240Z Packages: read
+zlib-ios	Set up job	2026-11-29T03:14:05.4303590Z ##[endgroup]
+zlib-ios	Set up job	2026-11-29T03:14:05.4305290Z Secret source: Actions
+zlib-ios	Set up job	2026-11-29T03:14:05.4306000Z Cache mode: write
+zlib-ios	Set up job	2026-11-29T03:14:05.4306800Z Prepare workflow directory
+zlib-ios	Set up job	2026-11-29T03:14:05.4552430Z Prepare all required actions
+zlib-ios	Set up job	2026-11-29T03:14:05.4588190Z Getting action download info
+zlib-ios	Set up job	2026-11-29T03:14:05.8764620Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+zlib-ios	Set up job	2026-11-29T03:14:06.3921570Z Download action repository 'jdx/mise-action@v2' (SHA:c37c93293d6b742fc901e1406b8f764f6fb19dac)
+zlib-ios	Set up job	2026-11-29T03:14:06.9731960Z Complete job name: zlib-ios
+zlib-ios	Checkout code	﻿2026-11-29T03:14:07.0280800Z ##[group]Run actions/checkout@v4
+zlib-ios	Checkout code	2026-11-29T03:14:07.0281550Z with:
+zlib-ios	Checkout code	2026-11-29T03:14:07.0281980Z   repository: ashleydavis/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:07.0285160Z   token: ***
+zlib-ios	Checkout code	2026-11-29T03:14:07.0285480Z   ssh-strict: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0285790Z   ssh-user: git
+zlib-ios	Checkout code	2026-11-29T03:14:07.0286120Z   persist-credentials: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0286480Z   clean: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0286800Z   sparse-checkout-cone-mode: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0287190Z   fetch-depth: 1
+zlib-ios	Checkout code	2026-11-29T03:14:07.0287510Z   fetch-tags: false
+zlib-ios	Checkout code	2026-11-29T03:14:07.0287830Z   show-progress: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0288160Z   lfs: false
+zlib-ios	Checkout code	2026-11-29T03:14:07.0288460Z   submodules: false
+zlib-ios	Checkout code	2026-11-29T03:14:07.0288800Z   set-safe-directory: true
+zlib-ios	Checkout code	2026-11-29T03:14:07.0289170Z   allow-unsafe-pr-checkout: false
+zlib-ios	Checkout code	2026-11-29T03:14:07.0289670Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:07.7788800Z Syncing repository: ashleydavis/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:07.7790640Z ##[group]Getting Git version info
+zlib-ios	Checkout code	2026-11-29T03:14:07.7791380Z Working directory is '/Users/runner/work/photosphere/photosphere'
+zlib-ios	Checkout code	2026-11-29T03:14:07.7796210Z [command]/opt/homebrew/bin/git version
+zlib-ios	Checkout code	2026-11-29T03:14:07.8036980Z git version 2.56.1
+zlib-ios	Checkout code	2026-11-29T03:14:07.8050500Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:07.8060710Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/97368d87-dbca-4ad6-9bbd-87c7c0bc3445/.gitconfig'
+zlib-ios	Checkout code	2026-11-29T03:14:07.8068150Z Temporarily overriding HOME='/Users/runner/work/_temp/97368d87-dbca-4ad6-9bbd-87c7c0bc3445' before making global git config changes
+zlib-ios	Checkout code	2026-11-29T03:14:07.8069180Z Adding repository directory to the temporary git global config as a safe directory
+zlib-ios	Checkout code	2026-11-29T03:14:07.8071510Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:07.8253120Z Deleting the contents of '/Users/runner/work/photosphere/photosphere'
+zlib-ios	Checkout code	2026-11-29T03:14:07.8255840Z ##[group]Initializing the repository
+zlib-ios	Checkout code	2026-11-29T03:14:07.8259380Z [command]/opt/homebrew/bin/git init /Users/runner/work/photosphere/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:07.8538720Z hint: Using 'master' as the name for the initial branch. This default branch name
+zlib-ios	Checkout code	2026-11-29T03:14:07.8539890Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+zlib-ios	Checkout code	2026-11-29T03:14:07.8540730Z hint: to use in all of your new repositories, which will suppress this warning,
+zlib-ios	Checkout code	2026-11-29T03:14:07.8541260Z hint: call:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8541670Z hint:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8542130Z hint: 	git config --global init.defaultBranch <name>
+zlib-ios	Checkout code	2026-11-29T03:14:07.8542610Z hint:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8543030Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+zlib-ios	Checkout code	2026-11-29T03:14:07.8543680Z hint: 'development'. The just-created branch can be renamed via this command:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8544300Z hint:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8544610Z hint: 	git branch -m <name>
+zlib-ios	Checkout code	2026-11-29T03:14:07.8544950Z hint:
+zlib-ios	Checkout code	2026-11-29T03:14:07.8545410Z hint: Disable this message with "git config set advice.defaultBranchName false"
+zlib-ios	Checkout code	2026-11-29T03:14:07.8550220Z Initialized empty Git repository in /Users/runner/work/photosphere/photosphere/.git/
+zlib-ios	Checkout code	2026-11-29T03:14:07.8559000Z [command]/opt/homebrew/bin/git remote add origin https://github.com/ashleydavis/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:07.8679830Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:07.8680550Z ##[group]Disabling automatic garbage collection
+zlib-ios	Checkout code	2026-11-29T03:14:07.8682690Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+zlib-ios	Checkout code	2026-11-29T03:14:07.8771420Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:07.8772090Z ##[group]Setting up auth
+zlib-ios	Checkout code	2026-11-29T03:14:07.8776260Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+zlib-ios	Checkout code	2026-11-29T03:14:07.8868170Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+zlib-ios	Checkout code	2026-11-29T03:14:08.0339660Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+zlib-ios	Checkout code	2026-11-29T03:14:08.0430050Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+zlib-ios	Checkout code	2026-11-29T03:14:08.1871300Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+zlib-ios	Checkout code	2026-11-29T03:14:08.1953170Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+zlib-ios	Checkout code	2026-11-29T03:14:08.2960550Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+zlib-ios	Checkout code	2026-11-29T03:14:08.3118970Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:08.3121310Z ##[group]Fetching the repository
+zlib-ios	Checkout code	2026-11-29T03:14:08.3127250Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +9a2eb69aedc54b38dd8d3a76977c8c1bd0a02aff:refs/remotes/origin/tmp-root-cause-ios-zlib
+zlib-ios	Checkout code	2026-11-29T03:14:10.6531370Z From https://github.com/ashleydavis/photosphere
+zlib-ios	Checkout code	2026-11-29T03:14:10.6532900Z  * [new ref]         9a2eb69aedc54b38dd8d3a76977c8c1bd0a02aff -> origin/tmp-root-cause-ios-zlib
+zlib-ios	Checkout code	2026-11-29T03:14:10.6535650Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:10.6536470Z ##[group]Determining the checkout info
+zlib-ios	Checkout code	2026-11-29T03:14:10.6537450Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:10.6539780Z [command]/opt/homebrew/bin/git sparse-checkout disable
+zlib-ios	Checkout code	2026-11-29T03:14:10.6636870Z [command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+zlib-ios	Checkout code	2026-11-29T03:14:10.6729600Z ##[group]Checking out the ref
+zlib-ios	Checkout code	2026-11-29T03:14:10.6736390Z [command]/opt/homebrew/bin/git checkout --progress --force -B tmp-root-cause-ios-zlib refs/remotes/origin/tmp-root-cause-ios-zlib
+zlib-ios	Checkout code	2026-11-29T03:14:11.7639480Z Updating files:  45% (4570/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.7803630Z Updating files:  46% (4643/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.7943070Z Updating files:  47% (4744/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8173830Z Updating files:  48% (4845/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8431050Z Updating files:  49% (4946/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8563960Z Updating files:  50% (5046/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8692510Z Updating files:  51% (5147/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8835300Z Updating files:  52% (5248/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.8984410Z Updating files:  53% (5349/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9105610Z Updating files:  54% (5450/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9223780Z Updating files:  55% (5551/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9325810Z Updating files:  56% (5652/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9424500Z Updating files:  57% (5753/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9543920Z Updating files:  58% (5854/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9678680Z Updating files:  59% (5955/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9825880Z Updating files:  60% (6056/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:11.9940520Z Updating files:  61% (6157/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0088600Z Updating files:  62% (6258/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0230680Z Updating files:  63% (6358/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0386570Z Updating files:  64% (6459/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0519270Z Updating files:  65% (6560/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0673820Z Updating files:  66% (6661/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.0882120Z Updating files:  67% (6762/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.1003270Z Updating files:  68% (6863/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.1124390Z Updating files:  69% (6964/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.1259330Z Updating files:  70% (7065/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.2447300Z Updating files:  71% (7166/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.2935920Z Updating files:  72% (7267/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3037220Z Updating files:  73% (7368/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3283190Z Updating files:  74% (7469/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3384500Z Updating files:  75% (7569/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3486440Z Updating files:  76% (7670/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3591360Z Updating files:  77% (7771/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.3793390Z Updating files:  78% (7872/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4001520Z Updating files:  79% (7973/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4203350Z Updating files:  80% (8074/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4305560Z Updating files:  81% (8175/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4509170Z Updating files:  82% (8276/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4619100Z Updating files:  83% (8377/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.4819230Z Updating files:  84% (8478/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.5019480Z Updating files:  85% (8579/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.5433650Z Updating files:  86% (8680/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.5639120Z Updating files:  87% (8781/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.5840880Z Updating files:  88% (8881/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6041910Z Updating files:  89% (8982/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6216010Z Updating files:  90% (9083/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6452480Z Updating files:  91% (9184/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6630550Z Updating files:  92% (9285/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6850070Z Updating files:  93% (9386/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.6930270Z Updating files:  94% (9487/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7013220Z Updating files:  94% (9537/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7172590Z Updating files:  95% (9588/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7301120Z Updating files:  96% (9689/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7435520Z Updating files:  97% (9790/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7624300Z Updating files:  98% (9891/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7863600Z Updating files:  99% (9992/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7932100Z Updating files: 100% (10092/10092)
+zlib-ios	Checkout code	2026-11-29T03:14:12.7973050Z Updating files: 100% (10092/10092), done.
+zlib-ios	Checkout code	2026-11-29T03:14:12.8005200Z Switched to a new branch 'tmp-root-cause-ios-zlib'
+zlib-ios	Checkout code	2026-11-29T03:14:12.8024770Z branch 'tmp-root-cause-ios-zlib' set up to track 'origin/tmp-root-cause-ios-zlib'.
+zlib-ios	Checkout code	2026-11-29T03:14:12.8112790Z ##[endgroup]
+zlib-ios	Checkout code	2026-11-29T03:14:12.8274910Z [command]/opt/homebrew/bin/git log -1 --format=%H
+zlib-ios	Checkout code	2026-11-29T03:14:12.8353870Z 9a2eb69aedc54b38dd8d3a76977c8c1bd0a02aff
+zlib-ios	Setup Zig (version from mise.toml)	﻿2026-11-29T03:14:12.8715210Z ##[group]Run jdx/mise-action@v2
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8718120Z with:
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8719250Z   install_args: zig
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8721150Z   install: true
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8723550Z   cache: true
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8724710Z   cache_save: true
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8724870Z   cache_key_prefix: mise-v0
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8729660Z   experimental: false
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8730210Z   log_level: info
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8731760Z   reshim: false
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8735820Z   github_token: ***
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8737440Z   fetch_from_github: true
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:12.8739170Z ##[endgroup]
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:13.0820520Z ##[group]Restoring mise cache
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:14.6722810Z Cache hit for: mise-v0-macos-arm64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:15.9582320Z Received 0 of 128536814 (0.0%), 0.0 MBs/sec
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:16.9799920Z Received 100663296 of 128536814 (78.3%), 47.7 MBs/sec
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:17.3399570Z Received 128536814 of 128536814 (100.0%), 51.5 MBs/sec
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:17.3405760Z Cache Size: ~123 MB (128536814 B)
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:17.3496420Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/3f58f43b-bc25-45b0-bce1-0634c0e2027e/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.7871530Z Cache restored successfully
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.7933330Z mise cache restored from key: mise-v0-macos-arm64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8035000Z ##[group]Setting env vars
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8136320Z Setting MISE_LOG_LEVEL=info
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8242620Z Setting GITHUB_TOKEN=***
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8261550Z Setting MISE_TRUSTED_CONFIG_PATHS=/Users/runner/work/photosphere/photosphere
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8268630Z Setting MISE_YES=1
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8286340Z Adding /Users/runner/.local/share/mise/shims to PATH
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8290640Z ##[group]Running mise --version
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8319020Z [command]/Users/runner/.local/share/mise/bin/mise --version
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8365550Z 2026.11.14 macos-arm64 (2026-11-24)
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8394850Z ##[endgroup]
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8395540Z ##[group]Running mise install zig
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8406630Z [command]/Users/runner/.local/share/mise/bin/mise install zig
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.8632430Z ^[[2mmise^[[0m ^[[2mby @jdx^[[0m – installing 1 tool
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.9773090Z ^[[2mmise^[[0m ^[[38;5;11m⇢^[[0m ^[[34mzig^[[0m@0.16.0  112ms · already installed
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:20.9774140Z ^[[2mmise^[[0m ^[[36m████████████████^[[0m^[[31m^[[0m^[[2m^[[0m 1/1 · installed 0 tools · 1 already installed in 114ms
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0585950Z ##[endgroup]
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0586450Z ##[group]Running mise ls
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0597610Z [command]/Users/runner/.local/share/mise/bin/mise ls
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0736220Z bun                              1.3.14 (missing)   ~/work/photosphere/photosphere/mise.toml  1.3.14
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0737180Z github:ashleydavis/what-changed  0.0.6 (missing)    ~/work/photosphere/photosphere/mise.toml  0.0.6
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0738180Z jq                               1.7.1 (missing)    ~/work/photosphere/photosphere/mise.toml  1.7.1
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0738830Z node                             24.15.0 (missing)  ~/work/photosphere/photosphere/mise.toml  24.15.0
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0739500Z zig                              0.16.0             ~/work/photosphere/photosphere/mise.toml  0.16.0
+zlib-ios	Setup Zig (version from mise.toml)	2026-11-29T03:14:21.0742400Z ##[endgroup]
+zlib-ios	Show the environment	﻿2026-11-29T03:14:21.0947480Z ##[group]Run sw_vers
+zlib-ios	Show the environment	2026-11-29T03:14:21.0947760Z ^[[36;1msw_vers^[[0m
+zlib-ios	Show the environment	2026-11-29T03:14:21.0948030Z ^[[36;1mxcodebuild -version^[[0m
+zlib-ios	Show the environment	2026-11-29T03:14:21.0948270Z ^[[36;1mzig version^[[0m
+zlib-ios	Show the environment	2026-11-29T03:14:21.0948590Z ^[[36;1mxcrun --sdk iphonesimulator --show-sdk-path^[[0m
+zlib-ios	Show the environment	2026-11-29T03:14:21.0948990Z ^[[36;1mxcrun --sdk iphonesimulator --show-sdk-version^[[0m
+zlib-ios	Show the environment	2026-11-29T03:14:21.1000910Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zlib-ios	Show the environment	2026-11-29T03:14:21.1001300Z env:
+zlib-ios	Show the environment	2026-11-29T03:14:21.1001580Z   MISE_LOG_LEVEL: info
+zlib-ios	Show the environment	2026-11-29T03:14:21.1003840Z   GITHUB_TOKEN: ***
+zlib-ios	Show the environment	2026-11-29T03:14:21.1004260Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zlib-ios	Show the environment	2026-11-29T03:14:21.1004670Z   MISE_YES: 1
+zlib-ios	Show the environment	2026-11-29T03:14:21.1011190Z ##[endgroup]
+zlib-ios	Show the environment	2026-11-29T03:14:21.1657120Z ProductName:		macOS
+zlib-ios	Show the environment	2026-11-29T03:14:21.1657590Z ProductVersion:		26.7.2
+zlib-ios	Show the environment	2026-11-29T03:14:21.1658040Z BuildVersion:		25G332
+zlib-ios	Show the environment	2026-11-29T03:14:21.3596060Z Xcode 26.6
+zlib-ios	Show the environment	2026-11-29T03:14:21.3696930Z Build version 17F113
+zlib-ios	Show the environment	2026-11-29T03:14:21.9945150Z 0.16.0
+zlib-ios	Show the environment	2026-11-29T03:14:23.7923800Z /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk
+zlib-ios	Show the environment	2026-11-29T03:14:24.4651770Z 26.5
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	﻿2026-11-29T03:14:24.4942120Z ##[group]Run set -euo pipefail
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4942540Z ^[[36;1mset -euo pipefail^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4942990Z ^[[36;1m# The tarball zig-curl's zlib package is, unpacked here by hand.^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4943390Z ^[[36;1mmkdir -p "$RUNNER_TEMP/zlib"^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4944060Z ^[[36;1mcurl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz | tar -xz -C "$RUNNER_TEMP/zlib" --strip-components=1^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4944770Z ^[[36;1mecho "ZLIB_DIR=$RUNNER_TEMP/zlib" >> "$GITHUB_ENV"^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4945140Z ^[[36;1mls "$RUNNER_TEMP/zlib" | head -40^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4945540Z ^[[36;1msdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4946830Z ^[[36;1mprintf 'include_dir=%s/usr/include\nsys_include_dir=%s/usr/include\ncrt_dir=%s/usr/lib\nmsvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n' "$sdk" "$sdk" "$sdk" > "$RUNNER_TEMP/iphonesimulator-libc.txt"^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4948200Z ^[[36;1mcat "$RUNNER_TEMP/iphonesimulator-libc.txt"^[[0m
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4988360Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4988740Z env:
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4989130Z   MISE_LOG_LEVEL: info
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4992160Z   GITHUB_TOKEN: ***
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4993780Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4994550Z   MISE_YES: 1
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.4994730Z ##[endgroup]
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6940560Z adler32.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6941380Z amiga
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6941880Z ChangeLog
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6942190Z CMakeLists.txt
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6942560Z compress.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6942810Z configure
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6943170Z contrib
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6943560Z crc32.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6943860Z crc32.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6944290Z deflate.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6944630Z deflate.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6945060Z doc
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6946710Z examples
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6947420Z FAQ
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6948470Z gzclose.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6948700Z gzguts.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6948950Z gzlib.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6949150Z gzread.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6949410Z gzwrite.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6949610Z INDEX
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6949870Z infback.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6950110Z inffast.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6950240Z inffast.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6950390Z inffixed.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6950600Z inflate.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6950920Z inflate.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6951090Z inftrees.c
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6951230Z inftrees.h
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6951470Z LICENSE
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6951710Z make_vms.com
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6951990Z Makefile
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6952220Z Makefile.in
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6952360Z msdos
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6952560Z nintendods
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6952700Z old
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6952900Z os400
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6953110Z qnx
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6953250Z README
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6953430Z test
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.6953650Z treebuild.xml
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7063940Z include_dir=/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/usr/include
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7065360Z sys_include_dir=/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/usr/include
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7069750Z crt_dir=/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/usr/lib
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7070410Z msvc_lib_dir=
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7070620Z kernel32_lib_dir=
+zlib-ios	Fetch zlib and describe the SDK's C library as the app build does	2026-11-29T03:14:24.7071330Z gcc_dir=
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	﻿2026-11-29T03:14:24.7101930Z ##[group]Run mkdir -p "$RUNNER_TEMP/a"
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7102220Z ^[[36;1mmkdir -p "$RUNNER_TEMP/a"^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7102490Z ^[[36;1marguments=()^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7102970Z ^[[36;1mfor file in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite inflate infback inftrees inffast trees uncompr zutil; do^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7103610Z ^[[36;1m  arguments+=(-cflags -std=c89 -- "$ZLIB_DIR/$file.c")^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7103920Z ^[[36;1mdone^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7104120Z ^[[36;1mset +e^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7104990Z ^[[36;1mzig build-lib "${arguments[@]}" -OReleaseSafe -target aarch64-ios.14.0-simulator -mcpu baseline -lc --libc "$RUNNER_TEMP/iphonesimulator-libc.txt" -static --name z -femit-bin="$RUNNER_TEMP/a/libz.a" --cache-dir "$RUNNER_TEMP/zig-cache-a"^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7105860Z ^[[36;1mcode=$?^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7106060Z ^[[36;1mset -e^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7106250Z ^[[36;1mecho "RESULT A: exit code $code"^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7106490Z ^[[36;1mtest "$code" -ne 0^[[0m
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7139770Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7140080Z env:
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7140280Z   MISE_LOG_LEVEL: info
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7142350Z   GITHUB_TOKEN: ***
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7142630Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7142940Z   MISE_YES: 1
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7143120Z   ZLIB_DIR: /Users/runner/work/_temp/zlib
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:24.7143360Z ##[endgroup]
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9701570Z /Users/runner/work/_temp/zlib/gzlib.c:242:9: error: implicit declaration of function 'lseek'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9702320Z         LSEEK(state->fd, 0, SEEK_END);  /* so gzoffset() is correct */
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9702620Z         ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9702920Z /Users/runner/work/_temp/zlib/gzlib.c:14:17: note: expanded from macro 'LSEEK'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9703250Z #  define LSEEK lseek
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9716730Z                 ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9717270Z /Users/runner/work/_temp/zlib/gzlib.c:248:24: error: implicit declaration of function 'lseek'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9718260Z         state->start = LSEEK(state->fd, 0, SEEK_CUR);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9718590Z                        ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9718900Z /Users/runner/work/_temp/zlib/gzlib.c:14:17: note: expanded from macro 'LSEEK'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9719310Z #  define LSEEK lseek
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9719500Z                 ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9719890Z /Users/runner/work/_temp/zlib/gzlib.c:332:9: error: implicit declaration of function 'lseek'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9720330Z     if (LSEEK(state->fd, state->start, SEEK_SET) == -1)
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9720590Z         ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9720840Z /Users/runner/work/_temp/zlib/gzlib.c:14:17: note: expanded from macro 'LSEEK'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9721150Z #  define LSEEK lseek
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9721320Z                 ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9721630Z /Users/runner/work/_temp/zlib/gzlib.c:369:15: error: implicit declaration of function 'lseek'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9722090Z         ret = LSEEK(state->fd, offset - (z_off64_t)state->x.have, SEEK_CUR);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9722380Z               ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9722640Z /Users/runner/work/_temp/zlib/gzlib.c:14:17: note: expanded from macro 'LSEEK'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9722970Z #  define LSEEK lseek
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9723130Z                 ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9723430Z /Users/runner/work/_temp/zlib/gzlib.c:455:14: error: implicit declaration of function 'lseek'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9723800Z     offset = LSEEK(state->fd, 0, SEEK_CUR);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9724020Z              ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9724290Z /Users/runner/work/_temp/zlib/gzlib.c:14:17: note: expanded from macro 'LSEEK'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9724600Z #  define LSEEK lseek
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9724770Z                 ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9725080Z /Users/runner/work/_temp/zlib/gzread.c:22:15: error: implicit declaration of function 'read'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9725450Z         ret = read(state->fd, buf + *have, get);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9725920Z               ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9726230Z /Users/runner/work/_temp/zlib/gzread.c:599:11: error: implicit declaration of function 'close'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9727220Z     ret = close(state->fd);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9727410Z           ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9727690Z /Users/runner/work/_temp/zlib/gzwrite.c:78:20: error: implicit declaration of function 'write'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9728090Z             writ = write(state->fd, strm->next_in, put);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9728340Z                    ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9728650Z /Users/runner/work/_temp/zlib/gzwrite.c:108:24: error: implicit declaration of function 'write'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9729060Z                 writ = write(state->fd, state->x.next, put);
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9729310Z                        ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9729640Z /Users/runner/work/_temp/zlib/gzwrite.c:627:9: error: implicit declaration of function 'close'
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9730050Z     if (close(state->fd) == -1)
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9730270Z         ^
+zlib-ios	A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.	2026-11-29T03:14:27.9730440Z RESULT A: exit code 1
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	﻿2026-11-29T03:14:28.0002780Z ##[group]Run mkdir -p "$RUNNER_TEMP/b"
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0003060Z ^[[36;1mmkdir -p "$RUNNER_TEMP/b"^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0003270Z ^[[36;1marguments=()^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0003730Z ^[[36;1mfor file in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite inflate infback inftrees inffast trees uncompr zutil; do^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0004310Z ^[[36;1m  arguments+=(-cflags -std=c89 -DHAVE_UNISTD_H -- "$ZLIB_DIR/$file.c")^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0004630Z ^[[36;1mdone^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0004780Z ^[[36;1mset +e^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0005520Z ^[[36;1mzig build-lib "${arguments[@]}" -OReleaseSafe -target aarch64-ios.14.0-simulator -mcpu baseline -lc --libc "$RUNNER_TEMP/iphonesimulator-libc.txt" -static --name z -femit-bin="$RUNNER_TEMP/b/libz.a" --cache-dir "$RUNNER_TEMP/zig-cache-b"^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0006290Z ^[[36;1mcode=$?^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0006440Z ^[[36;1mset -e^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0006610Z ^[[36;1mecho "RESULT B: exit code $code"^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0006860Z ^[[36;1mtest "$code" -eq 0^[[0m
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0037800Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0038060Z env:
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0038200Z   MISE_LOG_LEVEL: info
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0040150Z   GITHUB_TOKEN: ***
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0040390Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0040670Z   MISE_YES: 1
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0040870Z   ZLIB_DIR: /Users/runner/work/_temp/zlib
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:28.0041080Z ##[endgroup]
+zlib-ios	B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.	2026-11-29T03:14:30.9461390Z RESULT B: exit code 0
+zlib-ios	Post Checkout code	﻿2026-11-29T03:14:30.9798020Z Post job cleanup.
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0839610Z [command]/opt/homebrew/bin/git version
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0925060Z git version 2.56.1
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0943510Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/058f2f30-7f66-4e97-b168-b3e6cf21bb01/.gitconfig'
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0950120Z Temporarily overriding HOME='/Users/runner/work/_temp/058f2f30-7f66-4e97-b168-b3e6cf21bb01' before making global git config changes
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0952180Z Adding repository directory to the temporary git global config as a safe directory
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.0954900Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.1027080Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.1090380Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.1941020Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.2004360Z http.https://github.com/.extraheader
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.2012880Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.2086540Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.2961240Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+zlib-ios	Post Checkout code	2026-11-29T03:14:31.3029910Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+zlib-ios	Complete job	﻿2026-11-29T03:14:31.4669520Z Cleaning up orphan processes
+zlib-ios	Complete job	2026-11-29T03:14:32.0609260Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, jdx/mise-action@v2. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
