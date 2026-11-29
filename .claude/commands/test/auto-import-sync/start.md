@@ -71,6 +71,7 @@ In manual mode, give one step per message: what to tap or type on the mobile and
 - A step is one action or a short run of taps on one screen, such as "Open the menu and tap **Manage Databases**".
 - Number the steps, starting at 1, and open each message with the step's number in bold, such as "**Step 3:**".
 - After each step, check it took effect before giving the next one: read `files/config.toml` or `files/databases.toml` with `adb shell run-as`, or take a screenshot into the project's `tmp/` and look at it. When the check fails, say what you see and give the step again.
+- Give every step in **Set up the new run** step 3, in order, even when a check shows its result is already there. Never skip one. Say what the check shows and still give the step, so the human confirms it on the mobile.
 - **Receive the database** needs both sides at once. Pick the four-digit code yourself and give it to the human. Ask them to type it in and press **Start**, then say done. When they do, run `psi dbs send --name do-test --code <code> --yes` straight away. Then give them the next step: check the review screen and press **Save** and **Close**.
 - Use the control names exactly as the app shows them, in bold.
 - End every step with the short replies the human can give: `d` (done: give the next step) and `s` (show: give the current step again, unchanged).
