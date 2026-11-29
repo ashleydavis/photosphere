@@ -1,0 +1,815 @@
+﻿2026-11-29T20:36:25.0445831Z Current runner version: '2.338.2'
+2026-11-29T20:36:25.0493025Z ##[group]Runner Image Provisioner
+2026-11-29T20:36:25.0494413Z Hosted Compute Agent
+2026-11-29T20:36:25.0495326Z Version: 20261111.635
+2026-11-29T20:36:25.0496351Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-29T20:36:25.0497490Z Build Date: 2026-11-11T01:49:01Z
+2026-11-29T20:36:25.0498587Z Worker ID: {2dbaeb25-d4ae-4f7b-8c37-1e7f44e30e53}
+2026-11-29T20:36:25.0499976Z Region: eastus2
+2026-11-29T20:36:25.0501085Z Cloud: Azure
+2026-11-29T20:36:25.0501977Z ##[endgroup]
+2026-11-29T20:36:25.0504247Z ##[group]Operating System
+2026-11-29T20:36:25.0505408Z Microsoft Windows Server 2025
+2026-11-29T20:36:25.0506327Z 10.0.26100
+2026-11-29T20:36:25.0507145Z Datacenter
+2026-11-29T20:36:25.0507936Z ##[endgroup]
+2026-11-29T20:36:25.0508774Z ##[group]Runner Image
+2026-11-29T20:36:25.0509913Z Image: windows-2025-vs2026
+2026-11-29T20:36:25.0511044Z Version: 20261123.321.1
+2026-11-29T20:36:25.0513653Z Included Software: https://github.com/actions/runner-images/blob/win25-vs2026/20261123.321/images/windows/Windows2025-VS2026-Readme.md
+2026-11-29T20:36:25.0516757Z Image Release: https://github.com/actions/runner-images/releases/tag/win25-vs2026%2F20261123.321
+2026-11-29T20:36:25.0518467Z ##[endgroup]
+2026-11-29T20:36:25.0521331Z ##[group]GITHUB_TOKEN Permissions
+2026-11-29T20:36:25.0524873Z Contents: read
+2026-11-29T20:36:25.0525898Z Metadata: read
+2026-11-29T20:36:25.0526950Z Packages: read
+2026-11-29T20:36:25.0527935Z ##[endgroup]
+2026-11-29T20:36:25.0531869Z Secret source: Actions
+2026-11-29T20:36:25.0533474Z Cache mode: write
+2026-11-29T20:36:25.0534878Z Prepare workflow directory
+2026-11-29T20:36:25.0922953Z Prepare all required actions
+2026-11-29T20:36:25.0979787Z Getting action download info
+2026-11-29T20:36:25.2933348Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-29T20:36:25.3928340Z Download action repository 'jdx/mise-action@v2' (SHA:c37c93293d6b742fc901e1406b8f764f6fb19dac)
+2026-11-29T20:36:25.5517516Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+2026-11-29T20:36:25.7900003Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-29T20:36:26.1158368Z Complete job name: stress (5)
+2026-11-29T20:36:26.2743624Z ##[group]Run actions/checkout@v4
+2026-11-29T20:36:26.2744922Z with:
+2026-11-29T20:36:26.2745561Z   repository: ashleydavis/photosphere
+2026-11-29T20:36:26.2750828Z   token: ***
+2026-11-29T20:36:26.2751383Z   ssh-strict: true
+2026-11-29T20:36:26.2752130Z   ssh-user: git
+2026-11-29T20:36:26.2752701Z   persist-credentials: true
+2026-11-29T20:36:26.2753330Z   clean: true
+2026-11-29T20:36:26.2753907Z   sparse-checkout-cone-mode: true
+2026-11-29T20:36:26.2754575Z   fetch-depth: 1
+2026-11-29T20:36:26.2755123Z   fetch-tags: false
+2026-11-29T20:36:26.2755697Z   show-progress: true
+2026-11-29T20:36:26.2756301Z   lfs: false
+2026-11-29T20:36:26.2756851Z   submodules: false
+2026-11-29T20:36:26.2757482Z   set-safe-directory: true
+2026-11-29T20:36:26.2758128Z   allow-unsafe-pr-checkout: false
+2026-11-29T20:36:26.2759018Z ##[endgroup]
+2026-11-29T20:36:26.4017435Z Syncing repository: ashleydavis/photosphere
+2026-11-29T20:36:26.4019291Z ##[group]Getting Git version info
+2026-11-29T20:36:26.4020218Z Working directory is 'D:\a\photosphere\photosphere'
+2026-11-29T20:36:26.5790573Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-11-29T20:36:26.8487923Z git version 2.56.1.windows.1
+2026-11-29T20:36:26.8531909Z ##[endgroup]
+2026-11-29T20:36:26.8548012Z Temporarily overriding HOME='D:\a\_temp\b05a7e25-4d47-4e67-8b3c-80d9be9d2e38' before making global git config changes
+2026-11-29T20:36:26.8548682Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T20:36:26.8556763Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\photosphere\photosphere
+2026-11-29T20:36:26.9240346Z Deleting the contents of 'D:\a\photosphere\photosphere'
+2026-11-29T20:36:26.9245920Z ##[group]Initializing the repository
+2026-11-29T20:36:26.9253202Z [command]"C:\Program Files\Git\bin\git.exe" init D:\a\photosphere\photosphere
+2026-11-29T20:36:26.9894758Z Initialized empty Git repository in D:/a/photosphere/photosphere/.git/
+2026-11-29T20:36:26.9939643Z [command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/ashleydavis/photosphere
+2026-11-29T20:36:27.1154373Z ##[endgroup]
+2026-11-29T20:36:27.1155631Z ##[group]Disabling automatic garbage collection
+2026-11-29T20:36:27.1165338Z [command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+2026-11-29T20:36:27.1485214Z ##[endgroup]
+2026-11-29T20:36:27.1485810Z ##[group]Setting up auth
+2026-11-29T20:36:27.1495768Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T20:36:27.1800161Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-11-29T20:36:29.2082783Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T20:36:29.2377248Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-11-29T20:36:29.6868700Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T20:36:29.7168645Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-11-29T20:36:30.1618400Z [command]"C:\Program Files\Git\bin\git.exe" config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+2026-11-29T20:36:30.1924378Z ##[endgroup]
+2026-11-29T20:36:30.1925155Z ##[group]Fetching the repository
+2026-11-29T20:36:30.1936816Z [command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +229d2f7269403da612aa04847a5492b41e97761d:refs/remotes/origin/tmp-root-cause-windows-mingw-unexpected
+2026-11-29T20:36:32.7023605Z From https://github.com/ashleydavis/photosphere
+2026-11-29T20:36:32.7024608Z  * [new ref]         229d2f7269403da612aa04847a5492b41e97761d -> origin/tmp-root-cause-windows-mingw-unexpected
+2026-11-29T20:36:32.7076246Z ##[endgroup]
+2026-11-29T20:36:32.7076972Z ##[group]Determining the checkout info
+2026-11-29T20:36:32.7077937Z ##[endgroup]
+2026-11-29T20:36:32.7089015Z [command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+2026-11-29T20:36:32.7557324Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+2026-11-29T20:36:32.7875411Z ##[group]Checking out the ref
+2026-11-29T20:36:32.7883865Z [command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force -B tmp-root-cause-windows-mingw-unexpected refs/remotes/origin/tmp-root-cause-windows-mingw-unexpected
+2026-11-29T20:36:33.8600094Z Updating files:  39% (3963/10117)
+2026-11-29T20:36:33.8847755Z Updating files:  40% (4047/10117)
+2026-11-29T20:36:33.9111028Z Updating files:  41% (4148/10117)
+2026-11-29T20:36:33.9341972Z Updating files:  42% (4250/10117)
+2026-11-29T20:36:33.9593518Z Updating files:  43% (4351/10117)
+2026-11-29T20:36:34.4881261Z Updating files:  44% (4452/10117)
+2026-11-29T20:36:34.5143651Z Updating files:  45% (4553/10117)
+2026-11-29T20:36:34.5374761Z Updating files:  46% (4654/10117)
+2026-11-29T20:36:34.5624741Z Updating files:  47% (4755/10117)
+2026-11-29T20:36:34.5856942Z Updating files:  48% (4857/10117)
+2026-11-29T20:36:34.6072293Z Updating files:  49% (4958/10117)
+2026-11-29T20:36:34.6296593Z Updating files:  50% (5059/10117)
+2026-11-29T20:36:34.6521546Z Updating files:  51% (5160/10117)
+2026-11-29T20:36:34.6762505Z Updating files:  52% (5261/10117)
+2026-11-29T20:36:34.7002994Z Updating files:  53% (5363/10117)
+2026-11-29T20:36:34.7226455Z Updating files:  54% (5464/10117)
+2026-11-29T20:36:34.7451626Z Updating files:  55% (5565/10117)
+2026-11-29T20:36:34.7656374Z Updating files:  56% (5666/10117)
+2026-11-29T20:36:34.7867359Z Updating files:  57% (5767/10117)
+2026-11-29T20:36:34.8087397Z Updating files:  58% (5868/10117)
+2026-11-29T20:36:34.8322437Z Updating files:  59% (5970/10117)
+2026-11-29T20:36:34.8511441Z Updating files:  60% (6071/10117)
+2026-11-29T20:36:34.8555376Z Updating files:  60% (6152/10117)
+2026-11-29T20:36:34.8756611Z Updating files:  61% (6172/10117)
+2026-11-29T20:36:34.9007905Z Updating files:  62% (6273/10117)
+2026-11-29T20:36:34.9250030Z Updating files:  63% (6374/10117)
+2026-11-29T20:36:34.9484381Z Updating files:  64% (6475/10117)
+2026-11-29T20:36:34.9712438Z Updating files:  65% (6577/10117)
+2026-11-29T20:36:34.9927532Z Updating files:  66% (6678/10117)
+2026-11-29T20:36:35.0147837Z Updating files:  67% (6779/10117)
+2026-11-29T20:36:35.0373320Z Updating files:  68% (6880/10117)
+2026-11-29T20:36:35.0616876Z Updating files:  69% (6981/10117)
+2026-11-29T20:36:35.0895052Z Updating files:  70% (7082/10117)
+2026-11-29T20:36:35.1168859Z Updating files:  71% (7184/10117)
+2026-11-29T20:36:35.1383500Z Updating files:  72% (7285/10117)
+2026-11-29T20:36:35.1605098Z Updating files:  73% (7386/10117)
+2026-11-29T20:36:35.1819912Z Updating files:  74% (7487/10117)
+2026-11-29T20:36:35.2089093Z Updating files:  75% (7588/10117)
+2026-11-29T20:36:35.2306323Z Updating files:  76% (7689/10117)
+2026-11-29T20:36:35.2511263Z Updating files:  77% (7791/10117)
+2026-11-29T20:36:35.2719435Z Updating files:  78% (7892/10117)
+2026-11-29T20:36:35.2968989Z Updating files:  79% (7993/10117)
+2026-11-29T20:36:35.3193918Z Updating files:  80% (8094/10117)
+2026-11-29T20:36:35.4736844Z Updating files:  81% (8195/10117)
+2026-11-29T20:36:35.6477501Z Updating files:  82% (8296/10117)
+2026-11-29T20:36:35.6659140Z Updating files:  83% (8398/10117)
+2026-11-29T20:36:35.6898112Z Updating files:  84% (8499/10117)
+2026-11-29T20:36:35.7288156Z Updating files:  85% (8600/10117)
+2026-11-29T20:36:35.7594736Z Updating files:  86% (8701/10117)
+2026-11-29T20:36:35.7889805Z Updating files:  87% (8802/10117)
+2026-11-29T20:36:35.8245760Z Updating files:  88% (8903/10117)
+2026-11-29T20:36:35.8518339Z Updating files:  89% (9005/10117)
+2026-11-29T20:36:35.8521680Z Updating files:  90% (9106/10117)
+2026-11-29T20:36:35.8758990Z Updating files:  90% (9108/10117)
+2026-11-29T20:36:35.9080579Z Updating files:  91% (9207/10117)
+2026-11-29T20:36:35.9383593Z Updating files:  92% (9308/10117)
+2026-11-29T20:36:35.9641178Z Updating files:  93% (9409/10117)
+2026-11-29T20:36:35.9906889Z Updating files:  94% (9510/10117)
+2026-11-29T20:36:36.0170430Z Updating files:  95% (9612/10117)
+2026-11-29T20:36:36.0407364Z Updating files:  96% (9713/10117)
+2026-11-29T20:36:36.0646539Z Updating files:  97% (9814/10117)
+2026-11-29T20:36:36.0891859Z Updating files:  98% (9915/10117)
+2026-11-29T20:36:36.1161203Z Updating files:  99% (10016/10117)
+2026-11-29T20:36:36.1161458Z Updating files: 100% (10117/10117)
+2026-11-29T20:36:36.1161665Z Updating files: 100% (10117/10117), done.
+2026-11-29T20:36:36.1354827Z Switched to a new branch 'tmp-root-cause-windows-mingw-unexpected'
+2026-11-29T20:36:36.1369243Z branch 'tmp-root-cause-windows-mingw-unexpected' set up to track 'origin/tmp-root-cause-windows-mingw-unexpected'.
+2026-11-29T20:36:36.1471581Z ##[endgroup]
+2026-11-29T20:36:36.1841963Z [command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+2026-11-29T20:36:36.2124534Z 229d2f7269403da612aa04847a5492b41e97761d
+2026-11-29T20:36:36.4285309Z ##[group]Run jdx/mise-action@v2
+2026-11-29T20:36:36.4285950Z with:
+2026-11-29T20:36:36.4286185Z   install_args: bun
+2026-11-29T20:36:36.4286445Z   install: true
+2026-11-29T20:36:36.4286649Z   cache: true
+2026-11-29T20:36:36.4286868Z   cache_save: true
+2026-11-29T20:36:36.4287330Z   cache_key_prefix: mise-v0
+2026-11-29T20:36:36.4287620Z   experimental: false
+2026-11-29T20:36:36.4287788Z   log_level: info
+2026-11-29T20:36:36.4287934Z   reshim: false
+2026-11-29T20:36:36.4290089Z   github_token: ***
+2026-11-29T20:36:36.4290263Z   fetch_from_github: true
+2026-11-29T20:36:36.4290447Z ##[endgroup]
+2026-11-29T20:36:36.5777877Z ##[group]Restoring mise cache
+2026-11-29T20:36:40.7014155Z mise cache not found for mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86
+2026-11-29T20:36:40.7018612Z ##[group]Setup mise
+2026-11-29T20:36:40.8928766Z [command]C:\Windows\system32\curl.exe -fsSL https://mise.jdx.dev/VERSION
+2026-11-29T20:36:41.5945606Z 2026.11.15
+2026-11-29T20:36:41.6499064Z [command]C:\Windows\system32\curl.exe -fsSL https://github.com/jdx/mise/releases/download/v2026.11.15/mise-v2026.11.15-windows-x64.zip --output C:\Users\RUNNER~1\AppData\Local\Temp\mise.zip
+2026-11-29T20:36:42.9185018Z [command]"C:\Program Files\Git\usr\bin\unzip.exe" C:\Users\RUNNER~1\AppData\Local\Temp\mise.zip -d C:\Users\RUNNER~1\AppData\Local\Temp
+2026-11-29T20:36:42.9587053Z Archive:  C:\Users\RUNNER~1\AppData\Local\Temp\mise.zip
+2026-11-29T20:36:42.9598777Z    creating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/
+2026-11-29T20:36:42.9607688Z    creating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/bin/
+2026-11-29T20:36:42.9655749Z   inflating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/bin/mise-shim.exe  
+2026-11-29T20:36:45.1722645Z   inflating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/bin/mise.exe  
+2026-11-29T20:36:45.1736623Z   inflating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/LICENSE  
+2026-11-29T20:36:45.1748308Z   inflating: C:\Users\RUNNER~1\AppData\Local\Temp/mise/README.md  
+2026-11-29T20:36:45.3316263Z ##[group]Setting env vars
+2026-11-29T20:36:45.3316628Z Setting MISE_LOG_LEVEL=info
+2026-11-29T20:36:45.3322878Z Setting GITHUB_TOKEN=***
+2026-11-29T20:36:45.3323512Z Setting MISE_TRUSTED_CONFIG_PATHS=D:\a\photosphere\photosphere
+2026-11-29T20:36:45.3327738Z Setting MISE_YES=1
+2026-11-29T20:36:45.3330497Z Adding C:\Users\runneradmin\AppData\Local\mise\shims to PATH
+2026-11-29T20:36:45.3334824Z ##[group]Running mise --version
+2026-11-29T20:36:45.3941126Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe --version
+2026-11-29T20:36:45.4297676Z 2026.11.15 windows-x64 (2026-11-29)
+2026-11-29T20:36:45.4367589Z ##[endgroup]
+2026-11-29T20:36:45.4368611Z ##[group]Running mise install bun
+2026-11-29T20:36:45.5007912Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe install bun
+2026-11-29T20:36:45.5314295Z [2mmise[0m [2mby @jdx[0m – installing 1 tool
+2026-11-29T20:36:48.4887056Z [2mmise[0m [34mbun[0m@1.3.14 1.3.14
+2026-11-29T20:36:48.5044822Z [2mmise[0m [38;5;10m✓[0m [34mbun[0m@1.3.14  3.0s  [2mbun-windows-x64.zip[0m
+2026-11-29T20:36:48.5049836Z [2mmise[0m [36m████████████████[0m[31m[0m[2m[0m 1/1 · installed 1 tool in 3.0s
+2026-11-29T20:36:48.6066466Z [33mmise[0m [33mWARN[0m  mise-shim.exe not found next to C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe or on PATH, falling back to "file" shim mode
+2026-11-29T20:36:48.6357397Z ##[endgroup]
+2026-11-29T20:36:48.6358561Z ##[group]Saving mise cache
+2026-11-29T20:36:48.6368139Z ##[group]Running mise ls
+2026-11-29T20:36:48.6923464Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe ls
+2026-11-29T20:36:48.7020798Z [command]"C:\Program Files\Git\usr\bin\tar.exe" --posix -cf cache.tzst --exclude cache.tzst -P -C D:/a/photosphere/photosphere --files-from manifest.txt --force-local --use-compress-program "zstd -T0"
+2026-11-29T20:36:48.7282174Z bun                              1.3.14             D:\a\photosphere\photosphere\mise.toml  1.3.14
+2026-11-29T20:36:48.7283003Z github:ashleydavis/what-changed  0.0.6 (missing)    D:\a\photosphere\photosphere\mise.toml  0.0.6
+2026-11-29T20:36:48.7283657Z jq                               1.7.1 (missing)    D:\a\photosphere\photosphere\mise.toml  1.7.1
+2026-11-29T20:36:48.7284240Z node                             24.15.0 (missing)  D:\a\photosphere\photosphere\mise.toml  24.15.0
+2026-11-29T20:36:48.7284612Z zig                              0.16.0 (missing)   D:\a\photosphere\photosphere\mise.toml  0.16.0
+2026-11-29T20:36:48.7285135Z ##[endgroup]
+2026-11-29T20:36:51.1661357Z Failed to save: Unable to reserve cache with key mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86, another job may be creating this cache.
+2026-11-29T20:36:51.1724155Z ##[endgroup]
+2026-11-29T20:36:51.2071526Z ##[group]Run jdx/mise-action@v2
+2026-11-29T20:36:51.2071827Z with:
+2026-11-29T20:36:51.2071987Z   install_args: node
+2026-11-29T20:36:51.2072153Z   install: true
+2026-11-29T20:36:51.2072309Z   cache: true
+2026-11-29T20:36:51.2072447Z   cache_save: true
+2026-11-29T20:36:51.2072602Z   cache_key_prefix: mise-v0
+2026-11-29T20:36:51.2072791Z   experimental: false
+2026-11-29T20:36:51.2072945Z   log_level: info
+2026-11-29T20:36:51.2073377Z   reshim: false
+2026-11-29T20:36:51.2075203Z   github_token: ***
+2026-11-29T20:36:51.2075376Z   fetch_from_github: true
+2026-11-29T20:36:51.2075545Z env:
+2026-11-29T20:36:51.2075683Z   MISE_LOG_LEVEL: info
+2026-11-29T20:36:51.2077413Z   GITHUB_TOKEN: ***
+2026-11-29T20:36:51.2077614Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:36:51.2077853Z   MISE_YES: 1
+2026-11-29T20:36:51.2077998Z ##[endgroup]
+2026-11-29T20:36:51.3210630Z ##[group]Restoring mise cache
+2026-11-29T20:36:54.9197894Z mise cache not found for mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446
+2026-11-29T20:36:54.9204133Z ##[group]Setting env vars
+2026-11-29T20:36:54.9205250Z Adding C:\Users\runneradmin\AppData\Local\mise\shims to PATH
+2026-11-29T20:36:54.9209102Z ##[group]Running mise --version
+2026-11-29T20:36:54.9625576Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe --version
+2026-11-29T20:36:54.9808988Z 2026.11.15 windows-x64 (2026-11-29)
+2026-11-29T20:36:54.9857920Z ##[endgroup]
+2026-11-29T20:36:54.9858785Z ##[group]Running mise install node
+2026-11-29T20:36:55.0257153Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe install node
+2026-11-29T20:36:55.0496645Z [2mmise[0m [2mby @jdx[0m – installing 1 tool
+2026-11-29T20:36:58.0519009Z [2mmise[0m [36m█████████████[0m[31m[0m[2m░░░[0m 0/1 · 3.0s
+2026-11-29T20:36:58.0519612Z   [34mnode[0m@24.15.0  extracting  3.0s
+2026-11-29T20:37:00.5544144Z [2mmise[0m [34mnode[0m@24.15.0 v24.15.0
+2026-11-29T20:37:01.0535939Z [2mmise[0m [36m█████████████[0m[31m[0m[2m░░░[0m 0/1 · 6.0s
+2026-11-29T20:37:01.0536512Z   [34mnode[0m@24.15.0  npm -v  6.0s
+2026-11-29T20:37:01.7403231Z [2mmise[0m [34mnode[0m@24.15.0 11.12.1
+2026-11-29T20:37:01.9211773Z [2mmise[0m [38;5;10m✓[0m [34mnode[0m@24.15.0  6.9s  [2mnode-v24.15.0-win-x64.zip[0m
+2026-11-29T20:37:01.9216189Z [2mmise[0m [36m████████████████[0m[31m[0m[2m[0m 1/1 · installed 1 tool in 6.9s
+2026-11-29T20:37:01.9580076Z [33mmise[0m [33mWARN[0m  mise-shim.exe not found next to C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe or on PATH, falling back to "file" shim mode
+2026-11-29T20:37:01.9937046Z ##[endgroup]
+2026-11-29T20:37:01.9937652Z ##[group]Saving mise cache
+2026-11-29T20:37:01.9947699Z ##[group]Running mise ls
+2026-11-29T20:37:02.0534818Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe ls
+2026-11-29T20:37:02.0687019Z [command]"C:\Program Files\Git\usr\bin\tar.exe" --posix -cf cache.tzst --exclude cache.tzst -P -C D:/a/photosphere/photosphere --files-from manifest.txt --force-local --use-compress-program "zstd -T0"
+2026-11-29T20:37:02.0843605Z bun                              1.3.14            D:\a\photosphere\photosphere\mise.toml  1.3.14
+2026-11-29T20:37:02.0844454Z github:ashleydavis/what-changed  0.0.6 (missing)   D:\a\photosphere\photosphere\mise.toml  0.0.6
+2026-11-29T20:37:02.0846349Z jq                               1.7.1 (missing)   D:\a\photosphere\photosphere\mise.toml  1.7.1
+2026-11-29T20:37:02.0846951Z node                             24.15.0           D:\a\photosphere\photosphere\mise.toml  24.15.0
+2026-11-29T20:37:02.0847542Z zig                              0.16.0 (missing)  D:\a\photosphere\photosphere\mise.toml  0.16.0
+2026-11-29T20:37:02.0903629Z ##[endgroup]
+2026-11-29T20:37:05.4760658Z Failed to save: Unable to reserve cache with key mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446, another job may be creating this cache.
+2026-11-29T20:37:05.4845560Z ##[endgroup]
+2026-11-29T20:37:05.5131457Z ##[group]Run jdx/mise-action@v2
+2026-11-29T20:37:05.5131735Z with:
+2026-11-29T20:37:05.5131900Z   install_args: zig
+2026-11-29T20:37:05.5132062Z   install: true
+2026-11-29T20:37:05.5132221Z   cache: true
+2026-11-29T20:37:05.5132394Z   cache_save: true
+2026-11-29T20:37:05.5132553Z   cache_key_prefix: mise-v0
+2026-11-29T20:37:05.5132733Z   experimental: false
+2026-11-29T20:37:05.5132890Z   log_level: info
+2026-11-29T20:37:05.5133046Z   reshim: false
+2026-11-29T20:37:05.5134906Z   github_token: ***
+2026-11-29T20:37:05.5135085Z   fetch_from_github: true
+2026-11-29T20:37:05.5135250Z env:
+2026-11-29T20:37:05.5135390Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:05.5137124Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:05.5137330Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:05.5137579Z   MISE_YES: 1
+2026-11-29T20:37:05.5137731Z ##[endgroup]
+2026-11-29T20:37:05.6346874Z ##[group]Restoring mise cache
+2026-11-29T20:37:09.0999174Z Cache hit for: mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4
+2026-11-29T20:37:10.1747294Z Received 134217728 of 165018023 (81.3%), 123.9 MBs/sec
+2026-11-29T20:37:10.4322179Z Received 165018023 of 165018023 (100.0%), 122.1 MBs/sec
+2026-11-29T20:37:10.4322645Z Cache Size: ~157 MB (165018023 B)
+2026-11-29T20:37:10.4333912Z [command]"C:\Program Files\Git\usr\bin\tar.exe" -xf D:/a/_temp/54913679-eacb-4a09-be88-1bf0738f8a82/cache.tzst -P -C D:/a/photosphere/photosphere --force-local --use-compress-program "zstd -d"
+2026-11-29T20:37:29.5473781Z Cache restored successfully
+2026-11-29T20:37:29.5567253Z mise cache restored from key: mise-v0-windows-x64-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4
+2026-11-29T20:37:29.5576780Z ##[group]Setting env vars
+2026-11-29T20:37:29.5578637Z Adding C:\Users\runneradmin\AppData\Local\mise\shims to PATH
+2026-11-29T20:37:29.5583202Z ##[group]Running mise --version
+2026-11-29T20:37:29.6053410Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe --version
+2026-11-29T20:37:30.0363908Z 2026.11.14 windows-x64 (2026-11-24)
+2026-11-29T20:37:30.0415719Z ##[endgroup]
+2026-11-29T20:37:30.0416229Z ##[group]Running mise install zig
+2026-11-29T20:37:30.0849483Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe install zig
+2026-11-29T20:37:30.1110771Z [2mmise[0m [2mby @jdx[0m – installing 1 tool
+2026-11-29T20:37:30.2364325Z [2mmise[0m [38;5;11m⇢[0m [34mzig[0m@0.16.0  123ms · already installed
+2026-11-29T20:37:30.2369073Z [2mmise[0m [36m████████████████[0m[31m[0m[2m[0m 1/1 · installed 0 tools · 1 already installed in 126ms
+2026-11-29T20:37:30.4872547Z [33mmise[0m [33mWARN[0m  mise-shim.exe not found next to C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe or on PATH, falling back to "file" shim mode
+2026-11-29T20:37:30.5126135Z ##[endgroup]
+2026-11-29T20:37:30.5126825Z ##[group]Running mise ls
+2026-11-29T20:37:30.5546495Z [command]C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe ls
+2026-11-29T20:37:30.5831886Z bun                              1.3.14           D:\a\photosphere\photosphere\mise.toml  1.3.14
+2026-11-29T20:37:30.5832981Z github:ashleydavis/what-changed  0.0.6 (missing)  D:\a\photosphere\photosphere\mise.toml  0.0.6
+2026-11-29T20:37:30.5833618Z jq                               1.7.1 (missing)  D:\a\photosphere\photosphere\mise.toml  1.7.1
+2026-11-29T20:37:30.5834187Z node                             24.15.0          D:\a\photosphere\photosphere\mise.toml  24.15.0
+2026-11-29T20:37:30.5834740Z zig                              0.16.0           D:\a\photosphere\photosphere\mise.toml  0.16.0
+2026-11-29T20:37:30.5877335Z ##[endgroup]
+2026-11-29T20:37:30.6205407Z Prepare all required actions
+2026-11-29T20:37:30.6205953Z Getting action download info
+2026-11-29T20:37:30.7058042Z ##[group]Run ./.github/actions/zig-packages
+2026-11-29T20:37:30.7058279Z env:
+2026-11-29T20:37:30.7058430Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:30.7061092Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:30.7061329Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:30.7061579Z   MISE_YES: 1
+2026-11-29T20:37:30.7061762Z ##[endgroup]
+2026-11-29T20:37:30.7110244Z ##[start-action display=Restore the packages Zig fetches;id=__self.cache]
+2026-11-29T20:37:30.8192215Z ##[group]Run actions/cache@v4
+2026-11-29T20:37:30.8192414Z with:
+2026-11-29T20:37:30.8192566Z   path: ~/AppData/Local/zig/p
+2026-11-29T20:37:30.8192925Z   key: Windows-X64-zig-packages-81b0806a4b87239d5506d401d0430a58d8d5d1648cd6899151d8fa32f21d7477
+2026-11-29T20:37:30.8193301Z   enableCrossOsArchive: false
+2026-11-29T20:37:30.8193491Z   fail-on-cache-miss: false
+2026-11-29T20:37:30.8193738Z   lookup-only: false
+2026-11-29T20:37:30.8193894Z   save-always: false
+2026-11-29T20:37:30.8194041Z env:
+2026-11-29T20:37:30.8194174Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:30.8196110Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:30.8196329Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:30.8196572Z   MISE_YES: 1
+2026-11-29T20:37:30.8208850Z ##[endgroup]
+2026-11-29T20:37:30.9254791Z (node:6176) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T20:37:30.9255377Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T20:37:31.0489143Z Cache hit for: Windows-X64-zig-packages-81b0806a4b87239d5506d401d0430a58d8d5d1648cd6899151d8fa32f21d7477
+2026-11-29T20:37:31.0592230Z (node:6176) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T20:37:32.0919535Z Received 150994944 of 177849350 (84.9%), 143.3 MBs/sec
+2026-11-29T20:37:32.2676491Z Received 177849350 of 177849350 (100.0%), 143.6 MBs/sec
+2026-11-29T20:37:32.2680641Z Cache Size: ~170 MB (177849350 B)
+2026-11-29T20:37:32.2713440Z [command]"C:\Program Files\Git\usr\bin\tar.exe" -xf D:/a/_temp/4731c996-ee42-4cf7-a58c-a6ec30c9c39b/cache.tzst -P -C D:/a/photosphere/photosphere --force-local --use-compress-program "zstd -d"
+2026-11-29T20:37:32.6574123Z Cache restored successfully
+2026-11-29T20:37:32.6751354Z Cache restored from key: Windows-X64-zig-packages-81b0806a4b87239d5506d401d0430a58d8d5d1648cd6899151d8fa32f21d7477
+2026-11-29T20:37:32.6938141Z ##[end-action id=__self.cache;outcome=success;conclusion=success;duration_ms=1982]
+2026-11-29T20:37:32.6942920Z ##[start-action display=Fetch every package the build.zig.zon files name;id=__self.__self]
+2026-11-29T20:37:32.6951438Z ##[end-action id=__self.__self;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-29T20:37:32.7903438Z ##[group]Run actions/cache@v4
+2026-11-29T20:37:32.7903795Z with:
+2026-11-29T20:37:32.7903982Z   path: ~/.bun/install/cache
+2026-11-29T20:37:32.7904323Z   key: Windows-X64-bun-139ba329a62413d18463ca4aba1756f5e165947ce4c0a2cf65d966e14cdb06f3
+2026-11-29T20:37:32.7904686Z   restore-keys: Windows-X64-bun-
+
+2026-11-29T20:37:32.7904915Z   enableCrossOsArchive: false
+2026-11-29T20:37:32.7905120Z   fail-on-cache-miss: false
+2026-11-29T20:37:32.7905517Z   lookup-only: false
+2026-11-29T20:37:32.7905687Z   save-always: false
+2026-11-29T20:37:32.7905840Z env:
+2026-11-29T20:37:32.7906205Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:32.7908424Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:32.7908672Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:32.7908931Z   MISE_YES: 1
+2026-11-29T20:37:32.7909098Z ##[endgroup]
+2026-11-29T20:37:32.9052277Z (node:2176) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T20:37:32.9052931Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T20:37:33.0433093Z Cache not found for input keys: Windows-X64-bun-139ba329a62413d18463ca4aba1756f5e165947ce4c0a2cf65d966e14cdb06f3, Windows-X64-bun-
+2026-11-29T20:37:33.0682170Z Prepare all required actions
+2026-11-29T20:37:33.0728493Z ##[group]Run ./.github/actions/retry-install
+2026-11-29T20:37:33.0728725Z with:
+2026-11-29T20:37:33.0728906Z   run: bun install
+2026-11-29T20:37:33.0729062Z   attempts: 3
+2026-11-29T20:37:33.0729224Z   delay-seconds: 15
+2026-11-29T20:37:33.0729378Z env:
+2026-11-29T20:37:33.0729517Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:33.0731369Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:33.0731595Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:33.0731849Z   MISE_YES: 1
+2026-11-29T20:37:33.0731998Z ##[endgroup]
+2026-11-29T20:37:33.0735410Z ##[start-action display=Run set -uo pipefail;id=__self_2.__run]
+2026-11-29T20:37:33.0861968Z ##[group]Run set -uo pipefail
+2026-11-29T20:37:33.0862278Z [36;1mset -uo pipefail[0m
+2026-11-29T20:37:33.0862476Z [36;1m[0m
+2026-11-29T20:37:33.0862637Z [36;1m#[0m
+2026-11-29T20:37:33.0863028Z [36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they[0m
+2026-11-29T20:37:33.0863553Z [36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry[0m
+2026-11-29T20:37:33.0864297Z [36;1m# holding "|"-separated alternatives is satisfied by any one of them.[0m
+2026-11-29T20:37:33.0864600Z [36;1m#[0m
+2026-11-29T20:37:33.0864770Z [36;1mmissing_tools() {[0m
+2026-11-29T20:37:33.0864978Z [36;1m    local missing=""[0m
+2026-11-29T20:37:33.0865180Z [36;1m    local entry[0m
+2026-11-29T20:37:33.0865375Z [36;1m    local alternative[0m
+2026-11-29T20:37:33.0865577Z [36;1m    local found[0m
+2026-11-29T20:37:33.0865785Z [36;1m    for entry in $RETRY_INSTALL_VERIFY; do[0m
+2026-11-29T20:37:33.0866031Z [36;1m        found=""[0m
+2026-11-29T20:37:33.0866241Z [36;1m        for alternative in ${entry//|/ }; do[0m
+2026-11-29T20:37:33.0866526Z [36;1m            if command -v "$alternative" >/dev/null 2>&1; then[0m
+2026-11-29T20:37:33.0866810Z [36;1m                found="yes"[0m
+2026-11-29T20:37:33.0867027Z [36;1m                break[0m
+2026-11-29T20:37:33.0867230Z [36;1m            fi[0m
+2026-11-29T20:37:33.0867410Z [36;1m        done[0m
+2026-11-29T20:37:33.0867601Z [36;1m        if [ -z "$found" ]; then[0m
+2026-11-29T20:37:33.0867844Z [36;1m            missing="$missing $entry"[0m
+2026-11-29T20:37:33.0868059Z [36;1m        fi[0m
+2026-11-29T20:37:33.0868229Z [36;1m    done[0m
+2026-11-29T20:37:33.0868393Z [36;1m    echo "$missing"[0m
+2026-11-29T20:37:33.0868578Z [36;1m}[0m
+2026-11-29T20:37:33.0868735Z [36;1m[0m
+2026-11-29T20:37:33.0868892Z [36;1minstallStatus=0[0m
+2026-11-29T20:37:33.0869203Z [36;1mmissing=""[0m
+2026-11-29T20:37:33.0869416Z [36;1mattempt=1[0m
+2026-11-29T20:37:33.0869587Z [36;1m[0m
+2026-11-29T20:37:33.0869803Z [36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do[0m
+2026-11-29T20:37:33.0870087Z [36;1m    installStatus=0[0m
+2026-11-29T20:37:33.0870346Z [36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?[0m
+2026-11-29T20:37:33.0870613Z [36;1m    missing="$(missing_tools)"[0m
+2026-11-29T20:37:33.0870816Z [36;1m[0m
+2026-11-29T20:37:33.0871017Z [36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then[0m
+2026-11-29T20:37:33.0871508Z [36;1m        exit 0[0m
+2026-11-29T20:37:33.0871674Z [36;1m    fi[0m
+2026-11-29T20:37:33.0871831Z [36;1m[0m
+2026-11-29T20:37:33.0872002Z [36;1m    if [ "$installStatus" -ne 0 ]; then[0m
+2026-11-29T20:37:33.0872328Z [36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."[0m
+2026-11-29T20:37:33.0872636Z [36;1m    fi[0m
+2026-11-29T20:37:33.0872792Z [36;1m    if [ -n "$missing" ]; then[0m
+2026-11-29T20:37:33.0873160Z [36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"[0m
+2026-11-29T20:37:33.0873530Z [36;1m    fi[0m
+2026-11-29T20:37:33.0873672Z [36;1m[0m
+2026-11-29T20:37:33.0875221Z [36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then[0m
+2026-11-29T20:37:33.0875515Z [36;1m        break[0m
+2026-11-29T20:37:33.0875687Z [36;1m    fi[0m
+2026-11-29T20:37:33.0875872Z [36;1m[0m
+2026-11-29T20:37:33.0876056Z [36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))[0m
+2026-11-29T20:37:33.0876341Z [36;1m    echo "Waiting ${delay}s before retrying."[0m
+2026-11-29T20:37:33.0876577Z [36;1m    sleep "$delay"[0m
+2026-11-29T20:37:33.0876777Z [36;1m    attempt=$((attempt + 1))[0m
+2026-11-29T20:37:33.0876984Z [36;1mdone[0m
+2026-11-29T20:37:33.0877134Z [36;1m[0m
+2026-11-29T20:37:33.0877293Z [36;1mif [ -n "$missing" ]; then[0m
+2026-11-29T20:37:33.0877651Z [36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"[0m
+2026-11-29T20:37:33.0878003Z [36;1melse[0m
+2026-11-29T20:37:33.0878310Z [36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."[0m
+2026-11-29T20:37:33.0878657Z [36;1mfi[0m
+2026-11-29T20:37:33.0878819Z [36;1mexit 1[0m
+2026-11-29T20:37:33.0901478Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:37:33.0901813Z env:
+2026-11-29T20:37:33.0901975Z   MISE_LOG_LEVEL: info
+2026-11-29T20:37:33.0903827Z   GITHUB_TOKEN: ***
+2026-11-29T20:37:33.0904063Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:37:33.0904580Z   MISE_YES: 1
+2026-11-29T20:37:33.0904765Z   RETRY_INSTALL_RUN: bun install
+2026-11-29T20:37:33.0904969Z   RETRY_INSTALL_VERIFY: 
+2026-11-29T20:37:33.0905156Z   RETRY_INSTALL_ATTEMPTS: 3
+2026-11-29T20:37:33.0905351Z   RETRY_INSTALL_DELAY: 15
+2026-11-29T20:37:33.0905526Z ##[endgroup]
+2026-11-29T20:37:33.9496392Z [2mmise[0m [2mby @jdx[0m – installing 2 tools
+2026-11-29T20:37:34.6422589Z [2mmise[0m [38;5;10m✓[0m [34mgithub:ashleydavis/what-changed[0m@0.0.6  691ms  [2mwhat-changed-windows-x64.zip[0m
+2026-11-29T20:37:34.6669031Z [2mmise[0m [38;5;10m✓[0m [34mjq[0m@1.7.1                               715ms  [2mjq-windows-amd64.exe[0m
+2026-11-29T20:37:34.6676946Z [2mmise[0m [36m████████████████[0m[31m[0m[2m[0m 2/2 · installed 2 tools in 718ms
+2026-11-29T20:37:34.7151941Z [33mmise[0m [33mWARN[0m  mise-shim.exe not found next to C:\Users\runneradmin\AppData\Local\mise\bin\mise.exe or on PATH, falling back to "file" shim mode
+2026-11-29T20:37:34.7957359Z bun install v1.3.14 (0d9b296a)
+2026-11-29T20:38:58.0153697Z 
+2026-11-29T20:38:58.0154286Z + @aws-sdk/client-s3@3.1016.0
+2026-11-29T20:38:58.0154752Z + ziggy-remote-control-server@github:ashleydavis/ziggy#0008af2
+2026-11-29T20:38:58.0155303Z 
+2026-11-29T20:38:58.0156017Z 623 packages installed [83.23s]
+2026-11-29T20:38:58.0619447Z ##[end-action id=__self_2.__run;outcome=success;conclusion=success;duration_ms=84985]
+2026-11-29T20:38:58.0779990Z Prepare all required actions
+2026-11-29T20:38:58.0828963Z ##[group]Run ./.github/actions/install-ffmpeg-windows
+2026-11-29T20:38:58.0829240Z with:
+2026-11-29T20:38:58.0829397Z   release-tag: latest
+2026-11-29T20:38:58.0829600Z   asset: ffmpeg-n8.1-latest-win64-gpl-8.1.zip
+2026-11-29T20:38:58.0829828Z env:
+2026-11-29T20:38:58.0829969Z   MISE_LOG_LEVEL: info
+2026-11-29T20:38:58.0831870Z   GITHUB_TOKEN: ***
+2026-11-29T20:38:58.0832830Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:38:58.0833092Z   MISE_YES: 1
+2026-11-29T20:38:58.0833250Z ##[endgroup]
+2026-11-29T20:38:58.0837246Z ##[start-action display=Download and install ffmpeg;id=__self_3.__run]
+2026-11-29T20:38:58.0947855Z ##[group]Run set -euo pipefail
+2026-11-29T20:38:58.0948134Z [36;1mset -euo pipefail[0m
+2026-11-29T20:38:58.0948314Z [36;1m[0m
+2026-11-29T20:38:58.0948589Z [36;1mif command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then[0m
+2026-11-29T20:38:58.0949021Z [36;1m    echo "ffmpeg and ffprobe are already on PATH."[0m
+2026-11-29T20:38:58.0949263Z [36;1m    exit 0[0m
+2026-11-29T20:38:58.0949428Z [36;1mfi[0m
+2026-11-29T20:38:58.0949571Z [36;1m[0m
+2026-11-29T20:38:58.0949741Z [36;1minstall_dir="$RUNNER_TEMP/ffmpeg-bin"[0m
+2026-11-29T20:38:58.0949983Z [36;1mmkdir -p "$install_dir"[0m
+2026-11-29T20:38:58.0950170Z [36;1m[0m
+2026-11-29T20:38:58.0950405Z [36;1mgh release download "$FFMPEG_RELEASE_TAG" --repo BtbN/FFmpeg-Builds \[0m
+2026-11-29T20:38:58.0950767Z [36;1m    --pattern "$FFMPEG_ASSET" --dir "$RUNNER_TEMP"[0m
+2026-11-29T20:38:58.0951103Z [36;1munzip -q "$RUNNER_TEMP/$FFMPEG_ASSET" -d "$RUNNER_TEMP/ffmpeg-extracted"[0m
+2026-11-29T20:38:58.0951394Z [36;1m[0m
+2026-11-29T20:38:58.0951685Z [36;1m# The zip holds one top-level directory whose name carries the build hash, so the binaries are[0m
+2026-11-29T20:38:58.0952031Z [36;1m# found rather than named.[0m
+2026-11-29T20:38:58.0952389Z [36;1mffmpegBinary="$(find "$RUNNER_TEMP/ffmpeg-extracted" -name 'ffmpeg.exe' -type f | head -1)"[0m
+2026-11-29T20:38:58.0953081Z [36;1mffprobeBinary="$(find "$RUNNER_TEMP/ffmpeg-extracted" -name 'ffprobe.exe' -type f | head -1)"[0m
+2026-11-29T20:38:58.0953488Z [36;1mif [ -z "$ffmpegBinary" ] || [ -z "$ffprobeBinary" ]; then[0m
+2026-11-29T20:38:58.0953898Z [36;1m    echo "::error::The ffmpeg release asset $FFMPEG_ASSET did not contain ffmpeg.exe and ffprobe.exe."[0m
+2026-11-29T20:38:58.0954258Z [36;1m    exit 1[0m
+2026-11-29T20:38:58.0954414Z [36;1mfi[0m
+2026-11-29T20:38:58.0954554Z [36;1m[0m
+2026-11-29T20:38:58.0954751Z [36;1mcp "$ffmpegBinary" "$ffprobeBinary" "$install_dir/"[0m
+2026-11-29T20:38:58.0954986Z [36;1m[0m
+2026-11-29T20:38:58.0955276Z [36;1m# GITHUB_PATH rather than copying into a system directory, which needs no elevation and is how[0m
+2026-11-29T20:38:58.0955625Z [36;1m# install-what-changed does it.[0m
+2026-11-29T20:38:58.0955850Z [36;1mecho "$install_dir" >> "$GITHUB_PATH"[0m
+2026-11-29T20:38:58.0956068Z [36;1m[0m
+2026-11-29T20:38:58.0956242Z [36;1m"$install_dir/ffmpeg.exe" -version | head -1[0m
+2026-11-29T20:38:58.0969037Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:38:58.0969360Z env:
+2026-11-29T20:38:58.0969508Z   MISE_LOG_LEVEL: info
+2026-11-29T20:38:58.0971382Z   GITHUB_TOKEN: ***
+2026-11-29T20:38:58.0971609Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:38:58.0971871Z   MISE_YES: 1
+2026-11-29T20:38:58.0973829Z   GH_TOKEN: ***
+2026-11-29T20:38:58.0974004Z   FFMPEG_RELEASE_TAG: latest
+2026-11-29T20:38:58.0974232Z   FFMPEG_ASSET: ffmpeg-n8.1-latest-win64-gpl-8.1.zip
+2026-11-29T20:38:58.0974473Z ##[endgroup]
+2026-11-29T20:39:08.9763462Z ffmpeg version n8.1.3-1004-g8524289d26-20261129 Copyright (c) 2000-2026 the FFmpeg developers
+2026-11-29T20:39:08.9843653Z ##[end-action id=__self_3.__run;outcome=success;conclusion=success;duration_ms=10900]
+2026-11-29T20:39:08.9985989Z Prepare all required actions
+2026-11-29T20:39:09.0033332Z ##[group]Run ./.github/actions/retry-install
+2026-11-29T20:39:09.0033565Z with:
+2026-11-29T20:39:09.0033741Z   run: choco install imagemagick -y
+2026-11-29T20:39:09.0033953Z   verify: magick|convert
+2026-11-29T20:39:09.0034139Z   attempts: 3
+2026-11-29T20:39:09.0034296Z   delay-seconds: 15
+2026-11-29T20:39:09.0034458Z env:
+2026-11-29T20:39:09.0034613Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:09.0036469Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:09.0036878Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:09.0037133Z   MISE_YES: 1
+2026-11-29T20:39:09.0037300Z ##[endgroup]
+2026-11-29T20:39:09.0041324Z ##[start-action display=Run set -uo pipefail;id=__self_4.__run]
+2026-11-29T20:39:09.0154978Z ##[group]Run set -uo pipefail
+2026-11-29T20:39:09.0155253Z [36;1mset -uo pipefail[0m
+2026-11-29T20:39:09.0155434Z [36;1m[0m
+2026-11-29T20:39:09.0155570Z [36;1m#[0m
+2026-11-29T20:39:09.0155909Z [36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they[0m
+2026-11-29T20:39:09.0156400Z [36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry[0m
+2026-11-29T20:39:09.0156838Z [36;1m# holding "|"-separated alternatives is satisfied by any one of them.[0m
+2026-11-29T20:39:09.0157114Z [36;1m#[0m
+2026-11-29T20:39:09.0157271Z [36;1mmissing_tools() {[0m
+2026-11-29T20:39:09.0157456Z [36;1m    local missing=""[0m
+2026-11-29T20:39:09.0157652Z [36;1m    local entry[0m
+2026-11-29T20:39:09.0157838Z [36;1m    local alternative[0m
+2026-11-29T20:39:09.0158020Z [36;1m    local found[0m
+2026-11-29T20:39:09.0158205Z [36;1m    for entry in $RETRY_INSTALL_VERIFY; do[0m
+2026-11-29T20:39:09.0158431Z [36;1m        found=""[0m
+2026-11-29T20:39:09.0159003Z [36;1m        for alternative in ${entry//|/ }; do[0m
+2026-11-29T20:39:09.0159293Z [36;1m            if command -v "$alternative" >/dev/null 2>&1; then[0m
+2026-11-29T20:39:09.0159546Z [36;1m                found="yes"[0m
+2026-11-29T20:39:09.0159742Z [36;1m                break[0m
+2026-11-29T20:39:09.0159926Z [36;1m            fi[0m
+2026-11-29T20:39:09.0160085Z [36;1m        done[0m
+2026-11-29T20:39:09.0160266Z [36;1m        if [ -z "$found" ]; then[0m
+2026-11-29T20:39:09.0160490Z [36;1m            missing="$missing $entry"[0m
+2026-11-29T20:39:09.0160696Z [36;1m        fi[0m
+2026-11-29T20:39:09.0160851Z [36;1m    done[0m
+2026-11-29T20:39:09.0161012Z [36;1m    echo "$missing"[0m
+2026-11-29T20:39:09.0161184Z [36;1m}[0m
+2026-11-29T20:39:09.0161329Z [36;1m[0m
+2026-11-29T20:39:09.0161473Z [36;1minstallStatus=0[0m
+2026-11-29T20:39:09.0161647Z [36;1mmissing=""[0m
+2026-11-29T20:39:09.0161807Z [36;1mattempt=1[0m
+2026-11-29T20:39:09.0161955Z [36;1m[0m
+2026-11-29T20:39:09.0162160Z [36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do[0m
+2026-11-29T20:39:09.0162410Z [36;1m    installStatus=0[0m
+2026-11-29T20:39:09.0162636Z [36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?[0m
+2026-11-29T20:39:09.0162892Z [36;1m    missing="$(missing_tools)"[0m
+2026-11-29T20:39:09.0163086Z [36;1m[0m
+2026-11-29T20:39:09.0163293Z [36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then[0m
+2026-11-29T20:39:09.0163546Z [36;1m        exit 0[0m
+2026-11-29T20:39:09.0163706Z [36;1m    fi[0m
+2026-11-29T20:39:09.0163854Z [36;1m[0m
+2026-11-29T20:39:09.0164015Z [36;1m    if [ "$installStatus" -ne 0 ]; then[0m
+2026-11-29T20:39:09.0164345Z [36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."[0m
+2026-11-29T20:39:09.0164639Z [36;1m    fi[0m
+2026-11-29T20:39:09.0164793Z [36;1m    if [ -n "$missing" ]; then[0m
+2026-11-29T20:39:09.0165175Z [36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"[0m
+2026-11-29T20:39:09.0165533Z [36;1m    fi[0m
+2026-11-29T20:39:09.0165676Z [36;1m[0m
+2026-11-29T20:39:09.0167276Z [36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then[0m
+2026-11-29T20:39:09.0167559Z [36;1m        break[0m
+2026-11-29T20:39:09.0167731Z [36;1m    fi[0m
+2026-11-29T20:39:09.0167876Z [36;1m[0m
+2026-11-29T20:39:09.0168045Z [36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))[0m
+2026-11-29T20:39:09.0168332Z [36;1m    echo "Waiting ${delay}s before retrying."[0m
+2026-11-29T20:39:09.0168553Z [36;1m    sleep "$delay"[0m
+2026-11-29T20:39:09.0168749Z [36;1m    attempt=$((attempt + 1))[0m
+2026-11-29T20:39:09.0169112Z [36;1mdone[0m
+2026-11-29T20:39:09.0169263Z [36;1m[0m
+2026-11-29T20:39:09.0169411Z [36;1mif [ -n "$missing" ]; then[0m
+2026-11-29T20:39:09.0169757Z [36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"[0m
+2026-11-29T20:39:09.0170100Z [36;1melse[0m
+2026-11-29T20:39:09.0170404Z [36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."[0m
+2026-11-29T20:39:09.0170759Z [36;1mfi[0m
+2026-11-29T20:39:09.0170903Z [36;1mexit 1[0m
+2026-11-29T20:39:09.0183171Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:39:09.0183480Z env:
+2026-11-29T20:39:09.0183630Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:09.0185506Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:09.0185733Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:09.0185984Z   MISE_YES: 1
+2026-11-29T20:39:09.0186168Z   RETRY_INSTALL_RUN: choco install imagemagick -y
+2026-11-29T20:39:09.0186415Z   RETRY_INSTALL_VERIFY: magick|convert
+2026-11-29T20:39:09.0186628Z   RETRY_INSTALL_ATTEMPTS: 3
+2026-11-29T20:39:09.0186819Z   RETRY_INSTALL_DELAY: 15
+2026-11-29T20:39:09.0186997Z ##[endgroup]
+2026-11-29T20:39:11.5926164Z Chocolatey v2.7.5
+2026-11-29T20:39:11.8649188Z Installing the following packages:
+2026-11-29T20:39:11.8653406Z imagemagick
+2026-11-29T20:39:11.8656211Z By installing, you accept licenses for the packages.
+2026-11-29T20:39:14.2509545Z imagemagick v7.1.2.2500 already installed.
+2026-11-29T20:39:14.2510141Z  Use --force to reinstall, specify a version to install, or try upgrade.
+2026-11-29T20:39:14.2582522Z 
+2026-11-29T20:39:14.2582977Z Chocolatey installed 0/1 packages. 
+2026-11-29T20:39:14.2583520Z  See the log for details (C:\ProgramData\chocolatey\logs\chocolatey.log).
+2026-11-29T20:39:14.2585805Z 
+2026-11-29T20:39:14.2588774Z Warnings:
+2026-11-29T20:39:14.2594613Z  - imagemagick - imagemagick v7.1.2.2500 already installed.
+2026-11-29T20:39:14.2595245Z  Use --force to reinstall, specify a version to install, or try upgrade.
+2026-11-29T20:39:14.3079317Z ##[end-action id=__self_4.__run;outcome=success;conclusion=success;duration_ms=5303]
+2026-11-29T20:39:14.3199096Z ##[group]Run df -h .
+2026-11-29T20:39:14.3199372Z [36;1mdf -h .[0m
+2026-11-29T20:39:14.3199720Z [36;1mdu -sh packages/*/zig-pkg packages/*/.zig-cache apps/*/zig-pkg apps/*/.zig-cache 2>/dev/null || true[0m
+2026-11-29T20:39:14.3210925Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:39:14.3211236Z env:
+2026-11-29T20:39:14.3211378Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:14.3213487Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:14.3213877Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:14.3214123Z   MISE_YES: 1
+2026-11-29T20:39:14.3214272Z ##[endgroup]
+2026-11-29T20:39:14.3752987Z Filesystem      Size  Used Avail Use% Mounted on
+2026-11-29T20:39:14.3753727Z D:              220G  1.9G  219G   1% /d
+2026-11-29T20:39:14.4353145Z ##[group]Run actions/cache/restore@v4
+2026-11-29T20:39:14.4353430Z with:
+2026-11-29T20:39:14.4353852Z   path: out
+.zig-cache
+third-party/aws/zig-out
+third-party/zlib-ng/zig-out
+third-party/imagemagick/zig-out
+third-party/ffmpeg/zig-out
+
+2026-11-29T20:39:14.4354446Z   key: photosphere-cli-windows-229d2f7269403da612aa04847a5492b41e97761d-46306797865
+2026-11-29T20:39:14.4354789Z   enableCrossOsArchive: true
+2026-11-29T20:39:14.4354982Z   fail-on-cache-miss: true
+2026-11-29T20:39:14.4355164Z   lookup-only: false
+2026-11-29T20:39:14.4355324Z env:
+2026-11-29T20:39:14.4355470Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:14.4357319Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:14.4357553Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:14.4357804Z   MISE_YES: 1
+2026-11-29T20:39:14.4357957Z ##[endgroup]
+2026-11-29T20:39:14.5472839Z (node:7504) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T20:39:14.5474160Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T20:39:14.6744069Z Cache hit for: photosphere-cli-windows-229d2f7269403da612aa04847a5492b41e97761d-46306797865
+2026-11-29T20:39:14.6835586Z (node:7504) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T20:39:15.1385338Z Received 57512123 of 57512123 (100.0%), 125.5 MBs/sec
+2026-11-29T20:39:15.1387160Z Cache Size: ~55 MB (57512123 B)
+2026-11-29T20:39:15.1408058Z [command]"C:\Program Files\Git\usr\bin\tar.exe" -xf D:/a/_temp/2638f696-7a10-4eac-be50-214fc8818c3e/cache.tzst -P -C D:/a/photosphere/photosphere --force-local --use-compress-program "zstd -d"
+2026-11-29T20:39:15.6697031Z Cache restored successfully
+2026-11-29T20:39:15.6821125Z Cache restored from key: photosphere-cli-windows-229d2f7269403da612aa04847a5492b41e97761d-46306797865
+2026-11-29T20:39:15.7112763Z ##[group]Run mkdir -p zig-out/bin
+2026-11-29T20:39:15.7113084Z [36;1mmkdir -p zig-out/bin[0m
+2026-11-29T20:39:15.7113379Z [36;1mcp out/photosphere-cli-zig-windows-x64 zig-out/bin/psi.exe[0m
+2026-11-29T20:39:15.7113801Z [36;1m# The smoke suites fail with exit 126 (found but not executable) without the executable bit.[0m
+2026-11-29T20:39:15.7114175Z [36;1mchmod +x zig-out/bin/psi.exe[0m
+2026-11-29T20:39:15.7114404Z [36;1mls -la zig-out/bin[0m
+2026-11-29T20:39:15.7126031Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:39:15.7126344Z env:
+2026-11-29T20:39:15.7126500Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:15.7128394Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:15.7128629Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:15.7128879Z   MISE_YES: 1
+2026-11-29T20:39:15.7129039Z ##[endgroup]
+2026-11-29T20:39:15.8397431Z total 21844
+2026-11-29T20:39:15.8397826Z drwxr-xr-x 1 runneradmin 197121        0 Nov 29 20:39 .
+2026-11-29T20:39:15.8398167Z drwxr-xr-x 1 runneradmin 197121        0 Nov 29 20:39 ..
+2026-11-29T20:39:15.8398498Z -rwxr-xr-x 1 runneradmin 197121 22366208 Nov 29 20:39 psi.exe
+2026-11-29T20:39:15.8575340Z ##[group]Run zig version
+2026-11-29T20:39:15.8575660Z [36;1mzig version[0m
+2026-11-29T20:39:15.8576321Z [36;1mpowershell -NoProfile -Command 'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory | Format-List'[0m
+2026-11-29T20:39:15.8577027Z [36;1mmemory_log="$RUNNER_TEMP/memory.csv"[0m
+2026-11-29T20:39:15.8577633Z [36;1mtypeperf "\\Memory\\Available MBytes" "\\Memory\\Committed Bytes" "\\Memory\\Commit Limit" "\\Processor(_Total)\\% Processor Time" -si 5 -o "$(cygpath -w "$memory_log")" -y > /dev/null 2>&1 &[0m
+2026-11-29T20:39:15.8578193Z [36;1mtypeperf_pid=$![0m
+2026-11-29T20:39:15.8578436Z [36;1mpackages="$(cygpath -u "$LOCALAPPDATA")/zig/p"[0m
+2026-11-29T20:39:15.8578732Z [36;1mdeadline=$(( $(date +%s) + 45 * 60 ))[0m
+2026-11-29T20:39:15.8578944Z [36;1mrun=0[0m
+2026-11-29T20:39:15.8579129Z [36;1mwhile [ "$(date +%s)" -lt "$deadline" ]; do[0m
+2026-11-29T20:39:15.8579392Z [36;1m    run=$((run + 1))[0m
+2026-11-29T20:39:15.8579618Z [36;1m    global_cache="$RUNNER_TEMP/zig-global-$run"[0m
+2026-11-29T20:39:15.8579869Z [36;1m    mkdir -p "$global_cache"[0m
+2026-11-29T20:39:15.8580107Z [36;1m    cp -R "$packages" "$global_cache/p"[0m
+2026-11-29T20:39:15.8580456Z [36;1m    echo "=== run $run starts $(date -u +%H:%M:%S)"[0m
+2026-11-29T20:39:15.8580804Z [36;1m    set +e[0m
+2026-11-29T20:39:15.8581327Z [36;1m    ZIG_GLOBAL_CACHE_DIR="$(cygpath -m "$global_cache")" PHOTOSPHERE_SMOKE_PSI="$(cygpath -m "$PWD/../../zig-out/bin/psi.exe")" ./smoke-tests-zig.sh > "$RUNNER_TEMP/suite-$run.log" 2>&1[0m
+2026-11-29T20:39:15.8582031Z [36;1m    status=$?[0m
+2026-11-29T20:39:15.8582204Z [36;1m    set -e[0m
+2026-11-29T20:39:15.8582430Z [36;1m    echo "=== run $run ends $(date -u +%H:%M:%S) exit $status"[0m
+2026-11-29T20:39:15.8583051Z [36;1m    grep -aE "(PASS|FAIL)[^ ]* +75  |^.*[0-9]+ of [0-9]+ tests failed" "$RUNNER_TEMP/suite-$run.log" || true[0m
+2026-11-29T20:39:15.8583472Z [36;1m    if grep -aqE "FAIL[^ ]* +75  " "$RUNNER_TEMP/suite-$run.log"; then[0m
+2026-11-29T20:39:15.8583883Z [36;1m        grep -a -A3 -B3 "sub-compilation\|note: \|error:" "$RUNNER_TEMP/suite-$run.log" | head -60[0m
+2026-11-29T20:39:15.8584218Z [36;1m    fi[0m
+2026-11-29T20:39:15.8584370Z [36;1mdone[0m
+2026-11-29T20:39:15.8584535Z [36;1mkill "$typeperf_pid" || true[0m
+2026-11-29T20:39:15.8584749Z [36;1mecho "=== test 75 results"[0m
+2026-11-29T20:39:15.8585019Z [36;1mgrep -ahE "(PASS|FAIL)[^ ]* +75  " "$RUNNER_TEMP"/suite-*.log || true[0m
+2026-11-29T20:39:15.8585430Z [36;1mecho "test 75 passes: $(cat "$RUNNER_TEMP"/suite-*.log | grep -acE "PASS[^ ]* +75  " || true)"[0m
+2026-11-29T20:39:15.8585884Z [36;1mecho "test 75 failures: $(cat "$RUNNER_TEMP"/suite-*.log | grep -acE "FAIL[^ ]* +75  " || true)"[0m
+2026-11-29T20:39:15.8586230Z [36;1mecho "=== memory"[0m
+2026-11-29T20:39:15.8586413Z [36;1mcat "$memory_log"[0m
+2026-11-29T20:39:15.8598124Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-11-29T20:39:15.8598442Z env:
+2026-11-29T20:39:15.8598596Z   MISE_LOG_LEVEL: info
+2026-11-29T20:39:15.8600491Z   GITHUB_TOKEN: ***
+2026-11-29T20:39:15.8600894Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T20:39:15.8601201Z   MISE_YES: 1
+2026-11-29T20:39:15.8601365Z ##[endgroup]
+2026-11-29T20:39:16.0197614Z 0.16.0
+2026-11-29T20:39:19.0432797Z 
+2026-11-29T20:39:19.0439096Z 
+2026-11-29T20:39:19.0443531Z TotalVisibleMemorySize : 16771836
+2026-11-29T20:39:19.0443983Z FreePhysicalMemory     : 12425772
+2026-11-29T20:39:19.0445115Z TotalVirtualMemorySize : 19786492
+2026-11-29T20:39:19.0445900Z FreeVirtualMemory      : 16010796
+2026-11-29T20:39:19.0446113Z 
+2026-11-29T20:39:19.0448191Z 
+2026-11-29T20:39:19.0448819Z 
+2026-11-29T20:39:19.3215348Z === run 1 starts 20:39:19
+2026-11-29T20:44:45.6431671Z === run 1 ends 20:44:45 exit 0
+2026-11-29T20:44:45.6586646Z [0;32mPASS[0m  75  s3-storage-api                  3m 43s
+2026-11-29T20:44:45.8223581Z === run 2 starts 20:44:45
+2026-11-29T20:49:08.6256767Z === run 2 ends 20:49:08 exit 0
+2026-11-29T20:49:08.6384561Z [0;32mPASS[0m  75  s3-storage-api                  17s
+2026-11-29T20:49:08.7916009Z === run 3 starts 20:49:08
+2026-11-29T20:53:15.9736710Z === run 3 ends 20:53:15 exit 0
+2026-11-29T20:53:15.9864677Z [0;32mPASS[0m  75  s3-storage-api                  15s
+2026-11-29T20:53:16.1340363Z === run 4 starts 20:53:16
+2026-11-29T20:57:30.6005633Z === run 4 ends 20:57:30 exit 0
+2026-11-29T20:57:30.6162420Z [0;32mPASS[0m  75  s3-storage-api                  18s
+2026-11-29T20:57:30.7842766Z === run 5 starts 20:57:30
+2026-11-29T21:01:34.9749309Z === run 5 ends 21:01:34 exit 0
+2026-11-29T21:01:34.9880659Z [0;32mPASS[0m  75  s3-storage-api                  17s
+2026-11-29T21:01:35.1382461Z === run 6 starts 21:01:35
+2026-11-29T21:05:41.3131067Z === run 6 ends 21:05:41 exit 0
+2026-11-29T21:05:41.3282050Z [0;32mPASS[0m  75  s3-storage-api                  15s
+2026-11-29T21:05:41.4840284Z === run 7 starts 21:05:41
+2026-11-29T21:09:54.2116860Z === run 7 ends 21:09:54 exit 0
+2026-11-29T21:09:54.2247170Z [0;32mPASS[0m  75  s3-storage-api                  15s
+2026-11-29T21:09:54.3796971Z === run 8 starts 21:09:54
+2026-11-29T21:14:03.1382562Z === run 8 ends 21:14:03 exit 0
+2026-11-29T21:14:03.1383539Z [0;32mPASS[0m  75  s3-storage-api                  16s
+2026-11-29T21:14:03.3008841Z === run 9 starts 21:14:03
+2026-11-29T21:18:18.1337899Z === run 9 ends 21:18:18 exit 0
+2026-11-29T21:18:18.1471741Z [0;32mPASS[0m  75  s3-storage-api                  17s
+2026-11-29T21:18:18.3042611Z === run 10 starts 21:18:18
+2026-11-29T21:18:24.4794908Z ##[error]The operation was canceled.
+2026-11-29T21:18:24.8144877Z ##[group]Run actions/upload-artifact@v4
+2026-11-29T21:18:24.8146408Z with:
+2026-11-29T21:18:24.8146769Z   name: stress-logs-5
+2026-11-29T21:18:24.8147399Z   path: D:\a\_temp/suite-*.log
+D:\a\_temp/memory.csv
+
+2026-11-29T21:18:24.8147749Z   retention-days: 5
+2026-11-29T21:18:24.8147990Z   if-no-files-found: warn
+2026-11-29T21:18:24.8148271Z   compression-level: 6
+2026-11-29T21:18:24.8148500Z   overwrite: false
+2026-11-29T21:18:24.8148742Z   include-hidden-files: false
+2026-11-29T21:18:24.8148997Z env:
+2026-11-29T21:18:24.8149236Z   MISE_LOG_LEVEL: info
+2026-11-29T21:18:24.8151563Z   GITHUB_TOKEN: ***
+2026-11-29T21:18:24.8151866Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+2026-11-29T21:18:24.8152208Z   MISE_YES: 1
+2026-11-29T21:18:24.8152414Z ##[endgroup]
+2026-11-29T21:18:25.7396797Z (node:1476) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T21:18:25.7397810Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T21:18:25.7515050Z With the provided path, there will be 11 files uploaded
+2026-11-29T21:18:25.7519493Z Artifact name is valid!
+2026-11-29T21:18:25.7521104Z Root directory input is valid!
+2026-11-29T21:18:26.0119238Z Beginning upload of artifact content to blob storage
+2026-11-29T21:18:26.1512450Z (node:1476) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T21:18:26.2005666Z Uploaded bytes 45019
+2026-11-29T21:18:26.2218968Z Finished uploading artifact content to blob storage!
+2026-11-29T21:18:26.2219786Z SHA256 digest of uploaded artifact zip is 22cee9ec831c46028d8e09dc4cff36e18a72104190f43eb17e8a388632ad6577
+2026-11-29T21:18:26.2221857Z Finalizing artifact upload
+2026-11-29T21:18:26.5454152Z Artifact stress-logs-5.zip successfully finalized. Artifact ID 15329609075
+2026-11-29T21:18:26.5455088Z Artifact stress-logs-5 has been successfully uploaded! Final size is 45019 bytes. Artifact ID is 15329609075
+2026-11-29T21:18:26.5469662Z Artifact download URL: https://github.com/ashleydavis/photosphere/actions/runs/46306797865/artifacts/15329609075
+2026-11-29T21:18:26.7440618Z Post job cleanup.
+2026-11-29T21:18:26.7448459Z ##[start-action display=Restore the packages Zig fetches;id=__494cfe7a-4da2-47bd-9618-2c6cf453ca4c.cache]
+2026-11-29T21:18:26.7450852Z ##[end-action id=__494cfe7a-4da2-47bd-9618-2c6cf453ca4c.cache;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-29T21:18:26.8997698Z Post job cleanup.
+2026-11-29T21:18:27.2530048Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-11-29T21:18:27.4036731Z git version 2.56.1.windows.1
+2026-11-29T21:18:27.4137498Z Temporarily overriding HOME='D:\a\_temp\13c40b04-db4f-417e-820b-28ef9dbfde02' before making global git config changes
+2026-11-29T21:18:27.4138461Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T21:18:27.4144945Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\photosphere\photosphere
+2026-11-29T21:18:27.4563729Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T21:18:27.4920643Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-11-29T21:18:28.4676982Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T21:18:28.4963053Z http.https://github.com/.extraheader
+2026-11-29T21:18:28.5005621Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all http.https://github.com/.extraheader
+2026-11-29T21:18:28.5359119Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-11-29T21:18:29.0459040Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T21:18:29.0774344Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-11-29T21:18:29.6265999Z Cleaning up orphan processes
+2026-11-29T21:18:29.7966509Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/cache@v4, actions/checkout@v4, actions/upload-artifact@v4, jdx/mise-action@v2. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

@@ -1,7 +1,8 @@
-# Experiment 2: does smoke test 75 fail with "sub-compilation of mingw-w64 libmingw32.lib failed ... Unexpected" when it runs inside
-# the whole Zig CLI smoke suite, as it did in run 46247980758? The library and CLI build jobs are the ones Test Windows has. Each
-# stress runner runs the whole suite over and over, each time on a fresh Zig global cache (with the fetched packages copied in), so
-# test 75 builds the mingw-w64 CRT every time as it does on a fresh runner. The machine's memory is logged every 5 seconds.
+# Experiment 3 tests memory pressure as the cause of smoke test 75's "sub-compilation of mingw-w64 libmingw32.lib failed ...
+# Unexpected" in run 46247980758, with three sides in one push:
+#   pressure: the mingw-w64 CRT built over and over on a fresh cache while root-cause/hold-commit-limit.zig holds nearly all the commit limit.
+#   control: the same job without hold-commit-limit, the only difference.
+#   real-load: the same CRT build loop beside the whole Zig CLI smoke suite looping, so each suite run gives several tries.
 name: Root cause experiment
 
 on:
@@ -10,6 +11,104 @@ on:
       - "tmp-root-cause-*"
 
 jobs:
+  pressure:
+    timeout-minutes: 30
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: zig
+      - name: Build the mingw-w64 CRT on a fresh cache, over and over for 15 minutes, while root-cause/hold-commit-limit.zig holds nearly all the commit limit
+        shell: bash
+        run: |
+          crt_loop() {
+              local minutes="$1"
+              local deadline=$(( $(date +%s) + minutes * 60 ))
+              local iteration=0
+              while [ "$(date +%s)" -lt "$deadline" ]; do
+                  iteration=$((iteration + 1))
+                  local work="$RUNNER_TEMP/crt-$iteration"
+                  mkdir -p "$work"
+                  local started=$(date +%s)
+                  if zig build-exe root-cause/hello.zig -lc -OReleaseSafe -mcpu baseline \
+                      --global-cache-dir "$work/global" --cache-dir "$work/local" -femit-bin="$work/hello.exe" > "$work/out.log" 2>&1; then
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration PASS $(( $(date +%s) - started ))s"
+                  else
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration FAIL $(( $(date +%s) - started ))s"
+                      sed 's/^/    /' "$work/out.log"
+                  fi
+              done
+          }
+          start_memory_log() {
+              typeperf "\\Memory\\Available MBytes" "\\Memory\\Committed Bytes" "\\Memory\\Commit Limit" "\\Processor(_Total)\\% Processor Time" -si 5 -o "$(cygpath -w "$RUNNER_TEMP/memory.csv")" -y > /dev/null 2>&1 &
+              typeperf_pid=$!
+          }
+          summary() {
+              kill "$typeperf_pid" || true
+              echo "CRT builds passed: $(grep -c ' PASS ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "CRT builds failed: $(grep -c ' FAIL ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "=== memory"
+              cat "$RUNNER_TEMP/memory.csv" || true
+          }
+          start_memory_log
+          zig build-exe root-cause/hold-commit-limit.zig -OReleaseSafe -femit-bin="$RUNNER_TEMP/hold-commit-limit.exe" --cache-dir "$RUNNER_TEMP/hold-commit-limit-cache" --global-cache-dir "$RUNNER_TEMP/hold-commit-limit-global"
+          "$RUNNER_TEMP/hold-commit-limit.exe" > "$RUNNER_TEMP/hold-commit-limit.log" 2>&1 &
+          hold_commit_limit_pid=$!
+          until grep -q "of the commit limit" "$RUNNER_TEMP/hold-commit-limit.log"; do sleep 1; done
+          echo "$(date -u +%H:%M:%S) $(cat "$RUNNER_TEMP/hold-commit-limit.log")"
+          powershell -NoProfile -Command 'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory | Format-List'
+          crt_loop 15 > "$RUNNER_TEMP/crt.log" 2>&1
+          cat "$RUNNER_TEMP/crt.log"
+          kill "$hold_commit_limit_pid" || true
+          summary
+
+  control:
+    timeout-minutes: 30
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: zig
+      - name: Build the mingw-w64 CRT on a fresh cache, over and over for 15 minutes
+        shell: bash
+        run: |
+          crt_loop() {
+              local minutes="$1"
+              local deadline=$(( $(date +%s) + minutes * 60 ))
+              local iteration=0
+              while [ "$(date +%s)" -lt "$deadline" ]; do
+                  iteration=$((iteration + 1))
+                  local work="$RUNNER_TEMP/crt-$iteration"
+                  mkdir -p "$work"
+                  local started=$(date +%s)
+                  if zig build-exe root-cause/hello.zig -lc -OReleaseSafe -mcpu baseline \
+                      --global-cache-dir "$work/global" --cache-dir "$work/local" -femit-bin="$work/hello.exe" > "$work/out.log" 2>&1; then
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration PASS $(( $(date +%s) - started ))s"
+                  else
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration FAIL $(( $(date +%s) - started ))s"
+                      sed 's/^/    /' "$work/out.log"
+                  fi
+              done
+          }
+          start_memory_log() {
+              typeperf "\\Memory\\Available MBytes" "\\Memory\\Committed Bytes" "\\Memory\\Commit Limit" "\\Processor(_Total)\\% Processor Time" -si 5 -o "$(cygpath -w "$RUNNER_TEMP/memory.csv")" -y > /dev/null 2>&1 &
+              typeperf_pid=$!
+          }
+          summary() {
+              kill "$typeperf_pid" || true
+              echo "CRT builds passed: $(grep -c ' PASS ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "CRT builds failed: $(grep -c ' FAIL ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "=== memory"
+              cat "$RUNNER_TEMP/memory.csv" || true
+          }
+          start_memory_log
+          powershell -NoProfile -Command 'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory | Format-List'
+          crt_loop 15 > "$RUNNER_TEMP/crt.log" 2>&1
+          cat "$RUNNER_TEMP/crt.log"
+          summary
+
   build-aws-sdk:
     timeout-minutes: 60
     runs-on: windows-latest
@@ -191,14 +290,14 @@ jobs:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-zig-build-${{ github.sha }}
 
-  stress:
+  real-load:
     timeout-minutes: 75
     needs: [cli-build]
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5]
+        runner: [1, 2, 3]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -265,47 +364,63 @@ jobs:
           # The smoke suites fail with exit 126 (found but not executable) without the executable bit.
           chmod +x zig-out/bin/psi.exe
           ls -la zig-out/bin
-      - name: Run the whole Zig CLI smoke suite over and over, each time on a fresh Zig global cache
-        timeout-minutes: 60
-        working-directory: ./apps/cli-zig
+      - name: Build the mingw-w64 CRT on a fresh cache, over and over for 30 minutes, beside the whole smoke suite looping
+        timeout-minutes: 55
         shell: bash
         run: |
-          zig version
-          powershell -NoProfile -Command 'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory | Format-List'
-          memory_log="$RUNNER_TEMP/memory.csv"
-          typeperf "\\Memory\\Available MBytes" "\\Memory\\Committed Bytes" "\\Memory\\Commit Limit" "\\Processor(_Total)\\% Processor Time" -si 5 -o "$(cygpath -w "$memory_log")" -y > /dev/null 2>&1 &
-          typeperf_pid=$!
-          packages="$(cygpath -u "$LOCALAPPDATA")/zig/p"
-          deadline=$(( $(date +%s) + 45 * 60 ))
-          run=0
-          while [ "$(date +%s)" -lt "$deadline" ]; do
-              run=$((run + 1))
-              global_cache="$RUNNER_TEMP/zig-global-$run"
-              mkdir -p "$global_cache"
-              cp -R "$packages" "$global_cache/p"
-              echo "=== run $run starts $(date -u +%H:%M:%S)"
-              set +e
-              ZIG_GLOBAL_CACHE_DIR="$(cygpath -m "$global_cache")" PHOTOSPHERE_SMOKE_PSI="$(cygpath -m "$PWD/../../zig-out/bin/psi.exe")" ./smoke-tests-zig.sh > "$RUNNER_TEMP/suite-$run.log" 2>&1
-              status=$?
-              set -e
-              echo "=== run $run ends $(date -u +%H:%M:%S) exit $status"
-              grep -aE "(PASS|FAIL)[^ ]* +75  |^.*[0-9]+ of [0-9]+ tests failed" "$RUNNER_TEMP/suite-$run.log" || true
-              if grep -aqE "FAIL[^ ]* +75  " "$RUNNER_TEMP/suite-$run.log"; then
-                  grep -a -A3 -B3 "sub-compilation\|note: \|error:" "$RUNNER_TEMP/suite-$run.log" | head -60
-              fi
-          done
-          kill "$typeperf_pid" || true
-          echo "=== test 75 results"
-          grep -ahE "(PASS|FAIL)[^ ]* +75  " "$RUNNER_TEMP"/suite-*.log || true
-          echo "test 75 passes: $(cat "$RUNNER_TEMP"/suite-*.log | grep -acE "PASS[^ ]* +75  " || true)"
-          echo "test 75 failures: $(cat "$RUNNER_TEMP"/suite-*.log | grep -acE "FAIL[^ ]* +75  " || true)"
-          echo "=== memory"
-          cat "$memory_log"
-      - name: Keep the suite logs and the memory log
+          crt_loop() {
+              local minutes="$1"
+              local deadline=$(( $(date +%s) + minutes * 60 ))
+              local iteration=0
+              while [ "$(date +%s)" -lt "$deadline" ]; do
+                  iteration=$((iteration + 1))
+                  local work="$RUNNER_TEMP/crt-$iteration"
+                  mkdir -p "$work"
+                  local started=$(date +%s)
+                  if zig build-exe root-cause/hello.zig -lc -OReleaseSafe -mcpu baseline \
+                      --global-cache-dir "$work/global" --cache-dir "$work/local" -femit-bin="$work/hello.exe" > "$work/out.log" 2>&1; then
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration PASS $(( $(date +%s) - started ))s"
+                  else
+                      echo "$(date -u +%H:%M:%S) CRT build $iteration FAIL $(( $(date +%s) - started ))s"
+                      sed 's/^/    /' "$work/out.log"
+                  fi
+              done
+          }
+          start_memory_log() {
+              typeperf "\\Memory\\Available MBytes" "\\Memory\\Committed Bytes" "\\Memory\\Commit Limit" "\\Processor(_Total)\\% Processor Time" -si 5 -o "$(cygpath -w "$RUNNER_TEMP/memory.csv")" -y > /dev/null 2>&1 &
+              typeperf_pid=$!
+          }
+          summary() {
+              kill "$typeperf_pid" || true
+              echo "CRT builds passed: $(grep -c ' PASS ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "CRT builds failed: $(grep -c ' FAIL ' "$RUNNER_TEMP/crt.log" || true)"
+              echo "=== memory"
+              cat "$RUNNER_TEMP/memory.csv" || true
+          }
+          start_memory_log
+          suite_deadline=$(( $(date +%s) + 30 * 60 ))
+          suite_loop() {
+              local run=0
+              while [ "$(date +%s)" -lt "$suite_deadline" ]; do
+                  run=$((run + 1))
+                  echo "=== suite run $run starts $(date -u +%H:%M:%S)"
+                  (cd apps/cli-zig && PHOTOSPHERE_SMOKE_PSI="$(cygpath -m "$PWD/../../zig-out/bin/psi.exe")" ./smoke-tests-zig.sh > "$RUNNER_TEMP/suite-$run.log" 2>&1)
+                  echo "=== suite run $run ends $(date -u +%H:%M:%S) exit $?"
+                  grep -aE "FAIL[^ ]* +[0-9]+  |tests failed|sub-compilation|note: Unexpected" "$RUNNER_TEMP/suite-$run.log" || true
+              done
+          }
+          suite_loop > "$RUNNER_TEMP/suite-loop.log" 2>&1 &
+          suite_pid=$!
+          crt_loop 30 > "$RUNNER_TEMP/crt.log" 2>&1
+          cat "$RUNNER_TEMP/crt.log"
+          wait "$suite_pid" || true
+          cat "$RUNNER_TEMP/suite-loop.log"
+          summary
+      - name: Keep the suite logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stress-logs-${{ matrix.runner }}
+          name: real-load-logs-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/suite-*.log
             ${{ runner.temp }}/memory.csv
