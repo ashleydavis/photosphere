@@ -1365,7 +1365,7 @@ test "emitLog sends the level, the message, the service and a time" {
     const log = root.array.items[0];
     try std.testing.expectEqualStrings("warn", (try json_field(log, "level")).string);
     try std.testing.expectEqualStrings("careful", (try json_field(log, "message")).string);
-    try std.testing.expectEqualStrings("telemetry-prototype", (try json_field(log, "service")).string);
+    try std.testing.expectEqualStrings("telemetry", (try json_field(log, "service")).string);
     try std.testing.expect((try json_field(log, "dt")).integer > 0);
 }
 

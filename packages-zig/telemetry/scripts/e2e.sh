@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs the telemetry prototype end to end and checks that every item carrying
+# Runs the telemetry end to end and checks that every item carrying
 # the run's test id, the global attribute and the thread attribute was read
 # back from Better Stack.
 #
@@ -171,8 +171,8 @@ roots=0
 
 while true; do
     logs="$(count_value "$(query logs "SELECT count() AS count FROM {{source}} WHERE position(raw, '${test_id}') > 0 AND position(raw, 'e2e-global-value') > 0")" count)"
-    sum_points="$(count_value "$(query metrics "SELECT sum(metrics_count) AS count FROM {{source}} WHERE name = 'telemetry_prototype.requests' AND tags['test-id'] = '${test_id}' AND tags['e2e-global'] = 'e2e-global-value'")" count)"
-    gauge_points="$(count_value "$(query metrics "SELECT sum(metrics_count) AS count FROM {{source}} WHERE name = 'telemetry_prototype.queue_depth' AND tags['test-id'] = '${test_id}' AND tags['e2e-global'] = 'e2e-global-value'")" count)"
+    sum_points="$(count_value "$(query metrics "SELECT sum(metrics_count) AS count FROM {{source}} WHERE name = 'telemetry.requests' AND tags['test-id'] = '${test_id}' AND tags['e2e-global'] = 'e2e-global-value'")" count)"
+    gauge_points="$(count_value "$(query metrics "SELECT sum(metrics_count) AS count FROM {{source}} WHERE name = 'telemetry.queue_depth' AND tags['test-id'] = '${test_id}' AND tags['e2e-global'] = 'e2e-global-value'")" count)"
     all_points="$(count_value "$(query metrics "SELECT sum(metrics_count) AS count FROM {{source}} WHERE tags['test-id'] = '${test_id}' AND tags['e2e-global'] = 'e2e-global-value'")" count)"
     spans_response="$(query spans "SELECT count() AS spans, countIf(JSONExtractString(raw, 'span', 'parent_span_id') = '') AS roots FROM {{source}} WHERE position(raw, '${test_id}') > 0 AND position(raw, 'e2e-global-value') > 0")"
     spans="$(count_value "$spans_response" spans)"

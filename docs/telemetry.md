@@ -13,7 +13,7 @@ An app is only able to send when it was built with `BETTERSTACK_SOURCE_TOKEN` an
 
 ## The library
 
-The telemetry library is the `telemetry-prototype` package (`packages-zig/telemetry-prototype`). Its own docs cover it in full: [how it works](../packages-zig/telemetry-prototype/docs/how-it-works.md) and [how to use it](../packages-zig/telemetry-prototype/docs/using.md). In short:
+The telemetry library is the `telemetry` package (`packages-zig/telemetry`). Its own docs cover it in full: [how it works](../packages-zig/telemetry/docs/how-it-works.md) and [how to use it](../packages-zig/telemetry/docs/using.md). In short:
 
 - Each thread fills batches of its own, with no lock, and hands a full or flushed batch to one sender thread.
 - The sender posts logs to Better Stack's log endpoint and metrics and traces as OTLP JSON, with libcurl.

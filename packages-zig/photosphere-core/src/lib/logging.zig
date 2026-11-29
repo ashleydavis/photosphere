@@ -10,7 +10,7 @@ const std = @import("std");
 const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
-const telemetry = @import("telemetry-prototype").telemetry;
+const telemetry = @import("telemetry").telemetry;
 
 const TaskContext = ziggy.task_runner.TaskContext;
 const TaskServices = ziggy.task_runner.TaskServices;
