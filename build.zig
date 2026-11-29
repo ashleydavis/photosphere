@@ -184,6 +184,7 @@ const IStandIns = struct {
 // The tests read their fixtures with paths relative to this directory, which the test programs run in.
 //
 pub fn build(b: *std.Build) !void {
+    try loadEnvLocal(b);
     // The baseline CPU of the machine's architecture, never the building machine's own CPU: a build made for that CPU crashes with
     // "Illegal instruction" on a machine without it. A build for another target, given with -Dtarget, already gets that target's
     // baseline CPU.
@@ -408,8 +409,8 @@ fn addPackageModules(
                 defineHaveUnistdForZlib(curl);
             }
             module.addImport("curl", curl);
-            // The token telemetry is sent with is built into the code from the environment. A build without BETTERSTACK_SOURCE_TOKEN
-            // has no token, and its telemetry sends nothing.
+            // The token telemetry is sent with is built into the code, from the environment or else from .env.local. A build with
+            // neither has no token, and its telemetry sends nothing.
             const telemetry_options = b.addOptions();
             telemetry_options.addOption(?[]const u8, "source_token", b.graph.environ_map.get("BETTERSTACK_SOURCE_TOKEN"));
             module.addOptions("telemetry_options", telemetry_options);
@@ -510,6 +511,46 @@ fn defineHaveUnistdForZlib(module: *std.Build.Module) void {
             },
             else => {},
         }
+    }
+}
+
+//
+// Adds the variables of the git-ignored .env.local to the build's environment, so that no build has to have the file loaded into
+// its shell, and the steps the build runs see them too. A variable the environment sets already, as GitHub Actions sets them from
+// its secrets, is kept. The file is looked for in the build root and then in each directory above it, nearest first, so a worktree
+// under the main checkout uses the main checkout's file and nothing is copied into a worktree. The file has one NAME=value line
+// per variable, read as a shell's `source` reads it: blank lines and # comments are skipped, and one pair of quotes around a value
+// is removed.
+//
+fn loadEnvLocal(b: *std.Build) !void {
+    const io = b.graph.io;
+    var directory: ?[]const u8 = try b.build_root.handle.realPathFileAlloc(io, ".", b.allocator);
+    const contents = while (directory) |directory_path| : (directory = std.fs.path.dirname(directory_path)) {
+        const env_file_path = try std.fs.path.join(b.allocator, &.{ directory_path, ".env.local" });
+        break std.Io.Dir.cwd().readFileAlloc(io, env_file_path, b.allocator, .limited(64 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+    }
+    else {
+        return;
+    };
+    var lines = std.mem.splitScalar(u8, contents, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0 or line[0] == '#') {
+            continue;
+        }
+        const equals_index = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const name = std.mem.trim(u8, line[0..equals_index], " \t");
+        if (b.graph.environ_map.contains(name)) {
+            continue;
+        }
+        var value = std.mem.trim(u8, line[equals_index + 1 ..], " \t");
+        if (value.len >= 2 and (value[0] == '"' or value[0] == '\'') and value[value.len - 1] == value[0]) {
+            value = value[1 .. value.len - 1];
+        }
+        try b.graph.environ_map.put(name, value);
     }
 }
 
