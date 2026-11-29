@@ -31,6 +31,7 @@
     "build:cli": "zig build",
     "test:cli:zig": "cd ./apps/cli-zig && bash ./smoke-tests-zig.sh --capture-baseline test:cli:zig",
     "test:zig": "zig build test --summary all --test-timeout 20m && what-changed baseline capture test:zig",
+    "test:swift": "swift test --package-path apps/photosphere/native/apple && what-changed baseline capture test:swift",
     "bundle:ziggy:ui": "bun run --filter=ziggy bundle:ui",
     "bundle:ziggy:core": "bun run --filter=ziggy bundle:core",
     "sync:ziggy:linux": "bun run --filter=ziggy sync:linux",

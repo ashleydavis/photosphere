@@ -31,6 +31,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         newWindow.makeKeyAndVisible()
         window = newWindow
         viewController = newViewController
+        SystemMetrics.start()
         return true
     }
 

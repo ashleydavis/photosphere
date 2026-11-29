@@ -135,6 +135,13 @@ pub const app = withNodeApiTasks(ziggy.core.App(.{
 }));
 
 //
+// The functions the native apps' samplers call to submit system metrics, exported by name in the core's library.
+//
+comptime {
+    core.telemetry_metrics.exportFunctions();
+}
+
+//
 // The app with the task types of the node-api package (its task handlers, such as import-assets and sync-database) added to the ones
 // it declares, which a worker finds every task's handler in.
 //

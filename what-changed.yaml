@@ -101,10 +101,19 @@ targets:
     platforms:
       - darwin
 
+  # The Swift unit tests of the macOS and iOS native apps' sampler, which run on a Mac.
+  - name: test:swift
+    paths:
+      - apps/photosphere/native/apple
+    platforms:
+      - darwin
+
   # The Zig unit tests of the packages and the CLI. build.zig.zon names the Ziggy version they are built over.
   - name: test:zig
     paths:
       - apps/cli-zig
+      - apps/photosphere/native/linux
+      - apps/photosphere/native/windows
       - packages-zig
       - third-party
       - build.zig
