@@ -1,5 +1,4 @@
 import React, { ReactNode, useCallback, useEffect, useRef } from "react";
-import { flushSync } from "react-dom";
 import eruda from "eruda";
 import { PlatformContextProvider, ConfigStoreContextProvider, StateStoreContextProvider, createConfig, convertToPng, TEST_OPEN_DATABASE_EVENT, TEST_SEED_NEWS_EVENT, TEST_STAGE_EXPORT_EVENT, TEST_NOTIFY_DATABASE_EDITED_EVENT, type IConfigChangedEvent, type IPlatformContext, type IPlatformEvent, type IShowNotificationData, type IUpdateAvailableData, type IDatabaseEntry, type ISharedSecretEntry, type IPickFolderOptions, type ISaveDownloadResult, type ISeedNewsItem, type NetworkConnectionType, type Unsubscribe, UuidGeneratorProvider } from "user-interface";
 import { TaskQueue, type ITaskResult } from "task-queue";
@@ -467,12 +466,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
     // Set up the listener for task-event events (import progress)
     useEffect(() => {
         const handleTaskEvent = (data: { taskId: string; data: Record<string, unknown> }) => {
-            // Rendered before the next event is handled. A task the core runs quickly sends its progress and its completion
-            // back to back, and React would otherwise fold them into one render, so the job list would go from empty to empty
-            // and the job would never be seen to start.
-            flushSync(() => {
-                taskEventCallbacksRef.current.forEach(cb => cb(data.taskId, data.data));
-            });
+            taskEventCallbacksRef.current.forEach(cb => cb(data.taskId, data.data));
         };
 
         ziggy.onTaskEvent(handleTaskEvent);
@@ -485,9 +479,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
     // Set up the listener for task-completed events (import completion)
     useEffect(() => {
         const handleTaskCompleted = (data: ITaskCompletedEvent) => {
-            flushSync(() => {
-                taskCompleteCallbacksRef.current.forEach(cb => cb(data.taskId, data.result as any as Record<string, unknown>));
-            });
+            taskCompleteCallbacksRef.current.forEach(cb => cb(data.taskId, data.result as any as Record<string, unknown>));
         };
 
         ziggy.onTaskCompleted(handleTaskCompleted);
