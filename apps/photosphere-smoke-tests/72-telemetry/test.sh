@@ -64,7 +64,13 @@ send_command "$APP_PORT" click '{"dataId":"developer-tool-telemetry-toggle"}' ||
 wait_for_log "$TMP_DIR" "Telemetry set to true"
 
 # The page logs the address it navigates to, so a unique id in the address is a unique id in a log line sent to Better Stack.
-TELEMETRY_RUN_ID="telemetry-smoke-$(uuidgen | tr 'A-Z' 'a-z')"
+# The id is 16 random bytes in hex, read with od, which every platform's shell has (the Windows runner has no uuidgen).
+RANDOM_HEX="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+if [ "${#RANDOM_HEX}" -ne 32 ]; then
+    log_error "Could not make a unique run id from /dev/urandom: got '$RANDOM_HEX'."
+    exit 1
+fi
+TELEMETRY_RUN_ID="telemetry-smoke-$RANDOM_HEX"
 send_command "$APP_PORT" navigate "{\"page\":\"/developer?run=$TELEMETRY_RUN_ID\"}" || exit 1
 wait_for_log "$TMP_DIR" "$TELEMETRY_RUN_ID"
 EXPECTED_ROWS="$(grep -c "$TELEMETRY_RUN_ID" "$TMP_DIR/app.log")"
