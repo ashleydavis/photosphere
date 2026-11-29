@@ -100,8 +100,6 @@ Spans on a thread nest automatically. The first span started while no other span
 _ = telemetry.startSpan(io, .{
     .name = "import",
     .kind = 1,
-    .start_time_unix_nano = start,
-    .end_time_unix_nano = end,
     .attributes = &.{},
     .status_code = 1,
 });
@@ -110,6 +108,8 @@ telemetry.endSpan(io);
 ```
 
 - `startSpan` returns the span's own id.
+- `startSpan` reads the start time from the clock and `endSpan` reads the end time. The caller passes no times.
+- The span is queued by `endSpan`, so its attributes must stay valid until then.
 - A leaf is `startSpan` followed by `endSpan` with nothing between.
 - `endSpan` with no open span reports `error.SpanStackUnderflow`.
 - More than 128 open spans reports `error.SpanStackOverflow`.

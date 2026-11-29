@@ -158,22 +158,18 @@ pub const MetricPoint = struct {
 
 //
 // The details of one span to emit. Its trace, its own id and its parent come
-// from the thread's tracking, not from the caller.
+// from the thread's tracking, and its start and end times from the clock when
+// `startSpan` and `endSpan` are called, not from the caller.
 //
 pub const SpanDetails = struct {
-    // The span's name.
+    // The span's name. It must stay valid until the batch is sent, so use a literal.
     name: []const u8,
 
     // The span's kind. 1 means internal.
     kind: u8,
 
-    // When the span started, in nanoseconds since the UNIX epoch.
-    start_time_unix_nano: i96,
-
-    // When the span ended, in nanoseconds since the UNIX epoch.
-    end_time_unix_nano: i96,
-
-    // The span's attributes.
+    // The span's attributes. They are copied into the batch by `endSpan`, so they must stay
+    // valid until the span ends.
     attributes: []const KeyValue,
 
     // The span's status code. 1 means ok and 2 means error.
@@ -475,8 +471,23 @@ pub const span_depth_max = 128;
 // first span emitted on the thread.
 threadlocal var thread_current_trace_id: ?[32]u8 = null;
 
+//
+// One span this thread has started and not yet ended. `endSpan` queues it, because only then
+// is its end time known.
+//
+const OpenSpan = struct {
+    // The span's own id, as 8 bytes in hex.
+    span_id: [16]u8,
+
+    // When `startSpan` was called, in nanoseconds since the UNIX epoch.
+    start_time_unix_nano: i96,
+
+    // What the caller passed to `startSpan`.
+    details: SpanDetails,
+};
+
 // The spans this thread has open, innermost last.
-threadlocal var thread_open_span_ids: [span_depth_max][16]u8 = undefined;
+threadlocal var thread_open_spans: [span_depth_max]OpenSpan = undefined;
 
 // How many spans this thread has open.
 threadlocal var thread_open_span_count: usize = 0;
@@ -919,46 +930,32 @@ pub fn traceId(io: std.Io) [32]u8 {
 
 //
 // Starts a span under this thread's current span, makes it the current span,
-// and returns its id. A leaf is a start and an end with nothing between.
+// and returns its id. The start time is read from the clock now. Nothing is
+// queued until `endSpan`, which knows the end time. A span started while 128
+// are open is not recorded and is reported as `error.SpanStackOverflow`.
 //
 pub fn startSpan(io: std.Io, details: SpanDetails) [16]u8 {
     if (!telemetry_enabled) {
         return std.mem.zeroes([16]u8);
     }
+    std.debug.assert(thread_open_span_count <= span_depth_max);
     const span_id = newId(8, io);
-    var parent_span_id: ?[16]u8 = null;
-    if (thread_open_span_count > 0) {
-        parent_span_id = thread_open_span_ids[thread_open_span_count - 1];
-    }
-    const batch = reserveBatch(SpanItem, io) orelse return span_id;
-    const attributes = allocateAttributes(batch.arena.allocator(), details.attributes) catch |err| {
-        error_handler(io, err);
-        return span_id;
-    };
-    appendItem(SpanItem, batch, .{
-        .trace_id = traceId(io),
-        .span_id = span_id,
-        .parent_span_id = parent_span_id,
-        .name = details.name,
-        .kind = details.kind,
-        .start_time_unix_nano = details.start_time_unix_nano,
-        .end_time_unix_nano = details.end_time_unix_nano,
-        .attributes = attributes,
-        .thread_attributes = acquireThreadAttributes(io),
-        .status_code = details.status_code,
-    });
     if (thread_open_span_count == span_depth_max) {
         error_handler(io, error.SpanStackOverflow);
+        return span_id;
     }
-    else {
-        thread_open_span_ids[thread_open_span_count] = span_id;
-        thread_open_span_count += 1;
-    }
+    thread_open_spans[thread_open_span_count] = .{
+        .span_id = span_id,
+        .start_time_unix_nano = std.Io.Clock.real.now(io).nanoseconds,
+        .details = details,
+    };
+    thread_open_span_count += 1;
     return span_id;
 }
 
 //
-// Closes this thread's current span.
+// Ends this thread's current span: reads the end time from the clock, queues the
+// span in this thread's batch and makes its parent the current span.
 //
 pub fn endSpan(io: std.Io) void {
     if (!telemetry_enabled) {
@@ -968,10 +965,36 @@ pub fn endSpan(io: std.Io) void {
         error_handler(io, error.SpanStackUnderflow);
         return;
     }
+    std.debug.assert(thread_open_span_count <= span_depth_max);
+    const end_time_unix_nano = std.Io.Clock.real.now(io).nanoseconds;
+    const open_span = &thread_open_spans[thread_open_span_count - 1];
+    var parent_span_id: ?[16]u8 = null;
+    if (thread_open_span_count > 1) {
+        parent_span_id = thread_open_spans[thread_open_span_count - 2].span_id;
+    }
+    // The trace id is read before the pop, because popping the root span clears it.
+    const trace_id = traceId(io);
     thread_open_span_count -= 1;
     if (thread_open_span_count == 0) {
         thread_current_trace_id = null;
     }
+    const batch = reserveBatch(SpanItem, io) orelse return;
+    const attributes = allocateAttributes(batch.arena.allocator(), open_span.details.attributes) catch |err| {
+        error_handler(io, err);
+        return;
+    };
+    appendItem(SpanItem, batch, .{
+        .trace_id = trace_id,
+        .span_id = open_span.span_id,
+        .parent_span_id = parent_span_id,
+        .name = open_span.details.name,
+        .kind = open_span.details.kind,
+        .start_time_unix_nano = open_span.start_time_unix_nano,
+        .end_time_unix_nano = end_time_unix_nano,
+        .attributes = attributes,
+        .thread_attributes = acquireThreadAttributes(io),
+        .status_code = open_span.details.status_code,
+    });
 }
 
 //
