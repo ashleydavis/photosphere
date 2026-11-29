@@ -34,13 +34,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          hash="$(zig fetch https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz)"
-          echo "zlib package hash: $hash"
-          zig env
-          cache="$(zig env | sed -n 's/.*\.global_cache_dir = "\(.*\)",/\1/p')"
-          echo "zig global cache dir: $cache"
-          echo "ZLIB_DIR=$cache/p/$hash" >> "$GITHUB_ENV"
-          ls "$cache/p/$hash" | head -30
+          # The tarball zig-curl's zlib package is, unpacked here by hand.
+          mkdir -p "$RUNNER_TEMP/zlib"
+          curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz | tar -xz -C "$RUNNER_TEMP/zlib" --strip-components=1
+          echo "ZLIB_DIR=$RUNNER_TEMP/zlib" >> "$GITHUB_ENV"
+          ls "$RUNNER_TEMP/zlib" | head -40
           sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
           printf 'include_dir=%s/usr/include\nsys_include_dir=%s/usr/include\ncrt_dir=%s/usr/lib\nmsvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n' "$sdk" "$sdk" "$sdk" > "$RUNNER_TEMP/iphonesimulator-libc.txt"
           cat "$RUNNER_TEMP/iphonesimulator-libc.txt"
