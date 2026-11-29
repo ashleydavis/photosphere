@@ -136,6 +136,8 @@ The Android library jobs build each library for the runner, Android x86_64 and A
 
 One workflow per platform, run on every push to a branch and when started from the Actions tab. Each is the platform's release workflow without `prepare-tag`, `package` and `create-release`: the same library, build, smoke test and unit test jobs, with the same inputs and outputs, and the app and CLI stamped with the nightly version.
 
+The two macOS test workflows also have `swift-unit-tests`, which needs no other job and runs `swift test` on the Swift package of the macOS and iOS apps' system metrics sampler (`apps/photosphere/native/apple`).
+
 ## Dependency graphs
 
 Each arrow points from a job to a job that needs it. A job with no arrow into it starts when the workflow starts.
