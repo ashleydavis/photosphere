@@ -68,13 +68,10 @@ export function JobsContextProvider({ children }: IJobsContextProviderProps) {
 
     //
     // A synchronous copy of the list, so cancelJob can look a job up without depending on the list
-    // and being rebuilt every time any job's progress moves.
+    // and being rebuilt every time any job's progress moves, and so fast start/finish pairs are
+    // logged in order even when React batches their state updates into one render.
     //
     const jobsRef = useRef<IJob[]>([]);
-
-    useEffect(() => {
-        jobsRef.current = jobs;
-    }, [jobs]);
 
     //
     // The name of every job recorded as started but not yet as finished, so each is logged once.
@@ -82,34 +79,43 @@ export function JobsContextProvider({ children }: IJobsContextProviderProps) {
     const loggedJobNames = useRef<Map<string, string>>(new Map());
 
     //
-    // Record what started and what finished in the app log. On a mobile there is no console to watch
-    // and the work carries on with the screen off, so the log is the only account of what ran.
-    //
-    useEffect(() => {
-        const changes = describeJobListChanges(loggedJobNames.current, jobs);
-        loggedJobNames.current = changes.names;
-
-        for (const name of changes.started) {
-            log.event(`Background job started: ${name}`);
-        }
-        for (const name of changes.finished) {
-            log.event(`Background job finished: ${name}`);
-        }
-    }, [jobs]);
-
-    //
     // Collect job progress from running tasks, and drop a job when its last task finishes.
     //
     useEffect(() => {
+        //
+        // Records what started and what finished in the app log and updates the list. On a mobile
+        // there is no console to watch and the work carries on with the screen off, so the log is
+        // the only account of what ran. Logging here rather than in an effect ensures a fast task
+        // whose progress and completion arrive in the same React batch still logs both events.
+        //
+        function applyJobsUpdate(nextJobs: IJob[]): void {
+            if (nextJobs === jobsRef.current) {
+                return;
+            }
+
+            jobsRef.current = nextJobs;
+            const changes = describeJobListChanges(loggedJobNames.current, nextJobs);
+            loggedJobNames.current = changes.names;
+
+            for (const name of changes.started) {
+                log.event(`Background job started: ${name}`);
+            }
+            for (const name of changes.finished) {
+                log.event(`Background job finished: ${name}`);
+            }
+
+            setJobs(nextJobs);
+        }
+
         const unsubscribeMessage = platform.onTaskMessage((taskId, message) => {
             if (message.type !== "job-progress") {
                 return;
             }
-            setJobs(current => applyJobProgress(current, taskId, message as unknown as IJobProgressMessage));
+            applyJobsUpdate(applyJobProgress(jobsRef.current, taskId, message as unknown as IJobProgressMessage));
         });
 
         const unsubscribeComplete = platform.onTaskComplete(taskId => {
-            setJobs(current => applyTaskCompleted(current, taskId));
+            applyJobsUpdate(applyTaskCompleted(jobsRef.current, taskId));
         });
 
         return () => {
