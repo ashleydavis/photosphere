@@ -731,7 +731,7 @@ fn addUnitTests(
         }
     }
     // The native-call tests live with each desktop platform's native app project, under a module name rather than a package.
-    for ([_][]const u8{ "macos", "windows" }) |platform| {
+    for ([_][]const u8{ "linux", "macos", "windows" }) |platform| {
         const module_name = b.fmt("{s}-native-calls", .{platform});
         _ = test_files.addCopyDirectory(b.path(b.fmt("apps/photosphere/native/{s}/src", .{platform})), b.fmt("{s}/src", .{module_name}), .{});
         var test_dir = try b.build_root.handle.openDir(b.graph.io, b.fmt("apps/photosphere/native/{s}/src/test", .{platform}), .{ .iterate = true });

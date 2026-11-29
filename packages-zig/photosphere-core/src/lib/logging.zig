@@ -18,6 +18,7 @@ const HandlerServices = ziggy.core.HandlerServices;
 const Timers = ziggy.timers.Timers;
 const json = ziggy.json;
 const logExceptions = @import("log-exceptions.zig").logExceptions;
+const telemetry_metrics = @import("telemetry-metrics.zig");
 
 //
 // get-log-details: no payload. The reply is {logFilePath, logHeader} of the active log: the path of the log file and the header of
@@ -169,6 +170,8 @@ pub fn setTelemetryEnabled(io: std.Io, enabled: bool) void {
     if (enabled) {
         // Telemetry keeps what it allocates until it is turned off, long after the handler that turned it on, so it is given the page allocator.
         telemetry.initTelemetry(io, std.heap.page_allocator, reportTelemetryError);
+        // Every point carries the platform, so a metric can be split by it.
+        telemetry.setGlobalAttribute(io, "platform", telemetry_metrics.platformName());
     }
     else {
         telemetry.deinitTelemetry(io);

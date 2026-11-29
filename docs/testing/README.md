@@ -209,12 +209,12 @@ The format tests read images and videos made on the machine rather than committe
 
 ## The Better Stack tokens
 
-Telemetry sends the app's log lines to Better Stack, and the `72-telemetry` smoke test proves it by reading the lines back. Two environment variables carry the tokens, and neither is in the code:
+Telemetry sends the app's log lines and process metrics to Better Stack (see [Telemetry](../telemetry.md)), and the `72-telemetry` and `73-telemetry-metrics` smoke tests prove it by reading them back. Two environment variables carry the tokens, and neither is in the code:
 
 | Variable | What it is for |
 |---|---|
 | `BETTERSTACK_SOURCE_TOKEN` | The Better Stack source's ingestion token. `build.zig` reads it when the app is built and builds it in, so it must be set when the app is built. An app built without it sends no telemetry, and the unit tests need no token. |
-| `BETTERSTACK_TEAM_TOKEN` | The Better Stack query API token, which scenario 72 uses to read the rows back. Only the smoke test needs it, and it fails when it is not set. |
+| `BETTERSTACK_TEAM_TOKEN` | The Better Stack query API token, which scenarios 72 and 73 use to read the rows and points back. Only those smoke tests need it, and they fail when it is not set. |
 
 Set both in your shell to run `bun run test:ziggy` or `bun run test:ziggy:and` with scenario 72.
 

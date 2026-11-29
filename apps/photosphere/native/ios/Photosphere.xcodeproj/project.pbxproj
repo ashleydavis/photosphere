@@ -22,6 +22,7 @@
 		B1000000000000000000000D /* PhotosphereNativeCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000D /* PhotosphereNativeCalls.swift */; };
 		B1000000000000000000000E /* BackgroundPasses.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000E /* BackgroundPasses.swift */; };
 		A10000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
+		B10000000000000000000F01 /* SystemMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000F01 /* SystemMetrics.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,6 +42,8 @@
 		B2000000000000000000000D /* PhotosphereNativeCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosphereNativeCalls.swift; sourceTree = "<group>"; };
 		B2000000000000000000000E /* BackgroundPasses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundPasses.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B20000000000000000000F01 /* SystemMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SystemMetrics.swift; path = ../apple/Sources/PhotosphereSystemMetrics/SystemMetrics.swift; sourceTree = SOURCE_ROOT; };
+		B20000000000000000000F02 /* photosphere-telemetry.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "photosphere-telemetry.h"; path = "../apple/Sources/CTelemetry/include/photosphere-telemetry.h"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -69,6 +72,8 @@
 			children = (
 				A20000000000000000000001 /* ViewController.swift */,
 				A20000000000000000000002 /* AppDelegate.swift */,
+				B20000000000000000000F01 /* SystemMetrics.swift */,
+				B20000000000000000000F02 /* photosphere-telemetry.h */,
 				A20000000000000000000003 /* Info.plist */,
 				A20000000000000000000007 /* Assets.xcassets */,
 				B2000000000000000000000E /* BackgroundPasses.swift */,
@@ -174,6 +179,7 @@
 			files = (
 				A10000000000000000000001 /* ViewController.swift in Sources */,
 				A10000000000000000000002 /* AppDelegate.swift in Sources */,
+				B10000000000000000000F01 /* SystemMetrics.swift in Sources */,
 				B1000000000000000000000E /* BackgroundPasses.swift in Sources */,
 				B1000000000000000000000D /* PhotosphereNativeCalls.swift in Sources */,
 				B10000000000000000000009 /* BackgroundWakeHold.swift in Sources */,
@@ -242,6 +248,7 @@
 					"$(ZIGGY_NATIVE_DIR)/lib",
 				);
 				MARKETING_VERSION = 1.0.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../apple/Sources/CTelemetry/include/photosphere-telemetry.h";
 				OTHER_LDFLAGS = (
 					"-lphotosphere",
 				);
@@ -272,6 +279,7 @@
 					"$(ZIGGY_NATIVE_DIR)/lib",
 				);
 				MARKETING_VERSION = 1.0.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../apple/Sources/CTelemetry/include/photosphere-telemetry.h";
 				OTHER_LDFLAGS = (
 					"-lphotosphere",
 				);
