@@ -119,6 +119,7 @@ pub const MainState = struct {
     // The timer of each pass that is switched on and not yet due, by pass.
     background_pass_timers: [background_work.PASS_COUNT]?TimerId,
     // Which passes are queued or running, by pass, so a pass is never run twice at once.
+    // TODO: Get rid of the hard coded number of background passes.
     background_passes_running: [background_work.PASS_COUNT]bool,
     // Whether the next sync pass is the first since the sync was switched on, which only reads the gap (see runSyncPass).
     first_sync_pass: bool,
@@ -325,13 +326,20 @@ pub const MainState = struct {
 
     //
     // Queues a pass whose time has come, when it is switched on and not queued or running already. One that cannot be queued is logged
-    // and tried again after the fallback gap.
+    // and tried again after the fallback gap. The sync pass is skipped while the open database's own sync is running.
     //
     pub fn queueDueBackgroundPass(self: *MainState, services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, pass: background_work.Pass) void {
         const log = services.log;
         const index = @intFromEnum(pass);
         self.background_pass_timers[index] = null;
         if (!self.background_passes_on[index] or self.background_passes_running[index]) {
+            return;
+        }
+        if (pass == .sync and self.is_sync_running) {
+            // The open database's own sync is running. Two syncs at once both push the same files, so this pass is skipped and the
+            // next is due after the usual gap.
+            log.info("Skipping the background sync pass: the open database's sync is running.");
+            self.scheduleBackgroundPass(timers, io, log, pass, background_work.SYNC_FALLBACK_PAUSE_MS);
             return;
         }
         const import_takes_part = pass == .import or self.background_passes_running[@intFromEnum(background_work.Pass.import)];
@@ -487,7 +495,7 @@ pub const MainState = struct {
     }
 
     //
-    // Queues a sync task if a database is open and no sync is already running. Connectivity checking and the sync-started and
+    // Queues a sync task if a database is open and no sync is already running, its own or the background sync pass. Connectivity checking and the sync-started and
     // sync-completed events are the task's responsibility.
     //
     // When the task cannot be queued the running flag is put back before the error is returned, otherwise the flag would stay
@@ -498,6 +506,11 @@ pub const MainState = struct {
         // Never auto-sync unless the page's decision permits it (sync enabled, online, and the Wi-Fi restriction satisfied).
         // (`!currentDatabasePath` is true for an empty path as well as for none.)
         if (!self.sync_allowed or self.current_database_path == null or self.current_database_path.?.len == 0 or self.is_sync_running) {
+            return;
+        }
+        if (self.background_passes_running[@intFromEnum(background_work.Pass.sync)]) {
+            // The background sync pass is running. Two syncs at once both push the same files, so this one is left to the next timer.
+            log.info("Not queuing a sync task: the background sync pass is running.");
             return;
         }
         var arena_state = std.heap.ArenaAllocator.init(allocator);

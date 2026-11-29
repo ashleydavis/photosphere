@@ -323,6 +323,39 @@ test "resetSyncState to the database that is already open cancels nothing, and t
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"errorMessage\":\"Cancelled\"");
 }
 
+test "the background sync pass and the open database's sync never run at once" {
+    // Both push the same database, so two at once copy every file twice. Each one is asked for while the other is running, and the
+    // services given only count the tasks queued, so a sync queued anyway shows as a count above zero.
+    var app: TestApp = undefined;
+    try app.start();
+    defer app.stop();
+    const Check = struct {
+        fn run(_: u8, services: HandlerServices, timers: Timers, main_io: std.Io, _: std.mem.Allocator) anyerror!void {
+            const state = main_state.current();
+            state.switchOnBackgroundPass(services, timers, main_io, main_state.stateAllocator(), .sync);
+            state.is_sync_running = true;
+            var counted: CountedServices = .{};
+            state.queueDueBackgroundPass(counted.interface(), timers, main_io, main_state.stateAllocator(), .sync);
+            try std.testing.expectEqual(@as(usize, 0), counted.added);
+            try std.testing.expect(!state.background_passes_running[sync_index]);
+            // The pass is skipped, and the next is due after the usual gap.
+            const next_ms = msUntilDue(timers, main_io, state.background_pass_timers[sync_index].?).?;
+            try std.testing.expect(next_ms > @as(i64, @intCast(background_work.SYNC_FALLBACK_PAUSE_MS)) - 1_000);
+            try std.testing.expect(next_ms <= @as(i64, @intCast(background_work.SYNC_FALLBACK_PAUSE_MS)));
+
+            state.is_sync_running = false;
+            state.background_passes_running[sync_index] = true;
+            state.sync_allowed = true;
+            try main_state.setOwned(main_state.stateAllocator(), &state.current_database_path, "/the/open/db");
+            try state.enqueueSyncTask(counted.interface(), main_io, main_state.stateAllocator());
+            try std.testing.expectEqual(@as(usize, 0), counted.added);
+            try std.testing.expect(!state.is_sync_running);
+            state.background_passes_running[sync_index] = false;
+        }
+    };
+    try app.onMainThread(@as(u8, 0), Check.run);
+}
+
 test "background passes are limited to leave a worker for their child tasks" {
     // A pass keeps its worker while it waits for its children, so the limit is the machine's processors less the one the
     // children need, and never more than the passes themselves. Never zero: one pass must always be able to run.
