@@ -1,6 +1,6 @@
 # e2e.sh
 
-Runs the telemetry prototype end to end and checks that the data read back from Better Stack is exactly the data that run sent.
+Runs the telemetry end to end and checks that the data read back from Better Stack is exactly the data that run sent.
 
 ## Invocation
 
@@ -23,8 +23,8 @@ Run with no arguments to print usage.
 ## What it checks
 
 - The number of log rows carrying the id equals the logs emitted.
-- The sum of metric points named `telemetry_prototype.requests` that carry the id equals the sum points emitted.
-- The sum of metric points named `telemetry_prototype.queue_depth` that carry the id equals the gauge points emitted.
+- The sum of metric points named `telemetry.requests` that carry the id equals the sum points emitted.
+- The sum of metric points named `telemetry.queue_depth` that carry the id equals the gauge points emitted.
 - The sum of all metric points that carry the id equals the sum and gauge points together, so a point under any other name fails the run.
 - The number of spans carrying the id equals traces times spans per trace.
 - The number of root spans carrying the id equals the number of traces.

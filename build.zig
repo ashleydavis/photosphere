@@ -109,7 +109,7 @@ const packages = [_]IPackage{
         .link_libc = false,
     },
     .{
-        .name = "telemetry-prototype",
+        .name = "telemetry",
         .dependencies = &.{},
         .link_libc = true,
     },
@@ -125,7 +125,7 @@ const packages = [_]IPackage{
     },
     .{
         .name = "photosphere-core",
-        .dependencies = &.{ "telemetry-prototype", "utils-zig", "node-utils-zig", "config-zig", "worker-zig", "tools-zig", "media-tools-zig", "encryption-zig", "storage-zig", "vault-zig", "serialization-zig", "merkle-tree-zig", "bdb-zig", "mcp-zig", "api-zig", "node-api-zig" },
+        .dependencies = &.{ "telemetry", "utils-zig", "node-utils-zig", "config-zig", "worker-zig", "tools-zig", "media-tools-zig", "encryption-zig", "storage-zig", "vault-zig", "serialization-zig", "merkle-tree-zig", "bdb-zig", "mcp-zig", "api-zig", "node-api-zig" },
         .link_libc = true,
     },
 };
@@ -384,7 +384,7 @@ fn addPackageModules(
                 .optimize = optimize,
             }));
         }
-        if (std.mem.eql(u8, package.name, "telemetry-prototype")) {
+        if (std.mem.eql(u8, package.name, "telemetry")) {
             // libcurl, which sends the telemetry: Zig's own HTTP client cannot look up host names on Android.
             const curl_dependency = b.dependency("curl", .{
                 .target = target,

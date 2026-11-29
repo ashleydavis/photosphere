@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const telemetry = @import("telemetry-prototype").telemetry;
+const telemetry = @import("telemetry").telemetry;
 
 //
 // The metrics a native app submits, numbered as the native apps number them.

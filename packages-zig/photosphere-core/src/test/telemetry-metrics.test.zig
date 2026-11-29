@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const telemetry = @import("telemetry-prototype").telemetry;
+const telemetry = @import("telemetry").telemetry;
 const logging = @import("photosphere-core").logging;
 const telemetry_metrics = @import("photosphere-core").telemetry_metrics;
 

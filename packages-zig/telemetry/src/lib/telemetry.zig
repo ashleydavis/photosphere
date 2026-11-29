@@ -385,7 +385,7 @@ const source_url: ?[]const u8 = telemetry_options.source_url;
 const source_token: ?[]const u8 = telemetry_options.source_token;
 
 // The service name reported with every signal.
-const service_name = "telemetry-prototype";
+const service_name = "telemetry";
 
 // Whether telemetry is enabled, set by `initTelemetry`. While it is false every
 // function returns at once: nothing is allocated, no id is generated, the clock
@@ -505,7 +505,7 @@ const service_resource = Resource{
 };
 
 // The scope these signals are reported under.
-const prototype_scope = Scope{
+const telemetry_scope = Scope{
     .name = service_name,
     .version = "0.1.0",
 };
@@ -1264,7 +1264,7 @@ pub fn buildMetricPayload(arena: std.mem.Allocator, metricPoints: []const Metric
                 .resource = service_resource,
                 .scopeMetrics = &.{
                     .{
-                        .scope = prototype_scope,
+                        .scope = telemetry_scope,
                         .metrics = metrics,
                     },
                 },
@@ -1303,7 +1303,7 @@ pub fn buildTracePayload(arena: std.mem.Allocator, spanItems: []const SpanItem, 
                 .resource = service_resource,
                 .scopeSpans = &.{
                     .{
-                        .scope = prototype_scope,
+                        .scope = telemetry_scope,
                         .spans = spans,
                     },
                 },

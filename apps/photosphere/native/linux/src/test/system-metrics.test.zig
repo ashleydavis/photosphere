@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const system_metrics = @import("../system-metrics.zig");
 const photosphere_core = @import("photosphere-core");
-const telemetry = @import("telemetry-prototype").telemetry;
+const telemetry = @import("telemetry").telemetry;
 
 // What a test emitter records: the metric ids and values it was given, in order.
 const Recorder = struct {

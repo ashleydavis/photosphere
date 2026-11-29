@@ -72,7 +72,7 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
     while (log_index < 100) : (log_index += 1) {
         const is_error = log_index % 10 == 0;
         const level: []const u8 = if (is_error) "error" else "info";
-        const message: []const u8 = if (is_error) "error log from the Zig telemetry prototype" else "log from the Zig telemetry prototype";
+        const message: []const u8 = if (is_error) "error log from the Zig telemetry" else "log from the Zig telemetry";
         telemetry.emitLog(io, .{
             .level = level,
             .message = message,
@@ -84,16 +84,16 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
     var metric_index: usize = 0;
     while (metric_index < 100) : (metric_index += 1) {
         telemetry.emitMetric(io, .{
-            .name = "telemetry_prototype.requests",
-            .description = "Requests handled by the prototype",
+            .name = "telemetry.requests",
+            .description = "Requests handled by this program",
             .unit = "1",
             .kind = .sum,
             .value = @intCast(metric_index + 1),
             .attributes = &metric_attributes,
         });
         telemetry.emitMetric(io, .{
-            .name = "telemetry_prototype.queue_depth",
-            .description = "Items waiting in the prototype's queue",
+            .name = "telemetry.queue_depth",
+            .description = "Items waiting in this program's queue",
             .unit = "1",
             .kind = .gauge,
             .value = @intCast((metric_index * 7) % 50),
@@ -106,7 +106,7 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
     var trace_index: usize = 0;
     while (trace_index < 10) : (trace_index += 1) {
         _ = telemetry.startSpan(io, .{
-            .name = "telemetry-prototype-trace",
+            .name = "telemetry-trace",
             .kind = 1,
             .attributes = &span_attributes,
             .status_code = 1,
@@ -116,7 +116,7 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
         while (child_index < 10) : (child_index += 1) {
             const is_error = child_index == 9;
             _ = telemetry.startSpan(io, .{
-                .name = if (is_error) "telemetry-prototype-error-span" else "telemetry-prototype-span",
+                .name = if (is_error) "telemetry-error-span" else "telemetry-span",
                 .kind = 1,
                 .attributes = &span_attributes,
                 .status_code = if (is_error) 2 else 1,

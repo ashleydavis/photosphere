@@ -6,7 +6,7 @@ const support = @import("test-support.zig");
 const main_state = @import("photosphere-core").main_state;
 const main_process = @import("photosphere-core").main_process;
 const logging = @import("photosphere-core").logging;
-const telemetry = @import("telemetry-prototype").telemetry;
+const telemetry = @import("telemetry").telemetry;
 
 const TestApp = support.TestApp;
 
