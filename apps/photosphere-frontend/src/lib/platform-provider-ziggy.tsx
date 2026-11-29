@@ -873,6 +873,13 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
         ziggy.send('main-command', { command: 'set-sync-allowed', allowed });
     }, [ziggy]);
 
+    //
+    // Turns telemetry on or off in the core via the generic main-command channel.
+    //
+    const setTelemetryEnabled = useCallback((enabled: boolean): void => {
+        ziggy.send('main-command', { command: 'set-telemetry-enabled', enabled });
+    }, [ziggy]);
+
     // Tells the core the page has loaded and is listening for events, which starts the checks for an update and for news. The
     // listeners of the components below this provider are set up before this runs, so the toast a check asks for is not lost.
     useEffect(() => {
@@ -971,6 +978,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
         markNewsAsShown,
         toggleDevTools,
         setSyncAllowed,
+        setTelemetryEnabled,
     };
 
     // A pair of messages per file, so neither end has to work out where a key belongs: the caller

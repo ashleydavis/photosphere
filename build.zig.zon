@@ -7,8 +7,12 @@
         // Ziggy, at a version tag of its repository. Every other place that takes Ziggy (package.json, apps/photosphere-frontend/package.json,
         // the Xcode projects under apps/photosphere/native and apps/photosphere/native/android/app/build.gradle) names the same version.
         .ziggy = .{
-            .url = "git+https://github.com/ashleydavis/ziggy.git?ref=v0.0.33#cb8c4487f9dbaea77de361d87584f8c2b32286bc",
-            .hash = "ziggy-0.0.0-Yh04rv9sLwBYSOCsucnjJ9fgSVuHl1gePVR0dTpYX5cB",
+            .url = "git+https://github.com/ashleydavis/ziggy.git?ref=v0.0.34#0008af23a45f4fe9717f2629c39e25054bfac285",
+            .hash = "ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv",
+        },
+        .curl = .{
+            .url = "git+https://github.com/jiacai2050/zig-curl.git?ref=0.16#d3eb6b4d60e9725eef6d9771c1665893c83df4f2",
+            .hash = "curl-0.5.1-P4tT4cv-AABoE4oWNFmyMed5FEwutUbxJYbWx1PWjhm7",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon" },

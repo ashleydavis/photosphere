@@ -63,6 +63,16 @@ export interface IDeveloperContext {
     // on web/mobile), persisting the new state so it is reapplied on startup.
     //
     toggleDevTools: () => void;
+
+    //
+    // True while telemetry is on, which sends the app's log lines to the telemetry service.
+    //
+    telemetryEnabled: boolean;
+
+    //
+    // Toggles telemetry. It is off at every start.
+    //
+    toggleTelemetry: () => void;
 }
 
 const DeveloperContext = createContext<IDeveloperContext | undefined>(undefined);
@@ -100,6 +110,11 @@ export function DeveloperContextProvider({ children }: IDeveloperContextProvider
     // and reapplied to the platform so the tools reopen on startup.
     //
     const [devToolsOpen, setDevToolsOpen] = useState<boolean>(false);
+
+    //
+    // Whether telemetry is currently on. It is off at every start.
+    //
+    const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(false);
 
     //
     // Enables developer mode and persists the change (fire and forget).
@@ -162,6 +177,16 @@ export function DeveloperContextProvider({ children }: IDeveloperContextProvider
         });
     }, []);
 
+    //
+    // Toggles telemetry and tells the platform.
+    //
+    function toggleTelemetry(): void {
+        const nextValue = !telemetryEnabled;
+        setTelemetryEnabled(nextValue);
+        platform.setTelemetryEnabled(nextValue);
+        log.event(`Telemetry ${nextValue ? "enabled" : "disabled"}`);
+    }
+
     useEffect(() => {
         state.get<boolean>(DEV_TOOLS_OPEN_CONFIG_KEY).then(value => {
             if (value === true) {
@@ -197,6 +222,8 @@ export function DeveloperContextProvider({ children }: IDeveloperContextProvider
         toggleShowFpsIndicator,
         devToolsOpen,
         toggleDevTools,
+        telemetryEnabled,
+        toggleTelemetry,
     };
 
     return (
