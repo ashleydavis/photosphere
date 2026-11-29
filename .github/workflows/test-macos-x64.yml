@@ -570,6 +570,18 @@ jobs:
           chmod +x ./run-tests.sh
           ./run-tests.sh
 
+  # The Swift unit tests of the macOS and iOS native apps' system metrics sampler, a Swift package of its own.
+  swift-unit-tests:
+    timeout-minutes: 20
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run the Swift unit tests
+        timeout-minutes: 15
+        run: swift test --package-path apps/photosphere/native/apple
+
   # The unit tests of the Zig CLI and of every Zig package, on this workflow's runner, over the libraries the library jobs built for it
   # and the Zig build cache cli-build saved.
   zig-unit-tests:
