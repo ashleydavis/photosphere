@@ -402,6 +402,11 @@ fn addPackageModules(
             try android_libc.addLibcIncludes(b, curl_headers, target);
             curl.addImport("c", curl_headers.createModule());
             makePositionIndependent(curl);
+            // Only on Apple's systems, where the zlib compile failed without it. Linux and Android build it without, and MSVC has
+            // no <unistd.h>.
+            if (target.result.os.tag.isDarwin()) {
+                defineHaveUnistdForZlib(curl);
+            }
             module.addImport("curl", curl);
             // The token telemetry is sent with is built into the code from the environment. A build without BETTERSTACK_SOURCE_TOKEN
             // has no token, and its telemetry sends nothing.
@@ -479,6 +484,29 @@ fn makePositionIndependent(module: *std.Build.Module) void {
             .other_step => |library| {
                 library.root_module.pic = true;
                 makePositionIndependent(library.root_module);
+            },
+            else => {},
+        }
+    }
+}
+
+//
+// Defines HAVE_UNISTD_H for the zlib that zig-curl builds for libcurl, found by its name, "z", among the libraries the module links
+// and the ones they link.
+//
+// Without it the Test iOS workflow failed in "Build the app for the iOS simulator", at "compile lib z ReleaseSafe
+// aarch64-ios.14.0-simulator", with ten errors such as "gzlib.c:242:9: error: implicit declaration of function 'lseek'", also for
+// read, write and close, in gzlib.c, gzread.c and gzwrite.c. zig-curl compiles zlib with -std=c89 and does not define HAVE_UNISTD_H,
+// and zlib's zconf.h includes <unistd.h> only when it is defined, so those files call the four functions undeclared.
+//
+fn defineHaveUnistdForZlib(module: *std.Build.Module) void {
+    for (module.link_objects.items) |link_object| {
+        switch (link_object) {
+            .other_step => |library| {
+                if (std.mem.eql(u8, library.name, "z")) {
+                    library.root_module.addCMacro("HAVE_UNISTD_H", "1");
+                }
+                defineHaveUnistdForZlib(library.root_module);
             },
             else => {},
         }
