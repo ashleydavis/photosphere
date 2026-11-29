@@ -15,6 +15,8 @@ env:
   # The ingestion token is built into the app, and the smoke test of telemetry reads the data back with the query token.
   BETTERSTACK_SOURCE_TOKEN: ${{ secrets.BETTERSTACK_SOURCE_TOKEN }}
   BETTERSTACK_TEAM_TOKEN: ${{ secrets.BETTERSTACK_TEAM_TOKEN }}
+  BETTERSTACK_SOURCE_URL: ${{ secrets.BETTERSTACK_SOURCE_URL }}
+  BETTERSTACK_SOURCE_ID: ${{ secrets.BETTERSTACK_SOURCE_ID }}
 
 on:
   # Pushing this platform's version tag releases it.

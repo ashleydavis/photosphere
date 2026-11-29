@@ -380,8 +380,9 @@ const Scope = struct {
     version: []const u8,
 };
 
-// The Better Stack source's ingestion host.
-const source_url = "https://s2854727.us-west-2a.betterstackdata.com";
+// The Better Stack source's ingestion URL, built in from BETTERSTACK_SOURCE_URL when the program was built (see build.zig), or null when
+// the build was not given one. A program with no URL sends nothing.
+const source_url: ?[]const u8 = telemetry_options.source_url;
 
 // The Better Stack source token, built in from BETTERSTACK_SOURCE_TOKEN when the program was built (see build.zig), or null when the build
 // was not given one. A program with no token sends nothing.
@@ -1057,10 +1058,12 @@ pub fn acquireThreadAttributes(io: std.Io) ?*AttributeState {
 // it for reuse.
 //
 pub fn flushBuffer(comptime T: type, batch: *Batch(T), io: std.Io) void {
+    // A build with no URL sends nothing, which sendOverHttp checks, so the empty base here is never posted to.
+    const base_url = comptime source_url orelse "";
     const url: [:0]const u8 = switch (T) {
-        Log => source_url ++ "/",
-        MetricPoint => source_url ++ "/v1/metrics",
-        SpanItem => source_url ++ "/v1/traces",
+        Log => base_url ++ "/",
+        MetricPoint => base_url ++ "/v1/metrics",
+        SpanItem => base_url ++ "/v1/traces",
         else => @compileError("no endpoint for this batch type"),
     };
 
@@ -1094,8 +1097,8 @@ pub fn flushBuffer(comptime T: type, batch: *Batch(T), io: std.Io) void {
 // Sends one payload to the telemetry endpoint over HTTP.
 //
 pub fn sendOverHttp(io: std.Io, allocator: std.mem.Allocator, url: [:0]const u8, payload: []const u8) void {
-    // A build with no token sends nothing.
-    if (source_token == null) {
+    // A build with no token or no URL sends nothing.
+    if (source_token == null or source_url == null) {
         return;
     }
     const authorization = comptime std.fmt.comptimePrint("authorization: Bearer {s}", .{source_token.?});

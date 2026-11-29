@@ -79,7 +79,7 @@ Because the state is thread-local, threads never share traces.
 
 ## Sending over HTTP
 
-`sendOverHttp` is the default `sender`. It posts the payload with libcurl and the source token and reports the error when the request fails. A program built without a source token sends nothing.
+`sendOverHttp` is the default `sender`. It posts the payload with libcurl and the source token and reports the error when the request fails. A program built without a source URL or token sends nothing.
 
 ## Failure handling
 

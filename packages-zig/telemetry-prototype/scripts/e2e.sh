@@ -13,8 +13,9 @@ usage() {
     echo "output, and checks in Better Stack that exactly that many items carry"
     echo "the test id, the global attribute and the thread attribute."
     echo ""
-    echo "Requires BETTERSTACK_TEAM_TOKEN (to read the data back) and"
-    echo "BETTERSTACK_SOURCE_TOKEN (to send it) in the environment."
+    echo "Requires BETTERSTACK_TEAM_TOKEN and BETTERSTACK_SOURCE_ID (to read the"
+    echo "data back) and BETTERSTACK_SOURCE_TOKEN and BETTERSTACK_SOURCE_URL (to"
+    echo "send it) in the environment."
 }
 
 if [ "$#" -eq 0 ]; then
@@ -29,6 +30,24 @@ if [ "$command" != "run" ]; then
     exit 1
 fi
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The git-ignored .env.local holds the Better Stack details, so they do not have to be loaded into the shell first. It is looked for
+# here and then in each directory above, nearest first, as the build looks for it.
+env_directory="$repo_root"
+while true; do
+    if [ -f "$env_directory/.env.local" ]; then
+        set -a
+        source "$env_directory/.env.local"
+        set +a
+        break
+    fi
+    if [ "$env_directory" = "/" ]; then
+        break
+    fi
+    env_directory="$(dirname "$env_directory")"
+done
+
 if [ -z "${BETTERSTACK_TEAM_TOKEN:-}" ]; then
     echo "BETTERSTACK_TEAM_TOKEN must be set." >&2
     exit 1
@@ -39,8 +58,17 @@ if [ -z "${BETTERSTACK_SOURCE_TOKEN:-}" ]; then
     exit 1
 fi
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_id=2854727
+if [ -z "${BETTERSTACK_SOURCE_URL:-}" ]; then
+    echo "BETTERSTACK_SOURCE_URL must be set, because the program built here sends nothing without it." >&2
+    exit 1
+fi
+
+if [ -z "${BETTERSTACK_SOURCE_ID:-}" ]; then
+    echo "BETTERSTACK_SOURCE_ID must be set, because the data is read back from that source." >&2
+    exit 1
+fi
+
+source_id="$BETTERSTACK_SOURCE_ID"
 
 mkdir -p "$repo_root/tmp"
 output_file="$repo_root/tmp/e2e-run-$$.log"
