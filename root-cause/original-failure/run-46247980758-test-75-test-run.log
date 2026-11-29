@@ -1,0 +1,52 @@
+
+============================================================================
+============================================================================
+=== TEST 75: ZIG CLOUDSTORAGE API AGAINST MINIO ===
+============================================================================
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "C:/Users/runneradmin/AppData/Local/Temp/photosphere-tests/75-s3-storage-api-AHYV3K/75/run-11718/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:24823 (pid 11970)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source C:/Users/runneradmin/AppData/Local/Temp/photosphere-tests/75-s3-storage-api-AHYV3K/75/run-11718/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:24823, bucket photosphere-smoke-test
+[0;34m[INFO][0m Running the Zig CloudStorage integration suite against http://127.0.0.1:24823, bucket photosphere-smoke-test
+[0;34m[INFO][0m Running: Run the Zig CloudStorage integration suite
+
+[1;33mNODE_ENV:[0m testing
+[1;33mCommand:[0m
+[0;34mbash -c 'cd "/d/a/photosphere/photosphere" && zig build test-integration --summary all --test-timeout 20m'[0m
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+test-integration
++- run test integration-test
+   +- compile test integration-test ReleaseSafe native-native 1 errors
+error: sub-compilation of mingw-w64 libmingw32.lib failed
+    C:\Users\runneradmin\AppData\Local\mise\installs\zig\0.16.0\lib\libc\mingw\misc\mkstemp.c:1:1: note: Unexpected
+error: 1 compilation errors
+failed command: "C:\\Users\\runneradmin\\AppData\\Local\\mise\\installs\\zig\\0.16.0\\zig.exe" test -OReleaseSafe -target native-native -mcpu baseline --dep storage-zig --dep utils-zig --dep node-utils-zig --dep encryption-zig --dep ziggy "-Mroot=D:\\a\\photosphere\\photosphere\\packages-zig\\storage-zig\\integration-tests\\cloud-storage.test.zig" -OReleaseSafe -target native-native -mcpu baseline --dep utils-zig --dep node-utils-zig --dep encryption-zig --dep ziggy --dep aws-c "-Mstorage-zig=D:\\a\\photosphere\\photosphere\\packages-zig\\storage-zig\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline --dep ziggy "-Mutils-zig=D:\\a\\photosphere\\photosphere\\packages-zig\\utils-zig\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline --dep utils-zig --dep ziggy "-Mnode-utils-zig=D:\\a\\photosphere\\photosphere\\packages-zig\\node-utils-zig\\src\\index.zig" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-auth.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-cal.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-common.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-compression.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-http.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-io.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-s3.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-c-sdkutils.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\aws-checksums.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\crypto-fipsmodule.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\crypto-jitterentropy.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\crypto.lib" "D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\lib\\ssl.lib" -lbcrypt -lkernel32 -lws2_32 -lshlwapi -lpsapi -lsecur32 -lcrypt32 -lncrypt -OReleaseSafe -target native-native -mcpu baseline --dep utils-zig --dep node-utils-zig --dep ziggy --dep openssl "-Mencryption-zig=D:\\a\\photosphere\\photosphere\\packages-zig\\encryption-zig\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline --dep utils --dep log --dep config_state --dep build_options --dep websocket "-Mziggy=D:\\a\\photosphere\\photosphere\\zig-pkg\\ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv\\packages\\ziggy\\core\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline "-Maws-c=D:\\a\\photosphere\\photosphere\\third-party\\aws\\zig-out\\x86_64-windows-gnu\\zig\\aws-c.zig" -ODebug -target native-native -mcpu baseline "-Mopenssl=.zig-cache\\o\\a4e859ceec7d165dc2ee7c836c49ef96\\openssl.zig" -OReleaseSafe -target native-native -mcpu baseline "-Mutils=D:\\a\\photosphere\\photosphere\\zig-pkg\\ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv\\packages\\ziggy\\utils\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline --dep utils "-Mlog=D:\\a\\photosphere\\photosphere\\zig-pkg\\ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv\\packages\\ziggy\\log\\src\\index.zig" -OReleaseSafe -target native-native -mcpu baseline --dep utils --dep toml "-Mconfig_state=D:\\a\\photosphere\\photosphere\\zig-pkg\\ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv\\packages\\ziggy\\config-state\\src\\index.zig" "-Mbuild_options=.zig-cache\\c\\69984b9bc932ccfc2158c020dadf1835\\options.zig" -OReleaseSafe -target native-native -mcpu baseline --dep build "-Mwebsocket=D:\\a\\photosphere\\photosphere\\zig-pkg\\ziggy-0.0.0-Yh04rnR2LwBvlkTQ-G3jL-IpiitI1EGpxMYkuBzxw4wv\\third-party\\websocket\\src\\websocket.zig" -OReleaseSafe -target native-native -mcpu baseline "-Mtoml=D:\\a\\photosphere\\photosphere\\zig-pkg\\toml-0.6.0-L7MJe3OzCwA3XOqr_osjlm3RKU-wMgeeap3oKpgdfuYw\\src\\toml.zig" "-Mbuild=.zig-cache\\c\\cc544fc8f162c327786efad17dbbf432\\options.zig" -lc --cache-dir .zig-cache --global-cache-dir "C:\\Users\\runneradmin\\AppData\\Local\\zig" --name integration-test --zig-lib-dir "C:\\Users\\runneradmin\\AppData\\Local\\mise\\installs\\zig\\0.16.0\\lib\\" --listen=-
+
+Build Summary: 4/7 steps succeeded (1 failed)
+test-integration transitive failure
++- run test integration-test transitive failure
+   +- compile test integration-test ReleaseSafe native-native 1 errors
+      +- translate-c cached 67ms MaxRSS:18M
+      |  +- WriteFile openssl.h cached
+      +- options success
+      +- options cached
+
+error: the following build command failed with exit code 1:
+.zig-cache\o\f1145b3bdb523c5438d76f1f4f98c198\build.exe C:\Users\runneradmin\AppData\Local\mise\installs\zig\0.16.0\zig.exe C:\Users\runneradmin\AppData\Local\mise\installs\zig\0.16.0\lib D:\a\photosphere\photosphere .zig-cache C:\Users\runneradmin\AppData\Local\zig --seed 0xa3d6326d -Z1e953bfdffbd3908 test-integration --summary all --test-timeout 20m
+<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+[0;31m[FAIL][0m Run the Zig CloudStorage integration suite (exit code: 1)
+
+
+============================================================================
+============================================================================
+[0;31m✗✗✗ SMOKE TESTS FAILED ✗✗✗[0m
+[0;31mExit Code: 1[0m
+[0;31mTest execution was aborted (likely due to an assertion failure)[0m
+============================================================================
+============================================================================
