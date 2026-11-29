@@ -85,8 +85,6 @@ fn test_span_details() telemetry.SpanDetails {
     return .{
         .name = "span",
         .kind = 1,
-        .start_time_unix_nano = 1_700_000_000_000_000_000,
-        .end_time_unix_nano = 1_700_000_000_001_000_000,
         .attributes = &test_attributes,
         .status_code = 1,
     };
@@ -1393,7 +1391,8 @@ test "emitMetric sends the point in emit order with a time" {
 }
 
 test "startSpan and endSpan nest spans in one trace under their own ids" {
-    // Method: open a root and a child, close both, and check the returned ids in the payload.
+    // Method: open a root and a child, close both, and check the returned ids in the payload. A
+    // span is queued when it ends, so the child comes first.
     const io = std.testing.io;
     reset_test_state();
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
@@ -1407,13 +1406,40 @@ test "startSpan and endSpan nest spans in one trace under their own ids" {
     defer arena_state.deinit();
     const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
     try std.testing.expectEqual(@as(usize, 2), entries.len);
-    try std.testing.expectEqualStrings(&root_id, (try json_field(entries[0], "spanId")).string);
-    try std.testing.expectEqualStrings(&child_id, (try json_field(entries[1], "spanId")).string);
-    try std.testing.expectEqualStrings(&root_id, (try json_field(entries[1], "parentSpanId")).string);
+    try std.testing.expectEqualStrings(&child_id, (try json_field(entries[0], "spanId")).string);
+    try std.testing.expectEqualStrings(&root_id, (try json_field(entries[1], "spanId")).string);
+    try std.testing.expectEqualStrings(&root_id, (try json_field(entries[0], "parentSpanId")).string);
     try std.testing.expectEqualStrings(
         (try json_field(entries[0], "traceId")).string,
         (try json_field(entries[1], "traceId")).string,
     );
+}
+
+test "startSpan reads the start time and endSpan reads the end time" {
+    // Method: read the clock around each call, wait between them, and check the payload's times
+    // fall inside the readings.
+    const io = std.testing.io;
+    reset_test_state();
+    telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
+    const before_start = std.Io.Clock.real.now(io).nanoseconds;
+    _ = telemetry.startSpan(io, test_span_details());
+    const after_start = std.Io.Clock.real.now(io).nanoseconds;
+    try io.sleep(.fromMilliseconds(5), .real);
+    const before_end = std.Io.Clock.real.now(io).nanoseconds;
+    telemetry.endSpan(io);
+    const after_end = std.Io.Clock.real.now(io).nanoseconds;
+    telemetry.flushThread(io);
+    telemetry.deinitTelemetry(io);
+    var arena_state = test_arena();
+    defer arena_state.deinit();
+    const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    const start = try std.fmt.parseInt(i96, (try json_field(entries[0], "startTimeUnixNano")).string, 10);
+    const end = try std.fmt.parseInt(i96, (try json_field(entries[0], "endTimeUnixNano")).string, 10);
+    try std.testing.expect(before_start <= start);
+    try std.testing.expect(start <= after_start);
+    try std.testing.expect(before_end <= end);
+    try std.testing.expect(end <= after_end);
 }
 
 test "setThreadAttribute and setGlobalAttribute keep their layers apart" {

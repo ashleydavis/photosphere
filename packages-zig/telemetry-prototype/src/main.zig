@@ -105,12 +105,9 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
 
     var trace_index: usize = 0;
     while (trace_index < 10) : (trace_index += 1) {
-        const now = std.Io.Clock.real.now(io).nanoseconds;
         _ = telemetry.startSpan(io, .{
             .name = "telemetry-prototype-trace",
             .kind = 1,
-            .start_time_unix_nano = now,
-            .end_time_unix_nano = now + 5_000_000,
             .attributes = &span_attributes,
             .status_code = 1,
         });
@@ -121,8 +118,6 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
             _ = telemetry.startSpan(io, .{
                 .name = if (is_error) "telemetry-prototype-error-span" else "telemetry-prototype-span",
                 .kind = 1,
-                .start_time_unix_nano = now,
-                .end_time_unix_nano = now + 1_000_000,
                 .attributes = &span_attributes,
                 .status_code = if (is_error) 2 else 1,
             });

@@ -22,7 +22,7 @@ Each thread has one batch per signal:
 - Each is a pointer, allocated on first use from `std.heap.page_allocator`.
 - A batch holds an arena and an inline array of 1,000 items.
 
-`emitLog`, `emitMetric` and `startSpan` append to the calling thread's batch. Because a batch belongs to one thread, no lock is needed to fill it.
+`emitLog`, `emitMetric` and `endSpan` append to the calling thread's batch. Because a batch belongs to one thread, no lock is needed to fill it.
 
 The batch's arena is used only when the batch is sent, to build the request payload; the items themselves live in the batch's inline array.
 
@@ -71,9 +71,10 @@ The payload is allocated from the batch's arena and is freed when the batch is r
 Each thread keeps its own trace id and span stack:
 
 - `thread_current_trace_id` is null until the first span on the thread.
-- `thread_open_span_ids` is a stack of 128 open span ids.
-- `startSpan` gives a new span id, uses the current span as its parent, emits the span, then pushes the id.
-- `endSpan` pops the id. When the stack empties, the trace id is cleared, so the next span starts a new trace.
+- `thread_open_spans` is a stack of up to 128 open spans: each one's id, start time and details.
+- `startSpan` gives a new span id, reads the start time from the clock and pushes the span. It queues nothing.
+- `endSpan` reads the end time from the clock, queues the span with the span below it on the stack as its parent, then pops it. When the stack empties, the trace id is cleared, so the next span starts a new trace.
+- A span is queued when it ends, so a child is queued before its parent.
 
 Because the state is thread-local, threads never share traces.
 
