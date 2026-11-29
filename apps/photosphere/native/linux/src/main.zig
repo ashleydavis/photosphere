@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const native_app = @import("ziggy-native-linux");
+const system_metrics = @import("system-metrics.zig");
 
 //
 // What the core says when the background work reports something, as the core sends it.
@@ -121,6 +122,7 @@ fn defaultRouteInterface(route_text: []const u8) ?[]const u8 {
 //
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    try system_metrics.startSampler();
     return try native_app.run(.{
         .native_call = nativeCall,
         .app_id = "au.com.codecapers.photosphere",

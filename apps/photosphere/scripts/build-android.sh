@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
 done
 
 bash "$PHOTOSPHERE_ANDROID_SCRIPTS_DIR/sync-android.sh" "${sync_arguments[@]+"${sync_arguments[@]}"}"
-photosphere_android_gradle assembleDebug "-PziggyVersionName=$(photosphere_android_version)"
+photosphere_android_gradle testDebugUnitTest assembleDebug "-PziggyVersionName=$(photosphere_android_version)"
 echo "APK: $PHOTOSPHERE_ANDROID_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 if [ -n "$output_dir" ]; then
     mkdir -p "$output_dir"

@@ -56,6 +56,8 @@ public final class MainActivity extends Activity {
             "Backing up your photos",
             "Photosphere is backing up your photos in the background.");
         nativeApp.start();
+        // After the native app, which loads the core's library that the sampler calls.
+        AndroidSampler.start(getApplicationContext());
     }
 
     // Puts into the process environment what the core reads its settings from, which it does when the native app creates it, so

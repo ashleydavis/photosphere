@@ -49,7 +49,7 @@ cd "$REPO_DIR"
 # the iOS ones need a simulator, and neither toolchain exists on the other platform.
 case "$(uname -s)" in
     Darwin)
-        PLATFORM_SCRIPTS=(test:ziggy:ios)
+        PLATFORM_SCRIPTS=(test:swift test:ziggy:ios)
         ;;
     *)
         PLATFORM_SCRIPTS=(test:ziggy:and)

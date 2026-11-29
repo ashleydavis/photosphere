@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = newWindow
         bridge = newBridge
         newBridge.start()
+        // After the bridge starts the core, whose library holds the functions the sampler calls.
+        SystemMetrics.start()
     }
 
     // Closing the window ends the application.
