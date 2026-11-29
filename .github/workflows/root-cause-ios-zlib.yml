@@ -34,9 +34,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          hash="$(zig fetch https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz)"
+          hash="$(zig fetch --global-cache-dir "$RUNNER_TEMP/zig-global" https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz)"
           echo "zlib package hash: $hash"
-          echo "ZLIB_DIR=$HOME/.cache/zig/p/$hash" >> "$GITHUB_ENV"
+          echo "ZLIB_DIR=$RUNNER_TEMP/zig-global/p/$hash" >> "$GITHUB_ENV"
+          ls "$RUNNER_TEMP/zig-global/p/$hash" | head -30
           sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
           printf 'include_dir=%s/usr/include\nsys_include_dir=%s/usr/include\ncrt_dir=%s/usr/lib\nmsvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n' "$sdk" "$sdk" "$sdk" > "$RUNNER_TEMP/iphonesimulator-libc.txt"
           cat "$RUNNER_TEMP/iphonesimulator-libc.txt"
