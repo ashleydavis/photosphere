@@ -101,13 +101,13 @@ _ = telemetry.startSpan(io, .{
     .name = "import",
     .kind = 1,
     .attributes = &.{},
-    .status_code = 1,
 });
 // child spans here
-telemetry.endSpan(io);
+telemetry.endSpan(io, .success);
 ```
 
 - `startSpan` returns the span's own id.
+- `endSpan` takes how the span's work turned out, `.success` or `.failure`, because that is only known when the work has run. They are sent as the OTLP status codes ok and error.
 - `startSpan` reads the start time from the clock and `endSpan` reads the end time. The caller passes no times.
 - The span is queued by `endSpan`, so its attributes must stay valid until then.
 - A leaf is `startSpan` followed by `endSpan` with nothing between.
