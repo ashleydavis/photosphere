@@ -46,11 +46,10 @@ jobs:
       - name: A. zlib as zig-curl builds it (-std=c89, no HAVE_UNISTD_H). Expected to fail.
         shell: bash
         run: |
-          cd "$ZLIB_DIR"
           mkdir -p "$RUNNER_TEMP/a"
           arguments=()
           for file in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite inflate infback inftrees inffast trees uncompr zutil; do
-            arguments+=(-cflags -std=c89 -- "$file.c")
+            arguments+=(-cflags -std=c89 -- "$ZLIB_DIR/$file.c")
           done
           set +e
           zig build-lib "${arguments[@]}" -OReleaseSafe -target aarch64-ios.14.0-simulator -mcpu baseline -lc --libc "$RUNNER_TEMP/iphonesimulator-libc.txt" -static --name z -femit-bin="$RUNNER_TEMP/a/libz.a" --cache-dir "$RUNNER_TEMP/zig-cache-a"
@@ -62,11 +61,10 @@ jobs:
       - name: B. The same compile with only -DHAVE_UNISTD_H added. Expected to pass.
         shell: bash
         run: |
-          cd "$ZLIB_DIR"
           mkdir -p "$RUNNER_TEMP/b"
           arguments=()
           for file in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite inflate infback inftrees inffast trees uncompr zutil; do
-            arguments+=(-cflags -std=c89 -DHAVE_UNISTD_H -- "$file.c")
+            arguments+=(-cflags -std=c89 -DHAVE_UNISTD_H -- "$ZLIB_DIR/$file.c")
           done
           set +e
           zig build-lib "${arguments[@]}" -OReleaseSafe -target aarch64-ios.14.0-simulator -mcpu baseline -lc --libc "$RUNNER_TEMP/iphonesimulator-libc.txt" -static --name z -femit-bin="$RUNNER_TEMP/b/libz.a" --cache-dir "$RUNNER_TEMP/zig-cache-b"
