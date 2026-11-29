@@ -9,7 +9,7 @@ Runs Photosphere's smoke test scenarios for one platform. Invoked by the root `p
 
 ## Behaviour
 
-Unless `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_TEAM_TOKEN` are both set already, loads them from `.env.local` at the repository root, or, in a worktree that has none, from the main checkout's. See [The Better Stack tokens](../../docs/testing/README.md#the-better-stack-tokens).
+Unless `BETTERSTACK_SOURCE_TOKEN`, `BETTERSTACK_SOURCE_URL`, `BETTERSTACK_SOURCE_ID` and `BETTERSTACK_TEAM_TOKEN` are all set already, loads them from `.env.local` at the repository root, or, in a worktree that has none, from the main checkout's. See [The Better Stack tokens](../../docs/testing/README.md#the-better-stack-tokens).
 
 Installs the app for the platform once, from a build: the directory `PHOTOSPHERE_SMOKE_BUILD` names, which the platform's build script in `apps/photosphere/scripts` has already built the app into (what CI's `app-build` job makes), else one the platform library builds into `<run directory>/build` with that same script. The runner never installs a package. The build directory is laid out as the build script writes it:
 

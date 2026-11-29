@@ -209,14 +209,16 @@ The format tests read images and videos made on the machine rather than committe
 
 ## The Better Stack tokens
 
-Telemetry sends the app's log lines and process metrics to Better Stack (see [Telemetry](../telemetry.md)), and the `72-telemetry` and `73-telemetry-metrics` smoke tests prove it by reading them back. Two environment variables carry the tokens, and neither is in the code:
+Telemetry sends the app's log lines and process metrics to Better Stack (see [Telemetry](../telemetry.md)), and the `72-telemetry` and `73-telemetry-metrics` smoke tests prove it by reading them back. These environment variables carry the tokens and the source's details, and none is in the code:
 
 | Variable | What it is for |
 |---|---|
 | `BETTERSTACK_SOURCE_TOKEN` | The Better Stack source's ingestion token. `build.zig` reads it when the app is built and builds it in, so it must be set when the app is built. An app built without it sends no telemetry, and the unit tests need no token. |
+| `BETTERSTACK_SOURCE_URL` | The Better Stack source's ingestion URL, such as `https://s<source id>.us-west-2a.betterstackdata.com`. `build.zig` builds it in the same way as the token, and an app built without it sends no telemetry. The unit tests need no URL. |
+| `BETTERSTACK_SOURCE_ID` | The id of the Better Stack source, which scenarios 72 and 73 read the rows and points back from. Only those smoke tests need it, and they fail when it is not set. |
 | `BETTERSTACK_TEAM_TOKEN` | The Better Stack query API token, which scenarios 72 and 73 use to read the rows and points back. Only those smoke tests need it, and they fail when it is not set. |
 
-Set both in your shell to run `bun run test:ziggy` or `bun run test:ziggy:and` with scenario 72.
+Set them all in your shell to run `bun run test:ziggy` or `bun run test:ziggy:and` with scenario 72.
 
 ### Keeping the tokens in `.env.local`
 
@@ -224,12 +226,14 @@ Keep them in `.env.local` at the repository root. The file is git-ignored, so it
 
 ```shell
 BETTERSTACK_SOURCE_TOKEN=<the ingestion token>
+BETTERSTACK_SOURCE_URL=<the ingestion URL>
+BETTERSTACK_SOURCE_ID=<the source id>
 BETTERSTACK_TEAM_TOKEN=<the query token>
 ```
 
-`bun run test:ziggy`, `bun run test:ziggy:and` and `bun run test:ziggy:ios` load it themselves, and so do `bun run tev` and the pre-commit hook, which run them. Unless both tokens are set in the shell already, the smoke runner reads `.env.local` from the repository root, or, in a worktree that has none of its own, from the main checkout's, so one file serves every worktree and a token is never copied into one.
+`bun run test:ziggy`, `bun run test:ziggy:and` and `bun run test:ziggy:ios` load it themselves, and so do `bun run tev` and the pre-commit hook, which run them. Unless every one of these variables is set in the shell already, the smoke runner reads `.env.local` from the repository root, or, in a worktree that has none of its own, from the main checkout's, so one file serves every worktree and a token is never copied into one.
 
-Every build of the app reads `BETTERSTACK_SOURCE_TOKEN` from `.env.local` itself when the variable is not set: `build.zig` looks for the file in the repository root and then in each directory above it, nearest first, so a worktree under the main checkout finds the main checkout's. An app built with neither has no token and sends no telemetry. Make the file readable only by you (`chmod 600 .env.local`), and never paste a token anywhere else. In GitHub Actions they are the repository secrets of the same names, which every release and test workflow passes to its build and smoke test steps through `env:`. A pull request from a fork gets no secrets, so scenario 72 fails there.
+Every build of the app reads `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_SOURCE_URL` from `.env.local` itself when they are not set: `build.zig` looks for the file in the repository root and then in each directory above it, nearest first, so a worktree under the main checkout finds the main checkout's. An app built without the token or the URL sends no telemetry. Make the file readable only by you (`chmod 600 .env.local`), and never paste a token anywhere else. In GitHub Actions they are the repository secrets of the same names, which every release and test workflow passes to its build and smoke test steps through `env:`. A pull request from a fork gets no secrets, so scenario 72 fails there.
 
 ## UI stories
 

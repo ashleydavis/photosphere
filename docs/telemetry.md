@@ -9,7 +9,7 @@ Photosphere sends its log lines and a set of process metrics to Better Stack. Te
 
 The switch sends the `set-telemetry-enabled` main command to the core, which calls `setTelemetryEnabled` in `packages-zig/photosphere-core/src/lib/logging.zig`. That starts the telemetry library and sets the `platform` attribute (`linux`, `windows`, `macos`, `ios` or `android`) that every log line and metric point carries. Switching it off stops the library, which sends what it holds first.
 
-An app is only able to send when it was built with `BETTERSTACK_SOURCE_TOKEN` set. `build.zig` builds the token into the core, and a build without it sends nothing. See [Testing](testing/README.md) for how the tokens are kept locally in `.env.local`.
+An app is only able to send when it was built with `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_SOURCE_URL` set. `build.zig` builds the token and the URL into the core, and a build without either sends nothing. See [Testing](testing/README.md) for how the tokens are kept locally in `.env.local`.
 
 ## The library
 

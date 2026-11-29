@@ -5,8 +5,10 @@ Runs the telemetry prototype end to end and checks that the data read back from 
 ## Invocation
 
 ```shell
-BETTERSTACK_SOURCE_TOKEN=... BETTERSTACK_TEAM_TOKEN=... scripts/e2e.sh run
+scripts/e2e.sh run
 ```
+
+The script loads the variables below from the git-ignored `.env.local`, looking in the repository root and then in each directory above it, nearest first. Otherwise set them in the environment.
 
 Run with no arguments to print usage.
 
@@ -33,5 +35,7 @@ The counts are polled for up to 30 seconds to allow for ingestion delay. Any que
 
 - `BETTERSTACK_TEAM_TOKEN`: the Better Stack query API token, which reads the data back. Required.
 - `BETTERSTACK_SOURCE_TOKEN`: the Better Stack source's ingestion token, which is built into the program the script runs. Required, because a program built without it sends nothing.
+- `BETTERSTACK_SOURCE_URL`: the Better Stack source's ingestion URL, which is built into the program the script runs. Required, because a program built without it sends nothing.
+- `BETTERSTACK_SOURCE_ID`: the id of the Better Stack source the data is read back from. Required.
 
 The script uses `curl` and `jq`.

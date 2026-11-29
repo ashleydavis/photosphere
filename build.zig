@@ -409,10 +409,11 @@ fn addPackageModules(
                 defineHaveUnistdForZlib(curl);
             }
             module.addImport("curl", curl);
-            // The token telemetry is sent with is built into the code, from the environment or else from .env.local. A build with
-            // neither has no token, and its telemetry sends nothing.
+            // The token telemetry is sent with and the URL it is sent to are built into the code, from the environment or else from
+            // .env.local. A build without either sends no telemetry.
             const telemetry_options = b.addOptions();
             telemetry_options.addOption(?[]const u8, "source_token", b.graph.environ_map.get("BETTERSTACK_SOURCE_TOKEN"));
+            telemetry_options.addOption(?[]const u8, "source_url", b.graph.environ_map.get("BETTERSTACK_SOURCE_URL"));
             module.addOptions("telemetry_options", telemetry_options);
             // The tests of the package compile its source into their own module, which needs it too.
             try modules.put("curl", curl);
@@ -825,9 +826,11 @@ fn addUnitTests(
         .link_libc = true,
     });
     // The telemetry package's tests compile its source into this module, and post to a server of their own, which needs a token to
-    // receive but not a real one. So they always get a fixed one, whatever the environment holds.
+    // receive but not a real one. So they always get a fixed one, whatever the environment holds. They get a fixed URL too, on the
+    // .invalid domain, which never resolves, so nothing a test sends there leaves the machine.
     const telemetry_test_options = b.addOptions();
     telemetry_test_options.addOption(?[]const u8, "source_token", "test-token");
+    telemetry_test_options.addOption(?[]const u8, "source_url", "https://telemetry.invalid");
     tests.addOptions("telemetry_options", telemetry_test_options);
     var module_iterator = modules.iterator();
     while (module_iterator.next()) |entry| {

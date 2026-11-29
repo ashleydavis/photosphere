@@ -142,11 +142,11 @@ The handler receives upload failures, allocation failures and submission failure
 telemetry.sender = mySend;
 ```
 
-Its type is `SendPayload`: `fn (std.Io, []const u8, []const u8) bool`, taking the URL, the payload and returning whether it was accepted.
+Its type is `SendPayload`: `fn (std.Io, std.mem.Allocator, [:0]const u8, []const u8) void`, taking the allocator, the URL and the payload, and reporting a failure through the error handler.
 
 ## Limits
 
 - A batch holds 1,000 items.
 - Each signal has two submit queues of 32 batches, so at most 64 batches wait for the sender per signal.
 - A batch is dropped, and `error.SubmitQueueFull` reported, when both submit queues for its signal are full.
-- The source URL is a constant in `src/lib/telemetry.zig`. The source token is built in from the environment variable `BETTERSTACK_SOURCE_TOKEN` when the program is built, and a program built without it sends nothing.
+- The source URL and token are built in from the environment variables `BETTERSTACK_SOURCE_URL` and `BETTERSTACK_SOURCE_TOKEN`, or from `.env.local`, when the program is built, and a program built without either sends nothing.

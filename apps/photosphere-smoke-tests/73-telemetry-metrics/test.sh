@@ -10,16 +10,22 @@ source "$TEST_DIR/../lib/common.sh"
 
 print_test_header 73 "telemetry metrics"
 
-# The id of the Better Stack source the app sends its telemetry to.
-BETTERSTACK_SOURCE_ID=2854727
-
-# The Better Stack query API token the points are read back with, and the source's ingestion token the app is built with.
+# The Better Stack query API token and the id of the source the points are read back from, and the source's ingestion token and URL
+# the app is built with.
 if [ -z "${BETTERSTACK_TEAM_TOKEN:-}" ]; then
     log_error "BETTERSTACK_TEAM_TOKEN must be set to the Better Stack query API token."
     exit 1
 fi
+if [ -z "${BETTERSTACK_SOURCE_ID:-}" ]; then
+    log_error "BETTERSTACK_SOURCE_ID must be set to the id of the Better Stack source the app sends its telemetry to."
+    exit 1
+fi
 if [ -z "${BETTERSTACK_SOURCE_TOKEN:-}" ]; then
     log_error "BETTERSTACK_SOURCE_TOKEN must be set, because an app built without it sends no telemetry."
+    exit 1
+fi
+if [ -z "${BETTERSTACK_SOURCE_URL:-}" ]; then
+    log_error "BETTERSTACK_SOURCE_URL must be set, because an app built without it sends no telemetry."
     exit 1
 fi
 

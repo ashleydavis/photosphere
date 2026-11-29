@@ -8,18 +8,22 @@ Everything goes to one Better Stack OpenTelemetry source.
 
 | Item | Value |
 | --- | --- |
-| Source name | `telemetry-prototype-otel` |
-| Source id | `2854727` |
-| Ingestion host | `https://s2854727.us-west-2a.betterstackdata.com` |
+| Source name | `photosphere-app-local-testing` |
+| Source id | `2856118` |
+| Ingestion host | `https://s2856118.us-west-2a.betterstackdata.com` |
 | Ingesting region | `us-west-2a` |
 
 One source is enough: an OpenTelemetry source accepts metrics and traces over OTLP, and it also accepts plain JSON logs on its root. A plain HTTP source cannot accept metrics or traces at all.
 
-The ingestion host is a constant in `src/lib/telemetry.zig`. The source token is not in the code: the build reads it from the environment variable `BETTERSTACK_SOURCE_TOKEN` and builds it in. A program built without the variable sends nothing. The unit tests build with a fixed test token and need no variable.
+The source's details are not in the code. The build reads the ingestion URL and the source token from the environment variables `BETTERSTACK_SOURCE_URL` and `BETTERSTACK_SOURCE_TOKEN` and builds them in. A program built without either sends nothing. The unit tests build with a fixed test URL and token and need no variable.
+
+The build and `scripts/e2e.sh` both read the variables from a git-ignored `.env.local` file, one `NAME=value` line each. The build looks for it in this directory and then in each directory above it. A variable already set in the environment wins over the file.
 
 | Variable | What it is for |
 | --- | --- |
+| `BETTERSTACK_SOURCE_URL` | The source's ingestion URL, built into the program so it can send. Needed at build time. |
 | `BETTERSTACK_SOURCE_TOKEN` | The source's ingestion token, built into the program so it can send. Needed at build time. |
+| `BETTERSTACK_SOURCE_ID` | The source's id, which `scripts/e2e.sh` reads the data back from. Needed only by it. |
 | `BETTERSTACK_TEAM_TOKEN` | The Better Stack query API token, which `scripts/e2e.sh` and the smoke test use to read the data back. Needed only by them. |
 
 

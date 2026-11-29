@@ -13,12 +13,13 @@ source "$REPO_ROOT/scripts/lib/process-control.sh"
 source "$REPO_ROOT/scripts/lib/test-pool.sh"
 source "$REPO_ROOT/scripts/lib/test-concurrency.sh"
 
-# The Better Stack tokens, which the app's build builds in and scenario 72 reads the rows back with, come from the git-ignored
-# .env.local at the repository root, unless both are set already, as GitHub Actions sets them from its secrets. A worktree without
+# The Better Stack tokens, source URL and source id, which the app's build builds in and scenarios 72 and 73 read the rows back
+# with, come from the git-ignored .env.local at the repository root, unless all are set already, as GitHub Actions sets them from
+# its secrets. A worktree without
 # a .env.local of its own takes the main checkout's, the checkout whose git directory the worktree shares, so a token is never
 # copied into a worktree. Without them every new worktree's pre-commit hook failed scenario 72 with "BETTERSTACK_TEAM_TOKEN must
 # be set to the Better Stack query API token".
-if [ -z "${BETTERSTACK_SOURCE_TOKEN:-}" ] || [ -z "${BETTERSTACK_TEAM_TOKEN:-}" ]; then
+if [ -z "${BETTERSTACK_SOURCE_TOKEN:-}" ] || [ -z "${BETTERSTACK_TEAM_TOKEN:-}" ] || [ -z "${BETTERSTACK_SOURCE_URL:-}" ] || [ -z "${BETTERSTACK_SOURCE_ID:-}" ]; then
     ENV_LOCAL_FILE="$REPO_ROOT/.env.local"
     if [ ! -f "$ENV_LOCAL_FILE" ]; then
         ENV_LOCAL_FILE="$(dirname "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)")/.env.local"
