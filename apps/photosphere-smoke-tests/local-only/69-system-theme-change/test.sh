@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # With the setting system, a change of the system's appearance reaches the page while the app runs. It changes the system's
-# appearance, which on a desktop is the developer's own screen, so it runs only in the workflow or when named.
+# appearance, which on a desktop is the developer's own screen, so it never runs in the workflow and runs locally only when named.
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 

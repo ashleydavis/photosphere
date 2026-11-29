@@ -23,7 +23,7 @@ The runner also builds the Zig `psi` CLI into the run directory, unless `PHOTOSP
 
 Every scenario is offered to every platform. One that cannot run on a platform exits with the skipped code itself, as the MCP server and menu scenarios do on a mobile and the automatic import permission scenarios do on a desktop.
 
-The scenarios in `workflows-only` change the system's appearance, which on a desktop is the developer's own screen. They run in the workflow, and locally only when named with `PHOTOSPHERE_SMOKE_SCENARIO` or the runner's second argument, so an unfiltered local run never changes it:
+The scenarios in `local-only` change the system's appearance, which on a desktop is the developer's own screen. They never run in the workflow (or anywhere `CI` is set), and run locally only when named with `PHOTOSPHERE_SMOKE_SCENARIO` or the runner's second argument, so an unfiltered local run never changes it:
 
 - `69-system-theme-change`: with the setting `system`, a change of the system's appearance reaches the page while the app runs. It puts the appearance it found back at the end. A connected iPhone or iPad cannot change its appearance, and the scenario exits with the skipped code.
 
@@ -31,17 +31,4 @@ To run it locally:
 
 ```
 PHOTOSPHERE_SMOKE_SCENARIO=69-system-theme-change bun run test:ziggy
-```
-
-To run every scenario, including the `workflows-only` ones, set `CI`, which is how the workflow runs them. This changes the desktop's appearance while the run lasts and puts it back at the end:
-
-```
-CI=true bun run test:ziggy
-```
-
-The Android and iOS suites take the same `CI`:
-
-```
-CI=true bun run test:ziggy:and
-CI=true bun run test:ziggy:ios
 ```
