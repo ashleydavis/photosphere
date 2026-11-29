@@ -109,7 +109,6 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
             .name = "telemetry-trace",
             .kind = 1,
             .attributes = &span_attributes,
-            .status_code = 1,
         });
 
         var child_index: usize = 1;
@@ -119,11 +118,15 @@ fn emitTelemetry(io: std.Io, thread_id: []const u8) void {
                 .name = if (is_error) "telemetry-error-span" else "telemetry-span",
                 .kind = 1,
                 .attributes = &span_attributes,
-                .status_code = if (is_error) 2 else 1,
             });
-            telemetry.endSpan(io);
+            if (is_error) {
+                telemetry.endSpan(io, .failure);
+            }
+            else {
+                telemetry.endSpan(io, .success);
+            }
         }
-        telemetry.endSpan(io);
+        telemetry.endSpan(io, .success);
     }
     std.debug.print("traces: 10 traces of 10 spans emitted\n", .{});
 

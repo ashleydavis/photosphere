@@ -159,7 +159,8 @@ pub const MetricPoint = struct {
 //
 // The details of one span to emit. Its trace, its own id and its parent come
 // from the thread's tracking, and its start and end times from the clock when
-// `startSpan` and `endSpan` are called, not from the caller.
+// `startSpan` and `endSpan` are called, not from the caller. Its status is passed
+// to `endSpan`, because it is only known once the span's work has run.
 //
 pub const SpanDetails = struct {
     // The span's name. It must stay valid until the batch is sent, so use a literal.
@@ -171,9 +172,18 @@ pub const SpanDetails = struct {
     // The span's attributes. They are copied into the batch by `endSpan`, so they must stay
     // valid until the span ends.
     attributes: []const KeyValue,
+};
 
-    // The span's status code. 1 means ok and 2 means error.
-    status_code: u8,
+//
+// How a span's work turned out, passed to `endSpan`. Each value is the OTLP status code it is
+// sent as.
+//
+pub const SpanStatus = enum(u8) {
+    // The work succeeded. OTLP's ok.
+    success = 1,
+
+    // The work failed. OTLP's error.
+    failure = 2,
 };
 
 //
@@ -954,10 +964,10 @@ pub fn startSpan(io: std.Io, details: SpanDetails) [16]u8 {
 }
 
 //
-// Ends this thread's current span: reads the end time from the clock, queues the
-// span in this thread's batch and makes its parent the current span.
+// Ends this thread's current span with `status`: reads the end time from the clock,
+// queues the span in this thread's batch and makes its parent the current span.
 //
-pub fn endSpan(io: std.Io) void {
+pub fn endSpan(io: std.Io, status: SpanStatus) void {
     if (!telemetry_enabled) {
         return;
     }
@@ -993,7 +1003,7 @@ pub fn endSpan(io: std.Io) void {
         .end_time_unix_nano = end_time_unix_nano,
         .attributes = attributes,
         .thread_attributes = acquireThreadAttributes(io),
-        .status_code = open_span.details.status_code,
+        .status_code = @intFromEnum(status),
     });
 }
 

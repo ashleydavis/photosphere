@@ -86,7 +86,6 @@ fn test_span_details() telemetry.SpanDetails {
         .name = "span",
         .kind = 1,
         .attributes = &test_attributes,
-        .status_code = 1,
     };
 }
 
@@ -150,7 +149,7 @@ test "startSpan without startTrace starts a trace" {
     reset_test_state();
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
     _ = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     try std.testing.expect(std.mem.indexOf(u8, copied_payload(), "\"traceId\":\"") != null);
@@ -220,7 +219,7 @@ test "a root span payload has no parent" {
     reset_test_state();
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
     _ = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(@as(usize, 1), send_count);
@@ -237,8 +236,8 @@ test "a child span payload names its parent" {
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
     _ = telemetry.startSpan(io, test_span_details());
     _ = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(@as(usize, 1), send_count);
@@ -250,7 +249,7 @@ test "endSpan without an open span reports underflow" {
     const io = std.testing.io;
     reset_test_state();
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(@as(?anyerror, error.SpanStackUnderflow), test_error);
 }
@@ -268,7 +267,7 @@ test "startSpan past the maximum depth reports overflow" {
     try std.testing.expectEqual(@as(?anyerror, error.SpanStackOverflow), test_error);
     var closed: usize = 0;
     while (closed < 128) : (closed += 1) {
-        telemetry.endSpan(io);
+        telemetry.endSpan(io, .success);
     }
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
@@ -330,8 +329,8 @@ test "a module that was never initialised sends nothing and reports nothing" {
         .attributes = &test_attributes,
     });
     const span_id = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(@as(usize, 0), send_count);
@@ -564,7 +563,7 @@ fn use_every_signal(io: std.Io) void {
         .attributes = &test_attributes,
     });
     _ = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
 }
 
@@ -1271,7 +1270,7 @@ fn probe_trace(io: std.Io, probe: *ThreadProbe) void {
     const first = telemetry.traceId(io);
     _ = telemetry.startSpan(io, test_span_details());
     probe.trace_kept = std.mem.eql(u8, &first, &telemetry.traceId(io));
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     probe.trace_renewed = !std.mem.eql(u8, &first, &telemetry.traceId(io));
     telemetry.flushThread(io);
 }
@@ -1398,8 +1397,8 @@ test "startSpan and endSpan nest spans in one trace under their own ids" {
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
     const root_id = telemetry.startSpan(io, test_span_details());
     const child_id = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     var arena_state = test_arena();
@@ -1426,7 +1425,7 @@ test "startSpan reads the start time and endSpan reads the end time" {
     const after_start = std.Io.Clock.real.now(io).nanoseconds;
     try io.sleep(.fromMilliseconds(5), .real);
     const before_end = std.Io.Clock.real.now(io).nanoseconds;
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     const after_end = std.Io.Clock.real.now(io).nanoseconds;
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
@@ -1440,6 +1439,28 @@ test "startSpan reads the start time and endSpan reads the end time" {
     try std.testing.expect(start <= after_start);
     try std.testing.expect(before_end <= end);
     try std.testing.expect(end <= after_end);
+}
+
+test "endSpan sends the status it is given" {
+    // Method: end a child with failure and its root with success, and check each status in the
+    // payload.
+    const io = std.testing.io;
+    reset_test_state();
+    telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
+    _ = telemetry.startSpan(io, test_span_details());
+    _ = telemetry.startSpan(io, test_span_details());
+    telemetry.endSpan(io, .failure);
+    telemetry.endSpan(io, .success);
+    telemetry.flushThread(io);
+    telemetry.deinitTelemetry(io);
+    var arena_state = test_arena();
+    defer arena_state.deinit();
+    const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    const child_status = try json_field(entries[0], "status");
+    const root_status = try json_field(entries[1], "status");
+    try std.testing.expectEqual(@as(i64, 2), (try json_field(child_status, "code")).integer);
+    try std.testing.expectEqual(@as(i64, 1), (try json_field(root_status, "code")).integer);
 }
 
 test "setThreadAttribute and setGlobalAttribute keep their layers apart" {
@@ -1475,7 +1496,7 @@ test "the sender sends every batch submitted before deinitTelemetry returns" {
     });
     emit_mixed_metrics(io);
     _ = telemetry.startSpan(io, test_span_details());
-    telemetry.endSpan(io);
+    telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(@as(usize, 3), send_count);
