@@ -131,6 +131,7 @@ pub const app = withNodeApiTasks(ziggy.core.App(.{
     .on_destroy = core.main_state.onDestroy,
     .on_task_end = core.main_process.onTaskEnd,
     .on_task_event = core.main_process.onTaskEvent,
+    .on_log = core.logging.onLog,
 }));
 
 //

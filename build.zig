@@ -109,6 +109,11 @@ const packages = [_]IPackage{
         .link_libc = false,
     },
     .{
+        .name = "telemetry-prototype",
+        .dependencies = &.{},
+        .link_libc = true,
+    },
+    .{
         .name = "worker-zig",
         .dependencies = &.{ "utils-zig", "api-zig", "node-api-zig", "node-utils-zig" },
         .link_libc = false,
@@ -120,7 +125,7 @@ const packages = [_]IPackage{
     },
     .{
         .name = "photosphere-core",
-        .dependencies = &.{ "utils-zig", "node-utils-zig", "config-zig", "worker-zig", "tools-zig", "media-tools-zig", "encryption-zig", "storage-zig", "vault-zig", "serialization-zig", "merkle-tree-zig", "bdb-zig", "mcp-zig", "api-zig", "node-api-zig" },
+        .dependencies = &.{ "telemetry-prototype", "utils-zig", "node-utils-zig", "config-zig", "worker-zig", "tools-zig", "media-tools-zig", "encryption-zig", "storage-zig", "vault-zig", "serialization-zig", "merkle-tree-zig", "bdb-zig", "mcp-zig", "api-zig", "node-api-zig" },
         .link_libc = true,
     },
 };
@@ -378,6 +383,34 @@ fn addPackageModules(
                 .optimize = optimize,
             }));
         }
+        if (std.mem.eql(u8, package.name, "telemetry-prototype")) {
+            // libcurl, which sends the telemetry: Zig's own HTTP client cannot look up host names on Android.
+            const curl_dependency = b.dependency("curl", .{
+                .target = target,
+                .optimize = optimize,
+            });
+            const curl = curl_dependency.module("curl");
+            // zig-curl translates libcurl's headers in its own build, which has no C library for an Android target to read them
+            // against. Its import is replaced with one translated here, the way the AWS headers are, so its own translation, which
+            // fails for Android, is never built.
+            const curl_headers = b.addTranslateC(.{
+                .root_source_file = curl_dependency.path("src/c.h"),
+                .target = translate_target.translateTarget(b, target),
+                .optimize = .Debug,
+            });
+            curl_headers.addIncludePath((curl_dependency.builder.lazyDependency("curl", .{}) orelse return null).path("include"));
+            try android_libc.addLibcIncludes(b, curl_headers, target);
+            curl.addImport("c", curl_headers.createModule());
+            makePositionIndependent(curl);
+            module.addImport("curl", curl);
+            // The token telemetry is sent with is built into the code from the environment. A build without BETTERSTACK_SOURCE_TOKEN
+            // has no token, and its telemetry sends nothing.
+            const telemetry_options = b.addOptions();
+            telemetry_options.addOption(?[]const u8, "source_token", b.graph.environ_map.get("BETTERSTACK_SOURCE_TOKEN"));
+            module.addOptions("telemetry_options", telemetry_options);
+            // The tests of the package compile its source into their own module, which needs it too.
+            try modules.put("curl", curl);
+        }
         if (std.mem.eql(u8, package.name, "storage-zig")) {
             // The AWS SDK for C's headers translated to Zig, which the S3 client binds to. Its libraries are linked by encryption-zig.
             const aws_c = b.createModule(.{
@@ -434,6 +467,22 @@ fn addPackageModules(
     modules.get("photosphere-core").?.addImport("windows-native-calls", windows_native_calls);
 
     return modules;
+}
+
+//
+// Makes the static libraries a module links, and the ones they link, position-independent. The Android app is one shared library, which
+// cannot hold code that is not.
+//
+fn makePositionIndependent(module: *std.Build.Module) void {
+    for (module.link_objects.items) |link_object| {
+        switch (link_object) {
+            .other_step => |library| {
+                library.root_module.pic = true;
+                makePositionIndependent(library.root_module);
+            },
+            else => {},
+        }
+    }
 }
 
 //
@@ -645,7 +694,9 @@ fn addUnitTests(
     try test_root_source.appendSlice(b.allocator, "test {\n");
     for (packages) |package| {
         _ = test_files.addCopyDirectory(b.path(b.fmt("packages-zig/{s}/src", .{package.name})), b.fmt("{s}/src", .{package.name}), .{});
-        var test_dir = try b.build_root.handle.openDir(b.graph.io, b.fmt("packages-zig/{s}/src/test", .{package.name}), .{
+        // A test file is any *.test.zig under the package's src, in src/test or beside the code it tests. Its name for the filter and for
+        // isOwnProcessTest is its path under src/test when it is in there, and its path under src otherwise.
+        var test_dir = try b.build_root.handle.openDir(b.graph.io, b.fmt("packages-zig/{s}/src", .{package.name}), .{
             .iterate = true,
         });
         defer test_dir.close(b.graph.io);
@@ -655,11 +706,13 @@ fn addUnitTests(
             if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".test.zig")) {
                 continue;
             }
-            if (isOwnProcessTest(package.name, entry.path)) {
+            const in_test_dir = std.mem.startsWith(u8, entry.path, "test" ++ std.fs.path.sep_str);
+            const test_path = if (in_test_dir) entry.path["test".len + 1 ..] else entry.path;
+            if (isOwnProcessTest(package.name, test_path)) {
                 continue;
             }
             if (only_files) |wanted_files| {
-                const package_path = b.fmt("{s}/{s}", .{ package.name, entry.path });
+                const package_path = b.fmt("{s}/{s}", .{ package.name, test_path });
                 var is_wanted = false;
                 for (wanted_files) |wanted_file| {
                     if (std.mem.eql(u8, wanted_file, package_path)) {
@@ -674,7 +727,7 @@ fn addUnitTests(
             // import is written with the forward slashes an import path takes on every system.
             const import_path = try b.allocator.dupe(u8, entry.path);
             std.mem.replaceScalar(u8, import_path, std.fs.path.sep, '/');
-            try test_root_source.appendSlice(b.allocator, b.fmt("    _ = @import(\"{s}/src/test/{s}\");\n", .{ package.name, import_path }));
+            try test_root_source.appendSlice(b.allocator, b.fmt("    _ = @import(\"{s}/src/{s}\");\n", .{ package.name, import_path }));
         }
     }
     // The native-call tests live with each desktop platform's native app project, under a module name rather than a package.
@@ -702,6 +755,11 @@ fn addUnitTests(
         .optimize = optimize,
         .link_libc = true,
     });
+    // The telemetry package's tests compile its source into this module, and post to a server of their own, which needs a token to
+    // receive but not a real one. So they always get a fixed one, whatever the environment holds.
+    const telemetry_test_options = b.addOptions();
+    telemetry_test_options.addOption(?[]const u8, "source_token", "test-token");
+    tests.addOptions("telemetry_options", telemetry_test_options);
     var module_iterator = modules.iterator();
     while (module_iterator.next()) |entry| {
         tests.addImport(entry.key_ptr.*, entry.value_ptr.*);

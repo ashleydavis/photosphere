@@ -20,6 +20,7 @@ const main_state = @import("main-state.zig");
 const background_work = @import("background-work.zig");
 const saving_assets = @import("saving-assets.zig");
 const logExceptions = @import("log-exceptions.zig").logExceptions;
+const logging = @import("logging.zig");
 
 const TaskContext = ziggy.task_runner.TaskContext;
 const TaskServices = ziggy.task_runner.TaskServices;
@@ -168,6 +169,7 @@ pub const MainCommandRequest = std.json.Value;
 //  - set-sync-allowed: records whether the page's decision permits syncing automatically (`allowed`), and schedules a sync at once
 //    when it does, to catch up one that was waiting.
 //  - cancel-tasks: cancels the tasks of a source (`source`).
+//  - set-telemetry-enabled: turns telemetry on or off as `enabled` says.
 //
 // A payload with no command name is an unknown command called "undefined".
 //
@@ -193,6 +195,11 @@ pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io,
         if (allowed) {
             try state.scheduleSync(timers, io, log);
         }
+    }
+    else if (std.mem.eql(u8, command, "set-telemetry-enabled")) {
+        const enabled = payload == .object and payload.object.get("enabled") != null and payload.object.get("enabled").? == .bool and payload.object.get("enabled").?.bool;
+        logging.setTelemetryEnabled(io, enabled);
+        log.info(try std.fmt.allocPrint(allocator, "Telemetry set to {s}", .{if (enabled) "true" else "false"}));
     }
     else if (std.mem.eql(u8, command, "cancel-tasks")) {
         // The page's cancel. Cancelling in the worker pool drops the source's queued tasks, tells the workers running its tasks, and

@@ -216,6 +216,7 @@ export function mockPlatform(): IPlatformContext {
         markNewsAsShown: async () => {},
         toggleDevTools: () => {},
         setSyncAllowed: () => {},
+        setTelemetryEnabled: () => {},
         // Stories register action handlers on mount, so registering succeeds and does nothing.
         registerAction: () => noUnsubscribe,
         runAction: () => {

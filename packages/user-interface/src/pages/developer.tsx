@@ -9,7 +9,7 @@ import ListItem from "@mui/material/ListItem";
 import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
-import { Science, Speed, BugReport, ChevronRight, PlayArrow, PlaylistPlay, Layers } from "@mui/icons-material";
+import { Science, Speed, BugReport, ChevronRight, PlayArrow, PlaylistPlay, Layers, Sensors } from "@mui/icons-material";
 import { useDeveloper } from "../context/developer-context";
 import { useIsMobile } from "../lib/use-is-mobile";
 import { useUuidGenerator } from "../context/uuid-generator-context";
@@ -20,7 +20,7 @@ import { useUuidGenerator } from "../context/uuid-generator-context";
 //
 export function DeveloperPage(): React.JSX.Element {
     const navigate = useNavigate();
-    const { disableDeveloperMode, showFpsIndicator, toggleShowFpsIndicator, devToolsOpen, toggleDevTools } = useDeveloper();
+    const { disableDeveloperMode, showFpsIndicator, toggleShowFpsIndicator, devToolsOpen, toggleDevTools, telemetryEnabled, toggleTelemetry } = useDeveloper();
     const isMobile = useIsMobile();
     const uuidGenerator = useUuidGenerator();
 
@@ -135,6 +135,25 @@ export function DeveloperPage(): React.JSX.Element {
                             <ListItemButton sx={rowSx}>
                                 <ListItemIcon><BugReport /></ListItemIcon>
                                 <ListItemText primary="Developer tools" />
+                            </ListItemButton>
+                        </ListItem>
+
+                        <ListItem
+                            data-id="developer-tool-telemetry-toggle"
+                            onClick={() => toggleTelemetry()}
+                            disablePadding
+                            secondaryAction={
+                                <Switch
+                                    readOnly
+                                    size="medium"
+                                    checked={telemetryEnabled}
+                                    sx={{ pointerEvents: "none" }}
+                                    />
+                            }
+                            >
+                            <ListItemButton sx={rowSx}>
+                                <ListItemIcon><Sensors /></ListItemIcon>
+                                <ListItemText primary="Telemetry enabled" />
                             </ListItemButton>
                         </ListItem>
                     </List>

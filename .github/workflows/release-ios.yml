@@ -11,6 +11,9 @@ env:
   # Its release tags are <RELEASE_PLATFORM>-v1.2.3, and its GitHub release is zig-<that tag>.
   RELEASE_PLATFORM: "ios"
   RELEASE_PLATFORM_NAME: "iOS"
+  # The ingestion token is built into the app, and the smoke test of telemetry reads the data back with the query token.
+  BETTERSTACK_SOURCE_TOKEN: ${{ secrets.BETTERSTACK_SOURCE_TOKEN }}
+  BETTERSTACK_TEAM_TOKEN: ${{ secrets.BETTERSTACK_TEAM_TOKEN }}
 
 on:
   # Pushing this platform's version tag releases it.

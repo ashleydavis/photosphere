@@ -5,6 +5,8 @@ const utils = @import("utils-zig");
 const support = @import("test-support.zig");
 const main_state = @import("photosphere-core").main_state;
 const main_process = @import("photosphere-core").main_process;
+const logging = @import("photosphere-core").logging;
+const telemetry = @import("telemetry-prototype").telemetry;
 
 const TestApp = support.TestApp;
 
@@ -679,4 +681,44 @@ test "main-command set-sync-allowed false logs the decision as false" {
     defer app.stop();
     std.testing.allocator.free(try app.requestOk("main-command", "{\"command\":\"set-sync-allowed\",\"allowed\":false}"));
     try std.testing.expect(try consoleHas(&app, "Sync gate set to false"));
+}
+
+// Whether the telemetry test's sender has received the line the test logged.
+var telemetry_line_sent = false;
+
+//
+// The telemetry test's sender: notes when a payload holds the line the test logged.
+//
+fn recordTelemetrySend(io: std.Io, allocator: std.mem.Allocator, url: [:0]const u8, payload: []const u8) void {
+    _ = io;
+    _ = allocator;
+    _ = url;
+    if (std.mem.indexOf(u8, payload, "telemetry test line") != null) {
+        telemetry_line_sent = true;
+    }
+}
+
+test "main-command set-telemetry-enabled turns telemetry on and off, and onLog sends a line only while it is on" {
+    var app: TestApp = undefined;
+    try app.start();
+    defer app.stop();
+    const allocator = std.testing.allocator;
+    telemetry.sender = recordTelemetrySend;
+    defer telemetry.sender = telemetry.sendOverHttp;
+    telemetry_line_sent = false;
+    const line: ziggy.log.ILogLine = .{
+        .level = .info,
+        .message = "telemetry test line",
+        .error_text = null,
+        .tool_output = null,
+    };
+    try std.testing.expect(!telemetry.isEnabled());
+    logging.onLog(line);
+    allocator.free(try app.requestOk("main-command", "{\"command\":\"set-telemetry-enabled\",\"enabled\":true}"));
+    try std.testing.expect(telemetry.isEnabled());
+    try std.testing.expect(!telemetry_line_sent);
+    logging.onLog(line);
+    allocator.free(try app.requestOk("main-command", "{\"command\":\"set-telemetry-enabled\",\"enabled\":false}"));
+    try std.testing.expect(!telemetry.isEnabled());
+    try std.testing.expect(telemetry_line_sent);
 }

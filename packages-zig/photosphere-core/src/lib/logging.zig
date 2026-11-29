@@ -10,6 +10,7 @@ const std = @import("std");
 const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
+const telemetry = @import("telemetry-prototype").telemetry;
 
 const TaskContext = ziggy.task_runner.TaskContext;
 const TaskServices = ziggy.task_runner.TaskServices;
@@ -135,4 +136,49 @@ pub fn getLogDetailsMessageHandler(services: HandlerServices, timers: Timers, io
             }),
         },
     };
+}
+
+//
+// The app's on_log: sends every line the main thread's log writes to telemetry, which does nothing until telemetry is enabled. The
+// line is sent at once, because a batch waits for a thousand lines otherwise. A log function is given no Io, so this uses the
+// process-wide one.
+//
+pub fn onLog(line: ziggy.log.ILogLine) void {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const level: []const u8 = switch (line.level) {
+        .info, .event, .tool => "info",
+        .verbose, .debug => "debug",
+        .warn => "warn",
+        .@"error", .exception => "error",
+    };
+    telemetry.emitLog(io, .{
+        .level = level,
+        .message = line.message,
+        .attributes = &.{},
+    });
+    telemetry.flushThread(io);
+}
+
+//
+// Turns telemetry on or off, which does nothing when it already is as asked.
+//
+pub fn setTelemetryEnabled(io: std.Io, enabled: bool) void {
+    if (enabled == telemetry.isEnabled()) {
+        return;
+    }
+    if (enabled) {
+        // Telemetry keeps what it allocates until it is turned off, long after the handler that turned it on, so it is given the page allocator.
+        telemetry.initTelemetry(io, std.heap.page_allocator, reportTelemetryError);
+    }
+    else {
+        telemetry.deinitTelemetry(io);
+    }
+}
+
+//
+// Telemetry's error handler. It writes to stderr and not to the log, because the log sends its lines to telemetry.
+//
+fn reportTelemetryError(io: std.Io, err: anyerror) void {
+    _ = io;
+    utils.console.errorFormat("Telemetry error: {s}", .{@errorName(err)});
 }

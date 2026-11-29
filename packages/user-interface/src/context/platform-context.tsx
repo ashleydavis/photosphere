@@ -577,6 +577,11 @@ export interface IPlatformContext {
     setSyncAllowed: (allowed: boolean) => void;
 
     //
+    // Turns telemetry on or off in the host, which sends its log lines to the telemetry service while it is on.
+    //
+    setTelemetryEnabled: (enabled: boolean) => void;
+
+    //
     // Registers the frontend handler of one of the app's Ziggy actions, which runs whatever runs the action: its menu item, its
     // shortcut or runAction. Returns the call that removes it, so a component that registers on mount removes it on unmount.
     //

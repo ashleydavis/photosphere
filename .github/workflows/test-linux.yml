@@ -2,6 +2,12 @@
 # release would and publishes no release. It runs on every push to a branch and when started from the Actions tab.
 name: Test Linux
 
+# The Better Stack tokens: the ingestion token is built into the app, and the smoke test of telemetry reads the data back with the
+# query token. An app built without the ingestion token sends no telemetry.
+env:
+  BETTERSTACK_SOURCE_TOKEN: ${{ secrets.BETTERSTACK_SOURCE_TOKEN }}
+  BETTERSTACK_TEAM_TOKEN: ${{ secrets.BETTERSTACK_TEAM_TOKEN }}
+
 on:
   push:
     branches:

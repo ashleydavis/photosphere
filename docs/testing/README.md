@@ -207,6 +207,35 @@ The Zig CLI runs ImageMagick and FFmpeg from the libraries built into it and nev
 
 The format tests read images and videos made on the machine rather than committed, by `scripts/make-format-test-images.sh`. `zig build test` runs it first, and it keeps any files already there, so nothing has to be made by hand. It needs the installed ImageMagick and FFmpeg above.
 
+## The Better Stack tokens
+
+Telemetry sends the app's log lines to Better Stack, and the `72-telemetry` smoke test proves it by reading the lines back. Two environment variables carry the tokens, and neither is in the code:
+
+| Variable | What it is for |
+|---|---|
+| `BETTERSTACK_SOURCE_TOKEN` | The Better Stack source's ingestion token. `build.zig` reads it when the app is built and builds it in, so it must be set when the app is built. An app built without it sends no telemetry, and the unit tests need no token. |
+| `BETTERSTACK_TEAM_TOKEN` | The Better Stack query API token, which scenario 72 uses to read the rows back. Only the smoke test needs it, and it fails when it is not set. |
+
+Set both in your shell to run `bun run test:ziggy` or `bun run test:ziggy:and` with scenario 72.
+
+### Keeping the tokens in `.env.local`
+
+Keep them in `.env.local` at the repository root. The file is git-ignored, so it is never committed, and nothing else in the repository holds a token. It has one `NAME=value` line for each variable:
+
+```shell
+BETTERSTACK_SOURCE_TOKEN=<the ingestion token>
+BETTERSTACK_TEAM_TOKEN=<the query token>
+```
+
+Load it into the shell before every local build or test run, in the same shell that runs the command:
+
+```shell
+set -a; source .env.local; set +a
+bun run test:ziggy
+```
+
+`set -a` exports every variable the file defines, and `set +a` turns that off again. The same two lines work before `bun run test:ziggy:and`, `bun run tev` and `zig build`. An app built in a shell that has not loaded the file has no token and sends no telemetry, and scenario 72 fails because `BETTERSTACK_TEAM_TOKEN` is not set. Make the file readable only by you (`chmod 600 .env.local`), and never paste a token anywhere else. In GitHub Actions they are the repository secrets of the same names, which every release and test workflow passes to its build and smoke test steps through `env:`. A pull request from a fork gets no secrets, so scenario 72 fails there.
+
 ## UI stories
 
 The stories browser mounts every page, modal, dialog, and component in isolation with mock data, so each UI surface can be checked without seeding a real database. It is the main tool for reviewing how the UI looks, including how it fits on a small screen.
