@@ -19,7 +19,8 @@ Checks the result of a run started with `/test:auto-import-sync:start`, once imp
 - The one thing copied off the mobile is the `my-photos` replica, in step 2, because the local verify and the CSV need the database on this machine. It is copied with `adb exec-out run-as` and written under the project's `tmp/` only.
 - Report times in local time, never UTC.
 - Use `zig-out/bin/psi` from the repository root. If it is missing, build it with `bun run build:cli`.
-- Start every long command (the copy and both verifies) as a background command and read its result when it finishes. A foreground command is killed after ten minutes.
+- Start every long command (the copy, the record reads, both verifies and the compare) as a background command and read its result when it finishes. A foreground command is killed after ten minutes.
+- Run the steps in parallel, never one after another. Once the run is found finished, start the remote verify (step 6) and the remote record reads (step 4, over the asset IDs step 1 read) at the same time as the copy. Once the copy is checked, start the CSV rows (step 3), the local verify (step 5) and the compare (step 7) together. Write the CSV with `remote_check` and `remote_hash` empty as soon as its rows are built, without waiting for step 4, and fill those columns in when step 4 finishes.
 
 ## Check the run has finished
 
