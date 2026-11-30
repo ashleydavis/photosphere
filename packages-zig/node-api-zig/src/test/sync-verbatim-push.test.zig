@@ -8,6 +8,7 @@
 //
 
 const std = @import("std");
+const MemoryLog = @import("utils-zig").memory_log.MemoryLog;
 const MuteLog = @import("utils-zig").mute_log.MuteLog;
 const ILog = @import("utils-zig").log.ILog;
 const merkle_tree_zig = @import("merkle-tree-zig");
@@ -17,6 +18,7 @@ const node_api = @import("node-api-zig");
 const fixture_dirs = @import("fixture-dirs.zig");
 const MemoryStorage = @import("memory-storage.zig").MemoryStorage;
 const sync_helpers = @import("sync-test-helpers.zig");
+const virtual_time_io = @import("../../../utils-zig/src/test/virtual-time-io.zig");
 const merkle_tree = merkle_tree_zig.merkle_tree;
 const IStorage = storage_zig.storage.IStorage;
 const EncryptedStorage = storage_zig.encrypted_storage.EncryptedStorage;
@@ -222,4 +224,45 @@ test "is never verbatim when either side is not encrypted" {
 
     try std.testing.expectEqual(false, (try chooseHowToPushBytes(allocator, io, log, encrypted.storage.storage(), encrypted.raw.asStorage(), plain.asStorage(), plain.asStorage())).verbatim);
     try std.testing.expectEqual(false, (try chooseHowToPushBytes(allocator, io, log, plain.asStorage(), plain.asStorage(), encrypted.storage.storage(), encrypted.raw.asStorage())).verbatim);
+}
+
+//
+// Goal: verify that pushing a file from an unencrypted database to an encrypted database commits
+// the file into the target database's merkle tree and stores readable bytes without copy errors.
+// Method: create an unencrypted source holding one asset and an empty encrypted target with the
+// same database id, run pushFiles using chooseHowToPushBytes, and assert no errors were logged,
+// the file is recorded in the target merkle tree and it decrypts back to the original bytes.
+//
+test "pushes a file from an unencrypted database to an encrypted database" {
+    const memory = try MemoryLog.init(std.testing.allocator, .{
+        .verbose = false,
+        .debug = false,
+        .tools = false,
+    });
+    defer memory.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
+    virtualTime.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
+    defer virtualTime.deinit();
+    const io = virtualTime.io();
+    var capture: sync_helpers.Capture = undefined;
+    capture.start(allocator);
+    defer capture.stop();
+
+    var source = MemoryStorage.init(allocator);
+    try fillDatabase(allocator, io, memory.log, source.asStorage(), &.{fileName});
+    const target = try makeEncryptedDatabase(allocator, io, memory.log, try makeKeys(allocator, "ts"), &.{});
+
+    const bytes = try chooseHowToPushBytes(allocator, io, memory.log, source.asStorage(), source.asStorage(), target.storage.storage(), target.raw.asStorage());
+    try std.testing.expectEqual(false, bytes.verbatim);
+
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), bytes);
+
+    try std.testing.expectEqualStrings("", memory.stderr());
+    const targetTree = (try merkle_tree.loadTree(allocator, io, memory.log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    const targetInfo = try merkle_tree.getItemInfo(&targetTree, fileName);
+    try std.testing.expect(targetInfo != null);
+    try std.testing.expectEqualStrings(try contentsOf(allocator, fileName), (try target.storage.storage().read(allocator, io, memory.log, fileName)).?);
 }

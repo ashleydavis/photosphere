@@ -778,7 +778,8 @@ const PushState = struct {
         // three attempts each, and the sync copied nothing at all for as long as it was left running.
         //
         const writeStartedAt = now(io);
-        const verifiedByTheStore = try self.bytes.target.writeStreamHashed(allocator, io, fileName, sourceFileInfo.contentType, readStream.reader(), self.bytes.source.readableLength(storedInfo), hashForTheStore);
+        const sourceLength = self.bytes.source.readableLength(storedInfo);
+        const verifiedByTheStore = try self.bytes.target.writeStreamHashed(allocator, io, fileName, sourceFileInfo.contentType, readStream.reader(), sourceLength, hashForTheStore);
         self.millisecondsWriting += now(io) - writeStartedAt;
         self.bytesCopied += sourceTreeInfo.length;
 
@@ -793,8 +794,12 @@ const PushState = struct {
                     return errors.throwError("Hash of copied file {s} is different to the source hash.", .{fileName});
                 }
             }
-            else if (copiedFileInfo.length != storedInfo.length) {
-                return errors.throwError("Copied file {s} is {d} bytes at the target and {d} at the source.", .{ fileName, copiedFileInfo.length, storedInfo.length });
+            else if (self.bytes.target.readableLength(copiedFileInfo)) |targetLength| {
+                if (sourceLength) |expectedLength| {
+                    if (targetLength != expectedLength) {
+                        return errors.throwError("Copied file {s} is {d} bytes at the target and {d} at the source.", .{ fileName, targetLength, expectedLength });
+                    }
+                }
             }
         }
 
