@@ -1,14 +1,14 @@
 ---
-description: Reset the Android auto import and sync test and start a new run. Asks whether to run it automatically or manually, asks twice before deleting anything, then sets up automatic import into a partial replica on the mobile that syncs to a new folder in the S3 test bucket.
+description: Reset the Android auto import and sync test and start a new run. Asks whether to run it automatically or manually, asks twice before deleting anything, then sets up automatic import into a partial replica on the mobile that syncs to a new encrypted folder in the S3 test bucket.
 ---
 
 # Start the auto import and sync test
 
-Tests automatic import and syncing on a real Android mobile: a database in an S3 bucket, a partial replica of it on the mobile as the default database, automatic import into the replica and background syncing to the bucket. Check on a run with `/test:auto-import-sync:check`, and verify it with `/test:auto-import-sync:verify` once it has finished.
+Tests automatic import and syncing on a real Android mobile: an encrypted database in an S3 bucket, a partial replica of it on the mobile as the default database, automatic import into the replica and background syncing to the bucket. Check on a run with `/test:auto-import-sync:check`, and verify it with `/test:auto-import-sync:verify` once it has finished.
 
 - The bucket is `photosphere-test-bucket-1`.
 - Each run's database is a folder in it named `psi-test-<number>`. The current run's folder is the only `psi-test-` folder in the bucket: list the bucket's top level to find it. The new run's folder is the next number, or `psi-test-1` when there is none.
-- The database entry on this machine and on the mobile is named `do-test`, and the replica on the mobile is named `my-photos`.
+- The database entry on this machine and on the mobile is named `do-test`, its encryption key in the vault is named `do-test-key` and the replica on the mobile is named `my-photos`.
 
 ## Rules
 
@@ -51,13 +51,13 @@ The reset deletes data from a real device, so it needs two separate confirmation
 
 ## Set up the new run
 
-1. Create the new database in the bucket and put one photo in it:
-    - `psi init --db s3:photosphere-test-bucket-1/<new folder> --yes`
-    - `psi dbs add --yes --name do-test --path s3:photosphere-test-bucket-1/<new folder> --s3-cred default:s3`
-    - `psi add --db s3:photosphere-test-bucket-1/<new folder> <one distinctive photo> --yes`
+1. Create the new encrypted database in the bucket and put one photo in it:
+    - `psi init --db s3:photosphere-test-bucket-1/<new folder> --key do-test-key --generate-key --yes`
+    - `psi dbs add --yes --name do-test --path s3:photosphere-test-bucket-1/<new folder> --s3-cred default:s3 --encryption-key do-test-key`
+    - `psi add --db s3:photosphere-test-bucket-1/<new folder> --key do-test-key <one distinctive photo> --yes`
 2. Install and start the app: `bun run android -- --target <serial>`. Check `run-as au.com.codecapers.photosphere.ziggy ls files` finds no files directory, so it starts with no data.
 3. Set up the app on the mobile. In automatic mode, drive the mobile with adb taps. Only take a screenshot into the project's `tmp/` when necessary (when you do not know where a control is, or when a tap may not have taken effect). Prefer reading `files/config.toml` or `files/databases.toml` over taking screenshots to check state. The screen is 1080 by 2400. Menus, drawers and sheets slide in, so if a screenshot shows one still moving, take another before tapping. In manual mode, walk the human through these steps instead.
-    - **Receive the database.** Open the menu, **Manage Databases**, the page's **⋮**, **Receive database**. Type a four-digit code into the field. The keyboard moves **Start** up the screen, so take a screenshot if you need its position before tapping it. Straight after tapping it, run `psi dbs send --name do-test --code <code> --yes`. Check the review screen shows the new path and **Import S3 credentials (default:s3)** is ticked, then press **Save** and **Close**.
+    - **Receive the database.** Open the menu, **Manage Databases**, the page's **⋮**, **Receive database**. Type a four-digit code into the field. The keyboard moves **Start** up the screen, so take a screenshot if you need its position before tapping it. Straight after tapping it, run `psi dbs send --name do-test --code <code> --yes`. Check the review screen shows the new path, **Import S3 credentials (default:s3)** is ticked and the encryption key (`do-test-key`) is ticked, then press **Save** and **Close**.
     - **Replicate.** Press **⋮** on `do-test` and **Replicate**. The first tap on the menu sometimes closes it without opening the dialog: if it does, tap again. Leave **File system** and **Partial**, type `my-photos` as the destination path, hide the keyboard with Back and press **Start replication**. Wait for "Replication completed", then **Close**.
     - **Set the default.** Press **⋮** on `my-photos` and **Set as default**. Check the mobile's `files/config.toml` has `default_database_path = "my-photos"` under `[auto_import]`.
     - **Start automatic import and syncing.** Open the menu, **Configuration**. Turn on **Automatic import**, press **Allow all** for photos and **Allow** for notifications. Turn on **Enable syncing**. Check `files/config.toml` has the `[auto_import]` and `[sync]` tables, each with `enabled = true`.
