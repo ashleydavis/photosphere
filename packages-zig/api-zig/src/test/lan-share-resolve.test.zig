@@ -16,7 +16,9 @@ const errors = utils.errors;
 // real. 2048 bits keeps the tests fast.
 //
 fn generatePrivateKeyPem(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
-    return (try encryption.node_crypto.generateKeyPairSync(allocator, io, 2048)).privateKey;
+    const keyPair = try encryption.node_crypto.generateKeyPairSync(allocator, io, 2048);
+    allocator.free(keyPair.publicKey);
+    return keyPair.privateKey;
 }
 
 //
@@ -24,18 +26,18 @@ fn generatePrivateKeyPem(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
 //
 fn publicKeyPemOf(allocator: std.mem.Allocator, privateKeyPem: []const u8) ![]const u8 {
     const privateKey = try encryption.node_crypto.createPrivateKey(allocator, privateKeyPem);
+    defer privateKey.destroy(allocator);
     return encryption.key_utils.exportPublicKeyToPem(allocator, encryption.node_crypto.createPublicKeyFromPrivateKey(privateKey));
 }
 
 test "resolves database payload with all secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
     try test_vault.clearTestVault(allocator, io);
     const privateKeyPem = try generatePrivateKeyPem(allocator, io);
+    defer allocator.free(privateKeyPem);
     const vault = try getVault("plaintext");
     try vault.set(allocator, io, .{
         .name = "abc12345",
@@ -63,6 +65,13 @@ test "resolves database payload with all secrets" {
     };
 
     const payload = try resolveDatabaseSharePayload(allocator, io, entry, null);
+    defer allocator.free(payload.encryptionKey.?.privateKeyPem);
+    defer allocator.free(payload.encryptionKey.?.publicKeyPem.?);
+    defer allocator.free(payload.geocodingKey.?.apiKey);
+    defer allocator.free(payload.s3Credentials.?.region.?);
+    defer allocator.free(payload.s3Credentials.?.accessKeyId.?);
+    defer allocator.free(payload.s3Credentials.?.secretAccessKey.?);
+    defer allocator.free(payload.s3Credentials.?.endpoint.?);
 
     try std.testing.expectEqualStrings("database", payload.type);
     try std.testing.expectEqualStrings("my-photos", payload.name);
@@ -78,16 +87,16 @@ test "resolves database payload with all secrets" {
 
     try std.testing.expectEqualStrings("def67890", payload.encryptionKey.?.name);
     try std.testing.expectEqualStrings(privateKeyPem, payload.encryptionKey.?.privateKeyPem);
-    try std.testing.expectEqualStrings(try publicKeyPemOf(allocator, privateKeyPem), payload.encryptionKey.?.publicKeyPem.?);
+    const expectedPublicKeyPem = try publicKeyPemOf(allocator, privateKeyPem);
+    defer allocator.free(expectedPublicKeyPem);
+    try std.testing.expectEqualStrings(expectedPublicKeyPem, payload.encryptionKey.?.publicKeyPem.?);
 
     try std.testing.expectEqualStrings("ghi11111", payload.geocodingKey.?.name);
     try std.testing.expectEqualStrings("geo-key-123", payload.geocodingKey.?.apiKey);
 }
 
 test "resolves database payload with no secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
     const entry: IShareDatabaseConfig = .{
@@ -106,9 +115,7 @@ test "resolves database payload with no secrets" {
 }
 
 test "resolves database payload when secret ID exists but vault entry is missing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -126,14 +133,13 @@ test "resolves database payload when secret ID exists but vault entry is missing
 }
 
 test "derives publicKeyPem from raw-PEM encryption-key value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
     try test_vault.clearTestVault(allocator, io);
     const privateKeyPem = try generatePrivateKeyPem(allocator, io);
+    defer allocator.free(privateKeyPem);
     const vault = try getVault("plaintext");
     try vault.set(allocator, io, .{
         .name = "raw-pem-key",
@@ -148,19 +154,21 @@ test "derives publicKeyPem from raw-PEM encryption-key value" {
     };
 
     const payload = try resolveDatabaseSharePayload(allocator, io, entry, null);
+    defer allocator.free(payload.encryptionKey.?.privateKeyPem);
+    defer allocator.free(payload.encryptionKey.?.publicKeyPem.?);
 
     try std.testing.expectEqualStrings(privateKeyPem, payload.encryptionKey.?.privateKeyPem);
     try std.testing.expect(std.mem.startsWith(u8, payload.encryptionKey.?.publicKeyPem.?, "-----BEGIN PUBLIC KEY-----\n"));
-    try std.testing.expectEqualStrings(try publicKeyPemOf(allocator, privateKeyPem), payload.encryptionKey.?.publicKeyPem.?);
+    const expectedPublicKeyPem = try publicKeyPemOf(allocator, privateKeyPem);
+    defer allocator.free(expectedPublicKeyPem);
+    try std.testing.expectEqualStrings(expectedPublicKeyPem, payload.encryptionKey.?.publicKeyPem.?);
 }
 
 //
 // Credentials stored without a region are shared without one (the field is left out of the payload).
 //
 test "S3 credentials without a region are shared without one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -179,6 +187,8 @@ test "S3 credentials without a region are shared without one" {
     };
 
     const payload = try resolveDatabaseSharePayload(allocator, io, entry, null);
+    defer allocator.free(payload.s3Credentials.?.accessKeyId.?);
+    defer allocator.free(payload.s3Credentials.?.secretAccessKey.?);
     try std.testing.expect(payload.s3Credentials.?.region == null);
     try std.testing.expectEqualStrings("AKID", payload.s3Credentials.?.accessKeyId.?);
     try std.testing.expectEqualStrings("SECRET", payload.s3Credentials.?.secretAccessKey.?);
@@ -186,9 +196,7 @@ test "S3 credentials without a region are shared without one" {
 }
 
 test "an S3 secret with a repeated key is read with its last value, as JSON.parse reads it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -207,13 +215,14 @@ test "an S3 secret with a repeated key is read with its last value, as JSON.pars
     };
 
     const payload = try resolveDatabaseSharePayload(allocator, io, entry, null);
+    defer allocator.free(payload.s3Credentials.?.region.?);
+    defer allocator.free(payload.s3Credentials.?.accessKeyId.?);
+    defer allocator.free(payload.s3Credentials.?.secretAccessKey.?);
     try std.testing.expectEqualStrings("second", payload.s3Credentials.?.region.?);
 }
 
 test "resolves secret share payload" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -225,20 +234,21 @@ test "resolves secret share payload" {
     });
 
     const payload = try resolveSecretSharePayload(allocator, io, "abc12345", null);
+    defer allocator.free(payload.secretType);
+    defer allocator.free(payload.value);
 
     try std.testing.expectEqualStrings("secret", payload.type);
     try std.testing.expectEqualStrings("s3-credentials", payload.secretType);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, payload.value, .{});
-    try std.testing.expectEqualStrings("us-east-1", parsed.object.get("region").?.string);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, payload.value, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("us-east-1", parsed.value.object.get("region").?.string);
 }
 
 test "resolves secret share payload throws when secret not found" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
 
-    try std.testing.expectError(error.Thrown, resolveSecretSharePayload(arena.allocator(), std.testing.io, "nonexistent", null));
+    try std.testing.expectError(error.Thrown, resolveSecretSharePayload(std.testing.allocator, std.testing.io, "nonexistent", null));
     try std.testing.expectEqualStrings("Secret \"nonexistent\" not found in vault.", errors.lastErrorMessage());
 }
 
@@ -263,9 +273,7 @@ fn resolveWithS3Value(allocator: std.mem.Allocator, io: std.Io, value: []const u
 }
 
 test "S3 credentials that are not an object share no fields, like reading properties of a primitive" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -277,9 +285,7 @@ test "S3 credentials that are not an object share no fields, like reading proper
 }
 
 test "S3 credentials of null throw like reading a property of null" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -289,9 +295,7 @@ test "S3 credentials of null throw like reading a property of null" {
 }
 
 test "an S3 credentials field that is not text is refused" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();

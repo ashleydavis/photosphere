@@ -47,7 +47,9 @@ fn storedEntry(name: []const u8, data: []const u8) IEntry {
 //
 fn buildZip(allocator: std.mem.Allocator, entries: []const IEntry) ![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
     const offsets = try allocator.alloc(u32, entries.len);
+    defer allocator.free(offsets);
     for (entries, offsets) |entry, *offset| {
         offset.* = @intCast(bytes.items.len);
         const checksum = std.hash.Crc32.hash(entry.stored);
@@ -96,7 +98,7 @@ fn buildZip(allocator: std.mem.Allocator, entries: []const IEntry) ![]u8 {
     try appendInt(allocator, &bytes, u32, directorySize);
     try appendInt(allocator, &bytes, u32, directoryStart);
     try appendInt(allocator, &bytes, u16, 0);
-    return bytes.items;
+    return bytes.toOwnedSlice(allocator);
 }
 
 //
@@ -113,7 +115,6 @@ fn appendInt(allocator: std.mem.Allocator, bytes: *std.ArrayList(u8), comptime I
 //
 const Sandbox = struct {
     // Allocates everything the test makes.
-    arena: std.heap.ArenaAllocator,
 
     // The absolute path of the folder.
     directory: []const u8,
@@ -122,8 +123,7 @@ const Sandbox = struct {
     // Makes the folder in place.
     //
     fn init(self: *Sandbox) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        self.directory = try temp_dirs.makeTempDir(self.arena.allocator(), io, "zip-utils");
+        self.directory = try temp_dirs.makeTempDir(std.testing.allocator, io, "zip-utils");
     }
 
     //
@@ -131,14 +131,14 @@ const Sandbox = struct {
     //
     fn deinit(self: *Sandbox) void {
         temp_dirs.removeTempDir(io, self.directory);
-        self.arena.deinit();
+        std.testing.allocator.free(self.directory);
     }
 
     //
     // Gets the allocator of the test.
     //
-    fn allocator(self: *Sandbox) std.mem.Allocator {
-        return self.arena.allocator();
+    fn allocator(_: *Sandbox) std.mem.Allocator {
+        return std.testing.allocator;
     }
 
     //
@@ -146,9 +146,11 @@ const Sandbox = struct {
     //
     fn writeZip(self: *Sandbox, name: []const u8, entries: []const IEntry) ![]const u8 {
         const path = try std.fs.path.join(self.allocator(), &.{ self.directory, name });
+        const zipData = try buildZip(self.allocator(), entries);
+        defer self.allocator().free(zipData);
         try std.Io.Dir.cwd().writeFile(io, .{
             .sub_path = path,
-            .data = try buildZip(self.allocator(), entries),
+            .data = zipData,
         });
         return path;
     }
@@ -170,8 +172,10 @@ test "extractFileFromZip returns the contents of a stored file" {
         storedEntry("a.txt", "first"),
         storedEntry("folder/b.txt", "second"),
     });
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZip(sandbox.allocator(), io, path, "folder/b.txt");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualStrings("second", contents);
 }
@@ -189,8 +193,10 @@ test "extractFileFromZip returns the contents of a deflated file" {
             .method = 8,
         },
     });
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZip(sandbox.allocator(), io, path, "hello.txt");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualStrings("hello", contents);
 }
@@ -200,9 +206,12 @@ test "extractFileFromZip fails for a file the zip does not hold" {
     try sandbox.init();
     defer sandbox.deinit();
     const path = try sandbox.writeZip("photos.zip", &.{storedEntry("a.txt", "first")});
+    defer sandbox.allocator().free(path);
 
+    const expectedMessage = try std.fmt.allocPrint(sandbox.allocator(), "File \"missing.txt\" not found in zip \"{s}\"", .{path});
+    defer sandbox.allocator().free(expectedMessage);
     try expectThrown(
-        try std.fmt.allocPrint(sandbox.allocator(), "File \"missing.txt\" not found in zip \"{s}\"", .{path}),
+        expectedMessage,
         zip_utils.extractFileFromZip(sandbox.allocator(), io, path, "missing.txt"),
     );
 }
@@ -212,9 +221,12 @@ test "extractFileFromZip fails for a directory" {
     try sandbox.init();
     defer sandbox.deinit();
     const path = try sandbox.writeZip("photos.zip", &.{storedEntry("folder/", "")});
+    defer sandbox.allocator().free(path);
 
+    const expectedMessage = try std.fmt.allocPrint(sandbox.allocator(), "File \"folder/\" not found in zip \"{s}\"", .{path});
+    defer sandbox.allocator().free(expectedMessage);
     try expectThrown(
-        try std.fmt.allocPrint(sandbox.allocator(), "File \"folder/\" not found in zip \"{s}\"", .{path}),
+        expectedMessage,
         zip_utils.extractFileFromZip(sandbox.allocator(), io, path, "folder/"),
     );
 }
@@ -224,6 +236,7 @@ test "extractFileFromZip fails for data that is not a zip" {
     try sandbox.init();
     defer sandbox.deinit();
     const path = try std.fs.path.join(sandbox.allocator(), &.{ sandbox.directory, "not-a-zip.zip" });
+    defer sandbox.allocator().free(path);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = path,
         .data = "this is not a zip file",
@@ -238,9 +251,12 @@ test "extractNestedZipFromParent returns the nested zip as it is held in the par
     try sandbox.init();
     defer sandbox.deinit();
     const inner = try buildZip(sandbox.allocator(), &.{storedEntry("inner.txt", "inside")});
+    defer sandbox.allocator().free(inner);
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("nested.zip", inner)});
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractNestedZipFromParent(sandbox.allocator(), io, path, "nested.zip");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualSlices(u8, inner, contents);
 }
@@ -250,9 +266,12 @@ test "extractNestedZipFromParent fails for a nested zip the parent does not hold
     try sandbox.init();
     defer sandbox.deinit();
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("a.txt", "first")});
+    defer sandbox.allocator().free(path);
 
+    const expectedMessage = try std.fmt.allocPrint(sandbox.allocator(), "Nested zip file \"nested.zip\" not found in parent zip \"{s}\"", .{path});
+    defer sandbox.allocator().free(expectedMessage);
     try expectThrown(
-        try std.fmt.allocPrint(sandbox.allocator(), "Nested zip file \"nested.zip\" not found in parent zip \"{s}\"", .{path}),
+        expectedMessage,
         zip_utils.extractNestedZipFromParent(sandbox.allocator(), io, path, "nested.zip"),
     );
 }
@@ -262,8 +281,10 @@ test "extractFileFromZipRecursive returns a file that is directly in the zip" {
     try sandbox.init();
     defer sandbox.deinit();
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("folder/a.txt", "first")});
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZipRecursive(sandbox.allocator(), io, path, "folder/a.txt");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualStrings("first", contents);
 }
@@ -273,9 +294,12 @@ test "extractFileFromZipRecursive returns a file in a zip inside the zip" {
     try sandbox.init();
     defer sandbox.deinit();
     const inner = try buildZip(sandbox.allocator(), &.{storedEntry("photos/inner.txt", "inside")});
+    defer sandbox.allocator().free(inner);
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("takeout/nested.zip", inner)});
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZipRecursive(sandbox.allocator(), io, path, "takeout/nested.zip/photos/inner.txt");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualStrings("inside", contents);
 }
@@ -285,9 +309,12 @@ test "extractFileFromZipRecursive reads a path written with backslashes" {
     try sandbox.init();
     defer sandbox.deinit();
     const inner = try buildZip(sandbox.allocator(), &.{storedEntry("photos/inner.txt", "inside")});
+    defer sandbox.allocator().free(inner);
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("takeout/nested.zip", inner)});
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZipRecursive(sandbox.allocator(), io, path, "takeout\\nested.zip\\photos\\inner.txt");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualStrings("inside", contents);
 }
@@ -297,10 +324,14 @@ test "extractFileFromZipRecursive fails for a file the nested zip does not hold"
     try sandbox.init();
     defer sandbox.deinit();
     const inner = try buildZip(sandbox.allocator(), &.{storedEntry("inner.txt", "inside")});
+    defer sandbox.allocator().free(inner);
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("nested.zip", inner)});
+    defer sandbox.allocator().free(path);
 
+    const expectedMessage = try std.fmt.allocPrint(sandbox.allocator(), "File \"missing.txt\" not found in nested zip \"nested.zip\" within \"{s}\"", .{path});
+    defer sandbox.allocator().free(expectedMessage);
     try expectThrown(
-        try std.fmt.allocPrint(sandbox.allocator(), "File \"missing.txt\" not found in nested zip \"nested.zip\" within \"{s}\"", .{path}),
+        expectedMessage,
         zip_utils.extractFileFromZipRecursive(sandbox.allocator(), io, path, "nested.zip/missing.txt"),
     );
 }
@@ -310,9 +341,12 @@ test "extractFileFromZipRecursive treats a name ending in .zip as a file when it
     try sandbox.init();
     defer sandbox.deinit();
     const inner = try buildZip(sandbox.allocator(), &.{storedEntry("inner.txt", "inside")});
+    defer sandbox.allocator().free(inner);
     const path = try sandbox.writeZip("outer.zip", &.{storedEntry("nested.zip", inner)});
+    defer sandbox.allocator().free(path);
 
     const contents = try zip_utils.extractFileFromZipRecursive(sandbox.allocator(), io, path, "nested.zip");
+    defer sandbox.allocator().free(contents);
 
     try std.testing.expectEqualSlices(u8, inner, contents);
 }

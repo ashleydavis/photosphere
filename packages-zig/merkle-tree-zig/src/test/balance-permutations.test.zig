@@ -41,13 +41,13 @@ fn isTreeBalanced(sortNode: ?*const SortNode) bool {
 // Checks that every permutation of the names builds a balanced tree.
 //
 fn expectAllPermutationsBalanced(names: []const []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const permutations = try generatePermutations(allocator, names);
+    defer merkle_verify.freePermutations(allocator, permutations);
     for (permutations, 0..) |permutation, index| {
-        const merkleTree = try buildTree(allocator, permutation);
+        var merkleTree = try buildTree(allocator, permutation);
+        defer merkleTree.deinit(allocator);
         if (!isTreeBalanced(merkleTree.sort)) {
             std.debug.print("Permutation {d} is unbalanced: {any}\n", .{ index + 1, permutation });
             return error.TestUnexpectedResult;
@@ -68,15 +68,15 @@ test "5 files permutation N should result in balanced tree" {
 }
 
 test "verify balance criteria matches rebalanceTree function" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Test that our balance checking logic matches the rebalanceTree function's criteria
     const permutations = try generatePermutations(allocator, &.{ "a", "b", "c", "d", "e" });
+    defer merkle_verify.freePermutations(allocator, permutations);
 
     for (permutations) |permutation| {
-        const merkleTree = try buildTree(allocator, permutation);
+        var merkleTree = try buildTree(allocator, permutation);
+        defer merkleTree.deinit(allocator);
 
         if (merkleTree.sort) |sort| {
             // Check if our balance function thinks it needs rebalancing
@@ -84,6 +84,9 @@ test "verify balance criteria matches rebalanceTree function" {
 
             // Check if rebalanceTree would change the tree
             const rebalanced = try merkle_tree.rebalanceTree(allocator, sort);
+            // A rotating rebalance destroys the input node, so the tree no longer owns it.
+            merkleTree.sort = null;
+            defer merkle_verify.freeSortTree(allocator, rebalanced);
             const needsRebalancing = rebalanced != sort;
 
             // Our balance check should match the rebalanceTree behavior

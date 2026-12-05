@@ -26,18 +26,14 @@ test "windows_native_calls.call writes what the background work reports to stand
     defer console_err.deinit();
     utils.console.setCapture(&console_out.writer, &console_err.writer);
     defer utils.console.setCapture(null, null);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = (try windows_native_calls.call(arena.allocator(), "backgroundLog", "{\"error\":false,\"message\":\"Synced 3 files.\"}")).?;
+    const result = (try windows_native_calls.call(std.testing.allocator, "backgroundLog", "{\"error\":false,\"message\":\"Synced 3 files.\"}")).?;
     try std.testing.expectEqualStrings("null", result);
     try std.testing.expectEqualStrings("Synced 3 files.\n", console_err.written());
     try std.testing.expectEqualStrings("", console_out.written());
 }
 
 test "windows_native_calls.call refuses a background report it cannot read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, windows_native_calls.call(arena.allocator(), "backgroundLog", "{\"message\":3}"));
+    try std.testing.expectError(error.Thrown, windows_native_calls.call(std.testing.allocator, "backgroundLog", "{\"message\":3}"));
     try std.testing.expectEqualStrings("backgroundLog needs {\"error\": true or false, \"message\": text}, and was given {\"message\":3}.", utils.errors.lastErrorMessage());
 }
 

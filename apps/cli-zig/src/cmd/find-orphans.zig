@@ -49,37 +49,65 @@ pub fn findOrphansCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
 
     log.info("");
     log.info("Finding orphaned files in database:");
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, loaded.databaseDir)}));
+    const cyanDatabaseDir = try pc.cyan(allocator, loaded.databaseDir);
+    defer allocator.free(cyanDatabaseDir);
+    const databaseLine = try std.fmt.allocPrint(allocator, "  Database: {s}", .{cyanDatabaseDir});
+    defer allocator.free(databaseLine);
+    log.info(databaseLine);
     log.info("");
 
     // Load merkle tree
     writeProgress(log, "Loading merkle tree...");
     const merkleTree = try loadMerkleTree(allocator, io, log, assetStorage) orelse {
         clearProgressMessage(log);
-        log.info(try pc.red(allocator, "Error: Failed to load merkle tree"));
-        exit(io, log, 1);
+        const errorLine = try pc.red(allocator, "Error: Failed to load merkle tree");
+        defer allocator.free(errorLine);
+        log.info(errorLine);
+        exit(io, allocator, log, 1);
     };
 
     // Find orphans
     writeProgress(log, "Scanning for orphaned files...");
     const orphans = try findOrphans(allocator, io, log, assetStorage, &merkleTree);
+    defer {
+        for (orphans) |orphan| {
+            allocator.free(orphan);
+        }
+        allocator.free(orphans);
+    }
     clearProgressMessage(log);
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CB} Orphaned Files")));
+    const blueHeading = try pc.blue(allocator, "\u{1F4CB} Orphaned Files");
+    defer allocator.free(blueHeading);
+    const boldHeading = try pc.bold(allocator, blueHeading);
+    defer allocator.free(boldHeading);
+    log.info(boldHeading);
     log.info("");
 
     if (orphans.len == 0) {
-        log.info(try pc.green(allocator, "\u{2713} No orphaned files found"));
+        const noOrphans = try pc.green(allocator, "\u{2713} No orphaned files found");
+        defer allocator.free(noOrphans);
+        log.info(noOrphans);
     }
     else {
         for (orphans) |file| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{2717}"), file }));
+            const redCross = try pc.red(allocator, "\u{2717}");
+            defer allocator.free(redCross);
+            const fileLine = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ redCross, file });
+            defer allocator.free(fileLine);
+            log.info(fileLine);
         }
         log.info("");
-        log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  Found {d} orphaned file(s) that exist in storage but are not tracked in the merkle tree.", .{orphans.len})));
-        log.info(try pc.yellow(allocator, "     Use 'psi remove-orphans' to remove them."));
+        const warningText = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  Found {d} orphaned file(s) that exist in storage but are not tracked in the merkle tree.", .{orphans.len});
+        defer allocator.free(warningText);
+        const yellowWarning = try pc.yellow(allocator, warningText);
+        defer allocator.free(yellowWarning);
+        log.info(yellowWarning);
+        const hint = try pc.yellow(allocator, "     Use 'psi remove-orphans' to remove them.");
+        defer allocator.free(hint);
+        log.info(hint);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

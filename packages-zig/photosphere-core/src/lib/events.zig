@@ -60,6 +60,7 @@ pub fn sendEvent(sink: anytype, io: std.Io, arena: std.mem.Allocator, event_type
         .type = event_type,
         .data = payload,
     });
+    defer arena.free(data_json);
     if (@TypeOf(sink) == ziggy.task_runner.TaskServices) {
         try sink.sendEvent(io, arena, .{
             .type = APP_EVENT_TYPE,

@@ -78,7 +78,7 @@ pub fn processVersion() []const u8 {
 //
 // The current working directory (`process.cwd()`).
 //
-pub fn processCwd(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
+pub fn processCwd(allocator: std.mem.Allocator, io: std.Io) ![:0]u8 {
     return std.process.currentPathAlloc(io, allocator);
 }
 
@@ -171,7 +171,7 @@ pub const FileLogger = struct {
     //
     // The termination callback: closes the log.
     //
-    fn closeCallback(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
+    fn closeCallback(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
         _ = io;
         _ = exitCode;
         const self: *FileLogger = @ptrCast(@alignCast(context.?));
@@ -193,23 +193,36 @@ pub const FileLogger = struct {
         // outright, so with os.tmpdir every CLI process in the suite shared /tmp/photosphere/logs and one
         // process clearing the cache pulled the log directory out from under every other one. It now
         // deletes only the named database's cache directory, but the isolation is still worth having.
-        const photosphereTempDir = try node_utils.path.join(allocator, &.{ try node_utils.fs.getProcessTmpDir(allocator, io), "photosphere" });
+        const processTempDir = try node_utils.fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(processTempDir);
+        const photosphereTempDir = try node_utils.path.join(allocator, &.{ processTempDir, "photosphere" });
+        defer allocator.free(photosphereTempDir);
         const logsDir = try node_utils.path.join(allocator, &.{ photosphereTempDir, "logs" });
+        defer allocator.free(logsDir);
         try ensureDirSync(io, logsDir);
 
         // Create log file with timestamp
         const isoString = try startTime.toISOString(allocator);
+        defer allocator.free(isoString);
         const timestamp = try allocator.dupe(u8, isoString[0..19]);
+        defer allocator.free(timestamp);
         for (timestamp) |*character| {
             if (character.* == ':' or character.* == '.') {
                 character.* = '-';
             }
         }
-        const logFile = try node_utils.path.join(allocator, &.{ logsDir, try std.mem.concat(allocator, u8, &.{ "psi-", timestamp, ".log" }) });
-        const errorLogFile = try node_utils.path.join(allocator, &.{ logsDir, try std.mem.concat(allocator, u8, &.{ "psi-", timestamp, "-errors.log" }) });
+        const logFileName = try std.mem.concat(allocator, u8, &.{ "psi-", timestamp, ".log" });
+        defer allocator.free(logFileName);
+        const logFile = try node_utils.path.join(allocator, &.{ logsDir, logFileName });
+        errdefer allocator.free(logFile);
+        const errorLogFileName = try std.mem.concat(allocator, u8, &.{ "psi-", timestamp, "-errors.log" });
+        defer allocator.free(errorLogFileName);
+        const errorLogFile = try node_utils.path.join(allocator, &.{ logsDir, errorLogFileName });
+        errdefer allocator.free(errorLogFile);
 
         // Create the logger instance
         const logger = try allocator.create(FileLogger);
+        errdefer allocator.destroy(logger);
         try logger.init(allocator, io, toolRunner, consoleLogger, command, logFile, errorLogFile, startTime);
 
         // Write initial log headers for both files
@@ -226,15 +239,21 @@ pub const FileLogger = struct {
         const allocator = self.allocator;
         try writer.print("{s}\n", .{separator});
         try writer.print("{s}\n", .{title});
-        try writer.print("Started: {s}\n", .{try self.startTime.toISOString(allocator)});
+        const started = try self.startTime.toISOString(allocator);
+        defer allocator.free(started);
+        try writer.print("Started: {s}\n", .{started});
         try writer.print("Command: {s}\n", .{self.command});
-        try writer.print("Working Directory: {s}\n", .{try processCwd(allocator, self.io)});
+        const workingDirectory = try processCwd(allocator, self.io);
+        defer allocator.free(workingDirectory);
+        try writer.print("Working Directory: {s}\n", .{workingDirectory});
         try writer.print("{s}\n", .{separator});
         try writer.writeAll("\n");
         try writer.writeAll("--- System Information ---\n");
         try writer.print("Platform: {s}\n", .{osPlatform()});
         try writer.print("Architecture: {s}\n", .{osArch()});
-        try writer.print("OS Release: {s}\n", .{try osRelease(allocator)});
+        const osReleaseText = try osRelease(allocator);
+        defer allocator.free(osReleaseText);
+        try writer.print("OS Release: {s}\n", .{osReleaseText});
         try writer.print("Node Version: {s}\n", .{processVersion()});
         try writer.writeAll("\n");
         try writer.writeAll("--- Photosphere Version ---\n");
@@ -244,9 +263,15 @@ pub const FileLogger = struct {
         try writer.print("Nightly Build: {}\n", .{config.buildMetadata.isNightly});
         try writer.writeAll("\n");
         try writer.writeAll("--- Tool Versions ---\n");
-        try writer.print("{s}\n", .{try self.getImageMagickVersion(log)});
-        try writer.print("{s}\n", .{try self.getFFmpegVersion(log)});
-        try writer.print("{s}\n", .{try self.getFFprobeVersion(log)});
+        const imageMagickVersion = try self.getImageMagickVersion(log);
+        defer allocator.free(imageMagickVersion);
+        try writer.print("{s}\n", .{imageMagickVersion});
+        const ffmpegVersion = try self.getFFmpegVersion(log);
+        defer allocator.free(ffmpegVersion);
+        try writer.print("{s}\n", .{ffmpegVersion});
+        const ffprobeVersion = try self.getFFprobeVersion(log);
+        defer allocator.free(ffprobeVersion);
+        try writer.print("{s}\n", .{ffprobeVersion});
         try writer.writeAll("\n");
     }
 
@@ -255,11 +280,14 @@ pub const FileLogger = struct {
     //
     fn writeLogHeader(self: *FileLogger, log: ILog) !void {
         var allocating_writer = std.Io.Writer.Allocating.init(self.allocator);
+        defer allocating_writer.deinit();
         const writer = &allocating_writer.writer;
         try self.writeCommonHeader(log, writer, "Photosphere CLI Log");
         try writer.writeAll("--- Command ---\n");
         const argv = process_argv.getArgv();
-        try writer.print("{s}\n", .{try std.mem.join(self.allocator, " ", argv)});
+        const commandLine = try std.mem.join(self.allocator, " ", argv);
+        defer self.allocator.free(commandLine);
+        try writer.print("{s}\n", .{commandLine});
         try writer.print("{s}\n", .{log_start_marker});
 
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = self.logFile, .data = allocating_writer.written() });
@@ -270,6 +298,7 @@ pub const FileLogger = struct {
     //
     fn writeErrorLogHeader(self: *FileLogger, log: ILog) !void {
         var allocating_writer = std.Io.Writer.Allocating.init(self.allocator);
+        defer allocating_writer.deinit();
         const writer = &allocating_writer.writer;
         try self.writeCommonHeader(log, writer, "Photosphere CLI Error Log");
         try writer.writeAll("If this file contains nothing below, it means there were no errors.\n");
@@ -285,11 +314,17 @@ pub const FileLogger = struct {
     //
     fn getImageMagickVersion(self: *FileLogger, log: ILog) ![]const u8 {
         const result = try Image.verifyImageMagick(self.allocator, self.io, log, self.toolRunner);
+        defer if (result.version) |version| {
+            self.allocator.free(version);
+        };
+        defer if (result.@"error") |errorText| {
+            self.allocator.free(errorText);
+        };
         if (result.available) {
             return std.fmt.allocPrint(self.allocator, "ImageMagick: {s}", .{result.version orelse "undefined"});
         }
         else {
-            return "ImageMagick: not found";
+            return self.allocator.dupe(u8, "ImageMagick: not found");
         }
     }
 
@@ -298,11 +333,17 @@ pub const FileLogger = struct {
     //
     fn getFFmpegVersion(self: *FileLogger, log: ILog) ![]const u8 {
         const result = try Video.verifyFfmpeg(self.allocator, self.io, log, self.toolRunner);
+        defer if (result.version) |version| {
+            self.allocator.free(version);
+        };
+        defer if (result.@"error") |errorText| {
+            self.allocator.free(errorText);
+        };
         if (result.available) {
             return std.fmt.allocPrint(self.allocator, "FFmpeg: {s}", .{result.version orelse "undefined"});
         }
         else {
-            return "FFmpeg: not found";
+            return self.allocator.dupe(u8, "FFmpeg: not found");
         }
     }
 
@@ -311,11 +352,17 @@ pub const FileLogger = struct {
     //
     fn getFFprobeVersion(self: *FileLogger, log: ILog) ![]const u8 {
         const result = try Video.verifyFfprobe(self.allocator, self.io, log, self.toolRunner);
+        defer if (result.version) |version| {
+            self.allocator.free(version);
+        };
+        defer if (result.@"error") |errorText| {
+            self.allocator.free(errorText);
+        };
         if (result.available) {
             return std.fmt.allocPrint(self.allocator, "FFprobe: {s}", .{result.version orelse "undefined"});
         }
         else {
-            return "FFprobe: not found";
+            return self.allocator.dupe(u8, "FFprobe: not found");
         }
     }
 
@@ -338,6 +385,7 @@ pub const FileLogger = struct {
             return;
         }
 
+        // The ILog vtable carries no allocator, so the arena holds this entry's timestamp, level and line and frees them at return.
         var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         const logEntry = self.formatEntry(arena.allocator(), level, message) catch return;
@@ -356,6 +404,7 @@ pub const FileLogger = struct {
 
         self.hasErrors = true;
 
+        // The ILog vtable carries no allocator, so the arena holds this entry's timestamp, level and line and frees them at return.
         var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         const logEntry = self.formatEntry(arena.allocator(), level, message) catch return;
@@ -424,6 +473,7 @@ pub const FileLogger = struct {
     // Logs a message and an error with its cause chain.
     //
     pub fn exception(self: *FileLogger, message: []const u8, cause: anyerror) void {
+        // No allocator reaches this method, so the arena holds the message with its cause chain and frees them at return.
         var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         var allocating_writer = std.Io.Writer.Allocating.init(arena.allocator());
@@ -456,6 +506,7 @@ pub const FileLogger = struct {
     // Logs the output of an external tool.
     //
     pub fn tool(self: *FileLogger, toolName: []const u8, data: IToolOutput) void {
+        // No allocator reaches this method, so the arena holds the stdout and stderr blocks and frees them before it returns.
         var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         if (data.stdout) |stdout| {
@@ -497,6 +548,7 @@ pub const FileLogger = struct {
     //
     fn readLogHeader(self: *FileLogger, allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
         const logContent = try node_utils.node_fs.readFile(allocator, io, self.logFile);
+        defer allocator.free(logContent);
         const logStartIndex = std.mem.indexOf(u8, logContent, log_start_marker) orelse {
             // No "--- Log Start ---" marker found, return the first 50 lines.
             var line_count: usize = 0;
@@ -510,11 +562,11 @@ pub const FileLogger = struct {
                 }
                 end += 1;
             }
-            return logContent[0..end];
+            return allocator.dupe(u8, logContent[0..end]);
         };
 
         // Return everything up to (and including) the "--- Log Start ---" line.
-        return logContent[0 .. logStartIndex + log_start_marker.len];
+        return allocator.dupe(u8, logContent[0 .. logStartIndex + log_start_marker.len]);
     }
 
     //
@@ -528,6 +580,7 @@ pub const FileLogger = struct {
         self.isClosed = true;
         const hasErrors = self.hasErrors;
 
+        // No allocator reaches this method, so the arena holds the end time, duration and footer and frees them before it returns.
         var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
@@ -562,6 +615,17 @@ pub const FileLogger = struct {
     //
     pub fn getLogFilePath(self: *FileLogger) []const u8 {
         return self.logFile;
+    }
+
+    //
+    // Frees the logger and the paths it was created with. The logger must have been closed first, and nothing may
+    // use it afterwards.
+    //
+    pub fn destroy(self: *FileLogger) void {
+        const allocator = self.allocator;
+        allocator.free(self.logFile);
+        allocator.free(self.errorLogFile);
+        allocator.destroy(self);
     }
 
     //

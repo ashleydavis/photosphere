@@ -36,6 +36,7 @@ pub const CompressedObject = struct {
     pub fn getContent(self: *const CompressedObject, allocator: std.mem.Allocator) ![]u8 {
         const data = try self.compression.uncompress(allocator, self.compressedContent);
         if (@as(i64, @intCast(data.len)) != self.uncompressedSize) {
+            allocator.free(data);
             return errors.throwError("Bug : uncompressed data size mismatch", .{});
         }
         return data;

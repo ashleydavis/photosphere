@@ -31,7 +31,9 @@ pub fn getDatabaseCacheDir(allocator: std.mem.Allocator, databasePath: []const u
     var digest: [Sha256.digest_length]u8 = undefined;
     Sha256.hash(databasePath, &digest, .{});
     const databaseKey = std.fmt.bytesToHex(digest, .lower)[0..16];
-    return path.join(allocator, &.{ try getCacheDir(allocator), databaseKey });
+    const cacheDir = try getCacheDir(allocator);
+    defer allocator.free(cacheDir);
+    return path.join(allocator, &.{ cacheDir, databaseKey });
 }
 
 //
@@ -41,5 +43,7 @@ pub fn getDatabaseCacheDir(allocator: std.mem.Allocator, databasePath: []const u
 // smoke test's shell, because a second derivation goes stale silently the moment this one changes.
 //
 pub fn getImportRecordPath(allocator: std.mem.Allocator, databasePath: []const u8) ![]const u8 {
-    return path.join(allocator, &.{ try getDatabaseCacheDir(allocator, databasePath), "imports.dat" });
+    const databaseCacheDir = try getDatabaseCacheDir(allocator, databasePath);
+    defer allocator.free(databaseCacheDir);
+    return path.join(allocator, &.{ databaseCacheDir, "imports.dat" });
 }

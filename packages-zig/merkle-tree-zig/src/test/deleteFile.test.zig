@@ -40,12 +40,11 @@ fn nodeCount(tree: *const IMerkleTree) u32 {
 }
 
 test "should completely remove a file from the tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a test tree
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialNumFiles = leafCount(&tree);
     const initialNodeCount = nodeCount(&tree);
 
@@ -71,11 +70,10 @@ test "should completely remove a file from the tree" {
 }
 
 test "should handle deleting a non-existent file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
     const initialNodeCount = nodeCount(&tree);
 
@@ -90,34 +88,35 @@ test "should handle deleting a non-existent file" {
 
 test "should persist deletion when saving and loading the tree" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a test tree and delete a file
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const fileToDelete = "file2.txt";
     try merkle_tree.deleteItem(allocator, &tree, fileToDelete);
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
 
     // Save the tree (in memory instead of a temporary file)
     var storage = memory_storage.MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, std.testing.io, log, "merkle-tree-delete-test.bin", &tree, storage.asStorage(), "FTRE");
 
     // Load the tree back
-    const loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "merkle-tree-delete-test.bin", storage.asStorage(), "FTRE")).?;
+    var loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "merkle-tree-delete-test.bin", storage.asStorage(), "FTRE")).?;
+    defer loadedTree.deinit(allocator);
 
     // Verify the file is completely gone
     try std.testing.expect((merkle_tree.findItemInTree(loadedTree.sort, fileToDelete)) == null);
 }
 
 test "should allow multiple files to be deleted" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialFiles = leafCount(&tree);
 
     // Delete multiple files
@@ -137,31 +136,31 @@ test "should allow multiple files to be deleted" {
 }
 
 test "should update Merkle tree hashes when a file is deleted" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
 
     // Save original root hash
-    const originalRootHash = tree.merkle.?.hash;
+    var originalRootHash: [32]u8 = undefined;
+    @memcpy(&originalRootHash, tree.merkle.?.hash);
 
     // Delete a file
     try merkle_tree.deleteItem(allocator, &tree, "file3.txt");
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
     // The root hash should have changed
-    try std.testing.expect(!std.mem.eql(u8, originalRootHash, tree.merkle.?.hash));
+    try std.testing.expect(!std.mem.eql(u8, &originalRootHash, tree.merkle.?.hash));
 }
 
 test "should handle deleting the only file in a tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a tree with just one file
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.addItem(allocator, &tree, try merkle_verify.createSha256HashedItem(allocator, "single-file.txt", "single-file.txt", 15));
     try std.testing.expectEqual(@as(u32, 1), leafCount(&tree));
     try std.testing.expectEqual(@as(u32, 1), nodeCount(&tree));
@@ -175,11 +174,10 @@ test "should handle deleting the only file in a tree" {
 }
 
 test "should handle deleting from empty tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var emptyTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer emptyTree.deinit(allocator);
 
     // Attempt to delete from empty tree
     try merkle_tree.deleteItem(allocator, &emptyTree, "any-file.txt");
@@ -213,12 +211,11 @@ fn expectThrown(expectedMessage: []const u8, result: anytype) !void {
 }
 
 test "deleteItems should completely remove a file from the tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a test tree
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialNumFiles = leafCount(&tree);
     const initialNodeCount = nodeCount(&tree);
 
@@ -245,11 +242,10 @@ test "deleteItems should completely remove a file from the tree" {
 }
 
 test "deleteItems should throw when trying to delete a non-existent file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
 
     try expectThrown(
         "Cannot delete items: the following items do not exist: non-existent-file.txt",
@@ -258,12 +254,11 @@ test "deleteItems should throw when trying to delete a non-existent file" {
 }
 
 test "deleteItems should handle deleting the only file in a tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a tree with just one file
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.addItem(allocator, &tree, try merkle_verify.createSha256HashedItem(allocator, "single-file.txt", "single-file.txt", 15));
     try std.testing.expectEqual(@as(u32, 1), leafCount(&tree));
     try std.testing.expectEqual(@as(u32, 1), nodeCount(&tree));
@@ -279,35 +274,36 @@ test "deleteItems should handle deleting the only file in a tree" {
 
 test "deleteItems should persist hard deletion when saving and loading the tree" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a test tree and delete a file
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const fileToDelete = "file2.txt";
     _ = try merkle_tree.deleteItems(allocator, &tree, &[_][]const u8{fileToDelete});
 
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
 
     // Save the tree (in memory instead of a temporary file)
     var storage = memory_storage.MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, std.testing.io, log, "merkle-tree-hard-delete-test.bin", &tree, storage.asStorage(), "FTRE");
 
     // Load the tree back
-    const loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "merkle-tree-hard-delete-test.bin", storage.asStorage(), "FTRE")).?;
+    var loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "merkle-tree-hard-delete-test.bin", storage.asStorage(), "FTRE")).?;
+    defer loadedTree.deinit(allocator);
 
     // Verify the file is completely gone
     try std.testing.expect(!hasItem(&loadedTree, fileToDelete));
 }
 
 test "deleteItems should allow multiple files to be deleted completely" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialFiles = leafCount(&tree);
 
     // Delete multiple files
@@ -326,30 +322,30 @@ test "deleteItems should allow multiple files to be deleted completely" {
 }
 
 test "deleteItems should update Merkle tree hashes when a file is deleted" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
 
     // Save original root hash
-    const originalRootHash = tree.merkle.?.hash;
+    var originalRootHash: [32]u8 = undefined;
+    @memcpy(&originalRootHash, tree.merkle.?.hash);
 
     // Delete a file
     _ = try merkle_tree.deleteItems(allocator, &tree, &[_][]const u8{"file3.txt"});
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
     // The root hash should have changed
-    try std.testing.expect(!std.mem.eql(u8, originalRootHash, tree.merkle.?.hash));
+    try std.testing.expect(!std.mem.eql(u8, &originalRootHash, tree.merkle.?.hash));
 }
 
 test "deleteItems should handle deleting all files from a tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const allFiles = [_][]const u8{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" };
 
     // Delete all files
@@ -362,11 +358,10 @@ test "deleteItems should handle deleting all files from a tree" {
 }
 
 test "deleteItems should preserve metadata id and update counts correctly" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const originalId = tree.id;
     const originalLeafCount = leafCount(&tree);
     const originalNodeCount = nodeCount(&tree);
@@ -383,11 +378,10 @@ test "deleteItems should preserve metadata id and update counts correctly" {
 }
 
 test "deleteItems should throw when trying to delete from empty tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var emptyTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer emptyTree.deinit(allocator);
 
     try expectThrown(
         "Cannot delete items from empty or invalid merkle tree",
@@ -396,11 +390,10 @@ test "deleteItems should throw when trying to delete from empty tree" {
 }
 
 test "deleteItems should throw when trying to delete 0 files (empty array)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
 
     try expectThrown(
         "Cannot delete items: no names provided",
@@ -409,11 +402,10 @@ test "deleteItems should throw when trying to delete 0 files (empty array)" {
 }
 
 test "deleteItems should handle deleting 1 file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialFiles = leafCount(&tree);
 
     const result = try merkle_tree.deleteItems(allocator, &tree, &[_][]const u8{"file2.txt"});
@@ -427,11 +419,10 @@ test "deleteItems should handle deleting 1 file" {
 }
 
 test "deleteItems should handle deleting 2 files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialFiles = leafCount(&tree);
 
     const result = try merkle_tree.deleteItems(allocator, &tree, &[_][]const u8{ "file1.txt", "file4.txt" });
@@ -447,11 +438,10 @@ test "deleteItems should handle deleting 2 files" {
 }
 
 test "deleteItems should handle deleting 3 files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
     const initialFiles = leafCount(&tree);
 
     const result = try merkle_tree.deleteItems(allocator, &tree, &[_][]const u8{ "file2.txt", "file3.txt", "file5.txt" });
@@ -467,11 +457,10 @@ test "deleteItems should handle deleting 3 files" {
 }
 
 test "deleteItems should throw when trying to delete mix of existing and non-existing files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator);
+    defer tree.deinit(allocator);
 
     try expectThrown(
         "Cannot delete items: the following items do not exist: non-existent.txt, another-missing.txt",

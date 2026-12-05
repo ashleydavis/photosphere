@@ -26,11 +26,25 @@ pub const VideoToolStatus = struct {
     // True when the tool can be run.
     available: bool,
 
-    // The tool version, when available.
+    // The tool version, when available, allocated by the status.
     version: ?[]const u8 = null,
 
-    // Why the tool is not available.
+    // Why the tool is not available, allocated by the status.
     @"error": ?[]const u8 = null,
+
+    //
+    // Frees the version or error the status owns.
+    //
+    pub fn deinit(self: *VideoToolStatus, allocator: std.mem.Allocator) void {
+        if (self.version) |version| {
+            allocator.free(version);
+        }
+        if (self.@"error") |message| {
+            allocator.free(message);
+        }
+        self.version = null;
+        self.@"error" = null;
+    }
 };
 
 //
@@ -55,16 +69,19 @@ pub const Video = struct {
     //
     pub fn verifyFfprobe(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !VideoToolStatus {
         const result = runTool(allocator, io, log, tools, "ffprobe", &.{"-version"}) catch |err| {
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
             return .{
                 .available = false,
-                .@"error" = try std.fmt.allocPrint(allocator, "The ffprobe built into the program did not run: {s}", .{try utils.errors.errorToString(allocator, err)}),
+                .@"error" = try std.fmt.allocPrint(allocator, "The ffprobe built into the program did not run: {s}", .{reason}),
             };
         };
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         const versionMatch = version_match.matchAfter(result.stdout, "ffprobe version ", version_match.isNonWhitespaceCharacter);
         return .{
             .available = true,
-            .version = versionMatch orelse "unknown",
+            .version = try allocator.dupe(u8, versionMatch orelse "unknown"),
         };
     }
 
@@ -73,16 +90,19 @@ pub const Video = struct {
     //
     pub fn verifyFfmpeg(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !VideoToolStatus {
         const result = runTool(allocator, io, log, tools, "ffmpeg", &.{"-version"}) catch |err| {
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
             return .{
                 .available = false,
-                .@"error" = try std.fmt.allocPrint(allocator, "The ffmpeg built into the program did not run: {s}", .{try utils.errors.errorToString(allocator, err)}),
+                .@"error" = try std.fmt.allocPrint(allocator, "The ffmpeg built into the program did not run: {s}", .{reason}),
             };
         };
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         const versionMatch = version_match.matchAfter(result.stdout, "ffmpeg version ", version_match.isNonWhitespaceCharacter);
         return .{
             .available = true,
-            .version = versionMatch orelse "unknown",
+            .version = try allocator.dupe(u8, versionMatch orelse "unknown"),
         };
     }
 
@@ -90,7 +110,10 @@ pub const Video = struct {
     // Reads the information about the video with ffprobe.
     //
     fn getVideoInfo(self: *Video, allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !AssetInfo {
-        if (self._info) |info| {
+        if (self._info) |cached| {
+            // The cache keeps what getDimensions reads. The metadata it holds is given to the caller, so the caller owns it.
+            const info = cached;
+            self._info.?.metadata = null;
             return info;
         }
 
@@ -99,9 +122,13 @@ pub const Video = struct {
         }
 
         self._info = self.getVideoInfoInner(allocator, io, log, tools) catch |err| {
-            return errors.throwError("Failed to get video info: {s}", .{try utils.errors.errorToString(allocator, err)});
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to get video info: {s}", .{reason});
         };
-        return self._info.?;
+        const info = self._info.?;
+        self._info.?.metadata = null;
+        return info;
     }
 
     //
@@ -111,8 +138,11 @@ pub const Video = struct {
 
         // Run ffprobe to get video information in JSON format
         const result = try runTool(allocator, io, log, tools, "ffprobe", &.{ "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", self.filePath });
-
-        const probeData = switch (try jsonParse(allocator, result.stdout)) {
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
+        const parsed = try jsonParse(allocator, result.stdout);
+        var probeValue = parsed;
+        defer probeValue.deinit(allocator);
+        const probeData = switch (probeValue) {
             .document => |document| document,
             else => return errors.throwError("ffprobe output for {s} is not a JSON object", .{self.filePath}),
         };
@@ -155,10 +185,16 @@ pub const Video = struct {
         }
 
         var metadata: BsonDocument = .{};
+        errdefer metadata.deinit(allocator);
         try spreadInto(allocator, &metadata, tags);
-        try metadata.put(allocator, "videoCodec", property(.{ .document = stream }, "codec_name"));
-        try metadata.put(allocator, "audioCodec", if (audioStream) |audio| property(.{ .document = audio }, "codec_name") else .undefined);
-        try metadata.put(allocator, "pixelFormat", property(.{ .document = stream }, "pix_fmt"));
+        try metadata.put(allocator, "videoCodec", try duplicateValue(allocator, property(.{ .document = stream }, "codec_name")));
+        try metadata.put(allocator, "audioCodec", try duplicateValue(allocator, if (audioStream) |audio| property(.{ .document = audio }, "codec_name") else .undefined));
+        try metadata.put(allocator, "pixelFormat", try duplicateValue(allocator, property(.{ .document = stream }, "pix_fmt")));
+
+        const durationText = try jsString(allocator, property(format, "duration"));
+        defer allocator.free(durationText);
+        const bitrateText = try jsString(allocator, property(format, "bit_rate"));
+        defer allocator.free(bitrateText);
 
         return .{
             .filePath = self.filePath,
@@ -168,9 +204,9 @@ pub const Video = struct {
                 .height = numberProperty(stream, "height"),
             },
 
-            .duration = parseFloat(try jsString(allocator, property(format, "duration"))),
+            .duration = parseFloat(durationText),
             .fps = fps,
-            .bitrate = parseInt(try jsString(allocator, property(format, "bit_rate")), null),
+            .bitrate = parseInt(bitrateText, null),
             .hasAudio = audioStream != null,
 
             .createdAt = createdAt,
@@ -190,7 +226,9 @@ pub const Video = struct {
     // Gets the width and height of the video.
     //
     pub fn getDimensions(self: *Video, allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !Dimensions {
-        const info = try self.getVideoInfo(allocator, io, log, tools);
+        // getVideoInfo hands over the metadata, which only the caller of getInfo wants.
+        var info = try self.getVideoInfo(allocator, io, log, tools);
+        defer info.deinit(allocator);
         return info.dimensions;
     }
 
@@ -205,17 +243,28 @@ pub const Video = struct {
 
         const quality: f64 = 85;
 
-        var timeText: std.Io.Writer.Allocating = .init(allocator);
-        try utils.js_number.writeNumber(&timeText.writer, timeInSeconds);
+        var timeWriter: std.Io.Writer.Allocating = .init(allocator);
+        errdefer timeWriter.deinit();
+        try utils.js_number.writeNumber(&timeWriter.writer, timeInSeconds);
+        const timeText = try timeWriter.toOwnedSlice();
+        defer allocator.free(timeText);
 
         // The quality ffmpeg takes.
-        var qualityText: std.Io.Writer.Allocating = .init(allocator);
-        try utils.js_number.writeNumber(&qualityText.writer, jsRound((100 - quality) / 10));
+        var qualityWriter: std.Io.Writer.Allocating = .init(allocator);
+        errdefer qualityWriter.deinit();
+        try utils.js_number.writeNumber(&qualityWriter.writer, jsRound((100 - quality) / 10));
+        const qualityText = try qualityWriter.toOwnedSlice();
+        defer allocator.free(qualityText);
 
         // -y forces the overwrite of the output.
-        _ = runTool(allocator, io, log, tools, "ffmpeg", &.{ "-ss", timeText.written(), "-i", self.filePath, "-vframes", "1", "-q:v", qualityText.written(), "-y", outputPath }) catch |err| {
-            return errors.throwError("Failed to extract screenshot: {s}", .{try utils.errors.errorToString(allocator, err)});
+        const result = runTool(allocator, io, log, tools, "ffmpeg", &.{ "-ss", timeText, "-i", self.filePath, "-vframes", "1", "-q:v", qualityText, "-y", outputPath }) catch |err| {
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to extract screenshot: {s}", .{reason});
         };
+        if (result.stdout.len > 0) {
+            allocator.free(result.stdout);
+        }
         return outputPath;
     }
 };
@@ -267,8 +316,9 @@ fn numberProperty(document: BsonDocument, name: []const u8) f64 {
 //
 fn jsString(allocator: std.mem.Allocator, value: BsonValue) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try writeJsString(&output.writer, value);
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
@@ -307,7 +357,11 @@ fn newDate(allocator: std.mem.Allocator, value: BsonValue) !f64 {
         .int32 => |number| @floatFromInt(number),
         .boolean => |boolean| if (boolean) 1 else 0,
         .null => 0,
-        else => return js_date.parseDate(try jsString(allocator, value)),
+        else => {
+            const text = try jsString(allocator, value);
+            defer allocator.free(text);
+            return js_date.parseDate(text);
+        },
     };
     if (std.math.isNan(time) or @abs(time) > @as(f64, @floatFromInt(js_date.MAX_TIME_VALUE))) {
         return std.math.nan(f64);
@@ -324,7 +378,7 @@ fn spreadInto(allocator: std.mem.Allocator, document: *BsonDocument, value: Bson
     switch (value) {
         .document => |source| {
             for (source.fields.items) |field| {
-                try document.put(allocator, field.key, field.value);
+                try putOwnedValue(allocator, document, try allocator.dupe(u8, field.key), true, field.value);
             }
         },
         .string => |text| {
@@ -336,12 +390,12 @@ fn spreadInto(allocator: std.mem.Allocator, document: *BsonDocument, value: Bson
                 const width = std.unicode.utf8ByteSequenceLength(text[index]) catch 1;
                 const end = @min(index + width, text.len);
                 if (width == 4) {
-                    try document.put(allocator, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), .{ .string = "\u{FFFD}" });
+                    try putOwnedValue(allocator, document, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), true, .{ .string = "\u{FFFD}" });
                     characterIndex += 1;
-                    try document.put(allocator, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), .{ .string = "\u{FFFD}" });
+                    try putOwnedValue(allocator, document, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), true, .{ .string = "\u{FFFD}" });
                 }
                 else {
-                    try document.put(allocator, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), .{ .string = text[index..end] });
+                    try putOwnedValue(allocator, document, try std.fmt.allocPrint(allocator, "{d}", .{characterIndex}), true, .{ .string = text[index..end] });
                 }
                 characterIndex += 1;
                 index = end;
@@ -349,11 +403,69 @@ fn spreadInto(allocator: std.mem.Allocator, document: *BsonDocument, value: Bson
         },
         .array => |elements| {
             for (elements, 0..) |element, elementIndex| {
-                try document.put(allocator, try std.fmt.allocPrint(allocator, "{d}", .{elementIndex}), element);
+                try putOwnedValue(allocator, document, try std.fmt.allocPrint(allocator, "{d}", .{elementIndex}), true, element);
             }
         },
         else => {},
     }
+}
+
+//
+// Sets a field of a document to a deep copy of a value, so the document owns it: the key too when `key_owned`. The
+// value is copied because the document it comes from is freed once the information is read.
+//
+fn putOwnedValue(allocator: std.mem.Allocator, document: *BsonDocument, key: []const u8, key_owned: bool, value: BsonValue) std.mem.Allocator.Error!void {
+    var ownedValue = duplicateValue(allocator, value) catch |err| {
+        if (key_owned) {
+            allocator.free(key);
+        }
+        return err;
+    };
+    errdefer ownedValue.deinit(allocator);
+    if (key_owned) {
+        try document.putOwnedKey(allocator, key, ownedValue);
+    }
+    else {
+        try document.put(allocator, key, ownedValue);
+    }
+}
+
+//
+// Copies a parsed value, so that the copy owns every string, document and array it holds.
+//
+fn duplicateValue(allocator: std.mem.Allocator, value: BsonValue) std.mem.Allocator.Error!BsonValue {
+    return switch (value) {
+        .string => |text| .{ .string = try allocator.dupe(u8, text) },
+        .document => |document| .{ .document = try duplicateDocument(allocator, document) },
+        .array => |elements| {
+            const copied = try allocator.alloc(BsonValue, elements.len);
+            var initialized: usize = 0;
+            errdefer {
+                for (copied[0..initialized]) |*element| {
+                    element.deinit(allocator);
+                }
+                allocator.free(copied);
+            }
+            for (elements, 0..) |element, index| {
+                copied[index] = try duplicateValue(allocator, element);
+                initialized += 1;
+            }
+            return .{ .array = copied };
+        },
+        else => value,
+    };
+}
+
+//
+// Copies a parsed document, so that the copy owns its keys and values.
+//
+fn duplicateDocument(allocator: std.mem.Allocator, document: BsonDocument) std.mem.Allocator.Error!BsonDocument {
+    var copied: BsonDocument = .empty;
+    errdefer copied.deinit(allocator);
+    for (document.fields.items) |field| {
+        try putOwnedValue(allocator, &copied, try allocator.dupe(u8, field.key), true, field.value);
+    }
+    return copied;
 }
 
 //

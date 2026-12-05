@@ -18,9 +18,7 @@ fn portOf(query: []const u8) !u16 {
 }
 
 test "the asset server the page's query starts serves the asset routes on a loopback port, and stops with the app" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
@@ -36,9 +34,12 @@ test "the asset server the page's query starts serves the asset routes on a loop
     };
     defer client.deinit();
     var body: std.Io.Writer.Allocating = .init(allocator);
+    defer body.deinit();
+    const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/asset?type=thumb&db=%2Fdb", .{port});
+    defer allocator.free(url);
     const result = try client.fetch(.{
         .location = .{
-            .url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/asset?type=thumb&db=%2Fdb", .{port}),
+            .url = url,
         },
         .response_writer = &body.writer,
         .keep_alive = false,

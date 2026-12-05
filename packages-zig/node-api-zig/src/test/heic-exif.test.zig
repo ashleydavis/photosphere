@@ -18,10 +18,11 @@ const tiny_tiff = "MM\x00\x2A\x00\x00\x00\x08" ++ "\x00\x01" ++ "\x01\x0F\x00\x0
 //
 fn box(allocator: std.mem.Allocator, boxType: []const u8, content: []const u8) ![]const u8 {
     var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
     try bytes.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToBig(u32, @intCast(8 + content.len))));
     try bytes.appendSlice(allocator, boxType);
     try bytes.appendSlice(allocator, content);
-    return bytes.items;
+    return bytes.toOwnedSlice(allocator);
 }
 
 //
@@ -50,14 +51,28 @@ fn be32(value: u32) [4]u8 {
 // 1, the way Apple stores small items). Version 1 of iloc is used, as construction methods need it.
 //
 fn heifWithIdatItem(allocator: std.mem.Allocator, itemType: []const u8, itemData: []const u8) ![]const u8 {
-    const infe = try box(allocator, "infe", try join(allocator, &.{ "\x02\x00\x00\x00", &be16(7), &be16(0), itemType, "\x00" }));
-    const iinf = try box(allocator, "iinf", try join(allocator, &.{ "\x00\x00\x00\x00", &be16(1), infe }));
+    const infeContent = try join(allocator, &.{ "\x02\x00\x00\x00", &be16(7), &be16(0), itemType, "\x00" });
+    defer allocator.free(infeContent);
+    const infe = try box(allocator, "infe", infeContent);
+    defer allocator.free(infe);
+    const iinfContent = try join(allocator, &.{ "\x00\x00\x00\x00", &be16(1), infe });
+    defer allocator.free(iinfContent);
+    const iinf = try box(allocator, "iinf", iinfContent);
+    defer allocator.free(iinf);
     // Version 1, offset and length 4 bytes, no base offset, no index; one item: id 7, construction method 1, data reference 0, one
     // extent at offset 0 of idat, as long as the data.
-    const iloc = try box(allocator, "iloc", try join(allocator, &.{ "\x01\x00\x00\x00", "\x44\x00", &be16(1), &be16(7), &be16(1), &be16(0), &be16(1), &be32(0), &be32(@intCast(itemData.len)) }));
+    const ilocContent = try join(allocator, &.{ "\x01\x00\x00\x00", "\x44\x00", &be16(1), &be16(7), &be16(1), &be16(0), &be16(1), &be32(0), &be32(@intCast(itemData.len)) });
+    defer allocator.free(ilocContent);
+    const iloc = try box(allocator, "iloc", ilocContent);
+    defer allocator.free(iloc);
     const idat = try box(allocator, "idat", itemData);
-    const meta = try box(allocator, "meta", try join(allocator, &.{ "\x00\x00\x00\x00", iinf, iloc, idat }));
+    defer allocator.free(idat);
+    const metaContent = try join(allocator, &.{ "\x00\x00\x00\x00", iinf, iloc, idat });
+    defer allocator.free(metaContent);
+    const meta = try box(allocator, "meta", metaContent);
+    defer allocator.free(meta);
     const ftyp = try box(allocator, "ftyp", "heic\x00\x00\x00\x00mif1heic");
+    defer allocator.free(ftyp);
     return join(allocator, &.{ ftyp, meta });
 }
 
@@ -72,13 +87,16 @@ fn parse(allocator: std.mem.Allocator, jpeg: []const u8) !exif_parser.ExifResult
 
 test "getImageMetadata reads the date, the place and the tags of a HEIC from its EXIF item" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
 
     const metadata = try image.getImageMetadata(allocator, std.testing.io, log, test_heic, "image/heic");
+    defer if (metadata.metadata) |tagValue| {
+        var ownedValue = tagValue;
+        ownedValue.deinit(allocator);
+    };
+    defer if (metadata.photoDate) |text| allocator.free(text);
     try std.testing.expectEqualStrings("2021-05-06T07:08:09.000Z", metadata.photoDate.?);
     try std.testing.expectApproxEqAbs(@as(f64, -27.4705), metadata.coordinates.?.lat, 0.00001);
     try std.testing.expectApproxEqAbs(@as(f64, 153.026), metadata.coordinates.?.lng, 0.00001);
@@ -90,45 +108,59 @@ test "getImageMetadata reads the date, the place and the tags of a HEIC from its
 }
 
 test "exifAsJpeg reads an EXIF item kept in idat with Apple's Exif header in front of the TIFF data" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Apple's items start with an offset of 6, then "Exif\0\0", then the TIFF data.
     const item = try join(allocator, &.{ &be32(6), "Exif\x00\x00", tiny_tiff });
-    const jpeg = (try heic_exif.exifAsJpeg(allocator, try heifWithIdatItem(allocator, "Exif", item))).?;
-    const exif = try parse(allocator, jpeg);
+    defer allocator.free(item);
+    const heif = try heifWithIdatItem(allocator, "Exif", item);
+    defer allocator.free(heif);
+    const jpeg = (try heic_exif.exifAsJpeg(allocator, heif)).?;
+    defer allocator.free(jpeg);
+    var exif = try parse(allocator, jpeg);
+    defer {
+        for (exif.tags.fields.items) |*field| {
+            field.value.deinit(allocator);
+        }
+        exif.tags.deinitFields(allocator);
+    }
     try std.testing.expectEqualStrings("Cam", exif.tags.get("Make").?.string);
 }
 
 test "exifAsJpeg gives nothing for a HEIF with no EXIF item" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expect(try heic_exif.exifAsJpeg(allocator, try heifWithIdatItem(allocator, "mime", "not exif")) == null);
+    const heif = try heifWithIdatItem(allocator, "mime", "not exif");
+    defer allocator.free(heif);
+    try std.testing.expect(try heic_exif.exifAsJpeg(allocator, heif) == null);
 }
 
 test "exifAsJpeg fails loudly on a file that is not HEIF and on EXIF that is not where it says" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // No meta box at all.
-    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, try box(allocator, "ftyp", "heic\x00\x00\x00\x00")));
+    const ftypOnly = try box(allocator, "ftyp", "heic\x00\x00\x00\x00mif1heic");
+    defer allocator.free(ftypOnly);
+    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, ftypOnly));
     // A box that says it is longer than the file.
     try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, &(be32(64) ++ "meta".*)));
     // An offset to the TIFF header past the end of the item.
-    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, try heifWithIdatItem(allocator, "Exif", try join(allocator, &.{ &be32(100), tiny_tiff }))));
+    const pastEndItem = try join(allocator, &.{ &be32(100), tiny_tiff });
+    defer allocator.free(pastEndItem);
+    const pastEndHeif = try heifWithIdatItem(allocator, "Exif", pastEndItem);
+    defer allocator.free(pastEndHeif);
+    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, pastEndHeif));
     // Data where the TIFF header should be that has no byte order mark.
-    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, try heifWithIdatItem(allocator, "Exif", try join(allocator, &.{ &be32(0), "XX\x00\x2A" }))));
+    const badHeaderItem = try join(allocator, &.{ &be32(0), "XX\x00\x2A" });
+    defer allocator.free(badHeaderItem);
+    const badHeaderHeif = try heifWithIdatItem(allocator, "Exif", badHeaderItem);
+    defer allocator.free(badHeaderHeif);
+    try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, badHeaderHeif));
 }
 
 test "getImageMetadata goes on without the metadata of a HEIC whose EXIF cannot be read" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
 

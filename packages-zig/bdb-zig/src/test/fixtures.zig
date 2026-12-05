@@ -15,13 +15,15 @@ pub const TEST_DBS_DIR = "../test/dbs";
 //
 pub fn readFixture(allocator: std.mem.Allocator, io: std.Io, name: []const u8) ![]u8 {
     const fixturePath = try std.fs.path.join(allocator, &.{ FIXTURES_DIR, name });
+    defer allocator.free(fixturePath);
     return std.Io.Dir.cwd().readFileAlloc(io, fixturePath, allocator, .unlimited);
 }
 
 //
-// Reads and parses a JSON fixture file.
+// Reads and parses a JSON fixture file. The caller frees the parse with `deinit`.
 //
-pub fn readJsonFixture(allocator: std.mem.Allocator, io: std.Io, name: []const u8) !std.json.Value {
+pub fn readJsonFixture(allocator: std.mem.Allocator, io: std.Io, name: []const u8) !std.json.Parsed(std.json.Value) {
     const text = try readFixture(allocator, io, name);
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }

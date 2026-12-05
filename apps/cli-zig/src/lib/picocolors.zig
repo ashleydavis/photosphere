@@ -166,6 +166,7 @@ fn replaceClose(writer: *std.Io.Writer, string: []const u8, close: []const u8, r
 //
 pub fn format(allocator: std.mem.Allocator, styleToApply: Style, input: []const u8) std.mem.Allocator.Error![]const u8 {
     var allocating_writer = std.Io.Writer.Allocating.init(allocator);
+    errdefer allocating_writer.deinit();
     const writer = &allocating_writer.writer;
     const found = if (styleToApply.open.len <= input.len) std.mem.indexOfPos(u8, input, styleToApply.open.len, styleToApply.close) else null;
     if (found) |index| {
@@ -178,7 +179,7 @@ pub fn format(allocator: std.mem.Allocator, styleToApply: Style, input: []const 
         writer.writeAll(input) catch return error.OutOfMemory;
         writer.writeAll(styleToApply.close) catch return error.OutOfMemory;
     }
-    return allocating_writer.written();
+    return try allocating_writer.toOwnedSlice();
 }
 
 //

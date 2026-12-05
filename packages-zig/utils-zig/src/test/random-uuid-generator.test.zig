@@ -24,18 +24,17 @@ fn isUuidV4(uuid: []const u8) bool {
 }
 
 test "generate() returns values in standard UUID v4 string format" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: RandomUuidGenerator = .{};
-    const uuid = try generator.uuidGenerator().generate(arena.allocator(), std.testing.io);
+    const uuid = try generator.uuidGenerator().generate(std.testing.allocator, std.testing.io);
+    defer std.testing.allocator.free(uuid);
     try std.testing.expect(isUuidV4(uuid));
 }
 
 test "generate() returns unique values on successive calls" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: RandomUuidGenerator = .{};
-    const first = try generator.generate(arena.allocator(), std.testing.io);
-    const second = try generator.generate(arena.allocator(), std.testing.io);
+    const first = try generator.generate(std.testing.allocator, std.testing.io);
+    defer std.testing.allocator.free(first);
+    const second = try generator.generate(std.testing.allocator, std.testing.io);
+    defer std.testing.allocator.free(second);
     try std.testing.expect(!std.mem.eql(u8, first, second));
 }

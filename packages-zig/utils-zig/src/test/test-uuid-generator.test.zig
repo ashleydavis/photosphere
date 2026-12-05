@@ -36,87 +36,90 @@ fn isUuidV4(uuid: []const u8) bool {
 }
 
 test "generate() returns a non-empty string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: TestUuidGenerator = .{};
 
-    const uuid = try generator.generate(arena.allocator());
+    const uuid = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(uuid);
 
     try std.testing.expect(uuid.len > 0);
 }
 
 test "generate() returns unique values on successive calls" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: TestUuidGenerator = .{};
 
-    const first = try generator.generate(arena.allocator());
-    const second = try generator.generate(arena.allocator());
+    const first = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first);
+    const second = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(second);
 
     try std.testing.expect(!std.mem.eql(u8, first, second));
 }
 
 test "generate() produces deterministic output for the same counter position" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator_a: TestUuidGenerator = .{};
     var generator_b: TestUuidGenerator = .{};
 
-    const first_a = try generator_a.generate(arena.allocator());
-    const second_a = try generator_a.generate(arena.allocator());
-    const first_b = try generator_b.generate(arena.allocator());
-    const second_b = try generator_b.generate(arena.allocator());
+    const first_a = try generator_a.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first_a);
+    const second_a = try generator_a.generate(std.testing.allocator);
+    defer std.testing.allocator.free(second_a);
+    const first_b = try generator_b.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first_b);
+    const second_b = try generator_b.generate(std.testing.allocator);
+    defer std.testing.allocator.free(second_b);
 
     try std.testing.expectEqualStrings(first_a, first_b);
     try std.testing.expectEqualStrings(second_a, second_b);
 }
 
 test "generate() returns values in standard UUID v4 string format" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: TestUuidGenerator = .{};
 
-    const uuid = try generator.generate(arena.allocator());
+    const uuid = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(uuid);
 
     try std.testing.expect(isUuidV4(uuid));
 }
 
 test "reset() restarts the counter so subsequent ids match the first sequence" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: TestUuidGenerator = .{};
-    const first = try generator.generate(arena.allocator());
-    const second = try generator.generate(arena.allocator());
+    const first = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first);
+    const second = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(second);
 
     generator.reset();
-    const after_reset_first = try generator.generate(arena.allocator());
-    const after_reset_second = try generator.generate(arena.allocator());
+    const after_reset_first = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(after_reset_first);
+    const after_reset_second = try generator.generate(std.testing.allocator);
+    defer std.testing.allocator.free(after_reset_second);
 
     try std.testing.expectEqualStrings(first, after_reset_first);
     try std.testing.expectEqualStrings(second, after_reset_second);
 }
 
 test "two separate instances do not share counter state" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator_a: TestUuidGenerator = .{};
     var generator_b: TestUuidGenerator = .{};
 
-    const first_a = try generator_a.generate(arena.allocator());
-    _ = try generator_a.generate(arena.allocator());
-    const first_b = try generator_b.generate(arena.allocator());
+    const first_a = try generator_a.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first_a);
+    const second_a = try generator_a.generate(std.testing.allocator);
+    defer std.testing.allocator.free(second_a);
+    const first_b = try generator_b.generate(std.testing.allocator);
+    defer std.testing.allocator.free(first_b);
 
     try std.testing.expectEqualStrings(first_a, first_b);
 }
 
 test "generateDeterministicUuid matches the golden values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const golden = try std.json.parseFromSliceLeaky([]GoldenUuid, allocator, @embedFile("fixtures/test-uuid-generator.json"), .{});
-    try std.testing.expect(golden.len > 50);
-    for (golden) |golden_uuid| {
+    const allocator = std.testing.allocator;
+    var golden = try std.json.parseFromSlice([]GoldenUuid, allocator, @embedFile("fixtures/test-uuid-generator.json"), .{});
+    defer golden.deinit();
+    try std.testing.expect(golden.value.len > 50);
+    for (golden.value) |golden_uuid| {
         const uuid = try TestUuidGenerator.generateDeterministicUuid(allocator, @floatFromInt(golden_uuid.counter));
+        defer allocator.free(uuid);
         try std.testing.expectEqualStrings(golden_uuid.uuid, uuid);
     }
 }

@@ -22,6 +22,18 @@ pub const MemoryStorage = struct {
     }
 
     //
+    // Frees every stored path and file content.
+    //
+    pub fn deinit(self: *MemoryStorage) void {
+        var iterator = self.files.iterator();
+        while (iterator.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.files.deinit(self.allocator);
+    }
+
+    //
     // Reads a whole file (null when it does not exist).
     //
     pub fn read(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !?[]u8 {
@@ -41,7 +53,16 @@ pub const MemoryStorage = struct {
         _ = io;
         _ = contentType;
         const owned_path = try self.allocator.dupe(u8, filePath);
+        errdefer self.allocator.free(owned_path);
         const owned_data = try self.allocator.dupe(u8, data);
+        errdefer self.allocator.free(owned_data);
+        // A second write of the same path replaces its content without keeping the old path or content.
+        if (self.files.getPtr(filePath)) |existing| {
+            self.allocator.free(owned_path);
+            self.allocator.free(existing.*);
+            existing.* = owned_data;
+            return;
+        }
         try self.files.put(self.allocator, owned_path, owned_data);
     }
 
@@ -88,8 +109,9 @@ pub const MemoryStream = struct {
     //
     // Closes the stream.
     //
-    pub fn destroy(self: *MemoryStream, io: std.Io) void {
+    pub fn destroy(self: *MemoryStream, allocator: std.mem.Allocator, io: std.Io) void {
         _ = io;
         self.storage.openStreams -= 1;
+        allocator.destroy(self);
     }
 };

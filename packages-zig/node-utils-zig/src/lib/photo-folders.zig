@@ -39,14 +39,14 @@ pub fn parseXdgPicturesDir(allocator: std.mem.Allocator, fileContents: []const u
         }
 
         if (std.mem.eql(u8, value, "$HOME")) {
-            return homeDir;
+            return try allocator.dupe(u8, homeDir);
         }
 
         if (std.mem.startsWith(u8, value, "$HOME/")) {
-            return try path.join(allocator, &.{ homeDir, value["$HOME/".len..] });
+            return try std.fs.path.join(allocator, &.{ homeDir, value["$HOME/".len..] });
         }
 
-        return value;
+        return try allocator.dupe(u8, value);
     }
 
     return null;
@@ -89,13 +89,16 @@ fn matchXdgPicturesDir(line: []const u8) ?[]const u8 {
 // or it does not name one. Never throws: a missing or unreadable file simply means "not configured".
 //
 pub fn readXdgPicturesDir(allocator: std.mem.Allocator, io: std.Io, homeDir: []const u8) !?[]const u8 {
-    const userDirsPath = try path.join(allocator, &.{ homeDir, XDG_USER_DIRS_PATH });
+    const userDirsPath = try std.fs.path.join(allocator, &.{ homeDir, XDG_USER_DIRS_PATH });
+    defer allocator.free(userDirsPath);
+
     const fileContents = std.Io.Dir.cwd().readFileAlloc(io, userDirsPath, allocator, .unlimited) catch |err| {
         if (err == error.OutOfMemory) {
             return err;
         }
         return null;
     };
+    defer allocator.free(fileContents);
 
     return parseXdgPicturesDir(allocator, fileContents, homeDir);
 }
@@ -107,34 +110,59 @@ pub fn readXdgPicturesDir(allocator: std.mem.Allocator, io: std.Io, homeDir: []c
 // The platform is "win32", "darwin" or "linux".
 //
 pub fn getPhotoFolderCandidates(allocator: std.mem.Allocator, platform: []const u8, homeDir: []const u8, xdgPicturesDir: ?[]const u8) ![]const []const u8 {
-    var candidates: std.ArrayList([]const u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(allocator);
+
+    var unique: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (unique.items) |candidate| {
+            allocator.free(candidate);
+        }
+        unique.deinit(allocator);
+    }
 
     if (std.mem.eql(u8, platform, "win32")) {
         const picturesDir = try path.join(allocator, &.{ homeDir, "Pictures" });
-        try candidates.append(allocator, picturesDir);
-        try candidates.append(allocator, try path.join(allocator, &.{ picturesDir, "Camera Roll" }));
+        defer allocator.free(picturesDir);
+        try appendUniqueCandidate(allocator, &seen, &unique, picturesDir);
+
+        const cameraRollDir = try path.join(allocator, &.{ picturesDir, "Camera Roll" });
+        defer allocator.free(cameraRollDir);
+        try appendUniqueCandidate(allocator, &seen, &unique, cameraRollDir);
     }
     else if (std.mem.eql(u8, platform, "darwin")) {
-        try candidates.append(allocator, try path.join(allocator, &.{ homeDir, "Pictures" }));
+        const picturesDir = try path.join(allocator, &.{ homeDir, "Pictures" });
+        defer allocator.free(picturesDir);
+        try appendUniqueCandidate(allocator, &seen, &unique, picturesDir);
     }
     else {
         if (xdgPicturesDir != null and xdgPicturesDir.?.len > 0) {
-            try candidates.append(allocator, xdgPicturesDir.?);
+            try appendUniqueCandidate(allocator, &seen, &unique, xdgPicturesDir.?);
         }
         else {
-            try candidates.append(allocator, try path.join(allocator, &.{ homeDir, "Pictures" }));
+            const picturesDir = try path.join(allocator, &.{ homeDir, "Pictures" });
+            defer allocator.free(picturesDir);
+            try appendUniqueCandidate(allocator, &seen, &unique, picturesDir);
         }
     }
 
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    var unique: std.ArrayList([]const u8) = .empty;
-    for (candidates.items) |candidate| {
-        if (!seen.contains(candidate)) {
-            try seen.put(allocator, candidate, {});
-            try unique.append(allocator, candidate);
-        }
+    return try unique.toOwnedSlice(allocator);
+}
+
+//
+// Appends a copy of a candidate path to `unique` unless it is already there, keeping a copy of every path the list holds.
+//
+fn appendUniqueCandidate(allocator: std.mem.Allocator, seen: *std.StringHashMapUnmanaged(void), unique: *std.ArrayList([]const u8), candidate: []const u8) !void {
+    const owned = try allocator.dupe(u8, candidate);
+    errdefer allocator.free(owned);
+
+    if (seen.contains(owned)) {
+        allocator.free(owned);
+        return;
     }
-    return unique.items;
+
+    try seen.put(allocator, owned, {});
+    try unique.append(allocator, owned);
 }
 
 //
@@ -143,16 +171,25 @@ pub fn getPhotoFolderCandidates(allocator: std.mem.Allocator, platform: []const 
 //
 pub fn filterExistingFolders(allocator: std.mem.Allocator, io: std.Io, candidates: []const []const u8) ![]const []const u8 {
     var existing: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (existing.items) |candidate| {
+            allocator.free(candidate);
+        }
+        existing.deinit(allocator);
+    }
+
     for (candidates) |candidate| {
         const stat = std.Io.Dir.cwd().statFile(io, candidate, .{}) catch {
             // Not there, or not readable. Either way it is not a photo folder we can watch.
             continue;
         };
         if (stat.kind == .directory) {
-            try existing.append(allocator, candidate);
+            const owned = try allocator.dupe(u8, candidate);
+            errdefer allocator.free(owned);
+            try existing.append(allocator, owned);
         }
     }
-    return existing.items;
+    return try existing.toOwnedSlice(allocator);
 }
 
 //
@@ -178,5 +215,17 @@ pub fn getDefaultPhotoFolders(allocator: std.mem.Allocator, io: std.Io) ![]const
         null
     else
         try readXdgPicturesDir(allocator, io, homeDir);
-    return filterExistingFolders(allocator, io, try getPhotoFolderCandidates(allocator, platform, homeDir, xdgPicturesDir));
+    defer if (xdgPicturesDir) |picturesDir| {
+        allocator.free(picturesDir);
+    };
+
+    const candidates = try getPhotoFolderCandidates(allocator, platform, homeDir, xdgPicturesDir);
+    defer {
+        for (candidates) |candidate| {
+            allocator.free(candidate);
+        }
+        allocator.free(candidates);
+    }
+
+    return filterExistingFolders(allocator, io, candidates);
 }

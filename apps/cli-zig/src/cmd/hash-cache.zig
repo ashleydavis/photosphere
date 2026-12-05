@@ -9,6 +9,7 @@ const init_cmd = @import("../lib/init-cmd.zig");
 const exit = node_utils.termination.exit;
 const HashCache = node_api.hash_cache.HashCache;
 const getHashCacheDir = node_api.hash_cache.getHashCacheDir;
+const freeEntries = node_api.hash_cache.freeEntries;
 const formatBytes = format.formatBytes;
 const defaultFormatBytesOptions = format.defaultFormatBytesOptions;
 const loadDatabase = init_cmd.loadDatabase;
@@ -35,12 +36,20 @@ pub const IHashCacheCommandOptions = struct {
 //
 pub fn hashCacheCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: ICommandContext, options: *IHashCacheCommandOptions) !void {
     showHashCache(allocator, io, log, context, options) catch |err| {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "Error reading hash cache: {s}", .{errorMessage(err)})));
+        const message_39_1 = try std.fmt.allocPrint(allocator, "Error reading hash cache: {s}", .{errorMessage(err)});
+        defer allocator.free(message_39_1);
+        const message_39_2 = try pc.red(allocator, message_39_1);
+        defer allocator.free(message_39_2);
+        log.err(message_39_2);
         if (options.base.verbose orelse false) {
             // Zig errors carry no stack trace, so the error chain stands in for `err.stack`.
-            log.err(try pc.red(allocator, try formatErrorChain(allocator, err)));
+            const message_42_1 = try formatErrorChain(allocator, err);
+            defer allocator.free(message_42_1);
+            const message_42_2 = try pc.red(allocator, message_42_1);
+            defer allocator.free(message_42_2);
+            log.err(message_42_2);
         }
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 }
 
@@ -53,20 +62,30 @@ fn showHashCache(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: I
     const sessionId = context.sessionId;
     const databaseDir = (try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false)).databaseDir;
 
-    log.info(try pc.blue(allocator, "\n=== Local Hash Cache ==="));
+    const message_57_1 = try pc.blue(allocator, "\n=== Local Hash Cache ===");
+    defer allocator.free(message_57_1);
+    log.info(message_57_1);
     const localHashCachePath = try getHashCacheDir(allocator, databaseDir);
-    var localHashCache = try HashCache.init(localHashCachePath, false);
-    defer localHashCache.deinit();
+    var localHashCache = try HashCache.init(allocator, localHashCachePath, false);
+    defer localHashCache.deinit(allocator);
 
-    const loaded = try localHashCache.load(io, log);
+    const loaded = try localHashCache.load(allocator, io, log);
     if (!loaded) {
-        log.info(try pc.yellow(allocator, "Local hash cache not found or empty."));
+        const message_64_1 = try pc.yellow(allocator, "Local hash cache not found or empty.");
+        defer allocator.free(message_64_1);
+        log.info(message_64_1);
     }
     else {
         const entryCount = localHashCache.getEntryCount();
-        log.info(try std.fmt.allocPrint(allocator, "Database: {s}", .{databaseDir}));
-        log.info(try std.fmt.allocPrint(allocator, "Location: {s}", .{localHashCachePath}));
-        log.info(try std.fmt.allocPrint(allocator, "Entries: {d}", .{entryCount}));
+        const message_68_1 = try std.fmt.allocPrint(allocator, "Database: {s}", .{databaseDir});
+        defer allocator.free(message_68_1);
+        log.info(message_68_1);
+        const message_69_1 = try std.fmt.allocPrint(allocator, "Location: {s}", .{localHashCachePath});
+        defer allocator.free(message_69_1);
+        log.info(message_69_1);
+        const message_70_1 = try std.fmt.allocPrint(allocator, "Entries: {d}", .{entryCount});
+        defer allocator.free(message_70_1);
+        log.info(message_70_1);
 
         if (entryCount > 0) {
             log.info("\nCache entries:");
@@ -82,8 +101,9 @@ fn showHashCache(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: I
 //
 fn displayHashCacheEntries(log: ILog, allocator: std.mem.Allocator, hashCache: *HashCache) !void {
     const entries = try hashCache.getAllEntries(allocator);
+    defer freeEntries(allocator, entries);
 
-    if (entries.len == 0) {
+    if (entries.items.len == 0) {
         log.info("  No entries found.");
         return;
     }
@@ -91,17 +111,35 @@ fn displayHashCacheEntries(log: ILog, allocator: std.mem.Allocator, hashCache: *
     log.info("");
 
     // Display entries
-    for (entries) |entry| {
-        log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "  {s}", .{entry.key})));
-        log.info(try std.fmt.allocPrint(allocator, "    Keyed by: {s}", .{if (entry.keyedBySourceId) "photo library source id" else "file path"}));
-        log.info(try std.fmt.allocPrint(allocator, "    Size: {s}", .{try formatBytes(allocator, @floatFromInt(entry.size), defaultFormatBytesOptions)}));
-        log.info(try std.fmt.allocPrint(allocator, "    Modified: {s}", .{try formatModified(allocator, entry.lastModified)}));
-        log.info(try std.fmt.allocPrint(allocator, "    Hash: {s}", .{entry.hash}));
-        log.info(try std.fmt.allocPrint(allocator, "    Asset id: {s}", .{entry.assetId orelse "(not known to be in the database)"}));
+    for (entries.items) |entry| {
+        const message_97_1 = try std.fmt.allocPrint(allocator, "  {s}", .{entry.key});
+        defer allocator.free(message_97_1);
+        const message_97_2 = try pc.cyan(allocator, message_97_1);
+        defer allocator.free(message_97_2);
+        log.info(message_97_2);
+        const message_98_1 = try std.fmt.allocPrint(allocator, "    Keyed by: {s}", .{if (entry.keyedBySourceId) "photo library source id" else "file path"});
+        defer allocator.free(message_98_1);
+        log.info(message_98_1);
+        const message_99_1 = try formatBytes(allocator, @floatFromInt(entry.size), defaultFormatBytesOptions);
+        defer allocator.free(message_99_1);
+        const message_99_2 = try std.fmt.allocPrint(allocator, "    Size: {s}", .{message_99_1});
+        defer allocator.free(message_99_2);
+        log.info(message_99_2);
+        const message_100_1 = try std.fmt.allocPrint(allocator, "    Modified: {s}", .{try formatModified(allocator, entry.lastModified)});
+        defer allocator.free(message_100_1);
+        log.info(message_100_1);
+        const message_101_1 = try std.fmt.allocPrint(allocator, "    Hash: {s}", .{entry.hash});
+        defer allocator.free(message_101_1);
+        log.info(message_101_1);
+        const message_102_1 = try std.fmt.allocPrint(allocator, "    Asset id: {s}", .{entry.assetId orelse "(not known to be in the database)"});
+        defer allocator.free(message_102_1);
+        log.info(message_102_1);
         log.info("");
     }
 
-    log.info(try std.fmt.allocPrint(allocator, "  Total: {d} {s}", .{ entries.len, if (entries.len == 1) "entry" else "entries" }));
+    const message_106_1 = try std.fmt.allocPrint(allocator, "  Total: {d} {s}", .{ entries.items.len, if (entries.items.len == 1) "entry" else "entries" });
+    defer allocator.free(message_106_1);
+    log.info(message_106_1);
 }
 
 //
@@ -109,9 +147,10 @@ fn displayHashCacheEntries(log: ILog, allocator: std.mem.Allocator, hashCache: *
 //
 pub fn formatModified(allocator: std.mem.Allocator, lastModified: i64) ![]const u8 {
     const isoString = try (Date{ .epochMilliseconds = lastModified }).toISOString(allocator);
+    defer allocator.free(isoString);
     const replaced = try allocator.dupe(u8, isoString);
     if (std.mem.indexOfScalar(u8, replaced, 'T')) |index| {
         replaced[index] = ' ';
     }
-    return replaced[0..@min(replaced.len, 19)];
+    return try allocator.realloc(replaced, @min(replaced.len, 19));
 }

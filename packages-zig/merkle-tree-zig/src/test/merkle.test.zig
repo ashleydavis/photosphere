@@ -16,12 +16,11 @@ const buildTree = merkle_verify.buildTree;
 // Builds a tree from the given names, adds one more name and checks the resulting shape.
 //
 fn expectShapeAfterAdding(existingNames: []const []const u8, addedName: []const u8, expectedShape: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const tree = try buildTree(allocator, existingNames);
-    const updatedTree = try merkle_tree.addItem(allocator, &tree, createHashedItem(addedName));
+    var updatedTree = try merkle_tree.addItem(allocator, &tree, createHashedItem(addedName));
+    defer updatedTree.deinit(allocator);
     try expectTree(allocator, &updatedTree, expectedShape);
 }
 
@@ -82,12 +81,11 @@ fn createModifiedHashedItem(name: []const u8, content: []const u8) HashedItem {
 }
 
 test "finds a file node by name in the tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A through E
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
 
     // Find node with file C
     const nodeC = merkle_tree.findItemInTree(tree.sort, "C");
@@ -99,12 +97,11 @@ test "finds a file node by name in the tree" {
 }
 
 test "returns undefined when file is not found in the tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A through E
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
 
     // Try to find a non-existent file
     const nodeZ = merkle_tree.findItemInTree(tree.sort, "Z");
@@ -114,18 +111,17 @@ test "returns undefined when file is not found in the tree" {
 }
 
 test "updates a file in a small tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A, B, C
     var tree = try buildTree(allocator, &.{ "A", "B", "C" });
+    defer tree.deinit(allocator);
 
     // Create modified version of file B
     const modifiedB = createModifiedHashedItem("B", "B_modified");
 
     // Update file B in the tree
-    const updated = try merkle_tree.updateItem(&tree, modifiedB);
+    const updated = try merkle_tree.updateItem(allocator, &tree, modifiedB);
     try std.testing.expect(updated); // Ensure the update was successful.
 
     const nodeB = merkle_tree.findItemInTree(tree.sort, "B"); // Verify B is still in the tree.
@@ -137,18 +133,17 @@ test "updates a file in a small tree" {
 }
 
 test "updates a file in a larger balanced tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A through G
     var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G" });
+    defer tree.deinit(allocator);
 
     // Create modified version of file E
     const modifiedE = createModifiedHashedItem("E", "E_modified");
 
     // Update file E in the tree
-    const updated = try merkle_tree.updateItem(&tree, modifiedE);
+    const updated = try merkle_tree.updateItem(allocator, &tree, modifiedE);
     try std.testing.expect(updated); // Ensure the update was successful.
 
     const nodeE = merkle_tree.findItemInTree(tree.sort, "E"); // Verify E is still in the tree.
@@ -160,33 +155,31 @@ test "updates a file in a larger balanced tree" {
 }
 
 test "expect no update for a non-existent file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A through E.
     var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
 
     // Create a hash for a file that doesn't exist in the tree.
     const nonExistentFile = createHashedItem("Z");
 
-    const updated = try merkle_tree.updateItem(&tree, nonExistentFile);
+    const updated = try merkle_tree.updateItem(allocator, &tree, nonExistentFile);
     try std.testing.expect(!updated); // Ensure no update was made.
 }
 
 test "maintains tree structure after file update" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Build a tree with files A through J
     var originalTree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G", "H", "I", "J" });
+    defer originalTree.deinit(allocator);
 
     // Create modified version of file D
     const modifiedD = createModifiedHashedItem("D", "D_modified");
 
     // Update file D in the tree
-    const updated = try merkle_tree.updateItem(&originalTree, modifiedD);
+    const updated = try merkle_tree.updateItem(allocator, &originalTree, modifiedD);
     try std.testing.expect(updated); // Ensure the update was successful.
 
     const nodeD = merkle_tree.findItemInTree(originalTree.sort, "D"); // Verify D is still in the tree.
@@ -199,9 +192,7 @@ test "maintains tree structure after file update" {
 }
 
 test "adds files with UUIDs and verifies leaf order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const fileNames = [_][]const u8{
         "asset/3e4f1677-dfc1-4efe-be57-6969e0b1c9b6",
@@ -211,11 +202,14 @@ test "adds files with UUIDs and verifies leaf order" {
         "asset/fde1d531-1559-472f-9df9-878b7acec068",
     };
 
-    const tree = try buildTree(allocator, &fileNames);
+    var tree = try buildTree(allocator, &fileNames);
+    defer tree.deinit(allocator);
 
     // Collect all leaf nodes in order
     var leafNodes: std.ArrayList([]const u8) = .empty;
+    defer leafNodes.deinit(allocator);
     var leaves = merkle_tree.iterateLeaves(merkle_tree.SortNode, allocator, tree.sort);
+    defer leaves.deinit();
     while (try leaves.next()) |leafNode| {
         try leafNodes.append(allocator, leafNode.name.?);
     }
@@ -228,7 +222,9 @@ test "adds files with UUIDs and verifies leaf order" {
 }
 
 test "updateItem throws for an empty tree" {
+    const allocator = std.testing.allocator;
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
-    try std.testing.expectError(error.Thrown, merkle_tree.updateItem(&tree, createHashedItem("A")));
+    defer tree.deinit(allocator);
+    try std.testing.expectError(error.Thrown, merkle_tree.updateItem(allocator, &tree, createHashedItem("A")));
     try std.testing.expectEqualStrings("Tree is empty, cannot update item 'A'", errors.lastErrorMessage());
 }

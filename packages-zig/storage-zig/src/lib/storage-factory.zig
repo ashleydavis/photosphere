@@ -14,6 +14,9 @@ const IS3Credentials = cloud_storage.IS3Credentials;
 const EncryptedStorage = encrypted_storage.EncryptedStorage;
 const StoragePrefixWrapper = storage_prefix_wrapper.StoragePrefixWrapper;
 const IStorageOptions = encryption.encryption_types.IStorageOptions;
+const IPrivateKeyMap = encryption.encryption_types.IPrivateKeyMap;
+const PrivateKey = encryption.node_crypto.PrivateKey;
+const PublicKey = encryption.node_crypto.PublicKey;
 
 //
 // Join paths.
@@ -21,6 +24,7 @@ const IStorageOptions = encryption.encryption_types.IStorageOptions;
 //
 pub fn pathJoin(allocator: std.mem.Allocator, paths: []const []const u8) ![]const u8 {
     var joined: std.ArrayList(u8) = .empty;
+    defer joined.deinit(allocator);
     var first = true;
     for (paths) |path| {
         if (path.len == 0) {
@@ -41,6 +45,7 @@ pub fn pathJoin(allocator: std.mem.Allocator, paths: []const []const u8) ![]cons
 
     // Filter out double forward slashes.
     var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     for (joined.items[0..length]) |character| {
         if (character == '/' and result.items.len > 0 and result.items[result.items.len - 1] == '/') {
             continue;
@@ -81,6 +86,49 @@ pub const ICreateStorageResult = struct {
     // storage must call its deinit to release them.
     //
     cloudStorage: ?*CloudStorage,
+
+    //
+    // The storage objects this result owns. They are freed by deinit.
+    //
+    fileStorage: ?*FileStorage = null,
+    encryptedStorage: ?*EncryptedStorage = null,
+    rawStorageWrapper: ?*StoragePrefixWrapper = null,
+    prefixedStorageWrapper: ?*StoragePrefixWrapper = null,
+
+    //
+    // True when the type string was allocated here rather than being a literal.
+    //
+    ownsType: bool = false,
+
+    //
+    // Frees the storage objects, the strings and the S3 client this result owns. The caller uses
+    // neither the storage nor its raw storage afterwards.
+    //
+    pub fn deinit(self: *ICreateStorageResult, allocator: std.mem.Allocator) void {
+        if (self.prefixedStorageWrapper) |wrapper| {
+            allocator.free(wrapper.location);
+            allocator.destroy(wrapper);
+        }
+        if (self.rawStorageWrapper) |wrapper| {
+            allocator.free(wrapper.location);
+            allocator.destroy(wrapper);
+        }
+        if (self.encryptedStorage) |encryptedStorage| {
+            encryptedStorage.deinit(allocator);
+            allocator.destroy(encryptedStorage);
+        }
+        if (self.fileStorage) |fileStorage| {
+            allocator.destroy(fileStorage);
+        }
+        if (self.cloudStorage) |cloudStorage| {
+            cloudStorage.deinit();
+            allocator.destroy(cloudStorage);
+        }
+        if (self.ownsType) {
+            allocator.free(self.@"type");
+        }
+        allocator.free(self.normalizedPath);
+    }
 };
 
 //
@@ -110,6 +158,7 @@ pub fn isSimpleName(path: []const u8) bool {
 //
 fn resolvePath(allocator: std.mem.Allocator, io: std.Io, baseDir: []const u8, path: []const u8) ![]const u8 {
     const currentPath = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentPath);
     if (baseDir.len == 0 or !isSimpleName(path)) {
         return std.fs.path.resolve(allocator, &.{ currentPath, path });
     }
@@ -130,15 +179,27 @@ pub fn createStorage(allocator: std.mem.Allocator, io: std.Io, baseDir: []const 
 
     var storage: IStorage = undefined;
     var normalizedPath: []const u8 = undefined;
+    var normalizedPathAllocated = false;
     var storageType: []const u8 = undefined;
+    var ownsType = false;
     var cloudStorageCreated: ?*CloudStorage = null;
+    var fileStorageCreated: ?*FileStorage = null;
+    var encryptedStorageCreated: ?*EncryptedStorage = null;
+    errdefer {
+        if (encryptedStorageCreated) |encryptedStorage| {
+            encryptedStorage.deinit(allocator);
+            allocator.destroy(encryptedStorage);
+        }
+    }
 
     // Check for storage prefix
     if (std.mem.startsWith(u8, rootPath, "fs:")) {
         const fileStorage = try allocator.create(FileStorage);
         fileStorage.* = FileStorage.init("fs:");
+        fileStorageCreated = fileStorage;
         storage = fileStorage.storage();
         normalizedPath = try resolvePath(allocator, io, baseDir, rootPath["fs:".len..]);
+        normalizedPathAllocated = true;
         storageType = "fs";
     }
     else if (std.mem.startsWith(u8, rootPath, "s3:")) {
@@ -155,13 +216,18 @@ pub fn createStorage(allocator: std.mem.Allocator, io: std.Io, baseDir: []const 
         // Assume local file system for backward compatibility
         const fileStorage = try allocator.create(FileStorage);
         fileStorage.* = FileStorage.init("fs:");
+        fileStorageCreated = fileStorage;
         storage = fileStorage.storage();
         normalizedPath = try resolvePath(allocator, io, baseDir, rootPath);
+        normalizedPathAllocated = true;
         storageType = "fs";
     }
 
     // Convert backslashes to forward slashes for consistency.
     const forwardSlashPath = try allocator.dupe(u8, normalizedPath);
+    if (normalizedPathAllocated) {
+        allocator.free(normalizedPath);
+    }
     std.mem.replaceScalar(u8, forwardSlashPath, '\\', '/');
     normalizedPath = forwardSlashPath;
 
@@ -171,10 +237,53 @@ pub fn createStorage(allocator: std.mem.Allocator, io: std.Io, baseDir: []const 
     // Wrap with encryption if keys are provided
     if (options) |storageOptions| {
         if (storageOptions.decryptionKeyMap != null and storageOptions.encryptionPublicKey != null) {
+            // The storage owns the keys it is given, so it keeps copies of the caller's keys and frees
+            // them in EncryptedStorage.deinit. The caller still owns and frees the originals.
+            const sourceKeyMap = storageOptions.decryptionKeyMap.?;
+            const sourcePublicKey = storageOptions.encryptionPublicKey.?;
+
+            var ownedKeyMap: IPrivateKeyMap = .empty;
+            errdefer encryption.encryption_types.deinitPrivateKeyMap(allocator, &ownedKeyMap);
+            for (sourceKeyMap.keys(), sourceKeyMap.values()) |keyName, sourcePrivateKey| {
+                const privateKeyPkcs8 = try allocator.dupe(u8, sourcePrivateKey.pkcs8);
+                errdefer allocator.free(privateKeyPkcs8);
+                const privateKeySpki = try allocator.dupe(u8, sourcePrivateKey.public_key.spki);
+                errdefer allocator.free(privateKeySpki);
+                const privateKey = try allocator.create(PrivateKey);
+                errdefer allocator.destroy(privateKey);
+                privateKey.* = .{
+                    .pkcs8 = privateKeyPkcs8,
+                    .public_key = .{
+                        .spki = privateKeySpki,
+                        .is_rsa = sourcePrivateKey.public_key.is_rsa,
+                        .modulus_length = sourcePrivateKey.public_key.modulus_length,
+                    },
+                };
+                const ownedKeyName = try allocator.dupe(u8, keyName);
+                errdefer allocator.free(ownedKeyName);
+                try ownedKeyMap.put(allocator, ownedKeyName, privateKey);
+            }
+
+            const ownedPublicKeySpki = try allocator.dupe(u8, sourcePublicKey.spki);
+            errdefer allocator.free(ownedPublicKeySpki);
+            const ownedPublicKey = try allocator.create(PublicKey);
+            errdefer allocator.destroy(ownedPublicKey);
+            ownedPublicKey.* = .{
+                .spki = ownedPublicKeySpki,
+                .is_rsa = sourcePublicKey.is_rsa,
+                .modulus_length = sourcePublicKey.modulus_length,
+            };
+
+            const encryptedType = try std.mem.concat(allocator, u8, &.{ "encrypted-", storageType });
+            errdefer allocator.free(encryptedType);
+
             const encryptedStorage = try allocator.create(EncryptedStorage);
-            encryptedStorage.* = EncryptedStorage.init(storage.location, storage, storageOptions.decryptionKeyMap.?, storageOptions.encryptionPublicKey.?);
+            errdefer allocator.destroy(encryptedStorage);
+            encryptedStorage.* = EncryptedStorage.init(storage.location, storage, ownedKeyMap, ownedPublicKey);
+            encryptedStorageCreated = encryptedStorage;
             storage = encryptedStorage.storage();
-            storageType = try std.mem.concat(allocator, u8, &.{ "encrypted-", storageType });
+            storageType = encryptedType;
+            ownsType = true;
         }
     }
 
@@ -187,5 +296,20 @@ pub fn createStorage(allocator: std.mem.Allocator, io: std.Io, baseDir: []const 
         .normalizedPath = normalizedPath,
         .@"type" = storageType,
         .cloudStorage = cloudStorageCreated,
+        .fileStorage = fileStorageCreated,
+        .encryptedStorage = encryptedStorageCreated,
+        .rawStorageWrapper = rawStorage,
+        .prefixedStorageWrapper = prefixedStorage,
+        .ownsType = ownsType,
     };
+}
+
+//
+// Releases what a storage created here holds outside the allocator's memory: its S3 client, when it has one. A caller calls
+// it once, when it is finished with the storage, and uses neither the storage nor its raw storage afterwards.
+//
+pub fn closeStorage(created: ICreateStorageResult) void {
+    if (created.cloudStorage) |cloudStorage| {
+        cloudStorage.deinit();
+    }
 }

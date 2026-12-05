@@ -24,26 +24,44 @@ const MessageEntry = @typeInfo(@FieldType(ziggy.core.RegisteredApp, "messages"))
 // thread and the main thread but the JSON text of the message and of its reply: the function is named by its address, which is code
 // and the same on every thread.
 //
-const MainThreadFunction = *const fn (services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, context: std.json.Value) anyerror!std.json.Value;
+const MainThreadFunction = *const fn (services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, context: std.json.Value) anyerror!std.json.Parsed(std.json.Value);
 
 //
 // The handler of the message that runs a test's function on the main thread. Only the tests' copy of the app has it: the app
 // itself never does. The reply holds the function's result, or the number of the error it failed with.
 //
-fn runOnMainThread(services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, payload: struct { function: usize, context: std.json.Value }) !ziggy.core.Response(std.json.Value) {
+fn runOnMainThread(services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
+    _ = reply;
+    const parsed_payload = try ziggy.core.parsePayload(struct { function: usize, context: std.json.Value }, allocator, message.data);
+    defer parsed_payload.deinit();
+    const payload = switch (parsed_payload) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     const function: MainThreadFunction = @ptrFromInt(payload.function);
-    var reply: std.json.ObjectMap = .empty;
+    var response: std.json.ObjectMap = .empty;
+    defer response.deinit(allocator);
+    var result_parsed: ?std.json.Parsed(std.json.Value) = null;
+    defer if (result_parsed) |parsed| parsed.deinit();
     if (function(services, timers, io, allocator, payload.context)) |result| {
-        try reply.put(allocator, "result", result);
+        result_parsed = result;
+        try response.put(allocator, "result", result.value);
     }
     else |err| {
-        try reply.put(allocator, "failure", .{
+        try response.put(allocator, "failure", .{
             .integer = @intFromError(err),
         });
     }
     return .{
-        .now = .{
-            .object = reply,
+        .result = .{
+            .response = try std.json.Stringify.valueAlloc(allocator, std.json.Value{
+                .object = response,
+            }, .{ .emit_null_optional_fields = false }),
         },
     };
 }
@@ -61,15 +79,23 @@ fn ResultOf(comptime function: anytype) type {
 //
 fn MainThreadCall(comptime Context: type, comptime function: anytype) type {
     return struct {
-        fn run(services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, context: std.json.Value) anyerror!std.json.Value {
-            const given = try std.json.parseFromValueLeaky(Context, allocator, context, .{
+        fn run(services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, context: std.json.Value) anyerror!std.json.Parsed(std.json.Value) {
+            const given_parsed = try std.json.parseFromValue(Context, allocator, context, .{
                 .allocate = .alloc_always,
             });
+            defer given_parsed.deinit();
+            const given = given_parsed.value;
             const result = try function(given, services, timers, io, allocator);
             if (@TypeOf(result) == void) {
-                return .null;
+                return try std.json.parseFromSlice(std.json.Value, allocator, "null", .{});
             }
-            return try std.json.parseFromSliceLeaky(std.json.Value, allocator, try std.json.Stringify.valueAlloc(allocator, result, .{}), .{});
+            // A function that gives a mutable slice owns it, and it is freed here; a const slice is borrowed and stays the caller's.
+            defer if (@TypeOf(result) == []u8) allocator.free(result);
+            const result_text = try std.json.Stringify.valueAlloc(allocator, result, .{});
+            defer allocator.free(result_text);
+            return try std.json.parseFromSlice(std.json.Value, allocator, result_text, .{
+                .allocate = .alloc_always,
+            });
         }
     };
 }
@@ -146,6 +172,7 @@ fn destroyWithCapture(services: ziggy.core.HandlerServices, timers: ziggy.timers
         .out = main_console_out.written(),
         .err = main_console_err.written(),
     }) catch @panic("out of memory sending the main thread's console");
+    defer allocator.free(event);
     services.sendEvent(io, allocator, event) catch @panic("out of memory sending the main thread's console");
     utils.console.setCapture(null, null);
     main_console_out.deinit();
@@ -410,26 +437,28 @@ pub const TestApp = struct {
     };
 
     //
-    // The last dialog the native app was told to show, with its strings allocated with the arena, or null when none has been.
+    // The last dialog the native app was told to show, with its strings allocated with the allocator. The caller deinits it.
     //
-    pub fn lastPick(self: *TestApp, arena: std.mem.Allocator) !?Pick {
-        const text = (try self.native_app.lastCall(std.testing.io, arena, "pick-paths")) orelse {
+    pub fn lastPick(self: *TestApp, allocator: std.mem.Allocator) !?std.json.Parsed(Pick) {
+        const text = (try self.native_app.lastCall(std.testing.io, allocator, "pick-paths")) orelse {
             return null;
         };
-        return try std.json.parseFromSliceLeaky(Pick, arena, text, .{
+        defer allocator.free(text);
+        return try std.json.parseFromSlice(Pick, allocator, text, .{
             .ignore_unknown_fields = true,
+            .allocate = .alloc_always,
         });
     }
 
     //
-    // The kind of the last dialog the native app was told to show (0 open files, 1 save, 2 folder), read with the arena, or -1 when
-    // none has been.
+    // The kind of the last dialog the native app was told to show (0 open files, 1 save, 2 folder), or -1 when none has been.
     //
-    pub fn lastPickKind(self: *TestApp, arena: std.mem.Allocator) !i32 {
-        const pick = (try self.lastPick(arena)) orelse {
+    pub fn lastPickKind(self: *TestApp, allocator: std.mem.Allocator) !i32 {
+        const pick = (try self.lastPick(allocator)) orelse {
             return -1;
         };
-        return pick.kind;
+        defer pick.deinit();
+        return pick.value.kind;
     }
 
     //
@@ -448,14 +477,16 @@ pub const TestApp = struct {
     };
 
     //
-    // The last native call the native app was made, with its strings allocated with the arena, or null when none has been.
+    // The last native call the native app was made, with its strings allocated with the allocator. The caller deinits it.
     //
-    pub fn lastNativeCall(self: *TestApp, arena: std.mem.Allocator) !?NativeCall {
-        const text = (try self.native_app.lastCall(std.testing.io, arena, "native-call")) orelse {
+    pub fn lastNativeCall(self: *TestApp, allocator: std.mem.Allocator) !?std.json.Parsed(NativeCall) {
+        const text = (try self.native_app.lastCall(std.testing.io, allocator, "native-call")) orelse {
             return null;
         };
-        return try std.json.parseFromSliceLeaky(NativeCall, arena, text, .{
+        defer allocator.free(text);
+        return try std.json.parseFromSlice(NativeCall, allocator, text, .{
             .ignore_unknown_fields = true,
+            .allocate = .alloc_always,
         });
     }
 
@@ -495,14 +526,13 @@ pub const TestApp = struct {
         };
         const message = try self.native_app.messageAt(io, allocator, index);
         defer allocator.free(message);
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const parsed = try std.json.parseFromSliceLeaky(struct { data: struct { out: []const u8, err: []const u8 } }, arena_state.allocator(), message, .{
+        var parsed = try std.json.parseFromSlice(struct { data: struct { out: []const u8, err: []const u8 } }, allocator, message, .{
             .ignore_unknown_fields = true,
         });
+        defer parsed.deinit();
         return try allocator.dupe(u8, switch (which) {
-            .out => parsed.data.out,
-            .err => parsed.data.err,
+            .out => parsed.value.data.out,
+            .err => parsed.value.data.err,
         });
     }
 
@@ -569,26 +599,26 @@ pub const TestApp = struct {
         const Result = ResultOf(function);
         const reply = try self.callOnMainThread(context, function);
         defer std.testing.allocator.free(reply);
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        const result = try readMainThreadReply(arena_state.allocator(), reply);
+        const result = try readMainThreadReply(std.testing.allocator, reply);
+        defer result.deinit();
         if (Result == void) {
             return;
         }
-        return try std.json.parseFromValueLeaky(Result, arena_state.allocator(), result, .{});
+        const parsed = try std.json.parseFromValue(Result, std.testing.allocator, result.value, .{});
+        defer parsed.deinit();
+        return parsed.value;
     }
 
     //
     // Runs the function on the core's main thread, as onMainThread does, for a function whose result needs memory to read (holds text,
-    // for example): the result is read with the arena.
+    // for example): the result is read with the allocator and owns its memory, so the caller deinits it.
     //
-    pub fn onMainThreadWith(self: *TestApp, arena: std.mem.Allocator, context: anytype, comptime function: anytype) !ResultOf(function) {
+    pub fn onMainThreadWith(self: *TestApp, allocator: std.mem.Allocator, context: anytype, comptime function: anytype) !std.json.Parsed(ResultOf(function)) {
         const reply = try self.callOnMainThread(context, function);
         defer std.testing.allocator.free(reply);
-        const result = try readMainThreadReply(arena, reply);
-        return try std.json.parseFromValueLeaky(ResultOf(function), arena, result, .{
-            .allocate = .alloc_always,
-        });
+        const result = try readMainThreadReply(allocator, reply);
+        defer result.deinit();
+        return try std.json.parseFromValue(ResultOf(function), allocator, result.value, .{});
     }
 
     //
@@ -597,13 +627,12 @@ pub const TestApp = struct {
     pub fn onMainThreadText(self: *TestApp, context: anytype, comptime function: anytype) ![]u8 {
         const reply = try self.callOnMainThread(context, function);
         defer std.testing.allocator.free(reply);
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        const result = try readMainThreadReply(arena_state.allocator(), reply);
-        if (result != .string) {
+        const result = try readMainThreadReply(std.testing.allocator, reply);
+        defer result.deinit();
+        if (result.value != .string) {
             return error.MainThreadGaveNoText;
         }
-        return try std.testing.allocator.dupe(u8, result.string);
+        return try std.testing.allocator.dupe(u8, result.value.string);
     }
 
     //
@@ -656,7 +685,7 @@ pub const TestApp = struct {
             std.debug.print("the {s} message did not succeed: {s}\n", .{ message_name, reply });
             return error.RequestFailed;
         }
-        return try ziggy.json.stringify(allocator, parsed.value.data);
+        return try std.json.Stringify.valueAlloc(allocator, parsed.value.data, .{ .emit_null_optional_fields = false });
     }
 
     //
@@ -730,15 +759,40 @@ pub const TestApp = struct {
 };
 
 //
-// The result of a function run on the main thread, from the JSON text of the reply's data, read with the arena: the error the function
+// The result of a function run on the main thread, from the JSON text of the reply's data: the error the function failed with, or the
+// JSON of its result.
+//
+const MainThreadReplyPayload = struct {
+    result: ?std.json.Value = null,
+    failure: ?ErrorNumber = null,
+};
+
+//
+// The parse that owns the memory of a main-thread reply, and the value it read. The caller deinits it once the value is no longer used.
+//
+const MainThreadReply = struct {
+    parsed: std.json.Parsed(MainThreadReplyPayload),
+    value: std.json.Value,
+
+    fn deinit(self: @This()) void {
+        self.parsed.deinit();
+    }
+};
+
+//
+// The result of a function run on the main thread, from the JSON text of the reply's data, read with the allocator: the error the function
 // failed with, or the JSON of its result.
 //
-fn readMainThreadReply(arena: std.mem.Allocator, reply: []const u8) !std.json.Value {
-    const parsed = try std.json.parseFromSliceLeaky(struct { result: ?std.json.Value = null, failure: ?ErrorNumber = null }, arena, reply, .{});
-    if (parsed.failure) |number| {
+fn readMainThreadReply(allocator: std.mem.Allocator, reply: []const u8) !MainThreadReply {
+    const parsed = try std.json.parseFromSlice(MainThreadReplyPayload, allocator, reply, .{});
+    errdefer parsed.deinit();
+    if (parsed.value.failure) |number| {
         return @errorFromInt(number);
     }
-    return parsed.result orelse .null;
+    return .{
+        .parsed = parsed,
+        .value = parsed.value.result orelse .null,
+    };
 }
 
 //

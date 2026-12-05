@@ -24,6 +24,17 @@ pub const IOpenCommand = struct {
 };
 
 //
+// Frees what openCommand allocated, on the platform it built the command for.
+//
+pub fn freeOpenCommand(allocator: std.mem.Allocator, openerCommand: IOpenCommand) void {
+    if (builtin.os.tag == .windows) {
+        allocator.free(openerCommand.command);
+        allocator.free(openerCommand.cliArguments[5]);
+    }
+    allocator.free(openerCommand.cliArguments);
+}
+
+//
 // The path of Windows PowerShell (`powerShellPath()` of the `wsl-utils` package, outside WSL).
 //
 pub fn powerShellPath(allocator: std.mem.Allocator) ![]const u8 {
@@ -82,7 +93,9 @@ pub fn openCommand(allocator: std.mem.Allocator, target: []const u8) !IOpenComma
 //
 pub fn open(allocator: std.mem.Allocator, io: std.Io, log: ILog, target: []const u8) !void {
     const openerCommand = try openCommand(allocator, target);
+    defer freeOpenCommand(allocator, openerCommand);
     var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
     try argv.append(allocator, openerCommand.command);
     try argv.appendSlice(allocator, openerCommand.cliArguments);
     var spawnOptions: std.process.SpawnOptions = .{
@@ -104,7 +117,9 @@ pub fn open(allocator: std.mem.Allocator, io: std.Io, log: ILog, target: []const
     // `childProcess.spawn` reports it later, as an 'error' event on the child that nothing listens for, so its
     // promise has already resolved. `psi bug` says "Bug report opened in browser!" on a machine without xdg-open. The error is still logged, with --verbose, rather than lost.
     const opener = std.process.spawn(io, spawnOptions) catch |err| {
-        log.verbose(try std.fmt.allocPrint(allocator, "Failed to start {s}: {s}", .{ openerCommand.command, @errorName(err) }));
+        const failure = try std.fmt.allocPrint(allocator, "Failed to start {s}: {s}", .{ openerCommand.command, @errorName(err) });
+        defer allocator.free(failure);
+        log.verbose(failure);
         return;
     };
 

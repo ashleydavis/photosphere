@@ -41,24 +41,31 @@ test "a request that failed for another reason is not sent again" {
 
 
 test "decodeXmlEntities decodes the entities the SDK decodes, one entity after another, and leaves the others" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // What a reference S3 client made of the same keys, read from a server.
-    try std.testing.expectEqualStrings("1A2B3©4 5&bogus;6&lt;7<8>9\"10'11¢12£13¥14€15®16₹17&#1234567;18😀19\x0020&AMP;", try decodeXmlEntities(allocator, "1&#65;2&#x42;3&copy;4&nbsp;5&bogus;6&amp;lt;7&lt;8&gt;9&quot;10&apos;11&cent;12&pound;13&yen;14&euro;15&reg;16&inr;17&#1234567;18&#x1F600;19&#0;20&AMP;"));
-    try std.testing.expectEqualStrings("a\u{FFFD}b&#60;c>e>fAg&#12345678;h&#x0000041;i&#x110000;j k", try decodeXmlEntities(allocator, "a&#xD800;b&#38;#60;c&#x3e;e&#x3E;f&#00065;g&#12345678;h&#x0000041;i&#x110000;j&nbsp;k"));
-    try std.testing.expectEqualStrings("'''>><<\"\"&&&", try decodeXmlEntities(allocator, "&apos;&#39;&#x27;&gt;&#62;&lt;&#x3C;&quot;&#34;&amp;&#38;&#x26;"));
-    try std.testing.expectEqualStrings("no entities", try decodeXmlEntities(allocator, "no entities"));
-    try std.testing.expectEqualStrings("&;&#;&#x;&", try decodeXmlEntities(allocator, "&;&#;&#x;&"));
+    const one = try decodeXmlEntities(allocator, "1&#65;2&#x42;3&copy;4&nbsp;5&bogus;6&amp;lt;7&lt;8&gt;9&quot;10&apos;11&cent;12&pound;13&yen;14&euro;15&reg;16&inr;17&#1234567;18&#x1F600;19&#0;20&AMP;");
+    defer allocator.free(one);
+    try std.testing.expectEqualStrings("1A2B3©4 5&bogus;6&lt;7<8>9\"10'11¢12£13¥14€15®16₹17&#1234567;18😀19\x0020&AMP;", one);
+    const two = try decodeXmlEntities(allocator, "a&#xD800;b&#38;#60;c&#x3e;e&#x3E;f&#00065;g&#12345678;h&#x0000041;i&#x110000;j&nbsp;k");
+    defer allocator.free(two);
+    try std.testing.expectEqualStrings("a\u{FFFD}b&#60;c>e>fAg&#12345678;h&#x0000041;i&#x110000;j k", two);
+    const three = try decodeXmlEntities(allocator, "&apos;&#39;&#x27;&gt;&#62;&lt;&#x3C;&quot;&#34;&amp;&#38;&#x26;");
+    defer allocator.free(three);
+    try std.testing.expectEqualStrings("'''>><<\"\"&&&", three);
+    const four = try decodeXmlEntities(allocator, "no entities");
+    defer allocator.free(four);
+    try std.testing.expectEqualStrings("no entities", four);
+    const five = try decodeXmlEntities(allocator, "&;&#;&#x;&");
+    defer allocator.free(five);
+    try std.testing.expectEqualStrings("&;&#;&#x;&", five);
 }
 
 test "parseListObjectsV2 leaves an entity it does not know as it is, like the SDK" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const output = try storage_zig.s3_client.parseListObjectsV2(allocator, "<ListBucketResult><Contents><Key>a&bogus;b&amp;c</Key></Contents><CommonPrefixes><Prefix>p&copy;</Prefix></CommonPrefixes><IsTruncated>true</IsTruncated><NextContinuationToken>t&#65;</NextContinuationToken></ListBucketResult>");
+    var output = try storage_zig.s3_client.parseListObjectsV2(allocator, "<ListBucketResult><Contents><Key>a&bogus;b&amp;c</Key></Contents><CommonPrefixes><Prefix>p&copy;</Prefix></CommonPrefixes><IsTruncated>true</IsTruncated><NextContinuationToken>t&#65;</NextContinuationToken></ListBucketResult>");
+    defer output.deinit(allocator);
     try std.testing.expectEqualStrings("a&bogus;b&c", output.Contents.?[0].Key);
     try std.testing.expectEqualStrings("p©", output.CommonPrefixes.?[0].Prefix);
     try std.testing.expect(output.IsTruncated);
@@ -66,10 +73,9 @@ test "parseListObjectsV2 leaves an entity it does not know as it is, like the SD
 }
 
 test "appendXmlEscaped escapes the text of an element as the SDK's XML serializer does, line breaks included" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(allocator);
 
     // escapeElement of @aws-sdk/xml-builder writes this for the same text.
     try storage_zig.s3_client.appendXmlEscaped(allocator, &output, "a&b<c>d\"e'f\rg\nh\u{85}i\u{2028}j\u{2029}é");

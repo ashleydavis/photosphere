@@ -71,6 +71,12 @@ fn importMediaFiles(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.
     for (pathValues, 0..) |pathValue, pathIndex| {
         paths[pathIndex] = try toolContext.allocator.dupe(u8, pathValue.string);
     }
+    defer {
+        for (paths) |path| {
+            toolContext.allocator.free(path);
+        }
+        toolContext.allocator.free(paths);
+    }
     var timer_list = TimerList.init();
     const summary = try addPaths(
         toolContext.allocator,
@@ -86,5 +92,9 @@ fn importMediaFiles(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.
         null,
         null,
     );
-    return textResult(allocator, try jsonStringifyIndented(allocator, try toJsValue(allocator, summary)));
+    var value = try toJsValue(allocator, summary);
+    defer value.document.deinitFields(allocator);
+    const text = try jsonStringifyIndented(allocator, value);
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

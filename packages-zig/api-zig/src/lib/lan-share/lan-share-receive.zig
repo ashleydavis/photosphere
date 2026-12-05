@@ -33,7 +33,14 @@ const IVaultSecretStoreContext = struct {
 fn vaultHas(context: ?*anyopaque, allocator: std.mem.Allocator, name: []const u8) anyerror!bool {
     const storeContext: *IVaultSecretStoreContext = @ptrCast(@alignCast(context.?));
     const vault = try getVaultWithHost(allocator, getDefaultVaultType(), storeContext.host);
-    return (try vault.get(allocator, storeContext.io, name)) != null;
+    const secret = try vault.get(allocator, storeContext.io, name);
+    if (secret) |found| {
+        allocator.free(found.name);
+        allocator.free(found.type);
+        allocator.free(found.value);
+        return true;
+    }
+    return false;
 }
 
 //
@@ -75,7 +82,10 @@ fn vaultSecretStore(allocator: std.mem.Allocator, io: std.Io, host: ?INativeCall
 // resolve-and-write loop is shared with mobile via lan-share-core.
 //
 pub fn importDatabasePayload(allocator: std.mem.Allocator, io: std.Io, payload: IDatabaseSharePayload, onConflict: ConflictResolver, host: ?INativeCaller) !IShareDatabaseConfig {
-    const resolvedKeys = try importShareSecrets(allocator, payload, try vaultSecretStore(allocator, io, host), onConflict);
+    const store = try vaultSecretStore(allocator, io, host);
+    const storeContext: *IVaultSecretStoreContext = @ptrCast(@alignCast(store.context.?));
+    defer allocator.destroy(storeContext);
+    const resolvedKeys = try importShareSecrets(allocator, payload, store, onConflict);
     return .{
         .name = payload.name,
         .description = payload.description,

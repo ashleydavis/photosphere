@@ -21,6 +21,9 @@ pub const DatabaseFixture = struct {
     // The directory of the database.
     dir: []const u8,
 
+    // The storage the database was opened on, which owns the storage objects and the credentials' copies.
+    opened: node_api.open_storage.IOpenStorageResult,
+
     // The storage of the database's assets, and the BSON database over it.
     database: media_file_database.IMediaFileDatabase,
 
@@ -41,17 +44,21 @@ pub const DatabaseFixture = struct {
         fixture.uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
         fixture.timestampProvider = .{};
         fixture.dir = try temp_dirs.makeTempDir(allocator, io, name);
-        const created = try node_api.open_storage.openStorage(allocator, io, log, "", fixture.dir, null, null, null);
-        fixture.rawStorage = created.rawStorage;
-        fixture.database = try media_file_database.createMediaFileDatabase(allocator, created.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
-        try media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, fixture.uuidGenerator.uuidGenerator(), fixture.database.metadataCollection, null);
+        fixture.opened = try node_api.open_storage.openStorage(allocator, io, log, "", fixture.dir, null, null, null);
+        fixture.rawStorage = fixture.opened.rawStorage;
+        fixture.database = try media_file_database.createMediaFileDatabase(allocator, fixture.opened.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+        try media_file_database.createDatabase(allocator, io, log, fixture.opened.storage, fixture.opened.rawStorage, fixture.uuidGenerator.uuidGenerator(), fixture.database.metadataCollection, null);
     }
 
     //
-    // Deletes the directory of the database.
+    // Deletes the directory of the database and frees the storage, the generators and the environment it holds.
     //
     pub fn deinit(fixture: *DatabaseFixture, io: std.Io, log: ILog) void {
         temp_dirs.removeTempDir(io, fixture.dir);
+        std.testing.allocator.free(fixture.dir);
+        fixture.database.deinit();
+        fixture.opened.deinit(std.testing.allocator);
+        fixture.uuidGenerator.deinit(std.testing.allocator);
         fixture.test_env.deinit(log);
     }
 };

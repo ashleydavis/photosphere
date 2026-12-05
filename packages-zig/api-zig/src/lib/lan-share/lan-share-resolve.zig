@@ -46,32 +46,75 @@ fn s3CredentialField(parsed: std.json.Value, secretName: []const u8, field: []co
 //
 // Builds a database share payload by reading the vault to resolve all
 // secret references on the given database config into full credential objects.
+// The string fields of s3Credentials are copies the caller owns and must free.
 //
 pub fn resolveDatabaseSharePayload(allocator: std.mem.Allocator, io: std.Io, entry: IShareDatabaseConfig, host: ?INativeCaller) !IDatabaseSharePayload {
     const vault = try getVaultWithHost(allocator, getDefaultVaultType(), host);
 
+    // Each string in the resolved credentials is a copy the caller owns, so free them if this function
+    // fails after some have been duplicated.
     var s3Credentials: ?IShareS3Credentials = null;
+    errdefer {
+        if (s3Credentials) |credentials| {
+            if (credentials.region) |value| {
+                allocator.free(value);
+            }
+            if (credentials.accessKeyId) |value| {
+                allocator.free(value);
+            }
+            if (credentials.secretAccessKey) |value| {
+                allocator.free(value);
+            }
+            if (credentials.endpoint) |value| {
+                allocator.free(value);
+            }
+        }
+    }
     if (entry.s3Key != null and entry.s3Key.?.len > 0) {
         if (try vault.get(allocator, io, entry.s3Key.?)) |secret| {
+            // The parse allocates its own strings, so the secret's strings are freed here.
+            defer {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
             // The last value of a repeated key is kept.
-            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, secret.value, .{
+            const parsed = try std.json.parseFromSlice(std.json.Value, allocator, secret.value, .{
                 .duplicate_field_behavior = .use_last,
             });
-            s3Credentials = .{
-                .name = entry.s3Key.?,
-                .region = try s3CredentialField(parsed, entry.s3Key.?, "region"),
-                .accessKeyId = try s3CredentialField(parsed, entry.s3Key.?, "accessKeyId"),
-                .secretAccessKey = try s3CredentialField(parsed, entry.s3Key.?, "secretAccessKey"),
-                .endpoint = try s3CredentialField(parsed, entry.s3Key.?, "endpoint"),
-            };
+            // The payload keeps copies of the strings, so the parse is freed on leaving this block.
+            defer parsed.deinit();
+            // The payload owns the duplicated strings; each is assigned as soon as it is copied, so the
+            // errdefer above can free whatever was copied if a later copy or step fails.
+            s3Credentials = .{ .name = entry.s3Key.? };
+            if (try s3CredentialField(parsed.value, entry.s3Key.?, "region")) |value| {
+                s3Credentials.?.region = try allocator.dupe(u8, value);
+            }
+            if (try s3CredentialField(parsed.value, entry.s3Key.?, "accessKeyId")) |value| {
+                s3Credentials.?.accessKeyId = try allocator.dupe(u8, value);
+            }
+            if (try s3CredentialField(parsed.value, entry.s3Key.?, "secretAccessKey")) |value| {
+                s3Credentials.?.secretAccessKey = try allocator.dupe(u8, value);
+            }
+            if (try s3CredentialField(parsed.value, entry.s3Key.?, "endpoint")) |value| {
+                s3Credentials.?.endpoint = try allocator.dupe(u8, value);
+            }
         }
     }
 
     var encryptionKey: ?IShareEncryptionKey = null;
     if (entry.encryptionKey != null and entry.encryptionKey.?.len > 0) {
         if (try vault.get(allocator, io, entry.encryptionKey.?)) |secret| {
+            // secret.value becomes the payload's privateKeyPem, so the payload owns it; only the name and type are freed here.
+            errdefer allocator.free(secret.value);
+            defer {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+            }
             const privateKeyPem = secret.value;
-            const publicKeyPem = try exportPublicKeyToPem(allocator, createPublicKeyFromPrivateKey(try createPrivateKey(allocator, secret.value)));
+            const privateKeyObj = try createPrivateKey(allocator, privateKeyPem);
+            defer privateKeyObj.destroy(allocator);
+            const publicKeyPem = try exportPublicKeyToPem(allocator, createPublicKeyFromPrivateKey(privateKeyObj));
             encryptionKey = .{
                 .name = entry.encryptionKey.?,
                 .privateKeyPem = privateKeyPem,
@@ -83,6 +126,11 @@ pub fn resolveDatabaseSharePayload(allocator: std.mem.Allocator, io: std.Io, ent
     var geocodingKey: ?IShareGeocodingKey = null;
     if (entry.geocodingKey != null and entry.geocodingKey.?.len > 0) {
         if (try vault.get(allocator, io, entry.geocodingKey.?)) |secret| {
+            // secret.value becomes the payload's apiKey, so the payload owns it; only the name and type are freed here.
+            defer {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+            }
             geocodingKey = .{
                 .name = entry.geocodingKey.?,
                 .apiKey = secret.value,
@@ -112,6 +160,8 @@ pub fn resolveSecretSharePayload(allocator: std.mem.Allocator, io: std.Io, secre
         return errors.throwError("Secret \"{s}\" not found in vault.", .{secretName});
     };
 
+    // secret.type and secret.value become the payload's fields, so the payload owns them; only the name is freed here.
+    defer allocator.free(secret.name);
     return .{
         .type = "secret",
         .name = secretName,

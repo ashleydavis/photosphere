@@ -24,13 +24,13 @@ test "cancel resolves receive with null" {
     const log = utils.mute_log.MuteLog.init();
     const discoveryPort = try lan_share.socket.freeUdpPort();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 60000);
-    defer receiver.deinit();
-    try receiver.start(try pairing_code.pairingCode());
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, try pairing_code.pairingCode());
 
     const startedAt = std.Io.Clock.awake.now(std.testing.io).toMilliseconds();
     receiver.cancel();
 
-    const result = try receiver.receive(log);
+    const result = try receiver.receive(std.testing.allocator, log);
     try std.testing.expect(result == null);
 
     // A cancel ends the receive at once. Failing here means cancel did not end the receive and it waited out its
@@ -48,11 +48,11 @@ test "receive times out and returns null" {
     const io = virtual_time.io();
 
     var receiver = LanShareReceiver.init(discoveryPort, io, 500); // 500ms timeout
-    defer receiver.deinit();
-    try receiver.start(try pairing_code.pairingCode());
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, try pairing_code.pairingCode());
 
     const startedAt = std.Io.Clock.awake.now(io).toMilliseconds();
-    const result = try receiver.receive(log);
+    const result = try receiver.receive(std.testing.allocator, log);
     try std.testing.expect(result == null);
 
     // The 10 second limit for the receive to end.
@@ -64,35 +64,33 @@ test "receive times out and returns null" {
 
 test "GET /pairing-code-hash returns hash of the provided code" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
 
     const response = try requestReceiver(allocator, &receiver, "GET", "/pairing-code-hash", null);
+    defer allocator.free(response.body);
 
     const expected = sha256Hex(code);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, response.body, .{});
-    try std.testing.expectEqualStrings(&expected, parsed.object.get("codeHash").?.string);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, response.body, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings(&expected, parsed.value.object.get("codeHash").?.string);
 
     _ = try receiving.cancelAndFinish();
 }
 
 test "accepts payload with correct code hash" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -104,8 +102,10 @@ test "accepts payload with correct code hash" {
             .message = "hello",
         },
     });
+    defer allocator.free(body);
 
     const response = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(response.body);
     try std.testing.expectEqual(@as(u16, 200), response.statusCode);
     try std.testing.expectEqualStrings("{\"success\":true}", response.body);
 
@@ -116,12 +116,10 @@ test "accepts payload with correct code hash" {
 
 test "rejects payload with wrong code hash" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(try pairing_code.pairingCode());
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, try pairing_code.pairingCode());
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -133,8 +131,10 @@ test "rejects payload with wrong code hash" {
             .message = "bad",
         },
     });
+    defer allocator.free(body);
 
     const response = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(response.body);
     try std.testing.expectEqual(@as(u16, 403), response.statusCode);
 
     const result = try receiving.cancelAndFinish();
@@ -143,12 +143,10 @@ test "rejects payload with wrong code hash" {
 
 test "aborts and returns 429 after exceeding the request budget" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(try pairing_code.pairingCode());
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, try pairing_code.pairingCode());
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -159,14 +157,22 @@ test "aborts and returns 429 after exceeding the request budget" {
         .codeHash = &wrongCodeHash,
         .payload = utils.json.Raw{ .text = "{}" },
     });
+    defer allocator.free(body);
 
     // Send MAX_REQUESTS+1 (6) requests: the 6th triggers the abort (count > 5).
-    var lastResponse: https.IResponse = .{
-        .statusCode = 0,
-        .body = "",
-    };
+    var lastResponse: https.IResponse = undefined;
+    var lastBody: ?[]const u8 = null;
+    defer {
+        if (lastBody) |receivedBody| {
+            allocator.free(receivedBody);
+        }
+    }
     for (0..6) |_| {
         lastResponse = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+        if (lastBody) |receivedBody| {
+            allocator.free(receivedBody);
+        }
+        lastBody = lastResponse.body;
     }
 
     // The 6th request should have triggered a 429 and abort.
@@ -179,20 +185,19 @@ test "aborts and returns 429 after exceeding the request budget" {
 
 test "does not abort when request count stays within budget" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
 
     // GET /pairing-code-hash (request 1)
-    const hashStatus = (try requestReceiver(allocator, &receiver, "GET", "/pairing-code-hash", null)).statusCode;
-    try std.testing.expectEqual(@as(u16, 200), hashStatus);
+    const hashResponse = try requestReceiver(allocator, &receiver, "GET", "/pairing-code-hash", null);
+    defer allocator.free(hashResponse.body);
+    try std.testing.expectEqual(@as(u16, 200), hashResponse.statusCode);
 
     // POST /share-payload with correct hash (request 2)
     const codeHash = sha256Hex(code);
@@ -202,8 +207,10 @@ test "does not abort when request count stays within budget" {
             .message = "ok",
         },
     });
-    const payloadStatus = (try requestReceiver(allocator, &receiver, "POST", "/share-payload", body)).statusCode;
-    try std.testing.expectEqual(@as(u16, 200), payloadStatus);
+    defer allocator.free(body);
+    const payloadResponse = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(payloadResponse.body);
+    try std.testing.expectEqual(@as(u16, 200), payloadResponse.statusCode);
 
     const result = try receiving.finish();
     try std.testing.expectEqualStrings("ok", result.?.object.get("message").?.string);
@@ -215,47 +222,54 @@ test "does not abort when request count stays within budget" {
 //
 
 test "encodeAsn1Oid encodes sha256WithRSAEncryption" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const encoded = try lan_share.lan_share_receiver.encodeAsn1Oid(arena.allocator(), &.{ 1, 2, 840, 113549, 1, 1, 11 });
+    const encoded = try lan_share.lan_share_receiver.encodeAsn1Oid(std.testing.allocator, &.{ 1, 2, 840, 113549, 1, 1, 11 });
+    defer std.testing.allocator.free(encoded);
     try std.testing.expectEqualSlices(u8, &.{ 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b }, encoded);
 }
 
 test "encodeAsn1Length uses the long form from 128 bytes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualSlices(u8, &.{0x7f}, try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 127));
-    try std.testing.expectEqualSlices(u8, &.{ 0x81, 0x80 }, try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 128));
-    try std.testing.expectEqualSlices(u8, &.{ 0x82, 0x01, 0x2c }, try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 300));
+    const allocator = std.testing.allocator;
+    const short = try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 127);
+    defer allocator.free(short);
+    try std.testing.expectEqualSlices(u8, &.{0x7f}, short);
+    const medium = try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 128);
+    defer allocator.free(medium);
+    try std.testing.expectEqualSlices(u8, &.{ 0x81, 0x80 }, medium);
+    const long = try lan_share.lan_share_receiver.encodeAsn1Length(allocator, 300);
+    defer allocator.free(long);
+    try std.testing.expectEqualSlices(u8, &.{ 0x82, 0x01, 0x2c }, long);
 }
 
 test "encodeAsn1Integer adds a leading zero when the high bit is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualSlices(u8, &.{ 0x02, 0x01, 0x02 }, try lan_share.lan_share_receiver.encodeAsn1Integer(allocator, &.{2}));
-    try std.testing.expectEqualSlices(u8, &.{ 0x02, 0x02, 0x00, 0x80 }, try lan_share.lan_share_receiver.encodeAsn1Integer(allocator, &.{0x80}));
+    const allocator = std.testing.allocator;
+    const small = try lan_share.lan_share_receiver.encodeAsn1Integer(allocator, &.{2});
+    defer allocator.free(small);
+    try std.testing.expectEqualSlices(u8, &.{ 0x02, 0x01, 0x02 }, small);
+    const highBit = try lan_share.lan_share_receiver.encodeAsn1Integer(allocator, &.{0x80});
+    defer allocator.free(highBit);
+    try std.testing.expectEqualSlices(u8, &.{ 0x02, 0x02, 0x00, 0x80 }, highBit);
 }
 
 test "encodeAsn1UtcTime writes YYMMDDHHMMSSZ in UTC" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     // 2026-09-28T04:05:06Z
-    const encoded = try lan_share.lan_share_receiver.encodeAsn1UtcTime(arena.allocator(), 1790568306);
+    const encoded = try lan_share.lan_share_receiver.encodeAsn1UtcTime(std.testing.allocator, 1790568306);
+    defer std.testing.allocator.free(encoded);
     try std.testing.expectEqualSlices(u8, &.{ 0x17, 0x0d }, encoded[0..2]);
     try std.testing.expectEqualStrings("260928040506Z", encoded[2..]);
 }
 
 test "generateSelfSignedCert makes a certificate the HTTPS server loads, with the SHA-256 of its DER as fingerprint" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const selfSigned = try lan_share.lan_share_receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
 
     try std.testing.expect(std.mem.startsWith(u8, selfSigned.cert, "-----BEGIN CERTIFICATE-----\n"));
     try std.testing.expect(std.mem.endsWith(u8, selfSigned.cert, "\n-----END CERTIFICATE-----\n"));
-    const fingerprint = sha256Hex(try lan_share.lan_share_receiver.extractDerFromPem(allocator, selfSigned.cert));
+    const der = try lan_share.lan_share_receiver.extractDerFromPem(allocator, selfSigned.cert);
+    defer allocator.free(der);
+    const fingerprint = sha256Hex(der);
     try std.testing.expectEqualStrings(&fingerprint, selfSigned.fingerprint);
 
     var context = try https.ServerContext.init(selfSigned.cert, selfSigned.key);
@@ -264,13 +278,11 @@ test "generateSelfSignedCert makes a certificate the HTTPS server loads, with th
 
 test "a payload with a repeated key is read with its last value" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -278,8 +290,10 @@ test "a payload with a repeated key is read with its last value" {
     const codeHash = sha256Hex(code);
     // Hand-written because the point of the test is the duplicate keys, which a serialiser cannot produce.
     const body = try std.mem.concat(allocator, u8, &.{ "{\"codeHash\":\"wrong\",\"codeHash\":\"", &codeHash, "\",\"payload\":{\"message\":\"first\",\"message\":\"second\"}}" });
+    defer allocator.free(body);
 
     const response = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(response.body);
     try std.testing.expectEqual(@as(u16, 200), response.statusCode);
 
     const result = try receiving.finish();
@@ -288,21 +302,21 @@ test "a payload with a repeated key is read with its last value" {
 
 test "answers a body that is not JSON with 400 and a path it does not serve with 404, and keeps waiting" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
 
     const invalid = try requestReceiver(allocator, &receiver, "POST", "/share-payload", "{not json");
+    defer allocator.free(invalid.body);
     try std.testing.expectEqual(@as(u16, 400), invalid.statusCode);
     try std.testing.expectEqualStrings("{\"error\":\"Invalid JSON\"}", invalid.body);
     const missing = try requestReceiver(allocator, &receiver, "GET", "/elsewhere", null);
+    defer allocator.free(missing.body);
     try std.testing.expectEqual(@as(u16, 404), missing.statusCode);
     try std.testing.expectEqualStrings("{\"error\":\"Not found\"}", missing.body);
 
@@ -312,18 +326,21 @@ test "answers a body that is not JSON with 400 and a path it does not serve with
         .codeHash = &codeHash,
         .payload = "after",
     });
-    try std.testing.expectEqual(@as(u16, 200), (try requestReceiver(allocator, &receiver, "POST", "/share-payload", body)).statusCode);
+    defer allocator.free(body);
+    const afterResponse = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(afterResponse.body);
+    try std.testing.expectEqual(@as(u16, 200), afterResponse.statusCode);
     try std.testing.expectEqualStrings("after", (try receiving.finish()).?.string);
 }
 
 //
 // Posts a payload written as JSON text with the right code hash, and returns what the receiver received.
 //
-fn receivePayloadText(discoveryPort: u16, allocator: std.mem.Allocator, payloadText: []const u8) !?std.json.Value {
+fn receivePayloadText(discoveryPort: u16, allocator: std.mem.Allocator, payloadText: []const u8) !?std.json.Parsed(std.json.Value) {
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 10000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -333,31 +350,50 @@ fn receivePayloadText(discoveryPort: u16, allocator: std.mem.Allocator, payloadT
         .codeHash = &codeHash,
         .payload = utils.json.Raw{ .text = payloadText },
     });
-    try std.testing.expectEqual(@as(u16, 200), (try requestReceiver(allocator, &receiver, "POST", "/share-payload", body)).statusCode);
+    defer allocator.free(body);
+    const response = try requestReceiver(allocator, &receiver, "POST", "/share-payload", body);
+    defer allocator.free(response.body);
+    try std.testing.expectEqual(@as(u16, 200), response.statusCode);
     // The payload belongs to the receiver, which is freed on the way out, so the caller is given a copy in its allocator.
     const received = (try receiving.finish()) orelse return null;
-    return try std.json.parseFromSliceLeaky(std.json.Value, allocator, try std.json.Stringify.valueAlloc(allocator, received, .{}), .{});
+    const text = try std.json.Stringify.valueAlloc(allocator, received, .{});
+    defer allocator.free(text);
+    return try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 test "a payload that is zero written as a fraction is falsy, and a number too long for an integer is not" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expect((try receivePayloadText(discoveryPort, allocator, "0.0")) == null);
-    try std.testing.expectEqual(@as(f64, 1.5), (try receivePayloadText(discoveryPort, allocator, "1.5")).?.float);
-    try std.testing.expectEqualStrings("123456789012345678901234567890", (try receivePayloadText(discoveryPort, allocator, "123456789012345678901234567890")).?.number_string);
+    const allocator = std.testing.allocator;
+    const zero = try receivePayloadText(discoveryPort, allocator, "0.0");
+    defer {
+        if (zero) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expect(zero == null);
+    const fraction = try receivePayloadText(discoveryPort, allocator, "1.5");
+    defer {
+        if (fraction) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expectEqual(@as(f64, 1.5), fraction.?.value.float);
+    const long = try receivePayloadText(discoveryPort, allocator, "123456789012345678901234567890");
+    defer {
+        if (long) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expectEqualStrings("123456789012345678901234567890", long.?.value.number_string);
 }
 
 test "a connection kept alive is served request after request, those sent together too, until it sits idle" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 30000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -370,6 +406,7 @@ test "a connection kept alive is served request after request, those sent togeth
     try connection.writer.flush();
     const expected = sha256Hex(code);
     var received: std.ArrayList(u8) = .empty;
+    defer received.deinit(allocator);
     while (std.mem.count(u8, received.items, &expected) < 2) {
         try connection.reader.fillMore();
         try received.appendSlice(allocator, connection.reader.buffered());

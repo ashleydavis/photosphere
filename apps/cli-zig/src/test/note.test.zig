@@ -4,12 +4,11 @@ const cli = @import("cli-zig");
 const prompts = cli.prompts;
 
 test "note writes the message in a box of bars under its title" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
 
     try prompts.note(allocator, std.testing.io, "Both devices must be on the same local network (wired or Wi-Fi).\nThis does not work over the internet.", "\u{2139} Network Requirement", .{ .common = .{ .output = &output.writer } });
 
@@ -24,12 +23,11 @@ test "note writes the message in a box of bars under its title" {
 }
 
 test "note dims the message, greys the bars and resets the title when colour is on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(true);
     defer cli.picocolors.setColorSupportOverride(null);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
 
     try prompts.note(allocator, std.testing.io, "ab", "T", .{ .common = .{ .output = &output.writer } });
 
@@ -43,12 +41,11 @@ test "note dims the message, greys the bars and resets the title when colour is 
 }
 
 test "note without a title writes the box alone" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
 
     try prompts.note(allocator, std.testing.io, "x", "", .{ .common = .{ .output = &output.writer } });
 

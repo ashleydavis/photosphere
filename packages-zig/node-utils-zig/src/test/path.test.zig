@@ -19,37 +19,42 @@ const JoinCase = struct {
 //
 // Loads the path.join cases.
 //
-fn loadJoinCases(allocator: std.mem.Allocator) ![]const JoinCase {
+fn loadJoinCases(allocator: std.mem.Allocator) !std.json.Parsed([]const JoinCase) {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "node-utils-zig/src/test/fixtures/path-join.json", allocator, .unlimited);
-    return std.json.parseFromSliceLeaky([]const JoinCase, allocator, bytes, .{});
+    defer allocator.free(bytes);
+    return std.json.parseFromSlice([]const JoinCase, allocator, bytes, .{ .allocate = .alloc_always });
 }
 
 test "path.posix.join matches Node for every case" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    for (try loadJoinCases(allocator)) |joinCase| {
+    const allocator = std.testing.allocator;
+    var cases = try loadJoinCases(allocator);
+    defer cases.deinit();
+    for (cases.value) |joinCase| {
         errdefer std.debug.print("segments={f}\n", .{std.json.fmt(joinCase.segments, .{})});
-        try std.testing.expectEqualStrings(joinCase.posix, try path.posix.join(allocator, joinCase.segments));
+        const joined = try path.posix.join(allocator, joinCase.segments);
+        defer allocator.free(joined);
+        try std.testing.expectEqualStrings(joinCase.posix, joined);
     }
 }
 
 test "path.win32.join matches Node for every case" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    for (try loadJoinCases(allocator)) |joinCase| {
+    const allocator = std.testing.allocator;
+    var cases = try loadJoinCases(allocator);
+    defer cases.deinit();
+    for (cases.value) |joinCase| {
         errdefer std.debug.print("segments={f}\n", .{std.json.fmt(joinCase.segments, .{})});
-        try std.testing.expectEqualStrings(joinCase.win32, try path.win32.join(allocator, joinCase.segments));
+        const joined = try path.win32.join(allocator, joinCase.segments);
+        defer allocator.free(joined);
+        try std.testing.expectEqualStrings(joinCase.win32, joined);
     }
 }
 
 test "path.join uses the rules of the platform" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const expected = if (@import("builtin").os.tag == .windows) "a\\b\\c" else "a/b/c";
-    try std.testing.expectEqualStrings(expected, try path.join(allocator, &.{ "a/b", "c" }));
+    const joined = try path.join(allocator, &.{ "a/b", "c" });
+    defer allocator.free(joined);
+    try std.testing.expectEqualStrings(expected, joined);
 }
 
 //
@@ -248,9 +253,7 @@ const INormalizeCase = struct {
 };
 
 test "path.posix.normalize and path.win32.normalize match Node" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const cases = [_]INormalizeCase{
         .{ .path = "", .posix = ".", .win32 = "." },
         .{ .path = "abc/..", .posix = ".", .win32 = "." },
@@ -271,39 +274,64 @@ test "path.posix.normalize and path.win32.normalize match Node" {
     };
     for (cases) |case| {
         errdefer std.debug.print("case: {s}\n", .{case.path});
-        try std.testing.expectEqualStrings(case.posix, try path.posix.normalize(allocator, case.path));
-        try std.testing.expectEqualStrings(case.win32, try path.win32.normalize(allocator, case.path));
+        const posix = try path.posix.normalize(allocator, case.path);
+        defer allocator.free(posix);
+        try std.testing.expectEqualStrings(case.posix, posix);
+        const win32 = try path.win32.normalize(allocator, case.path);
+        defer allocator.free(win32);
+        try std.testing.expectEqualStrings(case.win32, win32);
     }
 }
 
 test "path.normalize uses the rules of the platform the program runs on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const expected = if (@import("builtin").os.tag == .windows) "a\\b\\c\\" else "a/b/c/";
-    try std.testing.expectEqualStrings(expected, try path.normalize(allocator, "a//b/./c/"));
+    const normalized = try path.normalize(allocator, "a//b/./c/");
+    defer allocator.free(normalized);
+    try std.testing.expectEqualStrings(expected, normalized);
 }
 
 test "path.resolve makes a path absolute against the current directory and drops a trailing separator" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const currentDirectory = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentDirectory);
 
-    try std.testing.expectEqualStrings(currentDirectory, try path.resolve(allocator, io, ""));
-    try std.testing.expectEqualStrings(try path.join(allocator, &.{ currentDirectory, "a", "c" }), try path.resolve(allocator, io, "a/b/../c/"));
-    try std.testing.expectEqualStrings(try path.join(allocator, &.{ currentDirectory, "x" }), try path.resolve(allocator, io, "./x"));
-    try std.testing.expectEqualStrings(currentDirectory, try path.resolve(allocator, io, currentDirectory));
+    const empty = try path.resolve(allocator, io, "");
+    defer allocator.free(empty);
+    try std.testing.expectEqualStrings(currentDirectory, empty);
+    const expectedAc = try path.join(allocator, &.{ currentDirectory, "a", "c" });
+    defer allocator.free(expectedAc);
+    const ac = try path.resolve(allocator, io, "a/b/../c/");
+    defer allocator.free(ac);
+    try std.testing.expectEqualStrings(expectedAc, ac);
+    const expectedX = try path.join(allocator, &.{ currentDirectory, "x" });
+    defer allocator.free(expectedX);
+    const x = try path.resolve(allocator, io, "./x");
+    defer allocator.free(x);
+    try std.testing.expectEqualStrings(expectedX, x);
+    const current = try path.resolve(allocator, io, currentDirectory);
+    defer allocator.free(current);
+    try std.testing.expectEqualStrings(currentDirectory, current);
 
     if (@import("builtin").os.tag == .windows) {
-        try std.testing.expectEqualStrings("C:\\a\\b", try path.resolve(allocator, io, "C:\\a\\b\\"));
-        try std.testing.expectEqualStrings("C:\\", try path.resolve(allocator, io, "C:\\"));
+        const windowsPath = try path.resolve(allocator, io, "C:\\a\\b\\");
+        defer allocator.free(windowsPath);
+        try std.testing.expectEqualStrings("C:\\a\\b", windowsPath);
+        const root = try path.resolve(allocator, io, "C:\\");
+        defer allocator.free(root);
+        try std.testing.expectEqualStrings("C:\\", root);
     }
     else {
-        try std.testing.expectEqualStrings("/a/b", try path.resolve(allocator, io, "/a/b/"));
-        try std.testing.expectEqualStrings("/", try path.resolve(allocator, io, "/"));
-        try std.testing.expectEqualStrings("/a", try path.resolve(allocator, io, "/a/b/.."));
+        const ab = try path.resolve(allocator, io, "/a/b/");
+        defer allocator.free(ab);
+        try std.testing.expectEqualStrings("/a/b", ab);
+        const root = try path.resolve(allocator, io, "/");
+        defer allocator.free(root);
+        try std.testing.expectEqualStrings("/", root);
+        const a = try path.resolve(allocator, io, "/a/b/..");
+        defer allocator.free(a);
+        try std.testing.expectEqualStrings("/a", a);
     }
 }

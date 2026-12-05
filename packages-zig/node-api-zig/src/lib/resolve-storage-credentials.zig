@@ -25,8 +25,16 @@ const IDatabaseEntry = databases_config.IDatabaseEntry;
 pub const IResolvedStorageCredentials = struct {
     //
     // S3 credentials when the database path starts with "s3:". Null for local paths.
+    // When they were loaded from a vault secret, every string is a copy the caller owns and must free.
+    // Credentials taken from AWS_* environment variables are borrowed and must not be freed.
     //
     s3Config: ?IS3Credentials = null,
+
+    //
+    // True when s3Config's strings were copied here and the caller frees them. False when they are borrowed from the
+    // environment.
+    //
+    s3ConfigIsOwned: bool = false,
 
     //
     // PEM key pairs for encryption. Empty when no encryption key is configured.
@@ -45,6 +53,7 @@ pub const IResolvedStorageCredentials = struct {
 //
 pub fn parseEncryptionKeyFromVaultValue(allocator: std.mem.Allocator, value: []const u8) !IEncryptionKeyPem {
     const privateKeyObj = try node_crypto.createPrivateKey(allocator, value);
+    defer privateKeyObj.destroy(allocator);
     const publicKeyPem = try exportPublicKeyToPem(allocator, node_crypto.createPublicKeyFromPrivateKey(privateKeyObj));
     return .{ .privateKeyPem = value, .publicKeyPem = publicKeyPem };
 }
@@ -97,7 +106,11 @@ pub fn resolveStorageCredentials(
 ) !IResolvedStorageCredentials {
     const vault = try getVaultWithHost(allocator, getDefaultVaultType(), host);
 
-    const databases = try databases_config.getDatabases(allocator, io);
+    var databasesConfig: databases_config.IDatabasesConfig = .{
+        .databases = try databases_config.getDatabases(allocator, io),
+    };
+    defer databases_config.deinitDatabasesConfig(allocator, &databasesConfig);
+    const databases = databasesConfig.databases;
     var entry: ?IDatabaseEntry = null;
     for (databases) |dbEntry| {
         if (std.mem.eql(u8, dbEntry.path, databasePath)) {
@@ -109,19 +122,44 @@ pub fn resolveStorageCredentials(
     // --- S3 ---
 
     var s3Config: ?IS3Credentials = null;
+    // True when s3Config was filled from a vault secret: its strings are copies the caller owns, so they
+    // are freed here if a later step fails. Environment-variable credentials are borrowed and never freed.
+    var s3ConfigIsOwned = false;
+    errdefer {
+        if (s3ConfigIsOwned) {
+            if (s3Config) |credentials| {
+                if (credentials.region) |value| {
+                    allocator.free(value);
+                }
+                allocator.free(credentials.accessKeyId);
+                allocator.free(credentials.secretAccessKey);
+                if (credentials.endpoint) |value| {
+                    allocator.free(value);
+                }
+            }
+        }
+    }
 
     if (std.mem.startsWith(u8, databasePath, "s3:")) {
         const s3KeyToUse = s3Key orelse if (entry) |dbEntry| dbEntry.s3Key else null;
         if (isTruthy(s3KeyToUse)) {
             const secret = try vault.get(allocator, io, s3KeyToUse.?);
             if (secret) |s3Secret| {
+                // The parse allocates its own strings, so the secret's strings are freed when this block ends.
+                defer {
+                    allocator.free(s3Secret.name);
+                    allocator.free(s3Secret.type);
+                    allocator.free(s3Secret.value);
+                }
                 // The last value of a repeated key is kept.
-                const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, s3Secret.value, .{
+                const parsed = std.json.parseFromSlice(std.json.Value, allocator, s3Secret.value, .{
                     .duplicate_field_behavior = .use_last,
                 }) catch |err| {
                     return errors.throwError("JSON Parse error: {s}", .{@errorName(err)});
                 };
-                const parsedObject = switch (parsed) {
+                // The credentials keep copies of the strings, so the parse is freed on leaving this block.
+                defer parsed.deinit();
+                const parsedObject = switch (parsed.value) {
                     .object => |object| object,
                     else => std.json.ObjectMap.empty,
                 };
@@ -129,16 +167,35 @@ pub fn resolveStorageCredentials(
                 // accessKeyId and secretAccessKey read as "" when the secret does not hold them.
                 // IS3Credentials types them as strings that are always present, so Zig has no way to carry an absent one; both
                 // are credentials that cannot work either way.
+                // Each copied string is assigned as soon as it is made, so the errdefer above can free whatever
+                // was copied if a later copy fails.
                 s3Config = .{
-                    .region = jsonString(parsedObject, "region"),
-                    .accessKeyId = jsonString(parsedObject, "accessKeyId") orelse "",
-                    .secretAccessKey = jsonString(parsedObject, "secretAccessKey") orelse "",
-                    .endpoint = jsonString(parsedObject, "endpoint"),
+                    .region = null,
+                    .accessKeyId = "",
+                    .secretAccessKey = "",
+                    .endpoint = null,
                 };
-                log.verbose(try std.fmt.allocPrint(allocator, "S3 credentials: loaded from vault (key \"{s}\")", .{s3KeyToUse.?}));
+                s3ConfigIsOwned = true;
+                if (jsonString(parsedObject, "region")) |value| {
+                    s3Config.?.region = try allocator.dupe(u8, value);
+                }
+                if (jsonString(parsedObject, "accessKeyId")) |value| {
+                    s3Config.?.accessKeyId = try allocator.dupe(u8, value);
+                }
+                if (jsonString(parsedObject, "secretAccessKey")) |value| {
+                    s3Config.?.secretAccessKey = try allocator.dupe(u8, value);
+                }
+                if (jsonString(parsedObject, "endpoint")) |value| {
+                    s3Config.?.endpoint = try allocator.dupe(u8, value);
+                }
+                const message = try std.fmt.allocPrint(allocator, "S3 credentials: loaded from vault (key \"{s}\")", .{s3KeyToUse.?});
+                defer allocator.free(message);
+                log.verbose(message);
             }
             else {
-                log.verbose(try std.fmt.allocPrint(allocator, "S3 credentials: vault key \"{s}\" not found", .{s3KeyToUse.?}));
+                const message = try std.fmt.allocPrint(allocator, "S3 credentials: vault key \"{s}\" not found", .{s3KeyToUse.?});
+                defer allocator.free(message);
+                log.verbose(message);
             }
         }
 
@@ -177,16 +234,26 @@ pub fn resolveStorageCredentials(
                 }
                 try pems.append(allocator, try resolveEncryptionKeyValue(allocator, io, log, vault, trimmedKeyName, "-k flag"));
             }
-            encryptionKeyPems = pems.items;
+            // The returned list is freed by its owner with allocator.free, so it must be an allocation of exactly its length:
+            // `items` can be shorter than the capacity the list grew to, and freeing it at the wrong length is an invalid free.
+            encryptionKeyPems = try pems.toOwnedSlice(allocator);
         }
         else if (isTruthy(entryEncryptionKey)) {
             const secret = try vault.get(allocator, io, entryEncryptionKey.?) orelse {
                 return errors.throwError("Encryption key \"{s}\" not found in vault", .{entryEncryptionKey.?});
             };
+            // secret.value becomes the returned PEM, so the caller owns it; only the name and type are freed here.
+            errdefer allocator.free(secret.value);
+            defer {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+            }
             const pems = try allocator.alloc(IEncryptionKeyPem, 1);
             pems[0] = try parseEncryptionKeyFromVaultValue(allocator, secret.value);
             encryptionKeyPems = pems;
-            log.verbose(try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via databases.json entry)", .{entryEncryptionKey.?}));
+            const message = try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via databases.json entry)", .{entryEncryptionKey.?});
+            defer allocator.free(message);
+            log.verbose(message);
         }
         else if (isTruthy(psiEncryptionKey)) {
             const pem = try resolveEncryptionKeyValue(allocator, io, log, vault, psiEncryptionKey.?, "PSI_ENCRYPTION_KEY");
@@ -210,11 +277,21 @@ pub fn resolveStorageCredentials(
         if (isTruthy(entryGeocodingKey)) {
             const secret = try vault.get(allocator, io, entryGeocodingKey.?);
             if (secret) |geocodingSecret| {
+                // geocodingSecret.value becomes the returned API key, so the caller owns it; only the name and type are freed here.
+                errdefer allocator.free(geocodingSecret.value);
+                defer {
+                    allocator.free(geocodingSecret.name);
+                    allocator.free(geocodingSecret.type);
+                }
                 googleApiKey = geocodingSecret.value;
-                log.verbose(try std.fmt.allocPrint(allocator, "Geocoding key: loaded from vault (key \"{s}\")", .{entryGeocodingKey.?}));
+                const message = try std.fmt.allocPrint(allocator, "Geocoding key: loaded from vault (key \"{s}\")", .{entryGeocodingKey.?});
+                defer allocator.free(message);
+                log.verbose(message);
             }
             else {
-                log.verbose(try std.fmt.allocPrint(allocator, "Geocoding key: vault key \"{s}\" not found", .{entryGeocodingKey.?}));
+                const message = try std.fmt.allocPrint(allocator, "Geocoding key: vault key \"{s}\" not found", .{entryGeocodingKey.?});
+                defer allocator.free(message);
+                log.verbose(message);
             }
         }
 
@@ -229,6 +306,7 @@ pub fn resolveStorageCredentials(
 
     return .{
         .s3Config = s3Config,
+        .s3ConfigIsOwned = s3ConfigIsOwned,
         .encryptionKeyPems = encryptionKeyPems,
         .googleApiKey = googleApiKey,
     };
@@ -250,15 +328,26 @@ pub fn resolveEncryptionKeyValue(
     if (isFile) {
         const privateKeyPem = try std.Io.Dir.cwd().readFileAlloc(io, value, allocator, .unlimited);
         const privateKeyObj = try node_crypto.createPrivateKey(allocator, privateKeyPem);
+        defer privateKeyObj.destroy(allocator);
         const publicKeyPem = try exportPublicKeyToPem(allocator, node_crypto.createPublicKeyFromPrivateKey(privateKeyObj));
-        log.verbose(try std.fmt.allocPrint(allocator, "Encryption key: loaded from file \"{s}\" (via {s})", .{ value, source }));
+        const message = try std.fmt.allocPrint(allocator, "Encryption key: loaded from file \"{s}\" (via {s})", .{ value, source });
+        defer allocator.free(message);
+        log.verbose(message);
         return .{ .privateKeyPem = privateKeyPem, .publicKeyPem = publicKeyPem };
     }
 
     const secret = try vault.get(allocator, io, value);
     if (secret) |keySecret| {
+        // keySecret.value becomes the returned PEM, so the caller owns it; only the name and type are freed here.
+        errdefer allocator.free(keySecret.value);
+        defer {
+            allocator.free(keySecret.name);
+            allocator.free(keySecret.type);
+        }
         const pem = try parseEncryptionKeyFromVaultValue(allocator, keySecret.value);
-        log.verbose(try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via {s})", .{ value, source }));
+        const message = try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via {s})", .{ value, source });
+        defer allocator.free(message);
+        log.verbose(message);
         return pem;
     }
 

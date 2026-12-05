@@ -5,6 +5,7 @@ const std = @import("std");
 //
 pub fn readFixture(allocator: std.mem.Allocator, fileName: []const u8) ![]u8 {
     const fixturePath = try std.fs.path.join(allocator, &.{ "encryption-zig", "src", "test", "fixtures", fileName });
+    defer allocator.free(fixturePath);
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, fixturePath, allocator, .unlimited);
 }
 

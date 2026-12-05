@@ -54,7 +54,7 @@ The frontend's state store reads and writes through `window.ziggy.getState(path)
 
 **Single instance:** the packaged desktop app runs once. The first copy keeps a lock on `single-instance.lock` in the app's data directory, which the operating system releases when the process ends in any way. A second copy that cannot take it leaves `single-instance.signal` beside it and asks the native app to quit, and the first copy finds the signal on its timer and asks the native app for the `focus-window` action. The rule does not apply to a build with no version, to a test or to a mobile (`single-instance.zig`).
 
-**Jobs:** background work the user can see and stop is grouped into named jobs, and jobs live only in the frontend. Whatever queues the task puts an `IJobTag` (`id`, `name`, and `cancelSource` when it can be cancelled from the interface) in the task's input data, and the handler reports with `sendJobProgress`. Nothing in Zig keeps job state or decides when a job is over. The interface counts the tasks reporting each job id and drops the row when the last one completes.
+**Jobs:** background work the user can see and stop is grouped into named jobs, and jobs live only in the frontend. Whatever queues the task puts an `IJobTag` (`id`, `name`, and `cancelSource` when it can be cancelled from the interface) in the task's input data, and the handler reports a `job-progress` event with `services.sendEvent`. Nothing in Zig keeps job state or decides when a job is over. The interface counts the tasks reporting each job id and drops the row when the last one completes.
 
 **Platform code and the shared UI:** `packages/user-interface` is shared by every platform and holds no platform code: nothing that touches `window.ziggy`, a native app or a mobile's own features. That code lives in the platform layer in `apps/photosphere-frontend`, which passes it into the shared UI through the platform abstraction the shared UI defines.
 
@@ -66,8 +66,8 @@ The frontend's state store reads and writes through `window.ziggy.getState(path)
 **Adding a task type:**
 
 1. Write the handler in Zig. For a port of a TypeScript handler, put it in `packages-zig/node-api-zig/src/lib/<name>.worker.zig`, one file per `.worker.ts`, keeping the function names and control flow.
-2. Register it in `packages-zig/node-api-zig/src/lib/task-handlers.zig` under the same task type string the TypeScript uses.
-3. Report progress with the task context's `sendEvent`. For a job, report `job-progress` events through `sendJobProgress`, with the same fields as `packages/task-queue/src/lib/job-progress.ts`, carrying the `IJobTag` found in the task's input data.
+2. Register it in `node_api_task_entries` in `packages-zig/photosphere-core/src/index.zig` (for the app), `task_types` in `apps/cli-zig/src/lib/init-cmd.zig` (for the CLI) and `task_entries` in `packages-zig/node-api-zig/src/test/test-environment.zig` (for the tests), under the same task type string the TypeScript uses.
+3. Report progress with `services.sendEvent`. For a job, report a `job-progress` event with the same fields as `packages/task-queue/src/lib/job-progress.ts`, carrying the `IJobTag` found in the task's input data.
 4. Check `isCancelled` at every step of long work and finish as cancelled when it is set.
 5. The queue backend in `apps/photosphere-frontend` forwards `add-task`, `cancel-tasks`, `task-event` and `task-completed`, and the jobs indicator and sidebar list show the job.
 6. Write the unit test in the package, and a smoke test scenario when the task is reachable from a page.

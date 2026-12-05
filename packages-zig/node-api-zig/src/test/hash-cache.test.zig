@@ -46,9 +46,6 @@ fn localDate(year: i64, monthIndex: i64, day: i64) i64 {
 // The state each HashCache test starts from.
 //
 const CacheTest = struct {
-    // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
-
     // The cache directory of the test.
     cacheDir: []const u8,
 
@@ -59,18 +56,17 @@ const CacheTest = struct {
     // Creates the cache in a directory of its own.
     //
     fn init(self: *CacheTest, name: []const u8) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        self.cacheDir = try temp_dirs.makeTempDir(self.arena.allocator(), std.testing.io, name);
-        self.hashCache = try HashCache.init(self.cacheDir, false);
+        self.cacheDir = try temp_dirs.makeTempDir(std.testing.allocator, std.testing.io, name);
+        self.hashCache = try HashCache.init(std.testing.allocator, self.cacheDir, false);
     }
 
     //
     // Frees the cache and removes its directory.
     //
     fn deinit(self: *CacheTest) void {
-        self.hashCache.deinit();
         temp_dirs.removeTempDir(std.testing.io, self.cacheDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.cacheDir);
+        self.hashCache.deinit(std.testing.allocator);
     }
 };
 
@@ -79,7 +75,7 @@ test "should initialize with empty cache" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const loaded = try context.hashCache.load(std.testing.io, log);
+    const loaded = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
     try std.testing.expectEqual(false, loaded);
     try std.testing.expectEqual(@as(u32, 0), context.hashCache.getEntryCount());
 }
@@ -89,21 +85,24 @@ test "should add and retrieve hash" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     const filePath = "test/file1.txt";
     const hash = try createHash(allocator, "file content");
+    defer allocator.free(hash);
     const fileSize = 100;
     const lastModified = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
 
-    try context.hashCache.addHash(filePath, .{
+    try context.hashCache.addHash(std.testing.allocator, filePath, .{
         .hash = hash,
         .length = fileSize,
         .lastModified = lastModified,
     });
 
     const retrieved = (try context.hashCache.getHash(allocator, filePath)).?;
+    defer allocator.free(retrieved.hash);
+    if (retrieved.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqualSlices(u8, hash, retrieved.hash);
     try std.testing.expectEqual(@as(u64, fileSize), retrieved.length);
     try std.testing.expectEqual(lastModified, retrieved.lastModified);
@@ -115,25 +114,30 @@ test "should update existing hash" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     const filePath = "test/file2.txt";
-    try context.hashCache.addHash(filePath, .{
-        .hash = try createHash(allocator, "original content"),
+    const originalHash = try createHash(allocator, "original content");
+    defer allocator.free(originalHash);
+    try context.hashCache.addHash(std.testing.allocator, filePath, .{
+        .hash = originalHash,
         .length = 100,
         .lastModified = localDate(2023, 1, 1),
     });
 
     // Update with new hash
     const hash2 = try createHash(allocator, "updated content");
-    try context.hashCache.addHash(filePath, .{
+    defer allocator.free(hash2);
+    try context.hashCache.addHash(std.testing.allocator, filePath, .{
         .hash = hash2,
         .length = 200,
         .lastModified = localDate(2023, 2, 1),
     });
 
     const retrieved = (try context.hashCache.getHash(allocator, filePath)).?;
+    defer allocator.free(retrieved.hash);
+    if (retrieved.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqualSlices(u8, hash2, retrieved.hash);
     try std.testing.expectEqual(@as(u64, 200), retrieved.length);
     try std.testing.expectEqual(localDate(2023, 2, 1), retrieved.lastModified);
@@ -145,42 +149,48 @@ test "should save and load cache" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
 
     // Add some hashes
     const hash1 = try createHash(allocator, "content 1");
+    defer allocator.free(hash1);
     const hash2 = try createHash(allocator, "content 2");
-    try context.hashCache.addHash("test/file1.txt", .{
+    defer allocator.free(hash2);
+    try context.hashCache.addHash(std.testing.allocator, "test/file1.txt", .{
         .hash = hash1,
         .length = 100,
         .lastModified = localDate(2023, 1, 1),
     });
-    try context.hashCache.addHash("test/file2.txt", .{
+    try context.hashCache.addHash(std.testing.allocator, "test/file2.txt", .{
         .hash = hash2,
         .length = 200,
         .lastModified = localDate(2023, 2, 1),
     });
 
     // Save the cache
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
     // Create a new cache instance and load
-    var newCache = try HashCache.init(context.cacheDir, false);
-    defer newCache.deinit();
-    const loaded = try newCache.load(io, log);
+    var newCache = try HashCache.init(std.testing.allocator, context.cacheDir, false);
+    defer newCache.deinit(std.testing.allocator);
+    const loaded = try newCache.load(std.testing.allocator, io, log);
 
     try std.testing.expectEqual(true, loaded);
     try std.testing.expectEqual(@as(u32, 2), newCache.getEntryCount());
 
     // Check that hashes are retrieved correctly
     const retrieved1 = (try newCache.getHash(allocator, "test/file1.txt")).?;
+    defer allocator.free(retrieved1.hash);
+    if (retrieved1.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqualSlices(u8, hash1, retrieved1.hash);
     try std.testing.expectEqual(@as(u64, 100), retrieved1.length);
     try std.testing.expectEqual(localDate(2023, 1, 1), retrieved1.lastModified);
 
     const retrieved2 = (try newCache.getHash(allocator, "test/file2.txt")).?;
+    defer allocator.free(retrieved2.hash);
+    if (retrieved2.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqualSlices(u8, hash2, retrieved2.hash);
     try std.testing.expectEqual(@as(u64, 200), retrieved2.length);
     try std.testing.expectEqual(localDate(2023, 2, 1), retrieved2.lastModified);
@@ -191,9 +201,9 @@ test "should handle non-existent hashes" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    _ = try context.hashCache.load(std.testing.io, log);
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try std.testing.expect(try context.hashCache.getHash(context.arena.allocator(), "non-existent-file.txt") == null);
+    try std.testing.expect(try context.hashCache.getHash(std.testing.allocator, "non-existent-file.txt") == null);
 }
 
 test "should remove hash" {
@@ -201,19 +211,21 @@ test "should remove hash" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     const filePath = "test/file3.txt";
-    try context.hashCache.addHash(filePath, .{
-        .hash = try createHash(allocator, "content"),
+    const hash = try createHash(allocator, "content");
+    defer allocator.free(hash);
+    try context.hashCache.addHash(std.testing.allocator, filePath, .{
+        .hash = hash,
         .length = 100,
         .lastModified = 1000,
     });
     try std.testing.expectEqual(@as(u32, 1), context.hashCache.getEntryCount());
 
     // Remove the hash
-    try std.testing.expectEqual(true, try context.hashCache.removeHash(filePath));
+    try std.testing.expectEqual(true, try context.hashCache.removeHash(allocator, filePath));
     try std.testing.expectEqual(@as(u32, 0), context.hashCache.getEntryCount());
 
     // Try to get the removed hash
@@ -225,9 +237,10 @@ test "should return false when removing non-existent hash" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try std.testing.expectEqual(false, try context.hashCache.removeHash("non-existent-file.txt"));
+    try std.testing.expectEqual(false, try context.hashCache.removeHash(allocator, "non-existent-file.txt"));
 }
 
 test "should properly handle paths with different slashes" {
@@ -235,11 +248,12 @@ test "should properly handle paths with different slashes" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     const hash = try createHash(allocator, "content");
-    try context.hashCache.addHash("test\\file4.txt", .{
+    defer allocator.free(hash);
+    try context.hashCache.addHash(std.testing.allocator, "test\\file4.txt", .{
         .hash = hash,
         .length = 100,
         .lastModified = 1000,
@@ -247,6 +261,8 @@ test "should properly handle paths with different slashes" {
 
     // Should normalize paths internally
     const retrieved = (try context.hashCache.getHash(allocator, "test/file4.txt")).?; // Unix-style path
+    defer allocator.free(retrieved.hash);
+    if (retrieved.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqualSlices(u8, hash, retrieved.hash);
 }
 
@@ -255,9 +271,9 @@ test "should maintain sorted order when adding hashes" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
 
     // Add hashes in non-alphabetical order
     const files = [_][]const u8{
@@ -268,24 +284,34 @@ test "should maintain sorted order when adding hashes" {
     };
 
     for (files) |file| {
-        try context.hashCache.addHash(file, .{
-            .hash = try createHash(allocator, try std.fmt.allocPrint(allocator, "content of {s}", .{file})),
+        const content = try std.fmt.allocPrint(allocator, "content of {s}", .{file});
+        defer allocator.free(content);
+        const entryHash = try createHash(allocator, content);
+        defer allocator.free(entryHash);
+        try context.hashCache.addHash(std.testing.allocator, file, .{
+            .hash = entryHash,
             .length = 100,
             .lastModified = 1000,
         });
     }
 
     // Save and reload to verify order
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
-    var newCache = try HashCache.init(context.cacheDir, false);
-    defer newCache.deinit();
-    _ = try newCache.load(io, log);
+    var newCache = try HashCache.init(std.testing.allocator, context.cacheDir, false);
+    defer newCache.deinit(std.testing.allocator);
+    _ = try newCache.load(std.testing.allocator, io, log);
 
     // Verify all hashes can be retrieved
     for (files) |file| {
         const retrieved = (try newCache.getHash(allocator, file)).?;
-        try std.testing.expectEqualSlices(u8, try createHash(allocator, try std.fmt.allocPrint(allocator, "content of {s}", .{file})), retrieved.hash);
+        defer allocator.free(retrieved.hash);
+        if (retrieved.assetId) |assetId| allocator.free(assetId);
+        const content = try std.fmt.allocPrint(allocator, "content of {s}", .{file});
+        defer allocator.free(content);
+        const expectedHash = try createHash(allocator, content);
+        defer allocator.free(expectedHash);
+        try std.testing.expectEqualSlices(u8, expectedHash, retrieved.hash);
     }
 }
 
@@ -294,16 +320,22 @@ test "should handle buffer resizing for large entries" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     // Add a large number of entries to force buffer resizing
     const largeEntryCount = 1000;
 
     var index: u64 = 0;
     while (index < largeEntryCount) : (index += 1) {
-        try context.hashCache.addHash(try std.fmt.allocPrint(allocator, "file{d:0>4}.txt", .{index}), .{
-            .hash = try createHash(allocator, try std.fmt.allocPrint(allocator, "content {d}", .{index})),
+        const key = try std.fmt.allocPrint(allocator, "file{d:0>4}.txt", .{index});
+        defer allocator.free(key);
+        const content = try std.fmt.allocPrint(allocator, "content {d}", .{index});
+        defer allocator.free(content);
+        const entryHash = try createHash(allocator, content);
+        defer allocator.free(entryHash);
+        try context.hashCache.addHash(std.testing.allocator, key, .{
+            .hash = entryHash,
             .length = index,
             .lastModified = 1000,
         });
@@ -315,9 +347,17 @@ test "should handle buffer resizing for large entries" {
     var randomBytes: [4]u8 = undefined;
     std.testing.io.random(&randomBytes);
     const randomIndex = std.mem.readInt(u32, &randomBytes, .little) % largeEntryCount;
-    const retrieved = (try context.hashCache.getHash(allocator, try std.fmt.allocPrint(allocator, "file{d:0>4}.txt", .{randomIndex}))).?;
+    const key = try std.fmt.allocPrint(allocator, "file{d:0>4}.txt", .{randomIndex});
+    defer allocator.free(key);
+    const retrieved = (try context.hashCache.getHash(allocator, key)).?;
+    defer allocator.free(retrieved.hash);
+    if (retrieved.assetId) |assetId| allocator.free(assetId);
 
-    try std.testing.expectEqualSlices(u8, try createHash(allocator, try std.fmt.allocPrint(allocator, "content {d}", .{randomIndex})), retrieved.hash);
+    const content = try std.fmt.allocPrint(allocator, "content {d}", .{randomIndex});
+    defer allocator.free(content);
+    const expectedHash = try createHash(allocator, content);
+    defer allocator.free(expectedHash);
+    try std.testing.expectEqualSlices(u8, expectedHash, retrieved.hash);
     try std.testing.expectEqual(@as(u64, randomIndex), retrieved.length);
 }
 
@@ -326,35 +366,49 @@ test "should correctly calculate entry size" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
 
     // Add entries with different path lengths
     const shortPath = "a.txt";
     const longPath = "very/long/path/with/multiple/directories/and/a/long/filename.extension";
 
-    try context.hashCache.addHash(shortPath, .{
-        .hash = try createHash(allocator, "short"),
+    const shortHash = try createHash(allocator, "short");
+    defer allocator.free(shortHash);
+    try context.hashCache.addHash(std.testing.allocator, shortPath, .{
+        .hash = shortHash,
         .length = 100,
         .lastModified = 1000,
     });
-    try context.hashCache.addHash(longPath, .{
-        .hash = try createHash(allocator, "long"),
+    const longHash = try createHash(allocator, "long");
+    defer allocator.free(longHash);
+    try context.hashCache.addHash(std.testing.allocator, longPath, .{
+        .hash = longHash,
         .length = 200,
         .lastModified = 1000,
     });
 
     // Save and reload to verify
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
-    var newCache = try HashCache.init(context.cacheDir, false);
-    defer newCache.deinit();
-    _ = try newCache.load(io, log);
+    var newCache = try HashCache.init(std.testing.allocator, context.cacheDir, false);
+    defer newCache.deinit(std.testing.allocator);
+    _ = try newCache.load(std.testing.allocator, io, log);
 
     // Verify both entries
-    try std.testing.expectEqualSlices(u8, try createHash(allocator, "short"), (try newCache.getHash(allocator, shortPath)).?.hash);
-    try std.testing.expectEqualSlices(u8, try createHash(allocator, "long"), (try newCache.getHash(allocator, longPath)).?.hash);
+    const shortRetrieved = (try newCache.getHash(allocator, shortPath)).?;
+    defer allocator.free(shortRetrieved.hash);
+    if (shortRetrieved.assetId) |assetId| allocator.free(assetId);
+    const shortExpected = try createHash(allocator, "short");
+    defer allocator.free(shortExpected);
+    try std.testing.expectEqualSlices(u8, shortExpected, shortRetrieved.hash);
+    const longRetrieved = (try newCache.getHash(allocator, longPath)).?;
+    defer allocator.free(longRetrieved.hash);
+    if (longRetrieved.assetId) |assetId| allocator.free(assetId);
+    const longExpected = try createHash(allocator, "long");
+    defer allocator.free(longExpected);
+    try std.testing.expectEqualSlices(u8, longExpected, longRetrieved.hash);
 }
 
 test "should validate hash length" {
@@ -362,9 +416,9 @@ test "should validate hash length" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    _ = try context.hashCache.load(std.testing.io, log);
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try std.testing.expectError(error.Thrown, context.hashCache.addHash("test/file.txt", .{
+    try std.testing.expectError(error.Thrown, context.hashCache.addHash(std.testing.allocator, "test/file.txt", .{
         .hash = "too-short", // Not 32 bytes
         .length = 100,
         .lastModified = 1000,
@@ -378,10 +432,12 @@ test "addHash refuses a length that does not fit 48 bits with a RangeError" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    _ = try context.hashCache.load(std.testing.io, log);
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try std.testing.expectError(error.Thrown, context.hashCache.addHash("test/file.txt", .{
-        .hash = try createHash(context.arena.allocator(), "content"),
+    const hash = try createHash(std.testing.allocator, "content");
+    defer std.testing.allocator.free(hash);
+    try std.testing.expectError(error.Thrown, context.hashCache.addHash(std.testing.allocator, "test/file.txt", .{
+        .hash = hash,
         .length = 300000000000000,
         .lastModified = 1000,
     }));
@@ -394,27 +450,39 @@ test "should handle binary search edge cases" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     // Add entries to test binary search
     var index: u64 = 0;
     while (index < 10) : (index += 2) { // Add even numbers only
-        try context.hashCache.addHash(try std.fmt.allocPrint(allocator, "file{d}.txt", .{index}), .{
-            .hash = try createHash(allocator, try std.fmt.allocPrint(allocator, "content {d}", .{index})),
+        const key = try std.fmt.allocPrint(allocator, "file{d}.txt", .{index});
+        defer allocator.free(key);
+        const content = try std.fmt.allocPrint(allocator, "content {d}", .{index});
+        defer allocator.free(content);
+        const entryHash = try createHash(allocator, content);
+        defer allocator.free(entryHash);
+        try context.hashCache.addHash(std.testing.allocator, key, .{
+            .hash = entryHash,
             .length = index,
             .lastModified = 1000,
         });
     }
 
     // Test getting a hash at the start of the range
-    try std.testing.expect(try context.hashCache.getHash(allocator, "file0.txt") != null);
+    const first = (try context.hashCache.getHash(allocator, "file0.txt")).?;
+    allocator.free(first.hash);
+    if (first.assetId) |assetId| allocator.free(assetId);
 
     // Test getting a hash at the end of the range
-    try std.testing.expect(try context.hashCache.getHash(allocator, "file8.txt") != null);
+    const last = (try context.hashCache.getHash(allocator, "file8.txt")).?;
+    allocator.free(last.hash);
+    if (last.assetId) |assetId| allocator.free(assetId);
 
     // Test getting a hash in the middle
-    try std.testing.expect(try context.hashCache.getHash(allocator, "file4.txt") != null);
+    const middle = (try context.hashCache.getHash(allocator, "file4.txt")).?;
+    allocator.free(middle.hash);
+    if (middle.assetId) |assetId| allocator.free(assetId);
 
     // Test with missing hashes (odd numbers)
     try std.testing.expect(try context.hashCache.getHash(allocator, "file1.txt") == null);
@@ -432,9 +500,13 @@ test "should handle binary search edge cases" {
 // Builds a cache entry with predictable content for the encode/decode and merge tests.
 //
 fn makeEntry(allocator: std.mem.Allocator, filePath: []const u8) !IHashCacheEntry {
+    const content = try std.fmt.allocPrint(allocator, "content of {s}", .{filePath});
+    defer allocator.free(content);
+    const hash = try createHash(allocator, content);
+    defer allocator.free(hash);
     return .{
         .key = filePath,
-        .hash = (try createHash(allocator, try std.fmt.allocPrint(allocator, "content of {s}", .{filePath})))[0..32].*,
+        .hash = hash[0..32].*,
         .length = filePath.len,
         .lastModified = localDate(2024, 0, 1),
         .assetId = null,
@@ -453,16 +525,17 @@ fn rechecksum(allocator: std.mem.Allocator, encoded: []u8) ![]u8 {
 }
 
 test "round-trips a set of entries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entries = [_]IHashCacheEntry{
         try makeEntry(allocator, "a/one.txt"),
         try makeEntry(allocator, "b/two.txt"),
         try makeEntry(allocator, "c/three.txt"),
     };
 
-    const decoded = (try HashCache.decodeEntries(allocator, try HashCache.encodeEntries(allocator, &entries))).?;
+    const encoded = try HashCache.encodeEntries(allocator, &entries);
+    defer allocator.free(encoded);
+    const decoded = (try HashCache.decodeEntries(allocator, encoded)).?;
+    defer freeDecodedEntries(allocator, decoded);
 
     try std.testing.expectEqual(@as(usize, 3), decoded.len);
     for (entries, 0..) |entry, entryIndex| {
@@ -474,44 +547,41 @@ test "round-trips a set of entries" {
 }
 
 test "round-trips an empty set of entries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const decoded = (try HashCache.decodeEntries(allocator, try HashCache.encodeEntries(allocator, &.{}))).?;
+    const allocator = std.testing.allocator;
+    const encoded = try HashCache.encodeEntries(allocator, &.{});
+    defer allocator.free(encoded);
+    const decoded = (try HashCache.decodeEntries(allocator, encoded)).?;
+    defer freeDecodedEntries(allocator, decoded);
 
     try std.testing.expectEqual(@as(usize, 0), decoded.len);
 }
 
 test "returns undefined for an absent file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(try HashCache.decodeEntries(arena.allocator(), null) == null);
+    try std.testing.expect(try HashCache.decodeEntries(std.testing.allocator, null) == null);
 }
 
 test "returns undefined for a buffer that is too small" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const tooSmall = [_]u8{0} ** 39;
-    try std.testing.expect(try HashCache.decodeEntries(arena.allocator(), &tooSmall) == null);
+    try std.testing.expect(try HashCache.decodeEntries(std.testing.allocator, &tooSmall) == null);
 }
 
 test "returns undefined for an unsupported version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const encoded = try HashCache.encodeEntries(allocator, &.{try makeEntry(allocator, "a/one.txt")});
+    defer allocator.free(encoded);
 
     // Bump the version, then re-checksum so only the version makes it unusable.
     std.mem.writeInt(u32, encoded[0..4], 99, .little);
+    const rechecked = try rechecksum(allocator, encoded);
+    defer allocator.free(rechecked);
 
-    try std.testing.expect(try HashCache.decodeEntries(allocator, try rechecksum(allocator, encoded)) == null);
+    try std.testing.expect(try HashCache.decodeEntries(allocator, rechecked) == null);
 }
 
 test "returns undefined when the checksum does not match" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const encoded = try HashCache.encodeEntries(allocator, &.{try makeEntry(allocator, "a/one.txt")});
+    defer allocator.free(encoded);
 
     // Corrupt a byte in the middle of the entries without touching the checksum.
     encoded[20] = encoded[20] ^ 0xff;
@@ -520,29 +590,51 @@ test "returns undefined when the checksum does not match" {
 }
 
 test "returns undefined when an entry runs past the end of the data" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const encoded = try HashCache.encodeEntries(allocator, &.{try makeEntry(allocator, "a/one.txt")});
+    defer allocator.free(encoded);
 
     // Claim a second entry that is not there, then re-checksum so only the truncation is wrong.
     std.mem.writeInt(u32, encoded[4..8], 2, .little);
+    const rechecked = try rechecksum(allocator, encoded);
+    defer allocator.free(rechecked);
 
-    try std.testing.expect(try HashCache.decodeEntries(allocator, try rechecksum(allocator, encoded)) == null);
+    try std.testing.expect(try HashCache.decodeEntries(allocator, rechecked) == null);
 }
 
 //
 // Reads and decodes the cache file written to a directory.
 //
 fn readCacheFile(allocator: std.mem.Allocator, cacheDir: []const u8) !?[]IHashCacheEntry {
-    return HashCache.decodeEntries(allocator, try test_files.readFile(allocator, std.testing.io, try std.fs.path.join(allocator, &.{ cacheDir, "hash-cache-x.dat" })));
+    const cachePath = try std.fs.path.join(allocator, &.{ cacheDir, "hash-cache-x.dat" });
+    defer allocator.free(cachePath);
+    const text = try test_files.readFile(allocator, std.testing.io, cachePath);
+    defer allocator.free(text);
+    return HashCache.decodeEntries(allocator, text);
+}
+
+//
+// Frees the entries a decode returned, with the keys and asset ids copied into them.
+//
+fn freeDecodedEntries(allocator: std.mem.Allocator, entries: []IHashCacheEntry) void {
+    for (entries) |entry| {
+        allocator.free(entry.key);
+        if (entry.assetId) |assetId| {
+            allocator.free(assetId);
+        }
+    }
+    allocator.free(entries);
 }
 
 //
 // Writes a cache file containing the supplied entries, as if another instance had saved it.
 //
 fn writeCacheFile(allocator: std.mem.Allocator, cacheDir: []const u8, entries: []const IHashCacheEntry) !void {
-    try test_files.writeFile(std.testing.io, try std.fs.path.join(allocator, &.{ cacheDir, "hash-cache-x.dat" }), try HashCache.encodeEntries(allocator, entries));
+    const cachePath = try std.fs.path.join(allocator, &.{ cacheDir, "hash-cache-x.dat" });
+    defer allocator.free(cachePath);
+    const encoded = try HashCache.encodeEntries(allocator, entries);
+    defer allocator.free(encoded);
+    try test_files.writeFile(std.testing.io, cachePath, encoded);
 }
 
 //
@@ -569,8 +661,8 @@ fn expectStrings(expected: []const []const u8, actual: []const []const u8) !void
 //
 // Adds an entry built by makeEntry to a cache.
 //
-fn addEntry(cache: *HashCache, entry: IHashCacheEntry) !void {
-    try cache.addHash(entry.key, .{
+fn addEntry(allocator: std.mem.Allocator, cache: *HashCache, entry: IHashCacheEntry) !void {
+    try cache.addHash(allocator, entry.key, .{
         .hash = &entry.hash,
         .length = entry.length,
         .lastModified = entry.lastModified,
@@ -579,88 +671,97 @@ fn addEntry(cache: *HashCache, entry: IHashCacheEntry) !void {
 
 test "merges its own additions onto entries already on disk" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
     try writeCacheFile(allocator, cacheDir, &.{ try makeEntry(allocator, "a/one.txt"), try makeEntry(allocator, "b/two.txt") });
 
-    var hashCache = try HashCache.init(cacheDir, false);
-    defer hashCache.deinit();
-    _ = try hashCache.load(io, log);
-    try addEntry(&hashCache, try makeEntry(allocator, "c/three.txt"));
-    try hashCache.save(io, log);
+    var hashCache = try HashCache.init(allocator, cacheDir, false);
+    defer hashCache.deinit(allocator);
+    _ = try hashCache.load(allocator, io, log);
+    try addEntry(allocator, &hashCache, try makeEntry(allocator, "c/three.txt"));
+    try hashCache.save(allocator, io, log);
 
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
-    try expectStrings(&.{ "a/one.txt", "b/two.txt", "c/three.txt" }, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{ "a/one.txt", "b/two.txt", "c/three.txt" }, keys);
 }
 
 test "keeps entries another instance added after this one loaded" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
 
     // Both instances load the same (empty) cache, so neither knows about the other's entries.
-    var firstCache = try HashCache.init(cacheDir, false);
-    defer firstCache.deinit();
-    var secondCache = try HashCache.init(cacheDir, false);
-    defer secondCache.deinit();
-    _ = try firstCache.load(io, log);
-    _ = try secondCache.load(io, log);
+    var firstCache = try HashCache.init(allocator, cacheDir, false);
+    defer firstCache.deinit(allocator);
+    var secondCache = try HashCache.init(allocator, cacheDir, false);
+    defer secondCache.deinit(allocator);
+    _ = try firstCache.load(allocator, io, log);
+    _ = try secondCache.load(allocator, io, log);
 
-    try addEntry(&firstCache, try makeEntry(allocator, "first/file.txt"));
-    try firstCache.save(io, log);
+    try addEntry(allocator, &firstCache, try makeEntry(allocator, "first/file.txt"));
+    try firstCache.save(allocator, io, log);
 
-    try addEntry(&secondCache, try makeEntry(allocator, "second/file.txt"));
-    try secondCache.save(io, log);
+    try addEntry(allocator, &secondCache, try makeEntry(allocator, "second/file.txt"));
+    try secondCache.save(allocator, io, log);
 
     // Before merge-on-save the second save overwrote the first instance's entry.
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
-    try expectStrings(&.{ "first/file.txt", "second/file.txt" }, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{ "first/file.txt", "second/file.txt" }, keys);
 
     // The saving instance also picks up the entry it merged in.
-    try std.testing.expect(try secondCache.getHash(allocator, "first/file.txt") != null);
+    const merged = (try secondCache.getHash(allocator, "first/file.txt")).?;
+    allocator.free(merged.hash);
+    if (merged.assetId) |assetId| allocator.free(assetId);
     try std.testing.expectEqual(@as(u32, 2), secondCache.getEntryCount());
 }
 
 test "loses no entries when many instances load together and save one after another" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
     const writerCount = 10;
     var caches: [writerCount]HashCache = undefined;
 
     // Every instance loads before any of them saves, the situation that used to lose entries.
     for (&caches) |*cache| {
-        cache.* = try HashCache.init(cacheDir, false);
-        _ = try cache.load(io, log);
+        cache.* = try HashCache.init(allocator, cacheDir, false);
+        _ = try cache.load(allocator, io, log);
     }
     defer {
         for (&caches) |*cache| {
-            cache.deinit();
+            cache.deinit(allocator);
         }
     }
 
     for (&caches, 0..) |*cache, writerIndex| {
-        try addEntry(cache, try makeEntry(allocator, try std.fmt.allocPrint(allocator, "writer{d}/file.txt", .{writerIndex})));
-        try cache.save(io, log);
+        const key = try std.fmt.allocPrint(allocator, "writer{d}/file.txt", .{writerIndex});
+        defer allocator.free(key);
+        try addEntry(allocator, cache, try makeEntry(allocator, key));
+        try cache.save(allocator, io, log);
     }
 
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
+    defer freeDecodedEntries(allocator, onDisk);
     try std.testing.expectEqual(@as(usize, writerCount), onDisk.len);
     var writerIndex: usize = 0;
     while (writerIndex < writerCount) : (writerIndex += 1) {
         const key = try std.fmt.allocPrint(allocator, "writer{d}/file.txt", .{writerIndex});
+        defer allocator.free(key);
         var found = false;
         for (onDisk) |entry| {
             if (std.mem.eql(u8, entry.key, key)) {
@@ -673,22 +774,24 @@ test "loses no entries when many instances load together and save one after anot
 
 test "applies removals to the on-disk cache instead of resurrecting them" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
     try writeCacheFile(allocator, cacheDir, &.{ try makeEntry(allocator, "a/one.txt"), try makeEntry(allocator, "b/two.txt") });
 
-    var hashCache = try HashCache.init(cacheDir, false);
-    defer hashCache.deinit();
-    _ = try hashCache.load(io, log);
-    try std.testing.expectEqual(true, try hashCache.removeHash("a/one.txt"));
-    try hashCache.save(io, log);
+    var hashCache = try HashCache.init(allocator, cacheDir, false);
+    defer hashCache.deinit(allocator);
+    _ = try hashCache.load(allocator, io, log);
+    try std.testing.expectEqual(true, try hashCache.removeHash(allocator, "a/one.txt"));
+    try hashCache.save(allocator, io, log);
 
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
-    try expectStrings(&.{"b/two.txt"}, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{"b/two.txt"}, keys);
 }
 
 //
@@ -718,36 +821,34 @@ fn saveOverlapping(start: ISaverStart) void {
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
     const io = threaded.io();
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var cache = HashCache.init(start.cacheDir[0..start.cacheDirLength], false) catch |err| {
+    const allocator = std.testing.allocator;
+    var cache = HashCache.init(allocator, start.cacheDir[0..start.cacheDirLength], false) catch |err| {
         std.debug.panic("init failed: {s}", .{@errorName(err)});
     };
-    defer cache.deinit();
-    _ = cache.load(io, log) catch |err| {
+    defer cache.deinit(allocator);
+    _ = cache.load(allocator, io, log) catch |err| {
         std.debug.panic("load failed: {s}", .{@errorName(err)});
     };
     const key = std.fmt.allocPrint(allocator, "overlap{d}/file.txt", .{start.writerIndex}) catch |err| {
         std.debug.panic("naming the entry failed: {s}", .{@errorName(err)});
     };
+    defer allocator.free(key);
     const entry = makeEntry(allocator, key) catch |err| {
         std.debug.panic("making the entry failed: {s}", .{@errorName(err)});
     };
-    addEntry(&cache, entry) catch |err| {
+    addEntry(allocator, &cache, entry) catch |err| {
         std.debug.panic("adding the entry failed: {s}", .{@errorName(err)});
     };
-    cache.save(io, log) catch |err| {
+    cache.save(allocator, io, log) catch |err| {
         std.debug.panic("save failed: {s}", .{@errorName(err)});
     };
 }
 
 test "never publishes a corrupt file when saves overlap" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
     // Overlapping saves used to share one temp file path and interleave their bytes into it,
     // so the published file failed its checksum and the whole cache was discarded on load.
@@ -768,89 +869,98 @@ test "never publishes a corrupt file when saves overlap" {
 
     // The file is always a complete, checksum-valid cache, whichever save published last.
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
+    defer freeDecodedEntries(allocator, onDisk);
     try std.testing.expect(onDisk.len > 0);
 }
 
 test "clears the changeset after a save so later saves only apply later changes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
-    var hashCache = try HashCache.init(cacheDir, false);
-    defer hashCache.deinit();
-    _ = try hashCache.load(io, log);
-    try addEntry(&hashCache, try makeEntry(allocator, "first/file.txt"));
-    try hashCache.save(io, log);
+    var hashCache = try HashCache.init(allocator, cacheDir, false);
+    defer hashCache.deinit(allocator);
+    _ = try hashCache.load(allocator, io, log);
+    try addEntry(allocator, &hashCache, try makeEntry(allocator, "first/file.txt"));
+    try hashCache.save(allocator, io, log);
 
     // Another instance replaces the file wholesale, dropping the first entry.
     try writeCacheFile(allocator, cacheDir, &.{try makeEntry(allocator, "other/file.txt")});
 
-    try addEntry(&hashCache, try makeEntry(allocator, "second/file.txt"));
-    try hashCache.save(io, log);
+    try addEntry(allocator, &hashCache, try makeEntry(allocator, "second/file.txt"));
+    try hashCache.save(allocator, io, log);
 
     // Only the change made since the last save is applied, not the whole in-memory snapshot.
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
-    try expectStrings(&.{ "other/file.txt", "second/file.txt" }, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{ "other/file.txt", "second/file.txt" }, keys);
 }
 
 test "clears the changeset on load so pre-load changes are not re-applied" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-cache-concurrent-test");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
-    var hashCache = try HashCache.init(cacheDir, false);
-    defer hashCache.deinit();
-    _ = try hashCache.load(io, log);
-    try addEntry(&hashCache, try makeEntry(allocator, "discarded/file.txt"));
+    var hashCache = try HashCache.init(allocator, cacheDir, false);
+    defer hashCache.deinit(allocator);
+    _ = try hashCache.load(allocator, io, log);
+    try addEntry(allocator, &hashCache, try makeEntry(allocator, "discarded/file.txt"));
 
     // Reloading throws away everything that was not saved.
-    _ = try hashCache.load(io, log);
+    _ = try hashCache.load(allocator, io, log);
 
-    try addEntry(&hashCache, try makeEntry(allocator, "kept/file.txt"));
-    try hashCache.save(io, log);
+    try addEntry(allocator, &hashCache, try makeEntry(allocator, "kept/file.txt"));
+    try hashCache.save(allocator, io, log);
 
     const onDisk = (try readCacheFile(allocator, cacheDir)).?;
-    try expectStrings(&.{"kept/file.txt"}, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{"kept/file.txt"}, keys);
 }
 
 test "gives two databases two different cache directories" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // An entry records the id its file has in the database, and the same photo imported into two
     // databases has two ids, so one cache cannot serve both.
-    try std.testing.expect(!std.mem.eql(u8, try getHashCacheDir(allocator, "/photos/one"), try getHashCacheDir(allocator, "/photos/two")));
+    const oneDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(oneDir);
+    const twoDir = try getHashCacheDir(allocator, "/photos/two");
+    defer allocator.free(twoDir);
+    try std.testing.expect(!std.mem.eql(u8, oneDir, twoDir));
 }
 
 test "gives the same database the same cache directory every time" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings(try getHashCacheDir(allocator, "/photos/one"), try getHashCacheDir(allocator, "/photos/one"));
+    const allocator = std.testing.allocator;
+    const firstDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(firstDir);
+    const secondDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(secondDir);
+    try std.testing.expectEqualStrings(firstDir, secondDir);
 }
 
 test "names the hash cache apart from anything else kept about the database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // The database's cache directory is shared with whatever else this machine works out about
     // it, so the hash cache has a name of its own inside rather than being the directory itself.
-    try std.testing.expectEqualStrings("hash-cache", path.basename(try getHashCacheDir(allocator, "/photos/one")));
+    const cacheDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(cacheDir);
+    try std.testing.expectEqualStrings("hash-cache", path.basename(cacheDir));
 }
 
 test "makes a directory name out of a database path that could never be one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // An S3 database path has colons and slashes in it, which cannot be pasted into a directory
     // name on any platform.
-    const name = path.basename(try getDatabaseCacheDir(allocator, "s3:my-bucket:/photos/db"));
+    const databaseCacheDir = try getDatabaseCacheDir(allocator, "s3:my-bucket:/photos/db");
+    defer allocator.free(databaseCacheDir);
+    const name = path.basename(databaseCacheDir);
     try std.testing.expect(name.len > 0);
     for (name) |character| {
         try std.testing.expect(std.ascii.isDigit(character) or (character >= 'a' and character <= 'f'));
@@ -859,9 +969,7 @@ test "makes a directory name out of a database path that could never be one" {
 
 test "sits under the platform cache directory, not the process temp directory" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -870,34 +978,44 @@ test "sits under the platform cache directory, not the process temp directory" {
     // happened at every reboot on Linux, and after a few untouched days on macOS, with nothing
     // to say it had.
     const runRoot = try temp_dirs.makeTempDir(allocator, io, "hash-cache-home-check");
+    defer allocator.free(runRoot);
     defer temp_dirs.removeTempDir(io, runRoot);
-    try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try path.join(allocator, &.{ runRoot, "cache" }));
+    const cacheDirEnv = try path.join(allocator, &.{ runRoot, "cache" });
+    defer allocator.free(cacheDirEnv);
+    try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDirEnv);
     defer test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", null) catch |err| {
         std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
     };
-    try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", try path.join(allocator, &.{ runRoot, "scratch" }));
+    const tmpDirEnv = try path.join(allocator, &.{ runRoot, "scratch" });
+    defer allocator.free(tmpDirEnv);
+    try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", tmpDirEnv);
     defer test_environment.restoreTmpDir() catch |err| {
         std.debug.panic("PHOTOSPHERE_TMP_DIR could not be put back: {s}", .{@errorName(err)});
     };
 
     const cacheDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(cacheDir);
 
-    try std.testing.expect(std.mem.startsWith(u8, cacheDir, try getCacheDir(allocator)));
-    try std.testing.expect(!std.mem.startsWith(u8, cacheDir, try getProcessTmpDir(allocator, io)));
+    const expectedCacheDir = try getCacheDir(allocator);
+    defer allocator.free(expectedCacheDir);
+    try std.testing.expect(std.mem.startsWith(u8, cacheDir, expectedCacheDir));
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    try std.testing.expect(!std.mem.startsWith(u8, cacheDir, processTmpDir));
 }
 
 test "sits inside the database cache directory, which is where anything else about a database goes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings(try getDatabaseCacheDir(allocator, "/photos/one"), path.dirname(try getHashCacheDir(allocator, "/photos/one")));
+    const allocator = std.testing.allocator;
+    const databaseCacheDir = try getDatabaseCacheDir(allocator, "/photos/one");
+    defer allocator.free(databaseCacheDir);
+    const cacheDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(cacheDir);
+    try std.testing.expectEqualStrings(databaseCacheDir, path.dirname(cacheDir));
 }
 
 test "is still found once the process temp directory has been taken away" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -905,36 +1023,50 @@ test "is still found once the process temp directory has been taken away" {
     // cache is read back anyway. Every platform gets this, because every platform's temp
     // directory is swept by something the app never hears about.
     const runRoot = try temp_dirs.makeTempDir(allocator, io, "hash-cache-survives-temp");
+    defer allocator.free(runRoot);
     defer temp_dirs.removeTempDir(io, runRoot);
-    try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try path.join(allocator, &.{ runRoot, "cache" }));
+    const cacheDirEnv = try path.join(allocator, &.{ runRoot, "cache" });
+    defer allocator.free(cacheDirEnv);
+    try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDirEnv);
     defer test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", null) catch |err| {
         std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
     };
-    try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", try path.join(allocator, &.{ runRoot, "scratch" }));
+    const tmpDirEnv = try path.join(allocator, &.{ runRoot, "scratch" });
+    defer allocator.free(tmpDirEnv);
+    try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", tmpDirEnv);
     defer test_environment.restoreTmpDir() catch |err| {
         std.debug.panic("PHOTOSPHERE_TMP_DIR could not be put back: {s}", .{@errorName(err)});
     };
-    try std.Io.Dir.cwd().createDirPath(io, try getProcessTmpDir(allocator, io));
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    try std.Io.Dir.cwd().createDirPath(io, processTmpDir);
 
-    var writer = try HashCache.init(try getHashCacheDir(allocator, "/photos/one"), false);
-    defer writer.deinit();
-    _ = try writer.load(io, log);
-    try writer.addSourceHash("device-item-1", .{
-        .hash = try createHash(allocator, "photo"),
+    const cacheDir = try getHashCacheDir(allocator, "/photos/one");
+    defer allocator.free(cacheDir);
+    var writer = try HashCache.init(allocator, cacheDir, false);
+    defer writer.deinit(allocator);
+    _ = try writer.load(allocator, io, log);
+    const photoHash = try createHash(allocator, "photo");
+    defer allocator.free(photoHash);
+    try writer.addSourceHash(allocator, "device-item-1", .{
+        .hash = photoHash,
         .length = 4096,
         .lastModified = 1700000000000,
     });
-    try writer.save(io, log);
+    try writer.save(allocator, io, log);
 
     // The process temp directory itself goes, exactly as a boot-time sweep of /tmp takes it.
     // Nothing put anything in it, so removing the directory alone is the whole of it.
-    try std.Io.Dir.cwd().deleteDir(io, try getProcessTmpDir(allocator, io));
+    try std.Io.Dir.cwd().deleteDir(io, processTmpDir);
 
-    var reader = try HashCache.init(try getHashCacheDir(allocator, "/photos/one"), false);
-    defer reader.deinit();
-    _ = try reader.load(io, log);
+    var reader = try HashCache.init(allocator, cacheDir, false);
+    defer reader.deinit(allocator);
+    _ = try reader.load(allocator, io, log);
 
-    try std.testing.expectEqual(@as(u64, 4096), (try reader.getHash(allocator, "device-item-1")).?.length);
+    const read = (try reader.getHash(allocator, "device-item-1")).?;
+    defer allocator.free(read.hash);
+    if (read.assetId) |assetId| allocator.free(assetId);
+    try std.testing.expectEqual(@as(u64, 4096), read.length);
 }
 
 test "a new entry has no asset id until one is recorded" {
@@ -942,16 +1074,21 @@ test "a new entry has no asset id until one is recorded" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
 
-    try std.testing.expect((try context.hashCache.getHash(allocator, "photos/one.jpg")).?.assetId == null);
+    const fresh = (try context.hashCache.getHash(allocator, "photos/one.jpg")).?;
+    defer allocator.free(fresh.hash);
+    if (fresh.assetId) |assetId| allocator.free(assetId);
+    try std.testing.expect(fresh.assetId == null);
 }
 
 test "records an asset id against an entry" {
@@ -959,17 +1096,21 @@ test "records an asset id against an entry" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
 
-    try std.testing.expectEqual(true, try context.hashCache.setAssetId("photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd"));
+    try std.testing.expectEqual(true, try context.hashCache.setAssetId(std.testing.allocator, "photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd"));
 
-    try std.testing.expectEqualStrings("2f1c4a2e-0000-4000-8000-00000000abcd", (try context.hashCache.getHash(allocator, "photos/one.jpg")).?.assetId.?);
+    var recorded = (try context.hashCache.getHash(allocator, "photos/one.jpg")).?;
+    defer recorded.deinit(allocator);
+    try std.testing.expectEqualStrings("2f1c4a2e-0000-4000-8000-00000000abcd", recorded.assetId.?);
 }
 
 test "an asset id survives a save and a load, which is the whole point of recording it" {
@@ -977,22 +1118,26 @@ test "an asset id survives a save and a load, which is the whole point of record
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
-    _ = try context.hashCache.setAssetId("photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd");
-    try context.hashCache.save(io, log);
+    _ = try context.hashCache.setAssetId(std.testing.allocator, "photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd");
+    try context.hashCache.save(std.testing.allocator, io, log);
 
-    var reloaded = try HashCache.init(context.cacheDir, false);
-    defer reloaded.deinit();
-    _ = try reloaded.load(io, log);
+    var reloaded = try HashCache.init(std.testing.allocator, context.cacheDir, false);
+    defer reloaded.deinit(std.testing.allocator);
+    _ = try reloaded.load(std.testing.allocator, io, log);
 
-    try std.testing.expectEqualStrings("2f1c4a2e-0000-4000-8000-00000000abcd", (try reloaded.getHash(allocator, "photos/one.jpg")).?.assetId.?);
+    var reloadedEntry = (try reloaded.getHash(allocator, "photos/one.jpg")).?;
+    defer reloadedEntry.deinit(allocator);
+    try std.testing.expectEqualStrings("2f1c4a2e-0000-4000-8000-00000000abcd", reloadedEntry.assetId.?);
 }
 
 test "reports that nothing was recorded when there is no entry to record it against" {
@@ -1000,9 +1145,9 @@ test "reports that nothing was recorded when there is no entry to record it agai
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    _ = try context.hashCache.load(std.testing.io, log);
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
-    try std.testing.expectEqual(false, try context.hashCache.setAssetId("photos/missing.jpg", "some-asset-id"));
+    try std.testing.expectEqual(false, try context.hashCache.setAssetId(std.testing.allocator, "photos/missing.jpg", "some-asset-id"));
 }
 
 test "re-hashing a file clears its asset id, because the id described the old content" {
@@ -1010,22 +1155,29 @@ test "re-hashing a file clears its asset id, because the id described the old co
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
-    _ = try context.hashCache.setAssetId("photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd");
+    _ = try context.hashCache.setAssetId(std.testing.allocator, "photos/one.jpg", "2f1c4a2e-0000-4000-8000-00000000abcd");
 
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one changed"),
+    const changedHash = try createHash(allocator, "one changed");
+    defer allocator.free(changedHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = changedHash,
         .length = 20,
         .lastModified = 2000,
     });
 
-    try std.testing.expect((try context.hashCache.getHash(allocator, "photos/one.jpg")).?.assetId == null);
+    const rehashed = (try context.hashCache.getHash(allocator, "photos/one.jpg")).?;
+    defer allocator.free(rehashed.hash);
+    if (rehashed.assetId) |assetId| allocator.free(assetId);
+    try std.testing.expect(rehashed.assetId == null);
 }
 
 test "refuses an asset id too long to fit the space the format reserves" {
@@ -1033,15 +1185,17 @@ test "refuses an asset id too long to fit the space the format reserves" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
 
-    try std.testing.expectError(error.Thrown, context.hashCache.setAssetId("photos/one.jpg", "x" ** 37));
+    try std.testing.expectError(error.Thrown, context.hashCache.setAssetId(std.testing.allocator, "photos/one.jpg", "x" ** 37));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "does not fit") != null);
 }
 
@@ -1050,19 +1204,25 @@ test "files an item under its source id, and finds it there" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
 
     // A MediaStore id, which is what a source id looks like on Android. There is no path here at
     // all: the photo has not been copied out of the library and never will be.
-    try context.hashCache.addSourceHash("1000000042", .{
-        .hash = try createHash(allocator, "library photo"),
+    const libraryPhotoHash = try createHash(allocator, "library photo");
+    defer allocator.free(libraryPhotoHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "1000000042", .{
+        .hash = libraryPhotoHash,
         .length = 4096,
         .lastModified = 1700000000000,
     });
 
     const found = (try context.hashCache.getHash(allocator, "1000000042")).?;
-    try std.testing.expectEqualSlices(u8, try createHash(allocator, "library photo"), found.hash);
+    defer allocator.free(found.hash);
+    if (found.assetId) |assetId| allocator.free(assetId);
+    const expectedHash = try createHash(allocator, "library photo");
+    defer allocator.free(expectedHash);
+    try std.testing.expectEqualSlices(u8, expectedHash, found.hash);
 }
 
 test "remembers which entries are keyed by a source id and which by a path" {
@@ -1070,22 +1230,27 @@ test "remembers which entries are keyed by a source id and which by a path" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
-    try context.hashCache.addSourceHash("1000000042", .{
-        .hash = try createHash(allocator, "library photo"),
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
+    const libraryPhotoHash = try createHash(allocator, "library photo");
+    defer allocator.free(libraryPhotoHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "1000000042", .{
+        .hash = libraryPhotoHash,
         .length = 4096,
         .lastModified = 1700000000000,
     });
-    try context.hashCache.addHash("photos/one.jpg", .{
-        .hash = try createHash(allocator, "one"),
+    const oneHash = try createHash(allocator, "one");
+    defer allocator.free(oneHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/one.jpg", .{
+        .hash = oneHash,
         .length = 10,
         .lastModified = 1000,
     });
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
     const onDisk = (try readCacheFile(allocator, context.cacheDir)).?;
+    defer freeDecodedEntries(allocator, onDisk);
     for (onDisk) |entry| {
         if (std.mem.eql(u8, entry.key, "1000000042")) {
             try std.testing.expectEqual(true, entry.keyedBySourceId);
@@ -1105,24 +1270,30 @@ test "drops source-keyed entries the library no longer holds" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addSourceHash("still-here", .{
-        .hash = try createHash(allocator, "a"),
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    const bHash = try createHash(allocator, "b");
+    defer allocator.free(bHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "still-here", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
-    try context.hashCache.addSourceHash("deleted-from-device", .{
-        .hash = try createHash(allocator, "b"),
+    try context.hashCache.addSourceHash(std.testing.allocator, "deleted-from-device", .{
+        .hash = bHash,
         .length = 2,
         .lastModified = 2000,
     });
 
-    const removed = try context.hashCache.removeSourceEntriesNotIn(&.{"still-here"});
+    const removed = try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"still-here"});
 
     try std.testing.expectEqual(@as(usize, 1), removed);
     try std.testing.expect(try context.hashCache.getHash(allocator, "deleted-from-device") == null);
-    try std.testing.expect(try context.hashCache.getHash(allocator, "still-here") != null);
+    const stillHere = (try context.hashCache.getHash(allocator, "still-here")).?;
+    allocator.free(stillHere.hash);
+    if (stillHere.assetId) |assetId| allocator.free(assetId);
 }
 
 test "never drops a path-keyed entry, however absent it is from the library" {
@@ -1130,21 +1301,25 @@ test "never drops a path-keyed entry, however absent it is from the library" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // This is the case that would throw away the desktop's whole cache the first time automatic
     // import walked a folder: a manual import's entries are not photo library items and cannot be
     // judged by whether the library still lists them.
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addHash("photos/manual-import.jpg", .{
-        .hash = try createHash(allocator, "a"),
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    try context.hashCache.addHash(std.testing.allocator, "photos/manual-import.jpg", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
 
-    const removed = try context.hashCache.removeSourceEntriesNotIn(&.{"nothing-matching"});
+    const removed = try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"nothing-matching"});
 
     try std.testing.expectEqual(@as(usize, 0), removed);
-    try std.testing.expect(try context.hashCache.getHash(allocator, "photos/manual-import.jpg") != null);
+    const kept = (try context.hashCache.getHash(allocator, "photos/manual-import.jpg")).?;
+    allocator.free(kept.hash);
+    if (kept.assetId) |assetId| allocator.free(assetId);
 }
 
 test "keeps an entry the walk saw at an absolute path" {
@@ -1152,22 +1327,26 @@ test "keeps an entry the walk saw at an absolute path" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // A watched folder's source ids are absolute paths, and an entry is stored with its leading
     // slash taken off. Compared raw, the stored "photos/one.jpg" never matched the live
     // "/photos/one.jpg", so on Linux and macOS every entry automatic import wrote was swept at
     // the end of the very run that wrote it and the whole folder was hashed again on the next.
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addSourceHash("/photos/one.jpg", .{
-        .hash = try createHash(allocator, "a"),
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "/photos/one.jpg", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
 
-    const removed = try context.hashCache.removeSourceEntriesNotIn(&.{"/photos/one.jpg"});
+    const removed = try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"/photos/one.jpg"});
 
     try std.testing.expectEqual(@as(usize, 0), removed);
-    try std.testing.expect(try context.hashCache.getHash(allocator, "/photos/one.jpg") != null);
+    const kept = (try context.hashCache.getHash(allocator, "/photos/one.jpg")).?;
+    allocator.free(kept.hash);
+    if (kept.assetId) |assetId| allocator.free(assetId);
 }
 
 test "keeps an entry the walk saw at a Windows path" {
@@ -1175,20 +1354,24 @@ test "keeps an entry the walk saw at a Windows path" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // The same failure on the other separator: stored as "C:/photos/one.jpg", walked as
     // "C:\photos\one.jpg".
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addSourceHash("C:\\photos\\one.jpg", .{
-        .hash = try createHash(allocator, "a"),
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "C:\\photos\\one.jpg", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
 
-    const removed = try context.hashCache.removeSourceEntriesNotIn(&.{"C:\\photos\\one.jpg"});
+    const removed = try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"C:\\photos\\one.jpg"});
 
     try std.testing.expectEqual(@as(usize, 0), removed);
-    try std.testing.expect(try context.hashCache.getHash(allocator, "C:\\photos\\one.jpg") != null);
+    const kept = (try context.hashCache.getHash(allocator, "C:\\photos\\one.jpg")).?;
+    allocator.free(kept.hash);
+    if (kept.assetId) |assetId| allocator.free(assetId);
 }
 
 test "still drops an absolute path the walk did not see" {
@@ -1196,15 +1379,17 @@ test "still drops an absolute path the walk did not see" {
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.hashCache.load(std.testing.io, log);
-    try context.hashCache.addSourceHash("/photos/gone.jpg", .{
-        .hash = try createHash(allocator, "a"),
+    const allocator = std.testing.allocator;
+    _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "/photos/gone.jpg", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
 
-    try std.testing.expectEqual(@as(usize, 1), try context.hashCache.removeSourceEntriesNotIn(&.{"/photos/one.jpg"}));
+    try std.testing.expectEqual(@as(usize, 1), try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"/photos/one.jpg"}));
     try std.testing.expect(try context.hashCache.getHash(allocator, "/photos/gone.jpg") == null);
 }
 
@@ -1213,26 +1398,33 @@ test "a sweep survives a save, so the dropped entries are gone for the next run 
     var context: CacheTest = undefined;
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
-    try context.hashCache.addSourceHash("still-here", .{
-        .hash = try createHash(allocator, "a"),
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
+    const aHash = try createHash(allocator, "a");
+    defer allocator.free(aHash);
+    const bHash = try createHash(allocator, "b");
+    defer allocator.free(bHash);
+    try context.hashCache.addSourceHash(std.testing.allocator, "still-here", .{
+        .hash = aHash,
         .length = 1,
         .lastModified = 1000,
     });
-    try context.hashCache.addSourceHash("deleted-from-device", .{
-        .hash = try createHash(allocator, "b"),
+    try context.hashCache.addSourceHash(std.testing.allocator, "deleted-from-device", .{
+        .hash = bHash,
         .length = 2,
         .lastModified = 2000,
     });
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
-    _ = try context.hashCache.removeSourceEntriesNotIn(&.{"still-here"});
-    try context.hashCache.save(io, log);
+    _ = try context.hashCache.removeSourceEntriesNotIn(std.testing.allocator, &.{"still-here"});
+    try context.hashCache.save(std.testing.allocator, io, log);
 
     const onDisk = (try readCacheFile(allocator, context.cacheDir)).?;
-    try expectStrings(&.{"still-here"}, try entryKeys(allocator, onDisk));
+    defer freeDecodedEntries(allocator, onDisk);
+    const keys = try entryKeys(allocator, onDisk);
+    defer allocator.free(keys);
+    try expectStrings(&.{"still-here"}, keys);
 }
 
 test "is discarded rather than read, whatever its version number says" {
@@ -1241,18 +1433,23 @@ test "is discarded rather than read, whatever its version number says" {
     try context.init("hash-cache-version-test");
     defer context.deinit();
     // The load logs that the cache is unusable; a passing test must write nothing to stderr, so the log is muted.
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // The cache is throwaway: everything in it can be recomputed, so a file written by any other
     // version of the format is thrown away and rebuilt rather than migrated. This is written as a
     // higher version deliberately: the rule is "not equal", not "older than".
     const fileBytes = try HashCache.encodeEntries(allocator, &.{try makeEntry(allocator, "a/one.txt")});
+    defer allocator.free(fileBytes);
     std.mem.writeInt(u32, fileBytes[0..4], 999, .little);
     // The checksum covers the version, so it has to be recomputed or the file is rejected for
     // being corrupt instead, which would prove nothing about the version check.
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ context.cacheDir, "hash-cache-x.dat" }), try rechecksum(allocator, fileBytes));
+    const rechecked = try rechecksum(allocator, fileBytes);
+    defer allocator.free(rechecked);
+    const cachePath = try std.fs.path.join(allocator, &.{ context.cacheDir, "hash-cache-x.dat" });
+    defer allocator.free(cachePath);
+    try test_files.writeFile(io, cachePath, rechecked);
 
-    const loaded = try context.hashCache.load(io, log);
+    const loaded = try context.hashCache.load(std.testing.allocator, io, log);
 
     try std.testing.expectEqual(false, loaded);
     try std.testing.expectEqual(@as(u32, 0), context.hashCache.getEntryCount());
@@ -1263,13 +1460,13 @@ test "HashCache.save returns quietly when the update lock is held by somebody el
     var context: CacheTest = undefined;
     try context.init("hash-cache-save-test");
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.init(std.testing.allocator);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    _ = try context.hashCache.load(io, log);
-    try context.hashCache.addHash("a/one.txt", .{
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
+    try context.hashCache.addHash(std.testing.allocator, "a/one.txt", .{
         .hash = &([_]u8{7} ** 32),
         .length = 11,
         .lastModified = localDate(2024, 0, 1),
@@ -1278,17 +1475,19 @@ test "HashCache.save returns quietly when the update lock is held by somebody el
     // Hold the lock the way another writer would, and leave it held. It stays well inside the
     // staleness threshold for the duration of this test, so it is never broken.
     const cachePath = try std.fs.path.join(allocator, &.{ context.cacheDir, "hash-cache-x.dat" });
+    defer allocator.free(cachePath);
     const lockPath = try std.mem.concat(allocator, u8, &.{ cachePath, ".lock" });
+    defer allocator.free(lockPath);
     try test_files.writeFile(io, lockPath, "");
 
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
 
     // Nothing was published, because the save never got in.
     try std.testing.expect(!test_files.fileExists(io, cachePath));
 
     // The changeset was kept, so the entry lands as soon as the lock is free.
     try std.Io.Dir.cwd().deleteFile(io, lockPath);
-    try context.hashCache.save(io, log);
+    try context.hashCache.save(std.testing.allocator, io, log);
     try std.testing.expect(test_files.fileExists(io, cachePath));
 }
 
@@ -1299,8 +1498,8 @@ test "HashCache.save rethrows when the update fails for a reason that is not con
     try context.init("hash-cache-save-test");
     defer context.deinit();
     const io = std.testing.io;
-    _ = try context.hashCache.load(io, log);
-    try context.hashCache.addHash("a/one.txt", .{
+    _ = try context.hashCache.load(std.testing.allocator, io, log);
+    try context.hashCache.addHash(std.testing.allocator, "a/one.txt", .{
         .hash = &([_]u8{7} ** 32),
         .length = 11,
         .lastModified = localDate(2024, 0, 1),
@@ -1319,5 +1518,5 @@ test "HashCache.save rethrows when the update fails for a reason that is not con
         };
     }
 
-    try std.testing.expect(std.meta.isError(context.hashCache.save(io, log)));
+    try std.testing.expect(std.meta.isError(context.hashCache.save(std.testing.allocator, io, log)));
 }

@@ -65,5 +65,7 @@ fn saveMediaFile(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io,
     };
     const outputPath = arguments.get("outputPath").?.string;
     const bytes = try streamAssetToFile(allocator, io, log, database.assetStorage, arguments.get("assetId").?.string, outputPath, arguments.get("type").?.string);
-    return textResult(allocator, try std.fmt.allocPrint(allocator, "Wrote {d} bytes to {s}", .{ bytes, outputPath }));
+    const text = try std.fmt.allocPrint(allocator, "Wrote {d} bytes to {s}", .{ bytes, outputPath });
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

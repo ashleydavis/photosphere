@@ -41,6 +41,10 @@ pub const IOpenStorageResult = struct {
     //
     s3Config: ?IS3Credentials,
 
+    // True when s3Config's strings were resolved here and deinit frees them.
+    //
+    s3ConfigIsOwned: bool,
+
     //
     // The storage options used to construct the storage. Exposed so callers that need to build
     // a derived storage (e.g. createLazyDatabaseStorage) can reuse them without re-deriving.
@@ -58,6 +62,44 @@ pub const IOpenStorageResult = struct {
     // to release them.
     //
     cloudStorage: ?*CloudStorage,
+
+    //
+    // The storage factory result the opened storage came from. It owns the storage objects, the
+    // copied encryption keys and the S3 client, and the caller frees it with deinit(allocator)
+    // once it is finished with the storage.
+    //
+    created: storage_zig.storage_factory.ICreateStorageResult,
+
+    //
+    // Frees the storage objects, the copied and original encryption keys, the key PEM text and the
+    // S3 client this result owns. The caller uses neither the storage nor its raw storage
+    // afterwards. It replaces closeStorage, which releases only the S3 client.
+    //
+    pub fn deinit(self: IOpenStorageResult, allocator: std.mem.Allocator) void {
+        var created = self.created;
+        created.deinit(allocator);
+        if (self.s3ConfigIsOwned) {
+            if (self.s3Config) |s3Config| {
+                if (s3Config.region) |region| {
+                    allocator.free(region);
+                }
+                allocator.free(s3Config.accessKeyId);
+                allocator.free(s3Config.secretAccessKey);
+                if (s3Config.endpoint) |endpoint| {
+                    allocator.free(endpoint);
+                }
+            }
+        }
+        var storageOptions = self.storageOptions;
+        storageOptions.deinit(allocator);
+        for (self.encryptionKeyPems) |keyPem| {
+            allocator.free(keyPem.privateKeyPem);
+            allocator.free(keyPem.publicKeyPem);
+        }
+        // The list itself was allocated by resolveStorageCredentials (an empty one is a static empty slice, which freeing does
+        // nothing to). Without this, every openStorage leaks the list that holds its key PEMs.
+        allocator.free(self.encryptionKeyPems);
+    }
 };
 
 //
@@ -92,16 +134,17 @@ pub fn openStorage(
         .rawStorage = created.rawStorage,
         .encryptionKeyPems = credentials.encryptionKeyPems,
         .s3Config = credentials.s3Config,
+        .s3ConfigIsOwned = credentials.s3ConfigIsOwned,
         .storageOptions = storageOptions,
         .googleApiKey = credentials.googleApiKey,
         .cloudStorage = created.cloudStorage,
+        .created = created,
     };
 }
 
 //
-// Releases what a storage opened by openStorage holds outside the allocator's memory: the S3
-// client of an S3 path, and nothing for a file system path. A handler calls it once, when it is
-// finished with the storage, and uses neither storage nor rawStorage afterwards.
+// Releases only the S3 client of an opened storage. Callers that own the result use its deinit
+// instead, which releases everything the result owns.
 //
 pub fn closeStorage(opened: IOpenStorageResult) void {
     if (opened.cloudStorage) |cloudStorage| {

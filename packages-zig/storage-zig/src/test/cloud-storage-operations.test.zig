@@ -30,6 +30,12 @@ const FakeClient = struct {
     // Every command the storage sent, in order.
     commands: std.ArrayList(S3Command),
 
+    // Copies of the strings in the recorded commands that the storage allocated and freed.
+    ownedStrings: std.ArrayList([]const u8),
+
+    // Copies of the key lists in the recorded DeleteObjects commands that the storage allocated and freed.
+    ownedKeyLists: std.ArrayList([][]const u8),
+
     // Answers each command.
     handler: Handler,
 
@@ -38,7 +44,41 @@ const FakeClient = struct {
     //
     fn send(context: *anyopaque, command: S3Command) anyerror!S3CommandOutput {
         const client: *FakeClient = @ptrCast(@alignCast(context));
-        try client.commands.append(client.allocator, command);
+        var recorded = command;
+        switch (command) {
+            .ListObjectsV2Command => |input| {
+                const prefix = try client.allocator.dupe(u8, input.Prefix);
+                try client.ownedStrings.append(client.allocator, prefix);
+                recorded.ListObjectsV2Command.Prefix = prefix;
+                if (input.ContinuationToken) |token| {
+                    const copy = try client.allocator.dupe(u8, token);
+                    try client.ownedStrings.append(client.allocator, copy);
+                    recorded.ListObjectsV2Command.ContinuationToken = copy;
+                }
+            },
+            .DeleteObjectsCommand => |input| {
+                const keys = try client.allocator.dupe([]const u8, input.Keys);
+                try client.ownedKeyLists.append(client.allocator, keys);
+                recorded.DeleteObjectsCommand.Keys = keys;
+            },
+            .CopyObjectCommand => |input| {
+                const copySource = try client.allocator.dupe(u8, input.CopySource);
+                try client.ownedStrings.append(client.allocator, copySource);
+                recorded.CopyObjectCommand.CopySource = copySource;
+            },
+            .PutObjectCommand => |input| {
+                const body = try client.allocator.dupe(u8, input.Body);
+                try client.ownedStrings.append(client.allocator, body);
+                recorded.PutObjectCommand.Body = body;
+                if (input.ChecksumSHA256) |checksum| {
+                    const copy = try client.allocator.dupe(u8, checksum);
+                    try client.ownedStrings.append(client.allocator, copy);
+                    recorded.PutObjectCommand.ChecksumSHA256 = copy;
+                }
+            },
+            else => {},
+        }
+        try client.commands.append(client.allocator, recorded);
         return client.handler(command);
     }
 
@@ -76,7 +116,6 @@ const FakeClient = struct {
 //
 const Fixture = struct {
     // Frees everything the test allocated.
-    arena: std.heap.ArenaAllocator,
 
     // The client recording the commands.
     client: *FakeClient,
@@ -92,12 +131,13 @@ const Fixture = struct {
     //
     fn init(handler: Handler) !*Fixture {
         const fixture = try std.testing.allocator.create(Fixture);
-        fixture.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = fixture.arena.allocator();
+        const allocator = std.testing.allocator;
         const client = try allocator.create(FakeClient);
         client.* = .{
             .allocator = allocator,
             .commands = .empty,
+            .ownedStrings = .empty,
+            .ownedKeyLists = .empty,
             .handler = handler,
         };
         const storage = try allocator.create(CloudStorage);
@@ -114,7 +154,17 @@ const Fixture = struct {
     //
     fn deinit(self: *Fixture) void {
         self.storage.s3.deinit();
-        self.arena.deinit();
+        for (self.client.ownedStrings.items) |text| {
+            self.allocator.free(text);
+        }
+        self.client.ownedStrings.deinit(self.allocator);
+        for (self.client.ownedKeyLists.items) |keys| {
+            self.allocator.free(keys);
+        }
+        self.client.ownedKeyLists.deinit(self.allocator);
+        self.client.commands.deinit(self.allocator);
+        self.allocator.destroy(self.client);
+        self.allocator.destroy(self.storage);
         std.testing.allocator.destroy(self);
     }
 };
@@ -329,8 +379,9 @@ test "readStream hands out a stream that reads the object" {
     defer fixture.deinit();
 
     const rangeStream = try fixture.storage.readStream(fixture.allocator, std.testing.io, log, "bucket/dir/file.txt");
-    defer rangeStream.destroy(std.testing.io);
+    defer rangeStream.destroy(fixture.allocator, std.testing.io);
     const body = try rangeStream.reader().allocRemaining(fixture.allocator, .unlimited);
+    defer fixture.allocator.free(body);
     try std.testing.expectEqualStrings(objectContents, body);
 
     // A range request, not a whole-object one.
@@ -436,7 +487,9 @@ test "deleteDir follows the continuation token until the listing is not truncate
     // Each page's objects are deleted as that page arrives, not at the end, and the second listing asks
     // for the rest with the token the first one returned.
     var listings: std.ArrayList([]const u8) = .empty;
+    defer listings.deinit(fixture.allocator);
     var batches: std.ArrayList([]const u8) = .empty;
+    defer batches.deinit(fixture.allocator);
     for (fixture.client.commands.items) |command| {
         switch (command) {
             .ListObjectsV2Command => |input| try listings.append(fixture.allocator, input.ContinuationToken orelse ""),
@@ -556,6 +609,7 @@ test "checkWriteLock reads the lock out of the object" {
     defer fixture.deinit();
 
     const lock = (try fixture.storage.checkWriteLock(fixture.allocator, std.testing.io, "bucket/.db/write.lock")).?;
+    defer lock.deinit(fixture.allocator);
     try std.testing.expectEqualStrings("first", lock.owner);
     try std.testing.expectEqual(@as(i64, 1709251199999), lock.timestamp);
     try std.testing.expectEqual(@as(i64, 1709251199999), lock.acquiredAt.epochMilliseconds);
@@ -650,8 +704,10 @@ test "every operation drops the leading slash of a key" {
 
     const allocator = fixture.allocator;
     const io = std.testing.io;
-    _ = try fixture.storage.listFiles(allocator, io, "bucket//dir", 10, null);
-    _ = try fixture.storage.listDirs(allocator, io, "bucket//dir", 10, null);
+    const listedFiles = try fixture.storage.listFiles(allocator, io, "bucket//dir", 10, null);
+    defer listedFiles.deinit(allocator);
+    const listedDirs = try fixture.storage.listDirs(allocator, io, "bucket//dir", 10, null);
+    defer listedDirs.deinit(allocator);
     _ = try fixture.storage.read(allocator, io, log, "bucket//dir/file.txt");
     _ = try fixture.storage.info(allocator, io, "bucket//dir/file.txt");
     try fixture.storage.write(allocator, io, "bucket//dir/file.txt", null, "x");
@@ -660,7 +716,9 @@ test "every operation drops the leading slash of a key" {
     try fixture.storage.deleteFile(allocator, io, "bucket//dir/file.txt");
     try fixture.storage.deleteDir(allocator, io, "bucket//dir");
     try fixture.storage.copyTo(allocator, io, "bucket//a.txt", "bucket//b.txt");
-    _ = try fixture.storage.checkWriteLock(allocator, io, "bucket//.db/write.lock");
+    if (try fixture.storage.checkWriteLock(allocator, io, "bucket//.db/write.lock")) |lock| {
+        lock.deinit(allocator);
+    }
     try fixture.storage.releaseWriteLock(allocator, io, log, "bucket//.db/write.lock");
 
     for (fixture.client.commands.items) |command| {
@@ -694,8 +752,10 @@ test "fileExists, storedHash, readStream and writeStreamHashed drop the leading 
     try std.testing.expect(try fixture.storage.fileExists(allocator, io, "bucket//dir/file.txt"));
     _ = try fixture.storage.storedHash(allocator, io, "bucket//dir/file.txt");
     const rangeStream = try fixture.storage.readStream(allocator, io, log, "bucket//dir/file.txt");
-    defer rangeStream.destroy(io);
-    try std.testing.expectEqualStrings(objectContents, try rangeStream.reader().allocRemaining(allocator, .unlimited));
+    defer rangeStream.destroy(allocator, io);
+    const streamed = try rangeStream.reader().allocRemaining(allocator, .unlimited);
+    defer allocator.free(streamed);
+    try std.testing.expectEqualStrings(objectContents, streamed);
     var emptyInput = std.Io.Reader.fixed("");
     const sha256 = [_]u8{0} ** 32;
     _ = try fixture.storage.writeStreamHashed(allocator, io, "bucket//dir/file.txt", null, &emptyInput, 0, &sha256);
@@ -934,6 +994,7 @@ test "listFiles drops the prefix from each name and skips an empty one" {
     defer fixture.deinit();
 
     const files = try fixture.storage.listFiles(fixture.allocator, std.testing.io, "bucket/dir", 10, null);
+    defer files.deinit(fixture.allocator);
     try std.testing.expectEqual(@as(usize, 2), files.names.len);
     try std.testing.expectEqualStrings("a.txt", files.names[0]);
     try std.testing.expectEqualStrings("b.txt", files.names[1]);
@@ -961,6 +1022,7 @@ test "listFiles returns no names for a bucket whose listing has no contents at a
     defer fixture.deinit();
 
     const files = try fixture.storage.listFiles(fixture.allocator, std.testing.io, "bucket/dir", 10, null);
+    defer files.deinit(fixture.allocator);
     try std.testing.expectEqual(@as(usize, 0), files.names.len);
     try std.testing.expect(files.next == null);
 }
@@ -983,6 +1045,7 @@ test "listDirs drops the trailing slash of each prefix and skips an empty one" {
     defer fixture.deinit();
 
     const dirs = try fixture.storage.listDirs(fixture.allocator, std.testing.io, "bucket/dir", 10, null);
+    defer dirs.deinit(fixture.allocator);
     try std.testing.expectEqual(@as(usize, 1), dirs.names.len);
     try std.testing.expectEqualStrings("sub", dirs.names[0]);
     try std.testing.expect(dirs.next == null);
@@ -1012,7 +1075,8 @@ test "the continuation token reaches the listing, so a second page asks for the 
     }.handler);
     defer fixture.deinit();
 
-    _ = try fixture.storage.listFiles(fixture.allocator, std.testing.io, "bucket/dir", 10, "page2");
+    const files = try fixture.storage.listFiles(fixture.allocator, std.testing.io, "bucket/dir", 10, "page2");
+    defer files.deinit(fixture.allocator);
     try std.testing.expectEqualStrings("page2", fixture.client.firstOf(.ListObjectsV2Command).ListObjectsV2Command.ContinuationToken.?);
 }
 
@@ -1031,6 +1095,7 @@ test "the root of a bucket is listed with the prefix of the whole bucket and no 
     defer fixture.deinit();
 
     const files = try fixture.storage.listFiles(fixture.allocator, std.testing.io, "bucket//", 10, null);
+    defer files.deinit(fixture.allocator);
     try std.testing.expectEqual(@as(usize, 1), files.names.len);
     try std.testing.expectEqualStrings("", fixture.client.firstOf(.ListObjectsV2Command).ListObjectsV2Command.Prefix);
     try std.testing.expectEqualStrings("/", fixture.client.firstOf(.ListObjectsV2Command).ListObjectsV2Command.Delimiter.?);

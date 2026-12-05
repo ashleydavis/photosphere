@@ -14,29 +14,38 @@ const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 //
 // Runs the handler for a path.
 //
-fn run(allocator: std.mem.Allocator, io: std.Io, log: utils.log.ILog, context: *RecordingTaskContext, databasePath: []const u8) !std.json.Value {
+fn run(allocator: std.mem.Allocator, io: std.Io, log: utils.log.ILog, context: *RecordingTaskContext, databasePath: []const u8) !std.json.Parsed(std.json.Value) {
     var object: std.json.ObjectMap = .empty;
     try object.put(allocator, "databasePath", .{ .string = databasePath });
-    return getDatabaseSummaryHandler(allocator, io, test_timers.timers(), log, .{ .object = object }, context.taskContext());
+    var data: std.json.Value = .{ .object = object };
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try getDatabaseSummaryHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    return test_environment.parseResult(allocator, resultJson);
 }
 
 test "opens storage at the requested database path and returns the summary computed against it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "50-assets");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
-    const result = try run(allocator, io, log, &context, databaseDir);
+    const result_parsed = try run(allocator, io, log, &context, databaseDir);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     // The summary the database itself gives when it is opened directly.
-    const expected = try getDatabaseSummary(allocator, io, log, (try openStorage(allocator, io, log, "", databaseDir, null, null, null)).storage);
+    const opened = try openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    defer opened.deinit(allocator);
+    const expected = try getDatabaseSummary(allocator, io, log, opened.storage);
+    defer node_api.media_file_database.deinitDatabaseSummary(allocator, &expected);
     const object = result.object;
     try std.testing.expectEqualStrings("full", object.get("mode").?.string);
     try std.testing.expectEqual(@as(i64, @intCast(expected.totalImports)), object.get("totalImports").?.integer);
@@ -55,81 +64,101 @@ test "opens storage at the requested database path and returns the summary compu
 
 test "opens storage at the requested database path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "50-assets");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
     // A summary of the database at that path can only be given by opening the storage at it.
-    const result = try run(allocator, io, log, &context, databaseDir);
+    const result_parsed = try run(allocator, io, log, &context, databaseDir);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqualStrings("full", result.object.get("mode").?.string);
 }
 
 test "computes the summary against the opened storage" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "50-assets");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
-    const result = try run(allocator, io, log, &context, databaseDir);
+    const result_parsed = try run(allocator, io, log, &context, databaseDir);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
-    const expected = try getDatabaseSummary(allocator, io, log, (try openStorage(allocator, io, log, "", databaseDir, null, null, null)).storage);
+    const opened = try openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    defer opened.deinit(allocator);
+    const expected = try getDatabaseSummary(allocator, io, log, opened.storage);
+    defer node_api.media_file_database.deinitDatabaseSummary(allocator, &expected);
     try std.testing.expectEqualStrings(expected.fullHash, result.object.get("fullHash").?.string);
     try std.testing.expectEqual(@as(i64, @intCast(expected.totalFiles)), result.object.get("totalFiles").?.integer);
 }
 
 test "returns the summary produced by getDatabaseSummary" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "50-assets");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
-    const result = try run(allocator, io, log, &context, databaseDir);
+    const result_parsed = try run(allocator, io, log, &context, databaseDir);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
-    const expected = try getDatabaseSummary(allocator, io, log, (try openStorage(allocator, io, log, "", databaseDir, null, null, null)).storage);
+    const opened = try openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    defer opened.deinit(allocator);
+    const expected = try getDatabaseSummary(allocator, io, log, opened.storage);
+    defer node_api.media_file_database.deinitDatabaseSummary(allocator, &expected);
     const text = try std.json.Stringify.valueAlloc(allocator, expected, .{
         .emit_null_optional_fields = false,
     });
-    try std.testing.expectEqualStrings(text, try std.json.Stringify.valueAlloc(allocator, result, .{}));
+    defer allocator.free(text);
+    const resultText = try std.json.Stringify.valueAlloc(allocator, result, .{});
+    defer allocator.free(resultText);
+    try std.testing.expectEqualStrings(text, resultText);
 }
 
 test "leaves out the hashes a database that holds no files does not have" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "no-assets");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
-    const result = try run(allocator, io, log, &context, databaseDir);
+    const result_parsed = try run(allocator, io, log, &context, databaseDir);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
-    const expected = try getDatabaseSummary(allocator, io, log, (try openStorage(allocator, io, log, "", databaseDir, null, null, null)).storage);
+    const opened = try openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    defer opened.deinit(allocator);
+    const expected = try getDatabaseSummary(allocator, io, log, opened.storage);
+    defer node_api.media_file_database.deinitDatabaseSummary(allocator, &expected);
     try std.testing.expectEqual(expected.filesHash == null, result.object.get("filesHash") == null);
     try std.testing.expectEqual(expected.databaseHash == null, result.object.get("databaseHash") == null);
     try std.testing.expectEqualStrings(expected.fullHash, result.object.get("fullHash").?.string);
@@ -137,14 +166,13 @@ test "leaves out the hashes a database that holds no files does not have" {
 
 test "throws when databasePath is empty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
     try std.testing.expectError(error.Thrown, run(allocator, io, log, &context, ""));
     try std.testing.expectEqualStrings("databasePath is required", errors.lastErrorMessage());
@@ -152,47 +180,47 @@ test "throws when databasePath is empty" {
 
 test "throws when the task data has no database path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    try std.testing.expectError(error.Thrown, getDatabaseSummaryHandler(allocator, io, test_timers.timers(), log, .{ .object = .empty }, context.taskContext()));
+    try std.testing.expectError(error.Thrown, getDatabaseSummaryHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), .{ .object = .empty }));
     try std.testing.expectEqualStrings("databasePath is required", errors.lastErrorMessage());
 }
 
 test "throws a descriptive error when the database path is not a string" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     var object: std.json.ObjectMap = .empty;
     try object.put(allocator, "databasePath", .{ .integer = 5 });
+    var data: std.json.Value = .{ .object = object };
+    defer test_environment.freeBuiltContainers(allocator, &data);
 
-    try std.testing.expectError(error.Thrown, getDatabaseSummaryHandler(allocator, io, test_timers.timers(), log, .{ .object = object }, context.taskContext()));
+    try std.testing.expectError(error.Thrown, getDatabaseSummaryHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data));
     try std.testing.expectEqualStrings("The get-database-summary task data is not valid: databasePath must be a string", errors.lastErrorMessage());
 }
 
 test "throws when no database lives at the path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const emptyDir = try temp_dirs.makeTempDir(allocator, io, "get-database-summary-empty");
+    defer allocator.free(emptyDir);
     defer temp_dirs.removeTempDir(io, emptyDir);
 
     try std.testing.expectError(error.Thrown, run(allocator, io, log, &context, emptyDir));

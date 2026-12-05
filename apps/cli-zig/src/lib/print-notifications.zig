@@ -18,13 +18,25 @@ const checkForNews = check_for_news.checkForNews;
 //
 pub fn printNewsItem(log: ILog, allocator: std.mem.Allocator, item: INewsItem) !void {
     log.info("");
-    log.info(try pc.bold(allocator, "\u{1F4F0} News:"));
-    log.info(try std.fmt.allocPrint(allocator, "   {s}", .{item.message}));
+    const heading = try pc.bold(allocator, "\u{1F4F0} News:");
+    defer allocator.free(heading);
+    log.info(heading);
+    const message = try std.fmt.allocPrint(allocator, "   {s}", .{item.message});
+    defer allocator.free(message);
+    log.info(message);
     if (item.link) |link| {
-        log.info(try pc.dim(allocator, try std.fmt.allocPrint(allocator, "   {s}: {s}", .{ link.label, link.url })));
+        const linkText = try std.fmt.allocPrint(allocator, "   {s}: {s}", .{ link.label, link.url });
+        defer allocator.free(linkText);
+        const dimmedLink = try pc.dim(allocator, linkText);
+        defer allocator.free(dimmedLink);
+        log.info(dimmedLink);
     }
     if (item.action) |action| {
-        log.info(try pc.dim(allocator, try std.fmt.allocPrint(allocator, "   {s}: {s}", .{ action.label, action.url })));
+        const actionText = try std.fmt.allocPrint(allocator, "   {s}: {s}", .{ action.label, action.url });
+        defer allocator.free(actionText);
+        const dimmedAction = try pc.dim(allocator, actionText);
+        defer allocator.free(dimmedAction);
+        log.info(dimmedAction);
     }
 }
 
@@ -50,14 +62,24 @@ pub fn printNotifications(allocator: std.mem.Allocator, io: std.Io, log: ILog, q
 
     const updateVersion = checkForUpdates(allocator, io, log);
     if (updateVersion) |version| {
+        defer allocator.free(version);
         log.info("");
-        log.info(try pc.bold(allocator, try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{1F4E6} A new version is available: v{s}", .{version}))));
-        log.info(try pc.dim(allocator, "   https://github.com/ashleydavis/photosphere/releases/latest"));
+        const versionMessage = try std.fmt.allocPrint(allocator, "\u{1F4E6} A new version is available: v{s}", .{version});
+        defer allocator.free(versionMessage);
+        const greenMessage = try pc.green(allocator, versionMessage);
+        defer allocator.free(greenMessage);
+        const boldMessage = try pc.bold(allocator, greenMessage);
+        defer allocator.free(boldMessage);
+        log.info(boldMessage);
+        const releasesUrl = try pc.dim(allocator, "   https://github.com/ashleydavis/photosphere/releases/latest");
+        defer allocator.free(releasesUrl);
+        log.info(releasesUrl);
         markUpdateAsShown(allocator, io, version);
     }
 
     const news = checkForNews(allocator, io, log);
     if (news) |item| {
+        defer check_for_news.deinitNewsItem(allocator, item);
         try printNewsItem(log, allocator, item);
     }
 }

@@ -95,6 +95,7 @@ pub const Ffmpeg = struct {
             return try versionOutput(allocator, "ffmpeg");
         }
         const argv = try buildArgv(allocator, "ffmpeg", &.{ "-nostdin", "-hide_banner", "-nostats", "-loglevel", "error" }, arguments);
+        defer freeArgv(allocator, argv);
         var log_queue = MessageQueue.init();
         defer log_queue.deinit();
         var exit_code: c_int = undefined;
@@ -120,7 +121,11 @@ pub const Ffmpeg = struct {
         }
         var uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{};
         const report_name = try uuid_generator.generate(allocator, io);
-        const report_path = try std.fs.path.join(allocator, &.{ try node_utils.fs.osTmpDir(allocator), try std.fmt.allocPrint(allocator, "ffprobe-{s}.txt", .{report_name}) });
+        defer allocator.free(report_name);
+        const report_file_name = try std.fmt.allocPrint(allocator, "ffprobe-{s}.txt", .{report_name});
+        defer allocator.free(report_file_name);
+        const report_path = try std.fs.path.join(allocator, &.{ try node_utils.fs.osTmpDir(allocator), report_file_name });
+        defer allocator.free(report_path);
         defer std.Io.Dir.cwd().deleteFile(io, report_path) catch |err| {
             // The report is not there when ffprobe failed before it wrote anything.
             if (err != error.FileNotFound) {
@@ -128,6 +133,7 @@ pub const Ffmpeg = struct {
             }
         };
         const argv = try buildArgv(allocator, "ffprobe", &.{ "-o", report_path, "-show_error" }, arguments);
+        defer freeArgv(allocator, argv);
         var log_queue = MessageQueue.init();
         defer log_queue.deinit();
         var exit_code: c_int = undefined;
@@ -260,7 +266,13 @@ pub fn versionOutput(allocator: std.mem.Allocator, program: []const u8) !in_proc
 //
 pub fn buildArgv(allocator: std.mem.Allocator, program: []const u8, leading: []const []const u8, arguments: []const []const u8) ![][*c]u8 {
     const argv = try allocator.alloc([*c]u8, 1 + leading.len + arguments.len + 1);
+    errdefer allocator.free(argv);
     var index: usize = 0;
+    errdefer {
+        for (argv[0..index]) |argument| {
+            allocator.free(std.mem.span(argument));
+        }
+    }
     argv[index] = (try allocator.dupeZ(u8, program)).ptr;
     index += 1;
     for (leading) |argument| {
@@ -273,5 +285,16 @@ pub fn buildArgv(allocator: std.mem.Allocator, program: []const u8, leading: []c
     }
     argv[index] = null;
     return argv;
+}
+
+//
+// Frees the argument list buildArgv made, with the strings in it.
+//
+pub fn freeArgv(allocator: std.mem.Allocator, argv: [][*c]u8) void {
+    var index: usize = 0;
+    while (index < argv.len - 1) : (index += 1) {
+        allocator.free(std.mem.span(argv[index]));
+    }
+    allocator.free(argv);
 }
 

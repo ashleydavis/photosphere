@@ -29,7 +29,11 @@ fn getRecentDatabases(services: TaskServices, timers: Timers, io: std.Io, alloca
     _ = timers;
     _ = data;
     const recent = try databases_config.getRecentDatabases(allocator, io, context.state_path);
-    return try json.stringify(allocator, recent);
+    var recent_config: databases_config.IDatabasesConfig = .{
+        .databases = recent,
+    };
+    defer databases_config.deinitDatabasesConfig(allocator, &recent_config);
+    return try std.json.Stringify.valueAlloc(allocator, recent, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -40,7 +44,10 @@ fn getLastDatabase(services: TaskServices, timers: Timers, io: std.Io, allocator
     _ = timers;
     _ = data;
     const last = try databases_config.getLastDatabase(allocator, io, context.state_path);
-    return try json.stringify(allocator, last);
+    defer if (last) |path| {
+        allocator.free(path);
+    };
+    return try std.json.Stringify.valueAlloc(allocator, last, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -54,7 +61,9 @@ fn removeRecentDatabaseName(services: TaskServices, timers: Timers, io: std.Io, 
     }
     const name = data.string;
     try databases_config.removeRecentDatabaseName(allocator, io, context.state_path, name);
-    log.event(try std.fmt.allocPrint(allocator, "Recent database removed: {s}", .{name}));
+    const event_message = try std.fmt.allocPrint(allocator, "Recent database removed: {s}", .{name});
+    defer allocator.free(event_message);
+    log.event(event_message);
     return try allocator.dupe(u8, "null");
 }
 
@@ -81,14 +90,28 @@ pub const NoRequest = struct {};
 //
 // get-recent-databases: answered by the get-recent-databases task. The response is the most recently opened database entries.
 //
-pub fn getRecentDatabasesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response([]const databases_config.IDatabaseEntry) {
+pub fn getRecentDatabasesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "get-recent-databases",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "get-recent-databases",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -96,14 +119,28 @@ pub fn getRecentDatabasesMessageHandler(services: HandlerServices, timers: Timer
 //
 // get-last-database: answered by the get-last-database task. The response is the path of the database to reopen, or null.
 //
-pub fn getLastDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(?[]const u8) {
+pub fn getLastDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "get-last-database",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "get-last-database",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -111,14 +148,28 @@ pub fn getLastDatabaseMessageHandler(services: HandlerServices, timers: Timers, 
 //
 // remove-recent-database-name: the data is a database name, answered by the remove-recent-database-name task. The response is null.
 //
-pub fn removeRecentDatabaseNameMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, name: []const u8) !ziggy.core.Response(void) {
+pub fn removeRecentDatabaseNameMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "remove-recent-database-name",
-            .data = try json.stringify(allocator, name),
+        .result = .{
+            .task = .{
+                .task_type = "remove-recent-database-name",
+                .data = try std.json.Stringify.valueAlloc(allocator, name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

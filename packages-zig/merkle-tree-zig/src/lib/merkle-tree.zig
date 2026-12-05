@@ -61,6 +61,24 @@ pub const SortNode = struct { //todo: Would be nice to have SortLeaf and SortPar
 
     // Right child node
     right: ?*SortNode = null,
+
+    //
+    // True when name and contentHash were allocated for this node, as a deserialized node's are. A node built in memory
+    // borrows them from the caller, and deinit leaves them alone.
+    //
+    ownsStrings: bool = false,
+
+    //
+    // True when this node owns its name and frees it in deinit (a leaf added in memory from a HashedItem that gave
+    // ownership of the name to the tree).
+    //
+    ownsName: bool = false,
+
+    //
+    // True when this node owns its contentHash and frees it in deinit (a leaf added in memory from a HashedItem that
+    // gave ownership of the hash to the tree).
+    //
+    ownsHash: bool = false,
 };
 
 //
@@ -81,6 +99,18 @@ pub const MerkleNode = struct {
 
     // Right child node
     right: ?*MerkleNode = null,
+
+    //
+    // True when hash and name were allocated for this node. A node that borrows them from the string and hash tables of a
+    // tree, or from the caller that built it in memory, leaves them to its owner.
+    //
+    ownsStrings: bool = false,
+
+    //
+    // True when this node owns its hash and frees it in deinit. A leaf node borrows the content hash of its sort leaf
+    // (which the sort tree frees), so only the combined nodes of a tree built in memory own their hash.
+    //
+    ownsHash: bool = false,
 };
 
 //
@@ -119,6 +149,12 @@ pub const HashedItem = struct {
 
     // The last modified date of the item (milliseconds since the Unix epoch).
     lastModified: i64,
+
+    // True when the tree takes ownership of the name and frees it in deinit.
+    ownsName: bool = false,
+
+    // True when the tree takes ownership of the hash and frees it in deinit.
+    ownsHash: bool = false,
 };
 
 //
@@ -158,7 +194,112 @@ pub const IMerkleTree = struct {
     // Version of the merkle tree file format
     //
     version: u32,
+
+    //
+    // The strings deserialized nodes borrow from, when the tree came from a file. Null for a tree built in memory, whose
+    // strings belong to the caller.
+    //
+    stringTable: ?[]const []const u8 = null,
+
+    //
+    // The hashes deserialized nodes borrow from, when the tree came from a file.
+    //
+    hashTable: ?[]const []const u8 = null,
+
+    //
+    // True when the id was allocated for the tree, as a deserialized id is.
+    //
+    ownsId: bool = false,
+
+    //
+    // The file the tree was loaded from, when the serialization library handed it over. Nodes of an older tree file
+    // borrow their strings from it, so it outlives them.
+    //
+    fileBuffer: ?[]u8 = null,
+
+    //
+    // Frees the tree, its nodes, the id and the string and hash tables it owns.
+    //
+    pub fn deinit(self: *IMerkleTree, allocator: std.mem.Allocator) void {
+        freeSortNode(allocator, self.sort);
+        freeMerkleNode(allocator, self.merkle);
+        if (self.databaseMetadata) |*metadata| {
+            metadata.deinit(allocator);
+        }
+        if (self.ownsId) {
+            allocator.free(self.id);
+        }
+        if (self.stringTable) |table| {
+            for (table) |text| {
+                allocator.free(text);
+            }
+            allocator.free(table);
+        }
+        if (self.hashTable) |table| {
+            for (table) |hash| {
+                allocator.free(hash);
+            }
+            allocator.free(table);
+        }
+        // Last, so names and hashes that borrow from it stay valid while the nodes are freed.
+        if (self.fileBuffer) |buffer| {
+            allocator.free(buffer);
+        }
+    }
 };
+
+//
+// Frees a sort tree, and the strings of every node deserialized from a file.
+//
+fn freeSortNode(allocator: std.mem.Allocator, node: ?*SortNode) void {
+    const sortNode = node orelse {
+        return;
+    };
+    freeSortNode(allocator, sortNode.left);
+    freeSortNode(allocator, sortNode.right);
+    if (sortNode.ownsStrings) {
+        if (sortNode.name) |name| {
+            allocator.free(name);
+        }
+        if (sortNode.contentHash) |contentHash| {
+            allocator.free(contentHash);
+        }
+    }
+    else {
+        if (sortNode.ownsName) {
+            if (sortNode.name) |name| {
+                allocator.free(name);
+            }
+        }
+        if (sortNode.ownsHash) {
+            if (sortNode.contentHash) |contentHash| {
+                allocator.free(contentHash);
+            }
+        }
+    }
+    allocator.destroy(sortNode);
+}
+
+//
+// Frees a merkle tree, and the strings of every node deserialized from a file.
+//
+pub fn freeMerkleNode(allocator: std.mem.Allocator, node: ?*MerkleNode) void {
+    const merkleNode = node orelse {
+        return;
+    };
+    freeMerkleNode(allocator, merkleNode.left);
+    freeMerkleNode(allocator, merkleNode.right);
+    if (merkleNode.ownsStrings) {
+        allocator.free(merkleNode.hash);
+        if (merkleNode.name) |name| {
+            allocator.free(name);
+        }
+    }
+    else if (merkleNode.ownsHash) {
+        allocator.free(merkleNode.hash);
+    }
+    allocator.destroy(merkleNode);
+}
 
 //
 // Find an item node in the binary tree by name.
@@ -191,15 +332,16 @@ pub fn findItemInTree(node: ?*SortNode, targetName: []const u8) ?*SortNode {
 //
 pub fn updateNodeInTree(
     comptime T: type,
+    allocator: std.mem.Allocator,
     node: *SortNode,
     targetName: []const u8,
     context: anytype,
-    updater: *const fn (@TypeOf(context), *SortNode, []const u8) T,
+    updater: *const fn (@TypeOf(context), std.mem.Allocator, *SortNode, []const u8) T,
 ) ?T {
     // If this is a leaf node, check if it's the target
     if (node.nodeCount == 1) {
         if (node.name != null and std.mem.eql(u8, node.name.?, targetName)) {
-            return updater(context, node, targetName);
+            return updater(context, allocator, node, targetName);
         }
         return null; // Not the target
     }
@@ -209,14 +351,14 @@ pub fn updateNodeInTree(
 
     // Check left subtree
     if (node.left) |left| {
-        result = updateNodeInTree(T, left, targetName, context, updater);
+        result = updateNodeInTree(T, allocator, left, targetName, context, updater);
     }
 
     // Check right subtree (only if not found in left)
     // (The only updater, in updateItem, always returns true.)
     if (result == null) {
         if (node.right) |right| {
-            result = updateNodeInTree(T, right, targetName, context, updater);
+            result = updateNodeInTree(T, allocator, right, targetName, context, updater);
         }
     }
 
@@ -504,6 +646,8 @@ pub fn createLeafNode(allocator: std.mem.Allocator, item: HashedItem) !*SortNode
         .size = item.length, // Size is the length of the item.
         .lastModified = item.lastModified, // Include last modified date if provided.
         .minName = item.name, // For leaf nodes, minName is the name itself.
+        .ownsName = item.ownsName,
+        .ownsHash = item.ownsHash,
     };
     return node;
 }
@@ -534,6 +678,7 @@ pub fn binaryTreeToArray(allocator: std.mem.Allocator, root: ?*SortNode) ![]Flat
     }
 
     var result: std.ArrayList(FlatSortNode) = .empty;
+    errdefer result.deinit(allocator);
 
     const Flattener = struct {
         // Allocates the result array.
@@ -563,7 +708,7 @@ pub fn binaryTreeToArray(allocator: std.mem.Allocator, root: ?*SortNode) ![]Flat
     };
     try traverseTreeSync(SortNode, root, &flattener, Flattener.visit);
 
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -622,6 +767,7 @@ pub fn arrayToBinaryTree(allocator: std.mem.Allocator, nodes: []const FlatSortNo
             nextIndex.* += 1;
 
             const node = try builderAllocator.create(SortNode);
+            errdefer builderAllocator.destroy(node);
             if (flatNode.nodeCount == 1) {
                 // Leaf node - no children
                 node.* = .{
@@ -638,7 +784,9 @@ pub fn arrayToBinaryTree(allocator: std.mem.Allocator, nodes: []const FlatSortNo
 
             // Internal node - recursively build left and right
             const left = try buildNode(builderAllocator, flatNodes, nextIndex);
+            errdefer freeSortNode(builderAllocator, left);
             const right = try buildNode(builderAllocator, flatNodes, nextIndex);
+            errdefer freeSortNode(builderAllocator, right);
 
             node.* = .{
                 .contentHash = flatNode.contentHash,
@@ -697,7 +845,10 @@ pub fn rebalanceTree(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
             const newNode = try allocator.create(SortNode);
             newNode.* = node.*;
             newNode.left = newLeft;
-            return rotateRight(allocator, newNode);
+            const rotated = try rotateRight(allocator, newNode);
+            // The intermediate copy is not in the rotated tree; the left child was freed by rotateLeft.
+            allocator.destroy(node);
+            return rotated;
         }
     }
     else if (balance < 0) {
@@ -717,7 +868,10 @@ pub fn rebalanceTree(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
             const newNode = try allocator.create(SortNode);
             newNode.* = node.*;
             newNode.right = newRight;
-            return rotateLeft(allocator, newNode);
+            const rotated = try rotateLeft(allocator, newNode);
+            // The intermediate copy is not in the rotated tree; the right child was freed by rotateRight.
+            allocator.destroy(node);
+            return rotated;
         }
     }
     else {
@@ -752,6 +906,7 @@ pub fn rotateRight(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
     };
 
     const newRight = try allocator.create(SortNode);
+    errdefer allocator.destroy(newRight);
     newRight.* = .{
         .left = newCenter,
         .right = right,
@@ -769,6 +924,9 @@ pub fn rotateRight(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
         .left = newLeft,
         .right = newRight,
     };
+    // The input node and its left child are replaced by the new root; their children are reused above.
+    allocator.destroy(node);
+    allocator.destroy(left);
     return newNode;
 }
 
@@ -798,6 +956,7 @@ pub fn rotateLeft(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
     };
 
     const newLeft = try allocator.create(SortNode);
+    errdefer allocator.destroy(newLeft);
     newLeft.* = .{
         .left = left,
         .right = newCenter,
@@ -815,6 +974,9 @@ pub fn rotateLeft(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
         .left = newLeft,
         .right = newRight,
     };
+    // The input node and its right child are replaced by the new root; their children are reused above.
+    allocator.destroy(node);
+    allocator.destroy(right);
     return newNode;
 }
 
@@ -822,15 +984,15 @@ pub fn rotateLeft(allocator: std.mem.Allocator, node: *SortNode) !*SortNode {
 // Add an item to the Merkle tree using binary tree structure (avoids recursion)
 //
 fn _addItem(allocator: std.mem.Allocator, node: ?*SortNode, item: HashedItem) !*SortNode {
-    const newLeaf = try createLeafNode(allocator, item);
-
     const currentNode = node orelse {
         // If the tree is empty, return the new leaf as the root
-        return newLeaf;
+        return createLeafNode(allocator, item);
     };
 
     // If current node is a leaf, determine correct order and create parent
     if (currentNode.nodeCount == 1) {
+        const newLeaf = try createLeafNode(allocator, item);
+        errdefer allocator.destroy(newLeaf);
         if (compareNames(item.name, currentNode.name.?) < 0) {
             return createParentNode(allocator, newLeaf, currentNode); // new item goes left
         }
@@ -875,7 +1037,10 @@ fn _addItem(allocator: std.mem.Allocator, node: ?*SortNode, item: HashedItem) !*
         .minName = newLeft.minName,
     };
 
-    return rebalanceTree(allocator, newNode);
+    // The node being replaced is no longer reachable from the new tree. Its children are reused above.
+    const rebalanced = try rebalanceTree(allocator, newNode);
+    allocator.destroy(currentNode);
+    return rebalanced;
 }
 
 //
@@ -913,6 +1078,10 @@ pub fn addItem(
         .merkle = merkleTree.merkle,
         .version = if (merkleTree.version != 0) merkleTree.version else CURRENT_DATABASE_VERSION,
         .databaseMetadata = merkleTree.databaseMetadata,
+        .stringTable = merkleTree.stringTable,
+        .hashTable = merkleTree.hashTable,
+        .ownsId = merkleTree.ownsId,
+        .fileBuffer = merkleTree.fileBuffer,
     };
 }
 
@@ -937,6 +1106,14 @@ pub fn NodeIterator(comptime NodeT: type) type {
         leavesOnly: bool,
 
         //
+        // Frees the stack the iteration built. Safe to call after the iteration has finished.
+        //
+        pub fn deinit(self: *Self) void {
+            self.stack.deinit(self.allocator);
+            self.stack = .empty;
+        }
+
+        //
         // Returns the next node, or null when the iteration is finished.
         //
         pub fn next(self: *Self) !?*NodeT {
@@ -955,6 +1132,8 @@ pub fn NodeIterator(comptime NodeT: type) type {
                     return node;
                 }
             }
+            // The iteration is finished, so free its stack now. deinit remains safe to call as well.
+            self.deinit();
             return null;
         }
     };
@@ -995,9 +1174,22 @@ pub fn buildMerkleTree(allocator: std.mem.Allocator, sort: ?*SortNode) !?*Merkle
     // Stack to hold nodes at each level during construction
     // Similar to binary addition with carries
     var stack: std.ArrayList(?*MerkleNode) = .empty;
+    defer stack.deinit(allocator);
+
+    // The node built so far that is not yet on the stack (and, later, the combined result). On an error it and every
+    // node still on the stack are unreachable from the caller, so free each exactly once. A node moved onto the stack
+    // is cleared here so it is not freed twice.
+    var partialNode: ?*MerkleNode = null;
+    errdefer {
+        freeMerkleNode(allocator, partialNode);
+        for (stack.items) |stackNode| {
+            freeMerkleNode(allocator, stackNode);
+        }
+    }
 
     // Process each leaf node from the sort tree
     var leaves = iterateLeaves(SortNode, allocator, sort);
+    defer leaves.deinit();
     while (try leaves.next()) |leaf| {
         const contentHash = leaf.contentHash orelse {
             return errors.throwError("Leaf node has no content hash", .{});
@@ -1007,8 +1199,8 @@ pub fn buildMerkleTree(allocator: std.mem.Allocator, sort: ?*SortNode) !?*Merkle
             return errors.throwError("Leaf node has no name", .{});
         }
 
-        var node = try allocator.create(MerkleNode);
-        node.* = .{
+        partialNode = try allocator.create(MerkleNode);
+        partialNode.?.* = .{
             .hash = contentHash,
             .nodeCount = 1,
             .name = leaf.name,
@@ -1019,17 +1211,20 @@ pub fn buildMerkleTree(allocator: std.mem.Allocator, sort: ?*SortNode) !?*Merkle
         while (level < stack.items.len and stack.items[level] != null) {
             // Combine with the node at this level
             const left = stack.items[level].?;
-            const right = node;
+            const right = partialNode.?;
 
             const hash = try allocator.create([Sha256.digest_length]u8);
+            errdefer allocator.destroy(hash);
             hash.* = combineHashes(left.hash, right.hash);
-            node = try allocator.create(MerkleNode);
-            node.* = .{
+            const combined = try allocator.create(MerkleNode);
+            combined.* = .{
                 .hash = hash,
                 .nodeCount = left.nodeCount + right.nodeCount + 1,
                 .left = left,
                 .right = right,
+                .ownsHash = true,
             };
+            partialNode = combined;
 
             // Clear this level and move up
             stack.items[level] = null;
@@ -1038,49 +1233,50 @@ pub fn buildMerkleTree(allocator: std.mem.Allocator, sort: ?*SortNode) !?*Merkle
 
         // Place the node at the current level
         if (level >= stack.items.len) {
-            try stack.append(allocator, node);
+            try stack.append(allocator, partialNode.?);
+            partialNode = null;
         }
         else {
-            stack.items[level] = node;
+            stack.items[level] = partialNode.?;
+            partialNode = null;
         }
     }
 
-    // Combine any remaining nodes in the stack to preserve order
+    // Combine any remaining nodes in the stack to preserve order.
     // The stack is organized by tree level: lower indices are deeper (processed later, rightmost),
-    // higher indices are higher (processed earlier, leftmost)
-    // To preserve leaf order, we need to combine from high index to low index
-    // (earlier/leftmost on left, later/rightmost on right)
-    var stackNodes: std.ArrayList(*MerkleNode) = .empty;
-    for (stack.items) |stackNode| {
-        if (stackNode) |node| {
-            try stackNodes.append(allocator, node);
-        }
-    }
-
-    if (stackNodes.items.len == 0) {
-        return null;
-    }
-
-    // Combine from last to first (high index to low): earlier nodes (high index) on left, later nodes (low index) on right
-    var result = stackNodes.items[stackNodes.items.len - 1];
-    var stackIndex = stackNodes.items.len - 1;
+    // higher indices are higher (processed earlier, leftmost).
+    // To preserve leaf order, combine from high index to low index (earlier/leftmost on left, later/rightmost on
+    // right).
+    var stackIndex = stack.items.len;
     while (stackIndex > 0) {
         stackIndex -= 1;
-        // stackNodes[i] is later (lower index = deeper in tree), result is earlier (higher index = higher in tree)
-        // To preserve order: earlier (result) on left, later (stackNodes[i]) on right
+        const stackNode = stack.items[stackIndex];
+        if (stackNode == null) {
+            continue;
+        }
+        if (partialNode == null) {
+            partialNode = stackNode;
+            stack.items[stackIndex] = null;
+            continue;
+        }
+        // stackNode is later (lower index = deeper in tree), partialNode is earlier (higher index = higher in tree).
+        // To preserve order: earlier (partialNode) on left, later (stackNode) on right.
         const hash = try allocator.create([Sha256.digest_length]u8);
-        hash.* = combineHashes(result.hash, stackNodes.items[stackIndex].hash);
+        errdefer allocator.destroy(hash);
+        hash.* = combineHashes(partialNode.?.hash, stackNode.?.hash);
         const combined = try allocator.create(MerkleNode);
         combined.* = .{
             .hash = hash,
-            .nodeCount = result.nodeCount + stackNodes.items[stackIndex].nodeCount + 1,
-            .left = result,
-            .right = stackNodes.items[stackIndex],
+            .nodeCount = partialNode.?.nodeCount + stackNode.?.nodeCount + 1,
+            .left = partialNode.?,
+            .right = stackNode.?,
+            .ownsHash = true,
         };
-        result = combined;
+        stack.items[stackIndex] = null;
+        partialNode = combined;
     }
 
-    return result;
+    return partialNode;
 }
 
 //
@@ -1093,7 +1289,7 @@ pub fn upsertItem(
     item: HashedItem,
 ) !IMerkleTree {
     if (merkleTree.sort != null) {
-        if (try updateItem(merkleTree, item)) {
+        if (try updateItem(allocator, merkleTree, item)) {
             // Item updated successfully in place.
             return merkleTree.*;
         }
@@ -1106,6 +1302,7 @@ pub fn upsertItem(
 // Update an item in the Merkle tree with new content, maintaining the same tree structure.
 //
 pub fn updateItem(
+    allocator: std.mem.Allocator,
     merkleTree: ?*IMerkleTree,
     item: HashedItem,
 ) !bool {
@@ -1114,10 +1311,32 @@ pub fn updateItem(
     }
     const tree = merkleTree.?;
 
+    const UpdateContext = struct {
+        // The item replacing the leaf.
+        item: *const HashedItem,
+    };
+
     const Updater = struct {
         // Updates the leaf node in place.
-        fn update(updatedItem: *const HashedItem, node: *SortNode, targetName: []const u8) bool {
+        fn update(context: UpdateContext, hash_allocator: std.mem.Allocator, node: *SortNode, targetName: []const u8) bool {
             _ = targetName;
+            const updatedItem = context.item;
+            // Free the hash this leaf owned before it is replaced. A hash borrowed from elsewhere (the same pointer that
+            // is being written back) is not freed.
+            if (node.ownsHash) {
+                if (node.contentHash) |oldHash| {
+                    if (oldHash.ptr != updatedItem.hash.ptr) {
+                        hash_allocator.free(oldHash);
+                        node.ownsHash = updatedItem.ownsHash;
+                    }
+                }
+                else {
+                    node.ownsHash = updatedItem.ownsHash;
+                }
+            }
+            else {
+                node.ownsHash = updatedItem.ownsHash;
+            }
             // Update the leaf node in place
             node.contentHash = updatedItem.hash;
             node.lastModified = updatedItem.lastModified;
@@ -1127,7 +1346,8 @@ pub fn updateItem(
     };
 
     // Use the centralized updateNodeInTree function to find and update the item
-    const wasUpdated = updateNodeInTree(bool, tree.sort.?, item.name, &item, Updater.update) orelse false;
+    const updateContext: UpdateContext = .{ .item = &item };
+    const wasUpdated = updateNodeInTree(bool, allocator, tree.sort.?, item.name, updateContext, Updater.update) orelse false;
 
     if (wasUpdated) {
         tree.dirty = true; // Mark the tree as dirty so it will be rebuilt later.
@@ -1316,6 +1536,7 @@ fn serializeSortNodeV5(node: *const SortNode, serializer: ISerializer, stringTab
 //
 fn collectStrings(allocator: std.mem.Allocator, tree: *const IMerkleTree) ![]const []const u8 {
     var strings: std.StringArrayHashMapUnmanaged(void) = .empty;
+    defer strings.deinit(allocator);
 
     const Collector = struct {
         // Collect from sort tree
@@ -1354,7 +1575,7 @@ fn collectStrings(allocator: std.mem.Allocator, tree: *const IMerkleTree) ![]con
     try Collector.collectFromSortNode(allocator, &strings, tree.sort);
     try Collector.collectFromMerkleNode(allocator, &strings, tree.merkle);
 
-    return strings.keys();
+    return try allocator.dupe([]const u8, strings.keys());
 }
 
 //
@@ -1363,6 +1584,7 @@ fn collectStrings(allocator: std.mem.Allocator, tree: *const IMerkleTree) ![]con
 //
 fn collectHashes(allocator: std.mem.Allocator, tree: *const IMerkleTree) ![]const []const u8 {
     var hashSet = BufferSet.init(allocator);
+    defer hashSet.deinit();
 
     const Collector = struct {
         // Collect from sort tree (contentHash for leaf nodes)
@@ -1397,11 +1619,12 @@ fn collectHashes(allocator: std.mem.Allocator, tree: *const IMerkleTree) ![]cons
 
     // Convert BufferSet to array
     var hashes: std.ArrayList([]const u8) = .empty;
+    errdefer hashes.deinit(allocator);
     var hashValues = hashSet.values();
     while (hashValues.next()) |hash| {
         try hashes.append(allocator, hash);
     }
-    return hashes.items;
+    return try hashes.toOwnedSlice(allocator);
 }
 
 //
@@ -1466,23 +1689,29 @@ fn serializeMerkleTree(allocator: std.mem.Allocator, tree: *const IMerkleTree, s
 
     // Collect all unique strings and build string table
     const uniqueStrings = try collectStrings(allocator, tree);
+    defer allocator.free(uniqueStrings);
     const stringArray = try allocator.dupe([]const u8, uniqueStrings);
+    defer allocator.free(stringArray);
     // Sort string table in ascending order to improve compression
     std.mem.sort([]const u8, stringArray, {}, lessThanUtf16);
     var stringTable: std.StringHashMapUnmanaged(u32) = .empty;
+    defer stringTable.deinit(allocator);
     for (stringArray, 0..) |str, index| {
         try stringTable.put(allocator, str, @intCast(index));
     }
 
     // Collect all unique hashes and build hash table
     const uniqueHashes = try collectHashes(allocator, tree);
+    defer allocator.free(uniqueHashes);
     var hashTable = BufferMap(u32).init(allocator);
+    defer hashTable.deinit();
     for (uniqueHashes, 0..) |hash, index| {
         _ = try hashTable.set(hash, @intCast(index));
     }
 
     // Write string table (compressed for version 5)
     var stringTableSerializer = try CompressedBinarySerializer.init(allocator, serializer, 1024);
+    defer stringTableSerializer.deinit();
     try stringTableSerializer.writeUInt32(@intCast(stringArray.len));
     for (stringArray) |str| {
         try stringTableSerializer.writeString(str);
@@ -1499,11 +1728,13 @@ fn serializeMerkleTree(allocator: std.mem.Allocator, tree: *const IMerkleTree, s
 
     // Write sort tree metadata and nodes (compressed for version 5, using string and hash indices)
     var sortTreeSerializer = try CompressedBinarySerializer.init(allocator, serializer, 1024);
+    defer sortTreeSerializer.deinit();
     try serializeSortTreeV5(tree, sortTreeSerializer.asSerializer(), &stringTable, &hashTable);
     try sortTreeSerializer.finish();
 
     // Write merkle tree nodes (compressed for version 5, using string and hash indices)
     var merkleTreeSerializer = try CompressedBinarySerializer.init(allocator, serializer, 1024);
+    defer merkleTreeSerializer.deinit();
     try serializeMerkleV5(tree, merkleTreeSerializer.asSerializer(), &stringTable, &hashTable);
     try merkleTreeSerializer.finish();
 }
@@ -1518,6 +1749,24 @@ pub fn rebuildTree(
 ) !IMerkleTree {
 
     var items: std.ArrayList(HashedItem) = .empty;
+    defer items.deinit(allocator);
+
+    // The tree being rebuilt. On an error, its leaves own the names and hashes of the items already added, so free the
+    // tree first and then only the items that were not added to it.
+    var rebuiltTree = createTree(tree.id);
+    rebuiltTree.databaseMetadata = tree.databaseMetadata;
+    errdefer {
+        freeMerkleNode(allocator, rebuiltTree.merkle);
+        freeSortNode(allocator, rebuiltTree.sort);
+        for (items.items) |item| {
+            if (item.ownsName) {
+                allocator.free(item.name);
+            }
+            if (item.ownsHash) {
+                allocator.free(item.hash);
+            }
+        }
+    }
 
     const Collector = struct {
         // Allocates the items array.
@@ -1553,11 +1802,17 @@ pub fn rebuildTree(
                     }
                 }
 
+                const copiedName = try self.collectorAllocator.dupe(u8, node.name.?);
+                errdefer self.collectorAllocator.free(copiedName);
+                const copiedHash = try self.collectorAllocator.dupe(u8, node.contentHash.?);
+                errdefer self.collectorAllocator.free(copiedHash);
                 try self.collectedItems.append(self.collectorAllocator, .{
-                    .name = node.name.?,
-                    .hash = node.contentHash.?,
+                    .name = copiedName,
+                    .hash = copiedHash,
                     .length = node.size,
                     .lastModified = node.lastModified.?,
+                    .ownsName = true,
+                    .ownsHash = true,
                 });
             }
             return true;
@@ -1589,10 +1844,11 @@ pub fn rebuildTree(
     //
     // Add all items in sorted order to a new tree.
     //
-    var rebuiltTree = createTree(tree.id);
-    rebuiltTree.databaseMetadata = tree.databaseMetadata;
-    for (items.items) |item| {
-        rebuiltTree = try addItem(allocator, &rebuiltTree, item);
+    for (items.items) |*item| {
+        rebuiltTree = try addItem(allocator, &rebuiltTree, item.*);
+        // The new tree's leaf owns these now, so the error cleanup must not free them again.
+        item.ownsName = false;
+        item.ownsHash = false;
     }
 
     rebuiltTree.dirty = false;
@@ -1616,6 +1872,7 @@ fn deserializeMerkleNodeV5(allocator: std.mem.Allocator, deserializer: IDeserial
     const hash = hashTable[hashIndex];
 
     const node = try allocator.create(MerkleNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // Leaf node - read name index
         const nameIndex = try deserializer.readUInt32();
@@ -1629,7 +1886,9 @@ fn deserializeMerkleNodeV5(allocator: std.mem.Allocator, deserializer: IDeserial
     else {
         // Internal node - recursively deserialize children
         const left = try deserializeMerkleNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeMerkleNode(allocator, left);
         const right = try deserializeMerkleNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeMerkleNode(allocator, right);
 
         node.* = .{
             .hash = hash,
@@ -1652,6 +1911,7 @@ fn deserializeMerkleNode(allocator: std.mem.Allocator, deserializer: IDeserializ
     const hash = try deserializer.readBytes(32);
 
     const node = try allocator.create(MerkleNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // Leaf node - read name
         const name = try deserializer.readString();
@@ -1661,7 +1921,9 @@ fn deserializeMerkleNode(allocator: std.mem.Allocator, deserializer: IDeserializ
     else {
         // Internal node - recursively deserialize children
         const left = try deserializeMerkleNode(allocator, deserializer);
+        errdefer freeMerkleNode(allocator, left);
         const right = try deserializeMerkleNode(allocator, deserializer);
+        errdefer freeMerkleNode(allocator, right);
 
         node.* = .{
             .hash = hash,
@@ -1692,6 +1954,7 @@ fn deserializeMerkleV5(allocator: std.mem.Allocator, deserializer: IDeserializer
     const hash = hashTable[hashIndex];
 
     const node = try allocator.create(MerkleNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // Root is a leaf node - read name index
         const nameIndex = try deserializer.readUInt32();
@@ -1705,7 +1968,9 @@ fn deserializeMerkleV5(allocator: std.mem.Allocator, deserializer: IDeserializer
     else {
         // Root is an internal node - recursively deserialize children
         const left = try deserializeMerkleNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeMerkleNode(allocator, left);
         const right = try deserializeMerkleNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeMerkleNode(allocator, right);
 
         node.* = .{
             .hash = hash,
@@ -1732,6 +1997,7 @@ fn deserializeMerkle(allocator: std.mem.Allocator, deserializer: IDeserializer) 
     const hash = try deserializer.readBytes(32);
 
     const node = try allocator.create(MerkleNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // Root is a leaf node - read name
         const name = try deserializer.readString();
@@ -1741,7 +2007,9 @@ fn deserializeMerkle(allocator: std.mem.Allocator, deserializer: IDeserializer) 
     else {
         // Root is an internal node - recursively deserialize children
         const left = try deserializeMerkleNode(allocator, deserializer);
+        errdefer freeMerkleNode(allocator, left);
         const right = try deserializeMerkleNode(allocator, deserializer);
+        errdefer freeMerkleNode(allocator, right);
 
         node.* = .{
             .hash = hash,
@@ -1765,6 +2033,7 @@ fn deserializeSortNodeV5(allocator: std.mem.Allocator, deserializer: IDeserializ
     }
 
     const node = try allocator.create(SortNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // This is a leaf node
 
@@ -1810,7 +2079,9 @@ fn deserializeSortNodeV5(allocator: std.mem.Allocator, deserializer: IDeserializ
     else {
         // This is an internal node - recursively read children
         const left = try deserializeSortNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeSortNode(allocator, left);
         const right = try deserializeSortNodeV5(allocator, deserializer, stringTable, hashTable);
+        errdefer freeSortNode(allocator, right);
 
         // Recalculate size from children (size is not serialized for internal nodes)
         const size = (if (left) |leftNode| leftNode.size else 0) + (if (right) |rightNode| rightNode.size else 0);
@@ -1844,6 +2115,7 @@ fn deserializeSortNode(allocator: std.mem.Allocator, deserializer: IDeserializer
     const size = combineBigNum(.{ .low = sizeLow, .high = sizeHigh });
 
     const node = try allocator.create(SortNode);
+    errdefer allocator.destroy(node);
     if (nodeCount == 1) {
         // This is a leaf node
         const nameLength = try deserializer.readUInt32(); //todo: Use readString.
@@ -1871,7 +2143,9 @@ fn deserializeSortNode(allocator: std.mem.Allocator, deserializer: IDeserializer
     else {
         // This is an internal node - recursively read children
         const left = try deserializeSortNode(allocator, deserializer);
+        errdefer freeSortNode(allocator, left);
         const right = try deserializeSortNode(allocator, deserializer);
+        errdefer freeSortNode(allocator, right);
         node.* = .{
             .nodeCount = nodeCount,
             .leafCount = (try requireChild(left)).leafCount + (try requireChild(right)).leafCount,
@@ -1905,33 +2179,59 @@ fn deserializeSortTree(allocator: std.mem.Allocator, deserializer: IDeserializer
 //
 fn deserializeMerkleTreeV6(allocator: std.mem.Allocator, context: void, deserializer: IDeserializer) anyerror!IMerkleTree {
     _ = context;
-    const databaseMetadata = try deserializer.readBSON();
+    var databaseMetadata = try deserializer.readBSON();
+    errdefer databaseMetadata.deinit(allocator);
 
     const uuidBytes = try deserializer.readBytes(16);
     const id = try stringifyUuid(allocator, uuidBytes);
+    errdefer allocator.free(id);
 
     var stringTableDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
+    defer stringTableDeserializer.deinit();
     const stringTableSize = try stringTableDeserializer.readUInt32();
     var stringTable: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (stringTable.items) |text| {
+            allocator.free(text);
+        }
+        stringTable.deinit(allocator);
+    }
     var stringIndex: u32 = 0;
     while (stringIndex < stringTableSize) : (stringIndex += 1) {
         const str = try stringTableDeserializer.readString();
-        try stringTable.append(allocator, str);
+        const text = try allocator.dupe(u8, str);
+        errdefer allocator.free(text);
+        try stringTable.append(allocator, text);
     }
 
     const hashTableSize = try deserializer.readUInt32();
     var hashTable: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (hashTable.items) |hash| {
+            allocator.free(hash);
+        }
+        hashTable.deinit(allocator);
+    }
     var hashIndex: u32 = 0;
     while (hashIndex < hashTableSize) : (hashIndex += 1) {
         const hash = try deserializer.readBytes(32);
-        try hashTable.append(allocator, hash);
+        const copiedHash = try allocator.dupe(u8, hash);
+        errdefer allocator.free(copiedHash);
+        try hashTable.append(allocator, copiedHash);
     }
+    const strings = try stringTable.toOwnedSlice(allocator);
+    errdefer freeTables(allocator, strings, null);
+    const hashes = try hashTable.toOwnedSlice(allocator);
+    errdefer freeTables(allocator, null, hashes);
 
     var sortTreeDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
-    const sort = try deserializeSortTreeV5(allocator, sortTreeDeserializer.asDeserializer(), stringTable.items, hashTable.items);
+    defer sortTreeDeserializer.deinit();
+    const sort = try deserializeSortTreeV5(allocator, sortTreeDeserializer.asDeserializer(), strings, hashes);
+    errdefer freeSortNode(allocator, sort);
 
     var merkleTreeDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
-    const merkle = try deserializeMerkleV5(allocator, merkleTreeDeserializer.asDeserializer(), stringTable.items, hashTable.items);
+    defer merkleTreeDeserializer.deinit();
+    const merkle = try deserializeMerkleV5(allocator, merkleTreeDeserializer.asDeserializer(), strings, hashes);
 
     return .{
         .id = id,
@@ -1940,7 +2240,28 @@ fn deserializeMerkleTreeV6(allocator: std.mem.Allocator, context: void, deserial
         .merkle = merkle,
         .databaseMetadata = databaseMetadata,
         .version = 6,
+        .stringTable = strings,
+        .hashTable = hashes,
+        .ownsId = true,
     };
+}
+
+//
+// Frees a string or hash table a deserializer made, when the tree it was for could not be made.
+//
+fn freeTables(allocator: std.mem.Allocator, strings: ?[]const []const u8, hashes: ?[]const []const u8) void {
+    if (strings) |table| {
+        for (table) |text| {
+            allocator.free(text);
+        }
+        allocator.free(table);
+    }
+    if (hashes) |table| {
+        for (table) |hash| {
+            allocator.free(hash);
+        }
+        allocator.free(table);
+    }
 }
 
 //
@@ -1949,38 +2270,64 @@ fn deserializeMerkleTreeV6(allocator: std.mem.Allocator, context: void, deserial
 fn deserializeMerkleTreeV5(allocator: std.mem.Allocator, context: void, deserializer: IDeserializer) anyerror!IMerkleTree {
     _ = context;
     // Read database metadata BSON
-    const databaseMetadata = try deserializer.readBSON();
+    var databaseMetadata = try deserializer.readBSON();
+    errdefer databaseMetadata.deinit(allocator);
 
     // Read tree UUID
     const uuidBytes = try deserializer.readBytes(16);
     const id = try stringifyUuid(allocator, uuidBytes);
+    errdefer allocator.free(id);
 
     // Read string table (compressed for version 5)
     var stringTableDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
+    defer stringTableDeserializer.deinit();
     const stringTableSize = try stringTableDeserializer.readUInt32();
     var stringTable: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (stringTable.items) |text| {
+            allocator.free(text);
+        }
+        stringTable.deinit(allocator);
+    }
     var stringIndex: u32 = 0;
     while (stringIndex < stringTableSize) : (stringIndex += 1) {
         const str = try stringTableDeserializer.readString();
-        try stringTable.append(allocator, str);
+        const text = try allocator.dupe(u8, str);
+        errdefer allocator.free(text);
+        try stringTable.append(allocator, text);
     }
 
     // Read hash table (uncompressed)
     const hashTableSize = try deserializer.readUInt32();
     var hashTable: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (hashTable.items) |hash| {
+            allocator.free(hash);
+        }
+        hashTable.deinit(allocator);
+    }
     var hashIndex: u32 = 0;
     while (hashIndex < hashTableSize) : (hashIndex += 1) {
         const hash = try deserializer.readBytes(32);
-        try hashTable.append(allocator, hash);
+        const copiedHash = try allocator.dupe(u8, hash);
+        errdefer allocator.free(copiedHash);
+        try hashTable.append(allocator, copiedHash);
     }
+    const strings = try stringTable.toOwnedSlice(allocator);
+    errdefer freeTables(allocator, strings, null);
+    const hashes = try hashTable.toOwnedSlice(allocator);
+    errdefer freeTables(allocator, null, hashes);
 
     // Read sort tree metadata and nodes (compressed for version 5, using string and hash tables)
     var sortTreeDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
-    const sort = try deserializeSortTreeV5(allocator, sortTreeDeserializer.asDeserializer(), stringTable.items, hashTable.items);
+    defer sortTreeDeserializer.deinit();
+    const sort = try deserializeSortTreeV5(allocator, sortTreeDeserializer.asDeserializer(), strings, hashes);
+    errdefer freeSortNode(allocator, sort);
 
     // Read merkle tree nodes (compressed for version 5, using string and hash tables)
     var merkleTreeDeserializer = try CompressedBinaryDeserializer.init(allocator, deserializer);
-    const merkle = try deserializeMerkleV5(allocator, merkleTreeDeserializer.asDeserializer(), stringTable.items, hashTable.items);
+    defer merkleTreeDeserializer.deinit();
+    const merkle = try deserializeMerkleV5(allocator, merkleTreeDeserializer.asDeserializer(), strings, hashes);
 
     return .{
         .id = id,
@@ -1989,6 +2336,9 @@ fn deserializeMerkleTreeV5(allocator: std.mem.Allocator, context: void, deserial
         .merkle = merkle,
         .databaseMetadata = databaseMetadata,
         .version = 5,
+        .stringTable = strings,
+        .hashTable = hashes,
+        .ownsId = true,
     };
 }
 
@@ -1998,14 +2348,17 @@ fn deserializeMerkleTreeV5(allocator: std.mem.Allocator, context: void, deserial
 fn deserializeMerkleTreeV4(allocator: std.mem.Allocator, context: void, deserializer: IDeserializer) anyerror!IMerkleTree {
     _ = context;
     // Read database metadata BSON
-    const databaseMetadata = try deserializer.readBSON();
+    var databaseMetadata = try deserializer.readBSON();
+    errdefer databaseMetadata.deinit(allocator);
 
     // Read tree UUID
     const uuidBytes = try deserializer.readBytes(16);
     const id = try stringifyUuid(allocator, uuidBytes);
+    errdefer allocator.free(id);
 
     // Read sort tree metadata and nodes
     const sort = try deserializeSortTree(allocator, deserializer);
+    errdefer freeSortNode(allocator, sort);
 
     // Read merkle tree nodes
     const merkle = try deserializeMerkle(allocator, deserializer);
@@ -2017,6 +2370,7 @@ fn deserializeMerkleTreeV4(allocator: std.mem.Allocator, context: void, deserial
         .merkle = merkle,
         .databaseMetadata = databaseMetadata,
         .version = 4,
+        .ownsId = true,
     };
 }
 
@@ -2026,11 +2380,13 @@ fn deserializeMerkleTreeV4(allocator: std.mem.Allocator, context: void, deserial
 fn deserializeMerkleTreeV3(allocator: std.mem.Allocator, context: void, deserializer: IDeserializer) anyerror!IMerkleTree {
     _ = context;
     // Read database metadata BSON for version 3+
-    const databaseMetadata = try deserializer.readBSON();
+    var databaseMetadata = try deserializer.readBSON();
+    errdefer databaseMetadata.deinit(allocator);
 
     // Read tree metadata fields
     const uuidBytes = try deserializer.readBytes(16);
     const uuid = try stringifyUuid(allocator, uuidBytes);
+    errdefer allocator.free(uuid);
 
     const totalNodes = try deserializer.readUInt32();
 
@@ -2040,6 +2396,7 @@ fn deserializeMerkleTreeV3(allocator: std.mem.Allocator, context: void, deserial
 
     // Read all nodes
     var nodes: std.ArrayList(FlatSortNode) = .empty;
+    defer nodes.deinit(allocator);
 
     var nodeIndex: u32 = 0;
     while (nodeIndex < totalNodes) : (nodeIndex += 1) {
@@ -2091,6 +2448,7 @@ fn deserializeMerkleTreeV3(allocator: std.mem.Allocator, context: void, deserial
     }
 
     const sort = try arrayToBinaryTree(allocator, nodes.items);
+    errdefer freeSortNode(allocator, sort);
     return .{
         .id = uuid,
         .sort = sort,
@@ -2098,6 +2456,7 @@ fn deserializeMerkleTreeV3(allocator: std.mem.Allocator, context: void, deserial
         .merkle = try buildMerkleTree(allocator, sort), //TODO: Load the merkle tree from disk.
         .databaseMetadata = databaseMetadata,
         .version = 3,
+        .ownsId = true,
     };
 }
 
@@ -2110,6 +2469,7 @@ fn deserializeMerkleTreeV2(allocator: std.mem.Allocator, context: void, deserial
     // Read tree metadata fields
     const uuidBytes = try deserializer.readBytes(16);
     const uuid = try stringifyUuid(allocator, uuidBytes);
+    errdefer allocator.free(uuid);
 
     const totalNodes = try deserializer.readUInt32();
 
@@ -2123,6 +2483,7 @@ fn deserializeMerkleTreeV2(allocator: std.mem.Allocator, context: void, deserial
 
     // Read all nodes
     var nodes: std.ArrayList(FlatSortNode) = .empty;
+    defer nodes.deinit(allocator);
 
     var nodeIndex: u32 = 0;
     while (nodeIndex < totalNodes) : (nodeIndex += 1) {
@@ -2165,6 +2526,7 @@ fn deserializeMerkleTreeV2(allocator: std.mem.Allocator, context: void, deserial
     }
 
     const sort = try arrayToBinaryTree(allocator, nodes.items);
+    errdefer freeSortNode(allocator, sort);
     return .{
         .id = uuid,
         .sort = sort,
@@ -2172,6 +2534,7 @@ fn deserializeMerkleTreeV2(allocator: std.mem.Allocator, context: void, deserial
         .merkle = try buildMerkleTree(allocator, sort), //TODO: Load the merkle tree from disk.
         .databaseMetadata = null,
         .version = 2,
+        .ownsId = true,
     };
 }
 
@@ -2275,7 +2638,9 @@ pub fn deleteItems(
 
     // Get all items from the tree using traversal
     var allItems: std.ArrayList(HashedItem) = .empty;
+    defer allItems.deinit(allocator);
     var leafIterator = iterateLeaves(SortNode, allocator, merkleTree.sort);
+    defer leafIterator.deinit();
     while (try leafIterator.next()) |leaf| {
         if (leaf.name) |leafName| {
             if (leaf.lastModified) |lastModified| {
@@ -2291,6 +2656,7 @@ pub fn deleteItems(
 
     // Check if any items don't exist
     var nonExistentItems: std.ArrayList(u8) = .empty;
+    defer nonExistentItems.deinit(allocator);
     for (names) |name| {
         if (findItemInTree(merkleTree.sort, name) == null) {
             if (nonExistentItems.items.len > 0) {
@@ -2319,11 +2685,25 @@ pub fn deleteItems(
             itemsRemoved += 1;
         }
         else {
-            newTree = try addItem(allocator, &newTree, item);
+            // The old sort tree is freed below, so the new leaf owns copies of its name and hash.
+            const copiedName = try allocator.dupe(u8, item.name);
+            errdefer allocator.free(copiedName);
+            const copiedHash = try allocator.dupe(u8, item.hash);
+            errdefer allocator.free(copiedHash);
+            newTree = try addItem(allocator, &newTree, .{
+                .name = copiedName,
+                .hash = copiedHash,
+                .length = item.length,
+                .lastModified = item.lastModified,
+                .ownsName = true,
+                .ownsHash = true,
+            });
         }
     }
 
-    // If no items remain, the tree is empty. Otherwise replace the tree contents.
+    // The old sort and merkle trees are not reachable from the returned tree, so free them.
+    freeMerkleNode(allocator, merkleTree.merkle);
+    freeSortNode(allocator, merkleTree.sort);
     merkleTree.sort = newTree.sort;
     merkleTree.merkle = newTree.merkle;
 
@@ -2342,6 +2722,8 @@ fn _deleteNode(allocator: std.mem.Allocator, node: ?*SortNode, name: []const u8)
     // If this is a leaf node, check if it's the target
     if (currentNode.nodeCount == 1) {
         if (currentNode.name != null and std.mem.eql(u8, currentNode.name.?, name)) {
+            // The leaf is removed from the tree, so its node and any name or hash it owns are no longer reachable.
+            freeSortNode(allocator, currentNode);
             return null; // Signal to parent that this node should be removed
         }
         return currentNode; // Not the target, return unchanged
@@ -2362,6 +2744,7 @@ fn _deleteNode(allocator: std.mem.Allocator, node: ?*SortNode, name: []const u8)
     if (compareNames(name, right.minName) < 0) {
         const result = try _deleteNode(allocator, left, name) orelse {
             // The left child was deleted, promote the right child
+            allocator.destroy(currentNode);
             return right;
         };
         newLeft = result;
@@ -2371,6 +2754,7 @@ fn _deleteNode(allocator: std.mem.Allocator, node: ?*SortNode, name: []const u8)
         // Check if the target is in the right subtree
         const result = try _deleteNode(allocator, right, name) orelse {
             // The right child was deleted, promote the left child
+            allocator.destroy(currentNode);
             return left;
         };
         newRight = result;
@@ -2391,8 +2775,10 @@ fn _deleteNode(allocator: std.mem.Allocator, node: ?*SortNode, name: []const u8)
     newNode.size = newLeft.size + newRight.size;
     newNode.minName = newLeft.minName;
 
-    // Rebalance the tree after deletion
-    return try rebalanceTree(allocator, newNode);
+    // Rebalance the tree after deletion, then free the node it replaced. Its children are reused above.
+    const rebalanced = try rebalanceTree(allocator, newNode);
+    allocator.destroy(currentNode);
+    return rebalanced;
 }
 
 //
@@ -2409,10 +2795,12 @@ pub fn pruneTree(
     nodesToPrune: []const *MerkleNode,
 ) ![]const []const u8 {
     var prunedFiles: std.ArrayList([]const u8) = .empty;
+    errdefer prunedFiles.deinit(allocator);
 
     // Iterate leaves on each MerkleNode and remove files from the sort tree
     for (nodesToPrune) |node| {
         var leaves = iterateLeaves(MerkleNode, allocator, node);
+        defer leaves.deinit();
         while (try leaves.next()) |leaf| {
             if (leaf.name) |leafName| {
                 if (leafName.len > 0) {
@@ -2428,7 +2816,7 @@ pub fn pruneTree(
         merkleTree.dirty = true;
     }
 
-    return prunedFiles.items;
+    return try prunedFiles.toOwnedSlice(allocator);
 }
 
 //
@@ -2491,6 +2879,7 @@ pub fn parseUuid(text: []const u8) errors.ThrownError![16]u8 {
 pub fn stringifyUuid(allocator: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     const hex = std.fmt.bytesToHex(bytes[0..16].*, .lower);
     const text = try std.fmt.allocPrint(allocator, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..32] });
+    errdefer allocator.free(text);
     if (!validateUuid(text)) {
         return errors.throwError("Stringified UUID is invalid", .{});
     }

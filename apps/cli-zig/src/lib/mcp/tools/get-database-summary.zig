@@ -10,6 +10,7 @@ const BsonDocument = serialization_zig.bson.BsonDocument;
 const McpServer = protocol.McpServer;
 const CallToolResult = protocol.ICallToolResult;
 const getDatabaseSummary = node_api.media_file_database.getDatabaseSummary;
+const deinitDatabaseSummary = node_api.media_file_database.deinitDatabaseSummary;
 const jsonStringifyIndented = bdb.js_value.jsonStringifyIndented;
 const requireDatabase = result.requireDatabase;
 const textResult = result.textResult;
@@ -47,5 +48,10 @@ fn getDatabaseSummaryHandler(context: ?*anyopaque, allocator: std.mem.Allocator,
         },
     };
     const summary = try getDatabaseSummary(allocator, io, log, database.assetStorage);
-    return textResult(allocator, try jsonStringifyIndented(allocator, try toJsValue(allocator, summary)));
+    defer deinitDatabaseSummary(allocator, &summary);
+    var value = try toJsValue(allocator, summary);
+    defer value.document.deinitFields(allocator);
+    const text = try jsonStringifyIndented(allocator, value);
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

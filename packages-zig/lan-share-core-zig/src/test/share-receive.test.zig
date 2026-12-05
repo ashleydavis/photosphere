@@ -31,12 +31,30 @@ const FakeSecretStore = struct {
     fn init(allocator: std.mem.Allocator, existing: []const []const u8) !FakeSecretStore {
         var fakeStore: FakeSecretStore = .{};
         for (existing) |name| {
-            try fakeStore.secrets.put(allocator, name, .{
-                .secretType = "pre-existing",
-                .value = "pre-existing",
+            const ownedName = try allocator.dupe(u8, name);
+            errdefer allocator.free(ownedName);
+            const ownedType = try allocator.dupe(u8, "pre-existing");
+            errdefer allocator.free(ownedType);
+            const ownedValue = try allocator.dupe(u8, "pre-existing");
+            errdefer allocator.free(ownedValue);
+            try fakeStore.secrets.put(allocator, ownedName, .{
+                .secretType = ownedType,
+                .value = ownedValue,
             });
         }
         return fakeStore;
+    }
+
+    //
+    // Frees the stored names, types and values and the map that holds them.
+    //
+    fn deinit(self: *FakeSecretStore, allocator: std.mem.Allocator) void {
+        for (self.secrets.keys(), self.secrets.values()) |name, secret| {
+            allocator.free(name);
+            allocator.free(secret.secretType);
+            allocator.free(secret.value);
+        }
+        self.secrets.deinit(allocator);
     }
 
     //
@@ -53,9 +71,24 @@ const FakeSecretStore = struct {
     //
     fn write(context: ?*anyopaque, allocator: std.mem.Allocator, name: []const u8, secretType: []const u8, value: []const u8) anyerror!void {
         const self: *FakeSecretStore = @ptrCast(@alignCast(context.?));
-        try self.secrets.put(allocator, name, .{
-            .secretType = secretType,
-            .value = value,
+        const ownedType = try allocator.dupe(u8, secretType);
+        errdefer allocator.free(ownedType);
+        const ownedValue = try allocator.dupe(u8, value);
+        errdefer allocator.free(ownedValue);
+        if (self.secrets.getEntry(name)) |entry| {
+            allocator.free(entry.value_ptr.secretType);
+            allocator.free(entry.value_ptr.value);
+            entry.value_ptr.* = .{
+                .secretType = ownedType,
+                .value = ownedValue,
+            };
+            return;
+        }
+        const ownedName = try allocator.dupe(u8, name);
+        errdefer allocator.free(ownedName);
+        try self.secrets.put(allocator, ownedName, .{
+            .secretType = ownedType,
+            .value = ownedValue,
         });
     }
 
@@ -142,15 +175,15 @@ fn expectStored(store: *FakeSecretStore, name: []const u8, secretType: []const u
 }
 
 test "writes each included secret and returns the resolved key names" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .replace,
         },
     };
+    defer resolver.asked.deinit(allocator);
 
     const resolvedKeys = try importShareSecrets(allocator, fullPayload(), store.secretStore(), resolver.resolver());
 
@@ -164,15 +197,15 @@ test "writes each included secret and returns the resolved key names" {
 }
 
 test "reuse keeps the existing secret and does not overwrite it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{"geo-secret"});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .reuse,
         },
     };
+    defer resolver.asked.deinit(allocator);
 
     const resolvedKeys = try importShareSecrets(allocator, fullPayload(), store.secretStore(), resolver.resolver());
 
@@ -184,15 +217,15 @@ test "reuse keeps the existing secret and does not overwrite it" {
 }
 
 test "reuse keeps every existing secret of each kind and does not overwrite them" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{ "s3-secret", "enc-secret", "geo-secret" });
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .reuse,
         },
     };
+    defer resolver.asked.deinit(allocator);
 
     const resolvedKeys = try importShareSecrets(allocator, fullPayload(), store.secretStore(), resolver.resolver());
 
@@ -205,16 +238,16 @@ test "reuse keeps every existing secret of each kind and does not overwrite them
 }
 
 test "rename stores the incoming secret under the new name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{"geo-secret"});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .rename,
             .newName = "geo-secret-2",
         },
     };
+    defer resolver.asked.deinit(allocator);
 
     const resolvedKeys = try importShareSecrets(allocator, fullPayload(), store.secretStore(), resolver.resolver());
 
@@ -224,15 +257,15 @@ test "rename stores the incoming secret under the new name" {
 }
 
 test "replace overwrites an existing secret" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{"geo-secret"});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .replace,
         },
     };
+    defer resolver.asked.deinit(allocator);
 
     _ = try importShareSecrets(allocator, fullPayload(), store.secretStore(), resolver.resolver());
 
@@ -242,15 +275,15 @@ test "replace overwrites an existing secret" {
 }
 
 test "omitted secrets leave their resolved key undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .replace,
         },
     };
+    defer resolver.asked.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "db",
@@ -271,15 +304,15 @@ test "omitted secrets leave their resolved key undefined" {
 }
 
 test "an S3 endpoint that is absent is left out of the stored value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .replace,
         },
     };
+    defer resolver.asked.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "db",
@@ -304,15 +337,15 @@ test "an S3 endpoint that is absent is left out of the stored value" {
 // leaves it out of what it stores.
 //
 test "an S3 region that is absent is left out of the stored value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var store = try FakeSecretStore.init(allocator, &.{});
+    defer store.deinit(allocator);
     var resolver: FixedResolver = .{
         .resolution = .{
             .action = .replace,
         },
     };
+    defer resolver.asked.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "db",

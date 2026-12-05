@@ -18,6 +18,7 @@ const media_file_database = node_api.media_file_database;
 const hash = node_api.hash;
 const IStorage = storage_zig.storage.IStorage;
 const createStorage = storage_zig.storage_factory.createStorage;
+const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const SpyStorage = sync_helpers.SpyStorage;
 const SettableTimestampProvider = sync_helpers.SettableTimestampProvider;
@@ -50,16 +51,20 @@ const laterAssetBytes = "the-bytes-of-another-photo";
 //
 fn writeAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, rawStorage: IStorage, id: []const u8, contentType: []const u8, buffer: []const u8) !void {
     const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", id });
+    defer allocator.free(assetPath);
     var merkleTree = (try tree.loadMerkleTree(allocator, io, log, assetStorage)).?;
+    defer merkleTree.deinit(allocator);
     try assetStorage.write(allocator, io, assetPath, contentType, buffer);
     const assetInfo = (try assetStorage.info(allocator, io, assetPath)).?;
     const stream = try assetStorage.readStream(allocator, io, log, assetPath);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     const hashedAsset = try hash.computeAssetHash(allocator, stream.reader(), .{
         .contentType = assetInfo.contentType,
         .length = assetInfo.length,
         .lastModified = assetInfo.lastModified,
     });
+    // The tree borrows the hash (it did not take ownership of it), so the caller frees it.
+    defer allocator.free(hashedAsset.hash);
     merkleTree = try merkle_tree.addItem(allocator, &merkleTree, .{
         .name = assetPath,
         .hash = hashedAsset.hash,
@@ -90,6 +95,7 @@ fn insertRecord(allocator: std.mem.Allocator, io: std.Io, log: ILog, database: m
             .value = .{ .string = "image/jpeg" },
         },
     });
+    defer record.deinitFields(allocator);
     try database.metadataCollection.insertOne(io, log, &record, null);
     try database.bsonDatabase.commit(io, log);
 }
@@ -100,15 +106,23 @@ fn insertRecord(allocator: std.mem.Allocator, io: std.Io, log: ILog, database: m
 //
 // Returns the wrapper, so a test can read what was streamed back out of the target.
 //
-fn syncOneAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDir: []const u8, targetHashes: *const std.StringHashMapUnmanaged([]const u8), verifiesWhatItWrites: ?bool) !*SpyStorage {
+fn syncOneAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDir: []const u8, targetHashes: *const std.StringHashMapUnmanaged([]const u8), verifiesWhatItWrites: ?bool, reopenedTargetResult: *ICreateStorageResult) !*SpyStorage {
     const clock = try allocator.create(SettableTimestampProvider);
     clock.* = .{ .current = 1767225600000 }; // 2026-01-01T00:00:00.000Z
+    defer allocator.destroy(clock);
 
     const sourcePath = try std.fs.path.join(allocator, &.{ workingDir, "source" });
+    defer allocator.free(sourcePath);
     try std.Io.Dir.cwd().createDirPath(io, sourcePath);
-    const source = try createStorage(allocator, io, "", sourcePath, null, null);
-    const sourceDatabase = try media_file_database.createMediaFileDatabase(allocator, source.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    try media_file_database.createDatabase(allocator, io, log, source.storage, source.rawStorage, try sync_helpers.testUuidGenerator(allocator), sourceDatabase.metadataCollection, null);
+    var source = try createStorage(allocator, io, "", sourcePath, null, null);
+    defer source.deinit(allocator);
+    var sourceDatabaseUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer sourceDatabaseUuidGenerator.deinit(allocator);
+    var sourceDatabase = try media_file_database.createMediaFileDatabase(allocator, source.storage, sourceDatabaseUuidGenerator.interface, clock.timestampProvider());
+    defer sourceDatabase.deinit();
+    var sourceCreateUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer sourceCreateUuidGenerator.deinit(allocator);
+    try media_file_database.createDatabase(allocator, io, log, source.storage, source.rawStorage, sourceCreateUuidGenerator.interface, sourceDatabase.metadataCollection, null);
 
     try insertRecord(allocator, io, log, sourceDatabase, assetId, "test.jpg");
     try writeAsset(allocator, io, log, source.storage, source.rawStorage, assetId, "image/jpeg", assetBytes);
@@ -123,30 +137,59 @@ fn syncOneAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDir:
     // to hold every file already and the sync copies nothing. Copying the id across is what
     // `replicate --force` does to a destination whose id does not match.
     const targetPath = try std.fs.path.join(allocator, &.{ workingDir, "target" });
+    defer allocator.free(targetPath);
     try std.Io.Dir.cwd().createDirPath(io, targetPath);
-    const target = try createStorage(allocator, io, "", targetPath, null, null);
-    const targetDatabase = try media_file_database.createMediaFileDatabase(allocator, target.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    try media_file_database.createDatabase(allocator, io, log, target.storage, target.rawStorage, try sync_helpers.testUuidGenerator(allocator), targetDatabase.metadataCollection, null);
+    var target = try createStorage(allocator, io, "", targetPath, null, null);
+    defer target.deinit(allocator);
+    var targetDatabaseUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer targetDatabaseUuidGenerator.deinit(allocator);
+    var targetDatabase = try media_file_database.createMediaFileDatabase(allocator, target.storage, targetDatabaseUuidGenerator.interface, clock.timestampProvider());
+    defer targetDatabase.deinit();
+    var targetCreateUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer targetCreateUuidGenerator.deinit(allocator);
+    try media_file_database.createDatabase(allocator, io, log, target.storage, target.rawStorage, targetCreateUuidGenerator.interface, targetDatabase.metadataCollection, null);
 
-    const sourceTree = try tree.loadMerkleTree(allocator, io, log, source.storage);
+    var sourceTree = try tree.loadMerkleTree(allocator, io, log, source.storage);
+    defer {
+        if (sourceTree) |*loadedTree| {
+            loadedTree.deinit(allocator);
+        }
+    }
     var targetTree = try tree.loadMerkleTree(allocator, io, log, target.storage);
+    defer {
+        if (targetTree) |*loadedTree| {
+            loadedTree.deinit(allocator);
+        }
+    }
     if (sourceTree == null or targetTree == null) {
         return error.BothDatabasesMustHaveAMerkleTree;
     }
-    targetTree.?.id = sourceTree.?.id;
+    const sourceId = try allocator.dupe(u8, sourceTree.?.id);
+    if (targetTree.?.ownsId) {
+        allocator.free(targetTree.?.id);
+    }
+    targetTree.?.id = sourceId;
+    targetTree.?.ownsId = true;
     try tree.saveMerkleTree(allocator, io, log, &targetTree.?, target.storage);
 
-    const reopenedSource = try createStorage(allocator, io, "", sourcePath, null, null);
-    const reopenedSourceDatabase = try media_file_database.createMediaFileDatabase(allocator, reopenedSource.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    const reopenedTarget = try createStorage(allocator, io, "", targetPath, null, null);
+    var reopenedSource = try createStorage(allocator, io, "", sourcePath, null, null);
+    defer reopenedSource.deinit(allocator);
+    var reopenedSourceUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer reopenedSourceUuidGenerator.deinit(allocator);
+    var reopenedSourceDatabase = try media_file_database.createMediaFileDatabase(allocator, reopenedSource.storage, reopenedSourceUuidGenerator.interface, clock.timestampProvider());
+    defer reopenedSourceDatabase.deinit();
+    reopenedTargetResult.* = try createStorage(allocator, io, "", targetPath, null, null);
     const wrappedTarget = try allocator.create(SpyStorage);
     wrappedTarget.* = .{
         .allocator = allocator,
-        .inner = reopenedTarget.storage,
+        .inner = reopenedTargetResult.storage,
         .hashes = targetHashes,
         .verifiesWhatItWrites = verifiesWhatItWrites,
     };
-    const reopenedTargetDatabase = try media_file_database.createMediaFileDatabase(allocator, wrappedTarget.storage(), try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
+    var reopenedTargetUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer reopenedTargetUuidGenerator.deinit(allocator);
+    var reopenedTargetDatabase = try media_file_database.createMediaFileDatabase(allocator, wrappedTarget.storage(), reopenedTargetUuidGenerator.interface, clock.timestampProvider());
+    defer reopenedTargetDatabase.deinit();
 
     _ = try syncDatabases(
         allocator,
@@ -156,7 +199,7 @@ fn syncOneAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDir:
         reopenedSource.rawStorage,
         reopenedSourceDatabase.bsonDatabase,
         wrappedTarget.storage(),
-        reopenedTarget.rawStorage,
+        reopenedTargetResult.rawStorage,
         reopenedTargetDatabase.bsonDatabase,
         "session-sync",
         null,
@@ -174,44 +217,62 @@ fn assetPathOf(allocator: std.mem.Allocator, id: []const u8) ![]const u8 {
 
 test "a target that knows its own hash is not read back" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-verify");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // Reading every copied file back is what made syncing a mobile's library unusable: the file
     // crosses the network twice and is hashed in software.
     var hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer {
+        var keyIterator = hashes.keyIterator();
+        while (keyIterator.next()) |key| {
+            allocator.free(key.*);
+        }
+        var valueIterator = hashes.valueIterator();
+        while (valueIterator.next()) |value| {
+            allocator.free(value.*);
+        }
+        hashes.deinit(allocator);
+    }
     try hashes.put(allocator, try assetPathOf(allocator, assetId), try sync_helpers.hashOf(allocator, assetBytes));
 
-    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null);
+    var reopenedTarget: ICreateStorageResult = undefined;
+    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null, &reopenedTarget);
+    defer {
+        target.deinit(allocator);
+        allocator.destroy(target);
+    }
+    defer reopenedTarget.deinit(allocator);
+
+    const assetPath = try assetPathOf(allocator, assetId);
+    defer allocator.free(assetPath);
 
     // Said first, because "it was not read back" is true of a file that was never copied at all.
-    try std.testing.expect(try target.storage().fileExists(allocator, io, try assetPathOf(allocator, assetId)));
-    try std.testing.expect(!target.wasReadBack(try assetPathOf(allocator, assetId)));
+    try std.testing.expect(try target.storage().fileExists(allocator, io, assetPath));
+    try std.testing.expect(!target.wasReadBack(assetPath));
 }
 
 test "a store that checked the bytes as it wrote them is asked nothing further" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-verify");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // Asking cost two more round trips per file on top of the write: one to learn the file is
@@ -219,83 +280,129 @@ test "a store that checked the bytes as it wrote them is asked nothing further" 
     // mobile, where every request is a fresh connection and the response crosses the engine
     // bridge, those two were a large part of what a file cost.
     const hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
-    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, true);
+    var reopenedTarget: ICreateStorageResult = undefined;
+    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, true, &reopenedTarget);
+    defer {
+        target.deinit(allocator);
+        allocator.destroy(target);
+    }
+    defer reopenedTarget.deinit(allocator);
 
-    try std.testing.expect(try target.storage().fileExists(allocator, io, try assetPathOf(allocator, assetId)));
-    try std.testing.expect(!target.wasAskedAbout(try assetPathOf(allocator, assetId)));
+    const assetPath = try assetPathOf(allocator, assetId);
+    defer allocator.free(assetPath);
+
+    try std.testing.expect(try target.storage().fileExists(allocator, io, assetPath));
+    try std.testing.expect(!target.wasAskedAbout(assetPath));
 }
 
 test "the hash the sync already has goes up with the file" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-verify");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // Nothing should have to compute it. The AWS SDK asked to checksum a body hashes it in
     // software, which is slow enough on a mobile that one large video held the upload for a
     // very long time with no byte reaching the server. The merkle tree is made of these hashes, so the sync already has it.
     const hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
-    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null);
+    var reopenedTarget: ICreateStorageResult = undefined;
+    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null, &reopenedTarget);
+    defer {
+        target.deinit(allocator);
+        allocator.destroy(target);
+    }
+    defer reopenedTarget.deinit(allocator);
 
-    try std.testing.expectEqualSlices(u8, try sync_helpers.hashOf(allocator, assetBytes), target.hashesWrittenWith.get(try assetPathOf(allocator, assetId)).?);
+    const expectedHash = try sync_helpers.hashOf(allocator, assetBytes);
+    defer allocator.free(expectedHash);
+    const assetPath = try assetPathOf(allocator, assetId);
+    defer allocator.free(assetPath);
+
+    try std.testing.expectEqualSlices(u8, expectedHash, target.hashesWrittenWith.get(assetPath).?);
 }
 
 test "a target that does not know its own hash is checked by length, not read back" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-verify");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // Reading a file back to hash it is what made syncing a mobile's library impossible: each file
     // crossed the network twice and was hashed in software, which is slow. `psi verify` is the deep check.
     const hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
-    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null);
+    var reopenedTarget: ICreateStorageResult = undefined;
+    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null, &reopenedTarget);
+    defer {
+        target.deinit(allocator);
+        allocator.destroy(target);
+    }
+    defer reopenedTarget.deinit(allocator);
 
-    try std.testing.expect(try target.storage().fileExists(allocator, io, try assetPathOf(allocator, assetId)));
-    try std.testing.expect(!target.wasReadBack(try assetPathOf(allocator, assetId)));
+    const assetPath = try assetPathOf(allocator, assetId);
+    defer allocator.free(assetPath);
+
+    try std.testing.expect(try target.storage().fileExists(allocator, io, assetPath));
+    try std.testing.expect(!target.wasReadBack(assetPath));
 }
 
 test "a file that will not copy is left behind and the rest of the library still goes" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-verify");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // The rest of the library has nothing to do with the bad file, and abandoning the pass on it
     // means everything after it in the tree never goes anywhere: measured on a Pixel 6 against a
     // real library, one video the server kept refusing held up all 2,292 assets, pass after pass.
     var hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
-    try hashes.put(allocator, try assetPathOf(allocator, assetId), &([_]u8{9} ** 32));
+    defer {
+        var keyIterator = hashes.keyIterator();
+        while (keyIterator.next()) |key| {
+            allocator.free(key.*);
+        }
+        var valueIterator = hashes.valueIterator();
+        while (valueIterator.next()) |value| {
+            allocator.free(value.*);
+        }
+        hashes.deinit(allocator);
+    }
+    try hashes.put(allocator, try assetPathOf(allocator, assetId), try allocator.dupe(u8, &([_]u8{9} ** 32)));
     try hashes.put(allocator, try assetPathOf(allocator, laterAssetId), try sync_helpers.hashOf(allocator, laterAssetBytes));
 
-    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null);
+    var reopenedTarget: ICreateStorageResult = undefined;
+    const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, null, &reopenedTarget);
+    defer {
+        target.deinit(allocator);
+        allocator.destroy(target);
+    }
+    defer reopenedTarget.deinit(allocator);
 
-    try std.testing.expect(try target.storage().fileExists(allocator, io, try assetPathOf(allocator, laterAssetId)));
+    const laterAssetPath = try assetPathOf(allocator, laterAssetId);
+    defer allocator.free(laterAssetPath);
+
+    try std.testing.expect(try target.storage().fileExists(allocator, io, laterAssetPath));
 }

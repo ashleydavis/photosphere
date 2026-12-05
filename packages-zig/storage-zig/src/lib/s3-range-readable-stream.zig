@@ -43,9 +43,6 @@ pub const S3RangeReadableStream = struct {
     // The reader interface that consumers read the object's bytes from.
     interface: std.Io.Reader,
 
-    // Allocates the stream and the request data.
-    allocator: std.mem.Allocator,
-
     // Used for the range requests.
     io: std.Io,
 
@@ -56,10 +53,10 @@ pub const S3RangeReadableStream = struct {
     // The S3 client.
     s3: *S3Client,
 
-    // The bucket.
+    // The bucket, copied so the stream outlives the path it was created from.
     bucket: []const u8,
 
-    // The object key.
+    // The object key, copied for the same reason.
     key: []const u8,
 
     //
@@ -82,6 +79,7 @@ pub const S3RangeReadableStream = struct {
     chunk: []u8,
 
     // Owns the memory of the current chunk (null when there is none).
+    // TODO: This also owns the request call that the S3 client never frees. See docs/s3-call-ownership-problem.md.
     chunkArena: ?*std.heap.ArenaAllocator,
 
     // The number of bytes of `chunk` already read.
@@ -98,6 +96,13 @@ pub const S3RangeReadableStream = struct {
     //
     pub fn init(allocator: std.mem.Allocator, io: std.Io, log: ILog, s3: *S3Client, bucket: []const u8, key: []const u8) !*S3RangeReadableStream {
         const self = try allocator.create(S3RangeReadableStream);
+        errdefer allocator.destroy(self);
+        // The path the bucket and key came from is often a temporary the caller frees as soon as this returns, and the
+        // stream's range requests are made after that.
+        const ownedBucket = try allocator.dupe(u8, bucket);
+        errdefer allocator.free(ownedBucket);
+        const ownedKey = try allocator.dupe(u8, key);
+        errdefer allocator.free(ownedKey);
         self.* = .{
             .interface = .{
                 .vtable = &.{ .stream = streamFunction },
@@ -105,12 +110,11 @@ pub const S3RangeReadableStream = struct {
                 .seek = 0,
                 .end = 0,
             },
-            .allocator = allocator,
             .io = io,
             .log = log,
             .s3 = s3,
-            .bucket = bucket,
-            .key = key,
+            .bucket = ownedBucket,
+            .key = ownedKey,
             .offset = 0,
             .fileSize = null,
             .chunkSizeIndex = 0,
@@ -133,12 +137,14 @@ pub const S3RangeReadableStream = struct {
     //
     // Releases the stream; no further requests are made.
     //
-    pub fn destroy(self: *S3RangeReadableStream, io: std.Io) void {
+    pub fn destroy(self: *S3RangeReadableStream, allocator: std.mem.Allocator, io: std.Io) void {
         _ = io;
         self.freeChunk();
         self.ended = true;
-        self.allocator.free(self.interface.buffer);
-        self.allocator.destroy(self);
+        allocator.free(self.bucket);
+        allocator.free(self.key);
+        allocator.free(self.interface.buffer);
+        allocator.destroy(self);
     }
 
     //
@@ -184,7 +190,7 @@ pub const S3RangeReadableStream = struct {
         //
         // Fetches one chunk; returns null when the response has no body.
         //
-        pub fn run(self: *ChunkAttempt, io: std.Io, _: ILog) !?ChunkData {
+        pub fn run(self: *ChunkAttempt, _: std.mem.Allocator, io: std.Io, _: ILog) !?ChunkData {
             const stream = self.stream;
             self.successfulChunkIndex = self.nextChunkIndex;
             self.nextChunkIndex = @min(self.nextChunkIndex + 1, CHUNK_SIZES.len - 1);
@@ -194,6 +200,9 @@ pub const S3RangeReadableStream = struct {
             const rangeStart = stream.offset;
             const rangeEnd = rangeStart + chunkSize - 1;
 
+            // This arena owns the chunk the body is taken from.
+            // TODO: The S3 client never frees the request call that getObject makes; this arena is what frees it with
+            // the chunk. See docs/s3-call-ownership-problem.md.
             const arena = try std.heap.page_allocator.create(std.heap.ArenaAllocator);
             arena.* = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             var keepArena = false;
@@ -228,6 +237,7 @@ pub const S3RangeReadableStream = struct {
     //
     const ChunkData = struct {
         // Owns the body.
+        // TODO: This also owns the request call that the S3 client never frees. See docs/s3-call-ownership-problem.md.
         arena: *std.heap.ArenaAllocator,
 
         // The bytes of the chunk.
@@ -258,7 +268,7 @@ pub const S3RangeReadableStream = struct {
             .nextChunkIndex = self.chunkSizeIndex,
             .requestedChunkSize = 0,
         };
-        const chunkData = try retry(self.io, self.log, &attempt, 3, 100, 2, CHUNK_TIMEOUT, null);
+        const chunkData = try retry(std.heap.page_allocator, self.io, self.log, &attempt, 3, 100, 2, CHUNK_TIMEOUT, null);
 
         // Persist the chunk size that succeeded so future chunks use the same or smaller size.
         self.chunkSizeIndex = attempt.successfulChunkIndex;

@@ -1,14 +1,14 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
+const media_tools = @import("media-tools-zig");
 const api = @import("api-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const hash_cache = @import("hash-cache.zig");
 const hash = @import("hash.zig");
 const file_scanner = @import("file-scanner.zig");
 const node_utils = @import("node-utils-zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const IFileCacheIdentity = api.import_assets_types.IFileCacheIdentity;
 const IFileStat = file_scanner.IFileStat;
@@ -105,13 +105,16 @@ fn dateNow(io: std.Io) i64 {
 // does both.
 // The task data and output are JSON values holding IHashFileData and IHashFileResult.
 //
-pub fn hashFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log: utils.log.ILog, taskData: std.json.Value, _: ITaskContext, tools: ?node_utils.in_process_tools.InProcessRunner) anyerror!std.json.Value {
-    // ImageMagick and FFmpeg are built into the program and run in its process through `tools`, made on the task's thread. A task run with
-    // no runner fails here rather than starting an installed program.
-    const toolRunner = tools orelse {
-        return utils.errors.throwError("ImageMagick and FFmpeg are built into the program, and this task was run with no runner for them", .{});
-    };
-    const data = try std.json.parseFromValueLeaky(IHashFileData, allocator, taskData, .{ .ignore_unknown_fields = true });
+pub fn hashFileHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, taskData: std.json.Value) anyerror!?[]const u8 {
+    _ = timers;
+    _ = context;
+    const log = services.log;
+    // ImageMagick and FFmpeg are built into the program and run in its process through the runner made on the task's thread.
+    var tools = media_tools.ThreadTools.init();
+    const toolRunner = tools.runner();
+    const parsed = try std.json.parseFromValue(IHashFileData, allocator, taskData, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    const data = parsed.value;
     const filePath = data.filePath;
     const fileStat = data.fileStat;
     const contentType = data.contentType;
@@ -127,7 +130,7 @@ pub fn hashFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log:
     // The hash cache, read-only and shared with every other file this engine hashes: reading it is
     // proportional to how much is in it, and this task used to read the whole thing per file.
     const cacheLoadStartedAt = dateNow(io);
-    const localHashCache = try loadSharedHashCache(io, log, hashCacheDir);
+    const localHashCache = try loadSharedHashCache(allocator, io, log, hashCacheDir);
     const cacheLoadMs = dateNow(io) - cacheLoadStartedAt;
 
     // Try to retrieve the hash from the cache first.
@@ -157,6 +160,8 @@ pub fn hashFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log:
         hashFromCache = false;
         bytesHashed = fileStat.length;
     }
+    // Both a hash taken from the cache and one just computed are owned by this task.
+    defer allocator.free(hashBuffer);
 
     // This task hashes the file and says nothing about whether the database already holds that hash.
     //
@@ -164,8 +169,10 @@ pub fn hashFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log:
     // own database object per file, so the collection's sort index cache was fresh every time and
     // the whole hash index was read again to answer one question. The import asks it instead, from
     // the one collection it holds for the life of the run, where the index is read once.
+    const hashText = try std.fmt.allocPrint(allocator, "{x}", .{hashBuffer});
+    defer allocator.free(hashText);
     const result: IHashFileResult = .{
-        .hash = try std.fmt.allocPrint(allocator, "{x}", .{hashBuffer}),
+        .hash = hashText,
         .hashFromCache = hashFromCache,
         .hashMs = hashMs,
         .cacheLookupMs = cacheLookupMs,
@@ -173,6 +180,5 @@ pub fn hashFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log:
         .cacheLoadMs = cacheLoadMs,
         .bytesHashed = bytesHashed,
     };
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }

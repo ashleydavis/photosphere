@@ -42,16 +42,6 @@ pub const DirtyCallback = struct {
 };
 
 //
-// How many shards a collection keeps loaded before it starts dropping the ones it used longest ago.
-//
-// A shard holds every record in it, so this is the ceiling on how much of a collection is in memory
-// at once. Eight is enough that the handful of shards a write touches together all stay, and small
-// enough that walking a whole collection does not end up holding it: a sync's record merge visits
-// every differing shard on both sides, and holding them all is what ran a mobile out of memory.
-//
-const MAX_CACHED_SHARDS = 8;
-
-//
 // A record: a document with an `_id`.
 // (Zig: a record is the BSON document it is stored as; `_id` is its string field.)
 //
@@ -137,6 +127,10 @@ pub const ISortIndexInfo = struct {
 
     // The sort direction.
     direction: SortDirection,
+
+    // True when fieldName was allocated for the caller, which frees it with the collection's allocator. False when
+    // it is a slice into storage the caller does not own.
+    ownsFieldName: bool = false,
 };
 
 //
@@ -175,6 +169,7 @@ pub const RecordIterator = struct {
                 return null;
             }
             const shardName = try std.fmt.allocPrint(self.collection.allocator, "{d}", .{self.shardId});
+            defer self.collection.allocator.free(shardName);
             const shard = try self.collection.shard(shardName);
             const recordMap = try shard.records(io, log);
             self.shardRecords = recordMap.values();
@@ -205,6 +200,15 @@ pub const ShardIterator = struct {
     //
     pub fn next(self: *ShardIterator, io: std.Io, log: ILog) !?[]IInternalRecord {
         const allocator = self.collection.allocator;
+        // The listed ids are copies the map owns, so an error ends the iteration and frees them with it.
+        errdefer if (self.shardIdsToRead) |*shardIds| {
+            var shardIdIterator = shardIds.keyIterator();
+            while (shardIdIterator.next()) |shardIdKey| {
+                allocator.free(shardIdKey.*);
+            }
+            shardIds.deinit(allocator);
+            self.shardIdsToRead = null;
+        };
         if (self.shardIdsToRead == null) {
             // The shards that exist are listed once, rather than reading all NUM_SHARDS of them to find
             // out. A shard file that was never written still costs a storage read to discover, and on a
@@ -217,25 +221,62 @@ pub const ShardIterator = struct {
             // host is a fast hop away. One list in place of a hundred reads removes the difference
             // rather than widening the timeout until it fits.
             const shardsPath = try pathJoin(allocator, &.{ self.collection.bsonDbPath, "collections", self.collection.name, "shards" });
+            defer allocator.free(shardsPath);
             var shardIdsToRead: std.StringHashMapUnmanaged(void) = .empty;
+            // The map owns its keys, so an error before it is handed to the iterator frees them with it.
+            errdefer {
+                var shardIdIterator = shardIdsToRead.keyIterator();
+                while (shardIdIterator.next()) |shardIdKey| {
+                    allocator.free(shardIdKey.*);
+                }
+                shardIdsToRead.deinit(allocator);
+            }
             var nextToken: ?[]const u8 = null;
+            errdefer if (nextToken) |token| allocator.free(token);
             while (true) {
                 const listed: IListResult = try self.collection.storage.listFiles(allocator, io, shardsPath, NUM_SHARDS, nextToken);
+                // The listing owns its names and token, so everything kept is copied before it is freed.
+                errdefer listed.deinit(allocator);
                 for (listed.names) |name| {
-                    try shardIdsToRead.put(allocator, name, {});
+                    // A repeated name is already in the map, whose copy the map owns; the listing's copy is not kept.
+                    if (shardIdsToRead.contains(name)) {
+                        continue;
+                    }
+                    const copiedName = try allocator.dupe(u8, name);
+                    shardIdsToRead.put(allocator, copiedName, {}) catch |err| {
+                        allocator.free(copiedName);
+                        return err;
+                    };
                 }
-                nextToken = listed.next;
+                const listingNext = listed.next;
+                const copiedNext: ?[]const u8 = if (listingNext) |token| try allocator.dupe(u8, token) else null;
+                listed.deinit(allocator);
+                if (nextToken) |previousToken| {
+                    allocator.free(previousToken);
+                }
+                nextToken = copiedNext;
                 // `while (next)`: an empty token ends the listing like a missing one.
                 if (!utils.js_string.isTruthy(nextToken)) {
                     break;
                 }
             }
+            if (nextToken) |lastToken| {
+                allocator.free(lastToken);
+            }
+            nextToken = null;
 
             // Shards already held in memory are included whether or not they have been written yet.
             // Records live in the shard cache from the moment they are inserted until a commit flushes
             // them, so a listing on its own would miss everything written since the last commit.
             for (self.collection.shardCache.keys()) |cachedShardId| {
-                try shardIdsToRead.put(allocator, cachedShardId, {});
+                if (shardIdsToRead.contains(cachedShardId)) {
+                    continue;
+                }
+                const copiedShardId = try allocator.dupe(u8, cachedShardId);
+                shardIdsToRead.put(allocator, copiedShardId, {}) catch |err| {
+                    allocator.free(copiedShardId);
+                    return err;
+                };
             }
 
             self.shardIdsToRead = shardIdsToRead;
@@ -243,6 +284,7 @@ pub const ShardIterator = struct {
 
         while (self.shardId < NUM_SHARDS) {
             const shardName = try std.fmt.allocPrint(allocator, "{d}", .{self.shardId});
+            defer allocator.free(shardName);
             self.shardId += 1;
             if (!self.shardIdsToRead.?.contains(shardName)) {
                 continue;
@@ -253,24 +295,22 @@ pub const ShardIterator = struct {
                 return recordMap.values();
             }
         }
+        // The listed ids were copied, so the map and its keys are freed now that the iteration is over.
+        if (self.shardIdsToRead) |*shardIds| {
+            var shardIdIterator = shardIds.keyIterator();
+            while (shardIdIterator.next()) |shardIdKey| {
+                allocator.free(shardIdKey.*);
+            }
+            shardIds.deinit(allocator);
+        }
+        self.shardIdsToRead = std.StringHashMapUnmanaged(void).empty;
         return null;
     }
 };
 
 //
-// What the onDrop callback given to a sort index needs to evict it from the cache.
-//
-const ISortIndexDropContext = struct {
-    // The collection whose sort index cache holds the sort index.
-    collection: *BsonCollection,
-
-    // The key of the sort index in the cache.
-    cacheKey: []const u8,
-};
-
-//
 // Sharded BSON document store: records partitioned into shard files, sort indexes, and merkle trees.
-// Writes are buffered until commit(); flush() drops caches after a successful commit.
+// Writes are buffered until commit(). Everything loaded stays in memory until deinit frees it.
 // (Zig: the collection must stay at the same address, because its shards, sort indexes and merkle ref point back
 // at it. The database allocates its collections on the heap.)
 //
@@ -362,6 +402,30 @@ pub const BsonCollection = struct {
     }
 
     //
+    // Frees the collection, its shards, its sort indexes and its merkle ref.
+    //
+    pub fn deinit(self: *BsonCollection) void {
+        const allocator = self.allocator;
+        if (self._merkleRef) |merkleRef| {
+            merkleRef.deinit();
+            allocator.destroy(merkleRef);
+        }
+        for (self.sortIndexCache.keys(), self.sortIndexCache.values()) |cacheKey, index| {
+            allocator.free(cacheKey);
+            index.deinit();
+            allocator.destroy(index);
+        }
+        self.sortIndexCache.deinit(allocator);
+        for (self.shardCache.keys(), self.shardCache.values()) |shardId, cachedShard| {
+            allocator.free(shardId);
+            cachedShard.deinit();
+            allocator.destroy(cachedShard);
+        }
+        self.shardCache.deinit(allocator);
+        allocator.destroy(self);
+    }
+
+    //
     // True if this collection has uncommitted changes since the last commit.
     //
     pub fn dirty(self: *const BsonCollection) bool {
@@ -387,14 +451,6 @@ pub const BsonCollection = struct {
     }
 
     //
-    // The onDrop callback given to sort indexes.
-    //
-    fn evictSortIndexCallback(context: *anyopaque) void {
-        const dropContext: *ISortIndexDropContext = @ptrCast(@alignCast(context));
-        _ = dropContext.collection.sortIndexCache.orderedRemove(dropContext.cacheKey);
-    }
-
-    //
     // Clears the dirty flag after a successful commit or drop.
     //
     fn clearDirty(self: *BsonCollection) void {
@@ -403,18 +459,14 @@ pub const BsonCollection = struct {
 
     //
     // Returns the sort index for the given field and direction (lazily loaded on first use).
-    // The sort index is created and cached synchronously; disk access is deferred until first operation.
+    // The sort index is created once; disk access is deferred until first operation.
     //
     pub fn sortIndex(self: *BsonCollection, fieldName: []const u8, direction: SortDirection) !*SortIndex {
         const cacheKey = try std.mem.concat(self.allocator, u8, &.{ fieldName, "_", @tagName(direction) });
         if (self.sortIndexCache.get(cacheKey)) |cached| {
+            self.allocator.free(cacheKey);
             return cached;
         }
-        const dropContext = try self.allocator.create(ISortIndexDropContext);
-        dropContext.* = .{
-            .collection = self,
-            .cacheKey = cacheKey,
-        };
         const newSortIndex = try self.allocator.create(SortIndex);
         newSortIndex.* = try SortIndex.init(
             self.allocator,
@@ -426,7 +478,6 @@ pub const BsonCollection = struct {
             self.uuidGenerator,
             null, //todo: Might be good if the data type was passed into sortIndex as well!
             .{ .context = self, .function = markDirtyCallback },
-            .{ .context = dropContext, .function = evictSortIndexCallback },
         );
 
         try self.sortIndexCache.put(self.allocator, cacheKey, newSortIndex);
@@ -438,6 +489,14 @@ pub const BsonCollection = struct {
     //
     fn addRecordToSortIndexes(self: *BsonCollection, io: std.Io, log: ILog, record: IInternalRecord) !void {
         const indexes = try self.sortIndexes(io);
+        defer {
+            for (indexes) |indexInfo| {
+                if (indexInfo.ownsFieldName) {
+                    self.allocator.free(indexInfo.fieldName);
+                }
+            }
+            self.allocator.free(indexes);
+        }
         for (indexes) |indexInfo| {
             const index = try self.sortIndex(indexInfo.fieldName, indexInfo.direction);
             try index.addRecord(io, log, record);
@@ -449,6 +508,14 @@ pub const BsonCollection = struct {
     //
     fn updateRecordInSortIndexes(self: *BsonCollection, io: std.Io, log: ILog, updatedRecord: IInternalRecord, oldRecord: ?IInternalRecord) !void {
         const indexes = try self.sortIndexes(io);
+        defer {
+            for (indexes) |indexInfo| {
+                if (indexInfo.ownsFieldName) {
+                    self.allocator.free(indexInfo.fieldName);
+                }
+            }
+            self.allocator.free(indexes);
+        }
         for (indexes) |indexInfo| {
             const index = try self.sortIndex(indexInfo.fieldName, indexInfo.direction);
             try index.updateRecord(io, log, updatedRecord, oldRecord);
@@ -460,6 +527,14 @@ pub const BsonCollection = struct {
     //
     fn deleteRecordFromSortIndexes(self: *BsonCollection, io: std.Io, log: ILog, recordId: []const u8, record: IInternalRecord) !void {
         const indexes = try self.sortIndexes(io);
+        defer {
+            for (indexes) |indexInfo| {
+                if (indexInfo.ownsFieldName) {
+                    self.allocator.free(indexInfo.fieldName);
+                }
+            }
+            self.allocator.free(indexes);
+        }
         for (indexes) |indexInfo| {
             const index = try self.sortIndex(indexInfo.fieldName, indexInfo.direction);
             try index.deleteRecord(io, log, recordId, record);
@@ -507,26 +582,19 @@ pub const BsonCollection = struct {
     //
     fn merkleCreator(context: *anyopaque, allocator: std.mem.Allocator, io: std.Io) anyerror!IMerkleTree {
         const self: *BsonCollection = @ptrCast(@alignCast(context));
-        return merkle_tree_zig.merkle_tree.createTree(try self.uuidGenerator.generate(allocator, io));
+        var tree = merkle_tree_zig.merkle_tree.createTree(try self.uuidGenerator.generate(allocator, io));
+        // The generated id belongs to the tree, which frees it when it is destroyed.
+        tree.ownsId = true;
+        return tree;
     }
 
     //
-    // Returns the shard bucket for shardId (creates and caches a BsonShard; BSON reads are lazy).
+    // Returns the shard bucket for shardId (creates a BsonShard once; BSON reads are lazy).
     //
     pub fn shard(self: *BsonCollection, shardId: []const u8) !*BsonShard {
         if (self.shardCache.getEntry(shardId)) |entry| {
-            const cachedShardId = entry.key_ptr.*;
-            const cached = entry.value_ptr.*;
-            // Re-inserted so the map's iteration order is least-recently-used first, which is the
-            // order evictShards drops them in.
-            _ = self.shardCache.orderedRemove(cachedShardId);
-            try self.shardCache.put(self.allocator, cachedShardId, cached);
-            return cached;
+            return entry.value_ptr.*;
         }
-        // Evicted before the new shard goes in, never after: the new shard is not dirty yet, because
-        // its caller has not written to it, so evicting after would drop it while the caller still
-        // holds it, and whatever the caller then wrote into it would never be committed.
-        try self.evictShards();
         const bsonShard = try self.allocator.create(BsonShard);
         const ownedShardId = try self.allocator.dupe(u8, shardId);
         bsonShard.* = BsonShard.init(self.allocator, ownedShardId, self.storage, self.bsonDbPath, self.name, self.uuidGenerator);
@@ -535,39 +603,11 @@ pub const BsonCollection = struct {
     }
 
     //
-    // Drops cached shards, oldest first, until the cache is inside its quota.
-    //
-    // A dirty shard is never dropped, because its records are the only copy of writes that have not
-    // been committed yet. So the quota is a target rather than a guarantee: a caller that dirties more
-    // shards than the quota keeps them all, which is what commit() exists to end.
-    //
-    fn evictShards(self: *BsonCollection) !void {
-        if (self.shardCache.count() <= MAX_CACHED_SHARDS) {
-            return;
-        }
-
-        // (Zig: an index walk stands in for iterating the Map while deleting from it; a removed entry
-        // shifts the next one into its slot.)
-        var cacheIndex: usize = 0;
-        while (cacheIndex < self.shardCache.count()) {
-            if (self.shardCache.count() <= MAX_CACHED_SHARDS) {
-                return;
-            }
-            const cachedShard = self.shardCache.values()[cacheIndex];
-            if (cachedShard.dirty()) {
-                cacheIndex += 1;
-                continue;
-            }
-            try cachedShard.flush();
-            self.shardCache.orderedRemoveAt(cacheIndex);
-        }
-    }
-
-    //
     // Returns the shard id for a record (hash of id mod numShards).
     //
     pub fn getShardId(self: *BsonCollection, recordId: []const u8) ![]const u8 {
         const recordIdBuffer = try shard_zig.recordIdToBuffer(self.allocator, recordId);
+        defer self.allocator.free(recordIdBuffer);
         if (recordIdBuffer.len != 16) {
             return errors.throwError("Invalid record ID {s} with length {d}", .{ recordId, recordIdBuffer.len });
         }
@@ -607,6 +647,7 @@ pub const BsonCollection = struct {
         const recordId = record.get("_id").?.string;
 
         const shardId = try self.getShardId(recordId);
+        defer self.allocator.free(shardId);
         const recordShard = try self.shard(shardId);
         if (try recordShard.record(io, log, recordId) != null) {
             return errors.throwError("Document with ID {s} already exists in shard {s}", .{ recordId, shardId });
@@ -625,6 +666,7 @@ pub const BsonCollection = struct {
     //
     pub fn getOne(self: *BsonCollection, io: std.Io, log: ILog, id: []const u8) !?IRecord {
         const shardId = try self.getShardId(id);
+        defer self.allocator.free(shardId);
         const recordShard = try self.shard(shardId);
 
         const record = try recordShard.record(io, log, id) orelse {
@@ -658,7 +700,9 @@ pub const BsonCollection = struct {
         // walks up through shards that hold nothing.)
         var shardId: f64 = if (utils.js_string.isTruthy(next)) utils.js_number.parseInt(next.?, null) else 0;
         while (shardId < NUM_SHARDS) {
-            const recordShard = try self.shard(try jsNumberToString(self.allocator, shardId));
+            const shardIdText = try jsNumberToString(self.allocator, shardId);
+            defer self.allocator.free(shardIdText);
+            const recordShard = try self.shard(shardIdText);
             const records = try recordShard.records(io, log);
             if (records.count() > 0) {
                 var externalRecords: std.ArrayList(IRecord) = .empty;
@@ -666,7 +710,7 @@ pub const BsonCollection = struct {
                     try externalRecords.append(self.allocator, try toExternal(self.allocator, internal));
                 }
                 return .{
-                    .records = externalRecords.items,
+                    .records = try externalRecords.toOwnedSlice(self.allocator),
                     .next = try jsNumberToString(self.allocator, shardId + 1),
                 };
             }
@@ -685,6 +729,7 @@ pub const BsonCollection = struct {
     //
     pub fn updateOne(self: *BsonCollection, io: std.Io, log: ILog, id: []const u8, updates: bson.BsonDocument, options: IUpdateOptions) !bool {
         const shardId = try self.getShardId(id);
+        defer self.allocator.free(shardId);
         const recordShard = try self.shard(shardId);
 
         var existingRecord = try recordShard.record(io, log, id);
@@ -716,10 +761,18 @@ pub const BsonCollection = struct {
             ._id = id,
             .fields = (try updateFields(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = updates })).document,
             .metadata = try updateMetadata(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = updates }, existingRecord.?.metadata, @floatFromInt(timestamp)),
+            // With nothing to update the two calls hand back the existing documents, which the retired record owns.
+            .ownsDocumentArrays = updates.count() > 0,
+            // updateFields builds an owned fields tree unless there is nothing to update.
+            .ownsFieldsTree = updates.count() > 0,
+            // updateMetadata builds an owned metadata tree unless there is nothing to update, where it hands back the
+            // existing metadata the retired record still owns.
+            .ownsMetadataTree = updates.count() > 0,
         };
 
-        try recordShard.setRecord(io, log, id, updatedRecord);
+        // The sort indexes read the old record, so they are updated before setRecord frees it.
         try self.updateRecordInSortIndexes(io, log, updatedRecord, existingRecord);
+        try recordShard.setRecord(io, log, id, updatedRecord);
 
         self.markDirty();
 
@@ -733,13 +786,15 @@ pub const BsonCollection = struct {
     //
     pub fn setInternalRecord(self: *BsonCollection, io: std.Io, log: ILog, record: IInternalRecord) !void {
         const shardId = try self.getShardId(record._id);
+        defer self.allocator.free(shardId);
         const recordShard = try self.shard(shardId);
 
         const existingRecord = try recordShard.record(io, log, record._id);
 
+        // The sort indexes read the old record, so they are updated before setRecord frees it.
+        try self.updateRecordInSortIndexes(io, log, record, existingRecord);
         // Set the record directly with all its metadata preserved
         try recordShard.setRecord(io, log, record._id, record);
-        try self.updateRecordInSortIndexes(io, log, record, existingRecord);
 
         self.markDirty();
     }
@@ -749,6 +804,7 @@ pub const BsonCollection = struct {
     //
     pub fn deleteOne(self: *BsonCollection, io: std.Io, log: ILog, recordId: []const u8) !bool {
         const shardId = try self.getShardId(recordId);
+        defer self.allocator.free(shardId);
         const recordShard = try self.shard(shardId);
 
         //
@@ -759,10 +815,10 @@ pub const BsonCollection = struct {
         };
 
         //
-        // Delete the record.
+        // Delete the record from the sort indexes while the shard still owns it, then from the shard, which frees it.
         //
-        try recordShard.deleteRecord(io, log, recordId);
         try self.deleteRecordFromSortIndexes(io, log, recordId, existingRecord);
+        try recordShard.deleteRecord(io, log, recordId);
         self.markDirty();
 
         return true;
@@ -783,28 +839,58 @@ pub const BsonCollection = struct {
     }
 
     //
-    // List all sort indexes for this collection
+    // List all sort indexes for this collection.
+    // The caller frees the returned slice with the collection's allocator, and each field name whose ownsFieldName is
+    // set with the same allocator.
     //
     pub fn sortIndexes(self: *BsonCollection, io: std.Io) ![]ISortIndexInfo {
         const collectionIndexPath = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.baseDirectory, "indexes", self.name });
+        defer self.allocator.free(collectionIndexPath);
 
         if (!try self.storage.dirExists(self.allocator, io, collectionIndexPath)) {
             return &.{};
         }
 
         const result = try self.storage.listDirs(self.allocator, io, collectionIndexPath, 1000, null);
+        // A storage that frees the listing with it owns the names; a field name taken from one is copied below.
+        defer result.deinit(self.allocator);
         const directories = result.names;
 
         var indexes: std.ArrayList(ISortIndexInfo) = .empty;
+        errdefer {
+            for (indexes.items) |indexInfo| {
+                if (indexInfo.ownsFieldName) {
+                    self.allocator.free(indexInfo.fieldName);
+                }
+            }
+            indexes.deinit(self.allocator);
+        }
 
         for (directories) |directory| {
             // Parse the directory name, which should be in format "fieldname_direction"
             if (parseSortIndexDirectory(directory)) |indexInfo| {
-                try indexes.append(self.allocator, indexInfo);
+                // A name from a listing the storage frees must be copied. One from a listing the storage keeps stays
+                // valid for as long as the storage does, so it is borrowed.
+                if (result.ownsNames) {
+                    const ownedFieldName = try self.allocator.dupe(u8, indexInfo.fieldName);
+                    errdefer self.allocator.free(ownedFieldName);
+                    try indexes.append(self.allocator, .{
+                        .fieldName = ownedFieldName,
+                        .direction = indexInfo.direction,
+                        .ownsFieldName = true,
+                    });
+                }
+                else {
+                    try indexes.append(self.allocator, .{
+                        .fieldName = indexInfo.fieldName,
+                        .direction = indexInfo.direction,
+                        .ownsFieldName = false,
+                    });
+                }
             }
         }
 
-        return indexes.items;
+        return try indexes.toOwnedSlice(self.allocator);
     }
 
     //
@@ -846,31 +932,6 @@ pub const BsonCollection = struct {
 
         self.clearDirty();
     }
-
-    //
-    // Drops the cached shards, sort indexes and merkle tree so the next access reloads them from storage.
-    // Throws when the collection has uncommitted changes.
-    //
-    pub fn flush(self: *BsonCollection) !void {
-        if (self._dirty) {
-            return errors.throwError("Collection {s} is dirty, can't flush the cache.", .{self.name});
-        }
-
-        for (self.shardCache.values()) |cachedShard| {
-            try cachedShard.flush();
-        }
-
-        for (self.sortIndexCache.values()) |cachedSortIndex| {
-            try cachedSortIndex.flush();
-        }
-
-        self.sortIndexCache.clearRetainingCapacity();
-        self.shardCache.clearRetainingCapacity();
-        if (self._merkleRef) |merkleRef| {
-            try merkleRef.flush();
-        }
-        self._merkleRef = null;
-    }
 };
 
 //
@@ -878,6 +939,7 @@ pub const BsonCollection = struct {
 //
 fn jsNumberToString(allocator: std.mem.Allocator, number: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try serialization_js_number.writeNumber(&output.writer, number);
-    return output.written();
+    return output.toOwnedSlice();
 }

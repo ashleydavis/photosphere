@@ -45,27 +45,27 @@ fn makeRecord(allocator: std.mem.Allocator, id: []const u8, key: []const u8, val
 }
 
 test "should create a new collection" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     const collection = try database.collection("users");
     try std.testing.expectEqualStrings("users", collection.name);
 }
 
 test "should return the same collection instance for the same name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     try std.testing.expectEqual(try database.collection("users"), try database.collection("users"));
 }
 
 test "should return different collection instances for different names" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     try std.testing.expect(try database.collection("users") != try database.collection("products"));
 }
 
@@ -82,15 +82,21 @@ fn containsName(names: []const []const u8, wanted: []const u8) bool {
 }
 
 test "should list collections created in memory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     _ = try database.collection("users");
     _ = try database.collection("products");
     _ = try database.collection("orders");
 
     const collections = try database.collections(io);
+    defer {
+        for (collections) |name| {
+            std.testing.allocator.free(name);
+        }
+        std.testing.allocator.free(collections);
+    }
 
     try std.testing.expect(containsName(collections, "users"));
     try std.testing.expect(containsName(collections, "products"));
@@ -98,27 +104,39 @@ test "should list collections created in memory" {
 }
 
 test "should list collections from storage" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
-    try storage.write(arena.allocator(), io, "collections/metadata/shards/0", null, "test");
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
+    try storage.write(std.testing.allocator, io, "collections/metadata/shards/0", null, "test");
 
     const collections = try database.collections(io);
+    defer {
+        for (collections) |name| {
+            std.testing.allocator.free(name);
+        }
+        std.testing.allocator.free(collections);
+    }
 
     try std.testing.expect(containsName(collections, "metadata"));
 }
 
 test "should merge in-memory and storage collections without duplicates" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     _ = try database.collection("users");
-    try storage.write(arena.allocator(), io, "collections/users/shards/0", null, "test");
-    try storage.write(arena.allocator(), io, "collections/photos/shards/0", null, "test");
+    try storage.write(std.testing.allocator, io, "collections/users/shards/0", null, "test");
+    try storage.write(std.testing.allocator, io, "collections/photos/shards/0", null, "test");
 
     const collections = try database.collections(io);
+    defer {
+        for (collections) |name| {
+            std.testing.allocator.free(name);
+        }
+        std.testing.allocator.free(collections);
+    }
 
     var userEntries: usize = 0;
     for (collections) |name| {
@@ -131,33 +149,39 @@ test "should merge in-memory and storage collections without duplicates" {
 }
 
 test "should return empty array when no collections exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
 
     const collections = try database.collections(io);
+    defer {
+        for (collections) |name| {
+            std.testing.allocator.free(name);
+        }
+        std.testing.allocator.free(collections);
+    }
 
     try std.testing.expectEqual(@as(usize, 0), collections.len);
 }
 
 test "commit should be a no-op when not dirty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     try database.commit(io, log);
     try std.testing.expectEqual(@as(usize, 0), storage.files.count());
 }
 
 test "commit clears dirty flag so a second commit is a no-op" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const database = try newDatabase(allocator, &storage);
+defer database.deinit();
     const users = try database.collection("users");
     try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));
     try std.testing.expect(database.dirty);
@@ -173,11 +197,11 @@ test "commit clears dirty flag so a second commit is a no-op" {
 
 test "commit processes multiple collections" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const database = try newDatabase(allocator, &storage);
+defer database.deinit();
     const users = try database.collection("users");
     const products = try database.collection("products");
     try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));
@@ -193,43 +217,42 @@ test "commit processes multiple collections" {
 }
 
 test "merkleTree should return an IMerkleRef" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     const ref = try database.merkleTree();
     try std.testing.expect(@intFromPtr(ref) != 0);
     try std.testing.expect(@hasDecl(@TypeOf(ref.*), "get"));
     try std.testing.expect(@hasDecl(@TypeOf(ref.*), "upsert"));
     try std.testing.expect(@hasDecl(@TypeOf(ref.*), "remove"));
     try std.testing.expect(@hasDecl(@TypeOf(ref.*), "commit"));
-    try std.testing.expect(@hasDecl(@TypeOf(ref.*), "flush"));
 }
 
 test "merkleTree should return the same instance on repeated calls" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     try std.testing.expectEqual(try database.merkleTree(), try database.merkleTree());
 }
 
 test "merkleTree get should return undefined for an empty database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+defer database.deinit();
     try std.testing.expect((try (try database.merkleTree()).get(io, log)) == null);
 }
 
 test "commit removes a collection from the database tree when its last record is deleted" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const database = try newDatabase(allocator, &storage);
+defer database.deinit();
     const users = try database.collection("users");
     try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));
     try database.commit(io, log);
@@ -245,27 +268,36 @@ test "a database committed by Zig has the root hash of the stored test database 
     const log = utils.mute_log.MuteLog.init();
     // The 50-assets test database was written earlier and is stored in the repository. Re-setting every record into an empty database gives
     // the same collection root hash, because merkle hashes only depend on the record hashes.
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
     try source.loadDirectory(io, fixtures.TEST_DBS_DIR ++ "/50-assets/.db/bson", ".db/bson");
     var destination = MemoryStorage.init(allocator);
+    defer destination.deinit(allocator);
     const sourceDatabase = try BsonDatabase.init(allocator, source.asStorage(), ".db/bson", test_uuid_generator.uuidGenerator(), test_clock.timestamp_provider.timestampProvider());
+defer sourceDatabase.deinit();
     const destinationDatabase = try BsonDatabase.init(allocator, destination.asStorage(), ".db/bson", test_uuid_generator.uuidGenerator(), test_clock.timestamp_provider.timestampProvider());
+defer destinationDatabase.deinit();
     const sourceCollection = try sourceDatabase.collection("metadata");
     const destinationCollection = try destinationDatabase.collection("metadata");
     var iterator = sourceCollection.iterateRecords();
     while (try iterator.next(io, log)) |record| {
-        try destinationCollection.setInternalRecord(io, log, record);
+        // The destination shard copies the record into its map but shares the source's allocations, so it frees
+        // neither them nor their document arrays.
+        var copiedRecord = record;
+        copiedRecord.ownsAllocations = false;
+        copiedRecord.ownsDocumentArrays = false;
+        try destinationCollection.setInternalRecord(io, log, copiedRecord);
 
         // Committed after every record: the collection keeps at most 8 shards cached and drops a newly created
         // shard straight away when the other 8 are dirty, which would lose its record.
         try destinationDatabase.commit(io, log);
     }
 
-    const sourceTree = (try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, source.asStorage(), ".db/bson")).?;
-    const destinationTree = (try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, destination.asStorage(), ".db/bson")).?;
+    var sourceTree = (try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, source.asStorage(), ".db/bson")).?;
+    defer sourceTree.deinit(allocator);
+    var destinationTree = (try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, destination.asStorage(), ".db/bson")).?;
+    defer destinationTree.deinit(allocator);
     try std.testing.expectEqualSlices(u8, sourceTree.merkle.?.hash, destinationTree.merkle.?.hash);
 }
 
@@ -279,104 +311,28 @@ fn makeExternalRecord(allocator: std.mem.Allocator, id: []const u8, key: []const
     return record;
 }
 
-test "commit should allow flush after completing" {
+test "commit should complete" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const database = try newDatabase(allocator, &storage);
+defer database.deinit();
     const users = try database.collection("users");
     var alice = try makeExternalRecord(allocator, ID1, "name", "Alice");
+    defer alice.deinitFields(allocator);
     try users.insertOne(io, log, &alice, null);
 
     try database.commit(io, log);
-
-    // After commit, flush should succeed (dirty flag cleared)
-    try database.flush();
-}
-
-test "flush should throw when database is dirty" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const database = try newDatabase(allocator, &storage);
-    const users = try database.collection("users");
-    var alice = try makeExternalRecord(allocator, ID1, "name", "Alice");
-    try users.insertOne(io, log, &alice, null);
-
-    try std.testing.expectError(error.Thrown, database.flush());
-}
-
-test "flush should succeed when database is not dirty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
-
-    // Never modified: flush should not throw
-    try database.flush();
-}
-
-test "flush should succeed after commit" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const database = try newDatabase(allocator, &storage);
-    const users = try database.collection("users");
-    var alice = try makeExternalRecord(allocator, ID1, "name", "Alice");
-    try users.insertOne(io, log, &alice, null);
-
-    try database.commit(io, log);
-    try database.flush();
-}
-
-test "flush evicts collection internal state but keeps the collection object cached" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const database = try newDatabase(allocator, &storage);
-    const users = try database.collection("users");
-    var alice = try makeExternalRecord(allocator, ID1, "name", "Alice");
-    try users.insertOne(io, log, &alice, null);
-    try database.commit(io, log);
-
-    try database.flush();
-
-    // The collection's shards were dropped.
-    try std.testing.expectEqual(@as(usize, 0), users.shardCache.count());
-
-    // The same collection instance is returned (collection objects stay cached)
-    const users2 = try database.collection("users");
-    try std.testing.expectEqual(users, users2);
-}
-
-test "merkleTree should return a new instance after flush" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const database = try newDatabase(arena.allocator(), &storage);
-    const ref1 = try database.merkleTree();
-
-    // Must commit before flushing (even though nothing is dirty)
-    try database.flush();
-    const ref2 = try database.merkleTree();
-    try std.testing.expect(ref2 != ref1);
 }
 
 test "commit writes only the collections that changed" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const database = try newDatabase(allocator, &storage);
+defer database.deinit();
     const users = try database.collection("users");
     const products = try database.collection("products");
     try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));

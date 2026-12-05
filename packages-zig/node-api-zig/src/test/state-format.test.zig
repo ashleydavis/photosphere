@@ -16,9 +16,7 @@ fn fullState(allocator: std.mem.Allocator) !state_format.IStateFile {
 // The state a reader falls back to when there is no file is every section's own defaults.
 //
 test "defaultStateFile is every section's own defaults" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const state = try state_format.defaultStateFile(allocator);
 

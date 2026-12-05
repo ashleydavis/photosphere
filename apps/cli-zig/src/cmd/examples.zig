@@ -63,27 +63,51 @@ fn findExamples(commandName: []const u8) ?[]const examples.ICommandExample {
 // Command to display all examples categorized by command
 //
 pub fn examplesCommand(log: ILog, allocator: std.mem.Allocator) !void {
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "📖 Photosphere CLI Examples")));
+    const message_66_1 = try pc.blue(allocator, "📖 Photosphere CLI Examples");
+    defer allocator.free(message_66_1);
+    const message_66_2 = try pc.bold(allocator, message_66_1);
+    defer allocator.free(message_66_2);
+    log.info(message_66_2);
     log.info("");
     log.info("Below are usage examples for all available commands:");
     log.info("");
 
     for (categories) |category| {
-        log.info(try pc.bold(allocator, try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "{s}:", .{category.categoryName}))));
+        const message_72_1 = try std.fmt.allocPrint(allocator, "{s}:", .{category.categoryName});
+        defer allocator.free(message_72_1);
+        const message_72_2 = try pc.cyan(allocator, message_72_1);
+        defer allocator.free(message_72_2);
+        const message_72_3 = try pc.bold(allocator, message_72_2);
+        defer allocator.free(message_72_3);
+        log.info(message_72_3);
         log.info("");
 
         for (category.commands) |commandName| {
             const commandExamples = findExamples(commandName);
             if (commandExamples != null and commandExamples.?.len > 0) {
-                log.info(try pc.bold(allocator, try std.fmt.allocPrint(allocator, "  {s}:", .{commandName})));
+                const message_78_1 = try std.fmt.allocPrint(allocator, "  {s}:", .{commandName});
+                defer allocator.free(message_78_1);
+                const message_78_2 = try pc.bold(allocator, message_78_1);
+                defer allocator.free(message_78_2);
+                log.info(message_78_2);
                 const formattedExamples = try formatExamplesForHelp(allocator, commandExamples.?);
+                defer allocator.free(formattedExamples);
                 // Indent each line by 4 spaces
                 var indentedLines: std.ArrayList([]const u8) = .empty;
+                defer {
+                    for (indentedLines.items) |indentedLine| {
+                        allocator.free(indentedLine);
+                    }
+                    indentedLines.deinit(allocator);
+                }
                 var lines = std.mem.splitScalar(u8, formattedExamples, '\n');
                 while (lines.next()) |line| {
-                    try indentedLines.append(allocator, try std.fmt.allocPrint(allocator, "  {s}", .{line}));
+                    const indentedLine = try std.fmt.allocPrint(allocator, "  {s}", .{line});
+                    errdefer allocator.free(indentedLine);
+                    try indentedLines.append(allocator, indentedLine);
                 }
                 const indentedExamples = try std.mem.join(allocator, "\n", indentedLines.items);
+                defer allocator.free(indentedExamples);
                 log.info(indentedExamples);
                 log.info("");
             }

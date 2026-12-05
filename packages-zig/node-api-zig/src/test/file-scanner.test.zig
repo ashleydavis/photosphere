@@ -83,9 +83,30 @@ const Scanned = struct {
         const self: *Scanned = @ptrCast(@alignCast(context.?));
         var copy = result;
         copy.filePath = try self.allocator.dupe(u8, result.filePath);
+        errdefer self.allocator.free(copy.filePath);
         copy.logicalPath = try self.allocator.dupe(u8, result.logicalPath);
+        errdefer self.allocator.free(copy.logicalPath);
         copy.contentType = try self.allocator.dupe(u8, result.contentType);
+        errdefer self.allocator.free(copy.contentType);
         try self.files.append(self.allocator, copy);
+
+        // The scanner hands the visitor the paths it allocated, and the copies above replace them.
+        self.allocator.free(result.filePath);
+        if (result.logicalPath.ptr != result.filePath.ptr) {
+            self.allocator.free(result.logicalPath);
+        }
+    }
+
+    //
+    // Frees the copies of every file found and the list of them.
+    //
+    fn deinit(self: *Scanned) void {
+        for (self.files.items) |file| {
+            self.allocator.free(file.filePath);
+            self.allocator.free(file.logicalPath);
+            self.allocator.free(file.contentType);
+        }
+        self.files.deinit(self.allocator);
     }
 
     //
@@ -144,6 +165,9 @@ const Progress = struct {
     fn record(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const u8, state: *const ScannerState) void {
         const self: *Progress = @ptrCast(@alignCast(context.?));
         self.reported = true;
+        if (self.currentPath) |previous| {
+            self.allocator.free(previous);
+        }
         self.currentPath = if (currentlyScanning) |scanning| (self.allocator.dupe(u8, scanning) catch |err| {
             std.debug.panic("The progress recorder could not copy the current path: {s}", .{@errorName(err)});
         }) else null;
@@ -159,9 +183,28 @@ const Progress = struct {
         }
         self.numFilesIgnored = state.numFilesIgnored;
         self.numFilesFailed = state.numFilesFailed;
+        if (self.stateCurrentlyScanning) |previous| {
+            self.allocator.free(previous);
+        }
         self.stateCurrentlyScanning = if (state.currentlyScanning) |scanning| (self.allocator.dupe(u8, scanning) catch |err| {
             std.debug.panic("The progress recorder could not copy the path the state holds: {s}", .{@errorName(err)});
         }) else null;
+    }
+
+    //
+    // Frees the copies of the paths reported and the list of them.
+    //
+    fn deinit(self: *Progress) void {
+        if (self.currentPath) |currentPath| {
+            self.allocator.free(currentPath);
+        }
+        if (self.stateCurrentlyScanning) |stateCurrentlyScanning| {
+            self.allocator.free(stateCurrentlyScanning);
+        }
+        for (self.updates.items) |update| {
+            self.allocator.free(update);
+        }
+        self.updates.deinit(self.allocator);
     }
 };
 
@@ -173,7 +216,6 @@ const ScannerTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // A directory of this test's own.
     testDir: []const u8,
@@ -184,17 +226,20 @@ const ScannerTest = struct {
     // Names extracted files.
     generator: RandomUuidGenerator,
 
+    // The paths write and makeDir returned, freed by deinit.
+    writtenPaths: std.ArrayList([]const u8),
+
     //
     // Makes the directories.
     //
     fn init(self: *ScannerTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
         self.testDir = try temp_dirs.makeTempDir(allocator, io, "file-scanner-test");
         self.sessionTempDir = try temp_dirs.makeTempDir(allocator, io, "file-scanner-session");
         self.generator = .{};
+        self.writtenPaths = .empty;
     }
 
     //
@@ -203,7 +248,12 @@ const ScannerTest = struct {
     fn deinit(self: *ScannerTest, log: ILog) void {
         temp_dirs.removeTempDir(std.testing.io, self.testDir);
         temp_dirs.removeTempDir(std.testing.io, self.sessionTempDir);
-        self.arena.deinit();
+        for (self.writtenPaths.items) |filePath| {
+            std.testing.allocator.free(filePath);
+        }
+        self.writtenPaths.deinit(std.testing.allocator);
+        std.testing.allocator.free(self.testDir);
+        std.testing.allocator.free(self.sessionTempDir);
         self.test_env.deinit(log);
     }
 
@@ -211,8 +261,9 @@ const ScannerTest = struct {
     // Writes a file under the test directory and returns its path.
     //
     fn write(self: *ScannerTest, relativePath: []const u8, data: []const u8) ![]const u8 {
-        const filePath = try path.join(self.arena.allocator(), &.{ self.testDir, relativePath });
+        const filePath = try path.join(std.testing.allocator, &.{ self.testDir, relativePath });
         try test_files.writeFile(std.testing.io, filePath, data);
+        try self.writtenPaths.append(std.testing.allocator, filePath);
         return filePath;
     }
 
@@ -220,8 +271,9 @@ const ScannerTest = struct {
     // Makes a directory under the test directory and returns its path.
     //
     fn makeDir(self: *ScannerTest, relativePath: []const u8) ![]const u8 {
-        const dirPath = try path.join(self.arena.allocator(), &.{ self.testDir, relativePath });
+        const dirPath = try path.join(std.testing.allocator, &.{ self.testDir, relativePath });
         try std.Io.Dir.cwd().createDirPath(std.testing.io, dirPath);
+        try self.writtenPaths.append(std.testing.allocator, dirPath);
         return dirPath;
     }
 
@@ -230,9 +282,9 @@ const ScannerTest = struct {
     //
     fn scan(self: *ScannerTest, log: ILog, filePath: []const u8, options: ScannerOptions, recorder: ?*Progress) !Scanned {
         var scanned: Scanned = .{
-            .allocator = self.arena.allocator(),
+            .allocator = std.testing.allocator,
         };
-        try scanPath(self.arena.allocator(), std.testing.io, log, filePath, .{
+        try scanPath(std.testing.allocator, std.testing.io, log, filePath, .{
             .context = &scanned,
             .function = Scanned.visit,
         }, if (recorder) |progressRecorder| .{
@@ -247,9 +299,9 @@ const ScannerTest = struct {
     //
     fn scanMany(self: *ScannerTest, log: ILog, paths: []const []const u8) !Scanned {
         var scanned: Scanned = .{
-            .allocator = self.arena.allocator(),
+            .allocator = std.testing.allocator,
         };
-        try scanPaths(self.arena.allocator(), std.testing.io, log, paths, .{
+        try scanPaths(std.testing.allocator, std.testing.io, log, paths, .{
             .context = &scanned,
             .function = Scanned.visit,
         }, null, defaultScannerOptions, self.sessionTempDir, self.generator.uuidGenerator());
@@ -259,19 +311,20 @@ const ScannerTest = struct {
     //
     // Makes a Progress recorder.
     //
-    fn progress(self: *ScannerTest) Progress {
+    fn progress(_: *ScannerTest) Progress {
         return .{
-            .allocator = self.arena.allocator(),
+            .allocator = std.testing.allocator,
         };
     }
 
     //
     // `path.relative(process.cwd(), absolutePath)` for a path under the working directory.
     //
-    fn relativeToCwd(self: *ScannerTest, absolutePath: []const u8) ![]const u8 {
-        const currentPath = try std.process.currentPathAlloc(std.testing.io, self.arena.allocator());
+    fn relativeToCwd(_: *ScannerTest, absolutePath: []const u8) ![]const u8 {
+        const currentPath = try std.process.currentPathAlloc(std.testing.io, std.testing.allocator);
+        defer std.testing.allocator.free(currentPath);
         try std.testing.expect(std.mem.startsWith(u8, absolutePath, currentPath));
-        return absolutePath[currentPath.len + 1 ..];
+        return std.testing.allocator.dupe(u8, absolutePath[currentPath.len + 1 ..]);
     }
 };
 
@@ -305,7 +358,8 @@ test "should scan a single PNG file" {
     defer context.deinit(log);
     const filePath = try context.write("test.png", &MINIMAL_PNG);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(filePath, scanned.files.items[0].filePath);
@@ -321,7 +375,8 @@ test "should scan a single JPEG file" {
     defer context.deinit(log);
     const filePath = try context.write("test.jpg", &MINIMAL_JPEG);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(filePath, scanned.files.items[0].filePath);
@@ -335,7 +390,8 @@ test "should scan a single MP4 file" {
     defer context.deinit(log);
     const filePath = try context.write("test.mp4", &MINIMAL_MP4);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(filePath, scanned.files.items[0].filePath);
@@ -349,7 +405,8 @@ test "should ignore file with unknown content type" {
     defer context.deinit(log);
     const filePath = try context.write("test.unknown", "some content");
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -361,7 +418,8 @@ test "should ignore SVG files" {
     defer context.deinit(log);
     const filePath = try context.write("test.svg", "<svg></svg>");
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -373,7 +431,8 @@ test "should ignore TypeScript files (video/mp2t)" {
     defer context.deinit(log);
     const filePath = try context.write("test.ts", "export const test = 1;");
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -383,9 +442,11 @@ test "should handle non-existent file gracefully" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const filePath = try path.join(context.arena.allocator(), &.{ context.testDir, "nonexistent.png" });
+    const filePath = try path.join(std.testing.allocator, &.{ context.testDir, "nonexistent.png" });
+    defer std.testing.allocator.free(filePath);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -397,7 +458,8 @@ test "should include file metadata" {
     defer context.deinit(log);
     const filePath = try context.write("test.png", &MINIMAL_PNG);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(u64, MINIMAL_PNG.len), scanned.files.items[0].fileStat.length);
     try std.testing.expect(scanned.files.items[0].fileStat.lastModified > 0);
@@ -420,7 +482,8 @@ test "a modified time before 1970 is truncated to whole milliseconds" {
         .modify_timestamp = .{ .new = oldTime },
     });
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(i64, -1000), scanned.files.items[0].fileStat.lastModified);
 }
@@ -435,9 +498,11 @@ test "should scan directory with multiple image files" {
     _ = try context.write("images/image3.png", &MINIMAL_PNG);
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.files.items.len >= 3);
     const fileNames = try scanned.baseNames();
+    defer std.testing.allocator.free(fileNames);
     try expectContains(fileNames, "image1.png");
     try expectContains(fileNames, "image2.jpg");
     try expectContains(fileNames, "image3.png");
@@ -452,6 +517,7 @@ test "should scan nested directories" {
     _ = try context.write("root.png", &MINIMAL_PNG);
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.files.items.len >= 2);
     try std.testing.expect(scanned.anyContains("nested.png", false));
@@ -469,8 +535,10 @@ test "should ignore files matching ignore patterns" {
     var scanned = try context.scan(log, context.testDir, .{
         .ignorePatterns = &.{".db"},
     }, null);
+    defer scanned.deinit();
 
     const fileNames = try scanned.baseNames();
+    defer std.testing.allocator.free(fileNames);
     try expectContains(fileNames, "image.png");
     try expectNotContains(fileNames, "data.db");
 }
@@ -484,6 +552,7 @@ test "should ignore node_modules by default" {
     _ = try context.write("root.png", &MINIMAL_PNG);
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.anyContains("root.png", false));
     try std.testing.expect(!scanned.anyContains("node_modules", false));
@@ -498,6 +567,7 @@ test "should ignore .git directory by default" {
     _ = try context.write("root.png", &MINIMAL_PNG);
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.anyContains("root.png", false));
     try std.testing.expect(!scanned.anyContains(".git", false));
@@ -513,10 +583,14 @@ test "should yield files in alphanumeric order" {
     _ = try context.write("ordered/a.png", &MINIMAL_PNG);
     _ = try context.write("ordered/m.png", &MINIMAL_PNG);
 
-    var scanned = try context.scan(log, try path.join(context.arena.allocator(), &.{ context.testDir, "ordered" }), defaultScannerOptions, null);
+    const orderedDir = try path.join(std.testing.allocator, &.{ context.testDir, "ordered" });
+    defer std.testing.allocator.free(orderedDir);
+    var scanned = try context.scan(log, orderedDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 3), scanned.files.items.len);
     const fileNames = try scanned.baseNames();
+    defer std.testing.allocator.free(fileNames);
     try std.testing.expectEqualStrings("a.png", fileNames[0]);
     try std.testing.expectEqualStrings("m.png", fileNames[1]);
     try std.testing.expectEqualStrings("z.png", fileNames[2]);
@@ -527,8 +601,8 @@ test "should scan zip file containing images" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    const zipPath = try context.write("images.zip", try buildZip(allocator, &.{
+    const allocator = std.testing.allocator;
+    const zipData = try buildZip(allocator, &.{
         .{
             .name = "image1.png",
             .data = &MINIMAL_PNG,
@@ -541,9 +615,12 @@ test "should scan zip file containing images" {
             .name = "readme.txt",
             .data = "This is a readme",
         },
-    }));
+    });
+    defer allocator.free(zipData);
+    const zipPath = try context.write("images.zip", zipData);
 
     var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len); // Only images, not readme.txt
     // Files from zips are extracted to temp files, so check logicalPath instead
@@ -562,15 +639,16 @@ test "should scan nested zip files" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // Create inner zip
     const innerZipBuffer = try buildZip(allocator, &.{.{
         .name = "inner.png",
         .data = &MINIMAL_PNG,
     }});
+    defer allocator.free(innerZipBuffer);
 
     // Create outer zip containing inner zip
-    const zipPath = try context.write("nested.zip", try buildZip(allocator, &.{
+    const nestedZipData = try buildZip(allocator, &.{
         .{
             .name = "outer.png",
             .data = &MINIMAL_PNG,
@@ -579,9 +657,12 @@ test "should scan nested zip files" {
             .name = "nested.zip",
             .data = innerZipBuffer,
         },
-    }));
+    });
+    defer allocator.free(nestedZipData);
+    const zipPath = try context.write("nested.zip", nestedZipData);
 
     var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     // The outer.png should always be found
     try std.testing.expect(scanned.files.items.len >= 1);
@@ -602,12 +683,13 @@ test "should handle deeply nested zip files" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // Create level 3 zip
     const level3Buffer = try buildZip(allocator, &.{.{
         .name = "level3.png",
         .data = &MINIMAL_PNG,
     }});
+    defer allocator.free(level3Buffer);
 
     // Create level 2 zip containing level 3
     const level2Buffer = try buildZip(allocator, &.{
@@ -620,9 +702,10 @@ test "should handle deeply nested zip files" {
             .data = level3Buffer,
         },
     });
+    defer allocator.free(level2Buffer);
 
     // Create level 1 zip containing level 2
-    const zipPath = try context.write("deep.zip", try buildZip(allocator, &.{
+    const deepZipData = try buildZip(allocator, &.{
         .{
             .name = "level1.png",
             .data = &MINIMAL_PNG,
@@ -631,9 +714,12 @@ test "should handle deeply nested zip files" {
             .name = "level2.zip",
             .data = level2Buffer,
         },
-    }));
+    });
+    defer allocator.free(deepZipData);
+    const zipPath = try context.write("deep.zip", deepZipData);
 
     var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     // At minimum, level1.png should be found
     try std.testing.expect(scanned.files.items.len >= 1);
@@ -657,8 +743,10 @@ test "should handle invalid zip file gracefully" {
     _ = try context.write("invalid.zip", "This is not a valid zip file");
     _ = try context.write("z.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     // Nothing came out of the zip; the photo after it is the only file found.
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
@@ -671,8 +759,8 @@ test "should ignore non-media files in zip" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    const zipPath = try context.write("mixed.zip", try buildZip(allocator, &.{
+    const allocator = std.testing.allocator;
+    const mixedZipData = try buildZip(allocator, &.{
         .{
             .name = "image.png",
             .data = &MINIMAL_PNG,
@@ -685,9 +773,12 @@ test "should ignore non-media files in zip" {
             .name = "script.js",
             .data = "console.log(\"test\");",
         },
-    }));
+    });
+    defer allocator.free(mixedZipData);
+    const zipPath = try context.write("mixed.zip", mixedZipData);
 
-    const scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     // Files from zips are extracted to temp files, so check logicalPath instead
@@ -700,8 +791,8 @@ test "should preserve relative paths within zip" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    const zipPath = try context.write("structured.zip", try buildZip(allocator, &.{
+    const allocator = std.testing.allocator;
+    const structuredZipData = try buildZip(allocator, &.{
         .{
             .name = "folder1/image1.png",
             .data = &MINIMAL_PNG,
@@ -714,9 +805,12 @@ test "should preserve relative paths within zip" {
             .name = "root.png",
             .data = &MINIMAL_PNG,
         },
-    }));
+    });
+    defer allocator.free(structuredZipData);
+    const zipPath = try context.write("structured.zip", structuredZipData);
 
     var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 3), scanned.files.items.len);
     // Files from zips are extracted to temp files, so check logicalPath instead
@@ -730,16 +824,20 @@ test "scans a zip whose entries are compressed" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // (The checked in test archive is compressed with DEFLATE, the method the zips a camera or a mobile writes
     // use, so the scan inflates each entry.)
-    const zipPath = try context.write("test-archive.zip", try test_files.readFile(allocator, std.testing.io, "../test/multiple-files/test-archive.zip"));
+    const archive = try test_files.readFile(allocator, std.testing.io, "../test/multiple-files/test-archive.zip");
+    defer allocator.free(archive);
+    const zipPath = try context.write("test-archive.zip", archive);
 
-    const scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.files.items.len > 0);
     for (scanned.files.items) |file| {
         const extracted = try test_files.readFile(allocator, std.testing.io, file.filePath);
+        defer allocator.free(extracted);
         try std.testing.expectEqual(@as(u64, extracted.len), file.fileStat.length);
         try std.testing.expect(extracted.len > 0);
     }
@@ -754,9 +852,11 @@ test "should scan multiple file paths" {
     const file2 = try context.write("file2.jpg", &MINIMAL_JPEG);
 
     var scanned = try context.scanMany(log, &.{ file1, file2 });
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len);
     const fileNames = try scanned.baseNames();
+    defer std.testing.allocator.free(fileNames);
     try expectContains(fileNames, "file1.png");
     try expectContains(fileNames, "file2.jpg");
 }
@@ -771,7 +871,8 @@ test "should scan multiple directories" {
     _ = try context.write("dir1/image1.png", &MINIMAL_PNG);
     _ = try context.write("dir2/image2.png", &MINIMAL_PNG);
 
-    const scanned = try context.scanMany(log, &.{ dir1, dir2 });
+    var scanned = try context.scanMany(log, &.{ dir1, dir2 });
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len);
 }
@@ -785,7 +886,8 @@ test "should scan mix of files and directories" {
     const dir1 = try context.makeDir("dir1");
     _ = try context.write("dir1/image1.png", &MINIMAL_PNG);
 
-    const scanned = try context.scanMany(log, &.{ file1, dir1 });
+    var scanned = try context.scanMany(log, &.{ file1, dir1 });
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len);
 }
@@ -796,9 +898,11 @@ test "should handle non-existent paths gracefully" {
     try context.init();
     defer context.deinit(log);
     const file1 = try context.write("file1.png", &MINIMAL_PNG);
-    const nonexistent = try path.join(context.arena.allocator(), &.{ context.testDir, "nonexistent.png" });
+    const nonexistent = try path.join(std.testing.allocator, &.{ context.testDir, "nonexistent.png" });
+    defer std.testing.allocator.free(nonexistent);
 
-    const scanned = try context.scanMany(log, &.{ file1, nonexistent });
+    var scanned = try context.scanMany(log, &.{ file1, nonexistent });
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(file1, scanned.files.items[0].filePath);
@@ -812,10 +916,12 @@ test "scanPath with relative file path yields absolute filePath in callback" {
     const absoluteFilePath = try context.write("rel-file.png", &MINIMAL_PNG);
 
     const relativePath = try context.relativeToCwd(absoluteFilePath);
+    defer std.testing.allocator.free(relativePath);
     try std.testing.expect(!std.mem.eql(u8, relativePath, absoluteFilePath));
     try std.testing.expect(!std.fs.path.isAbsolute(relativePath));
 
-    const scanned = try context.scan(log, relativePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, relativePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expect(std.fs.path.isAbsolute(scanned.files.items[0].filePath));
@@ -832,13 +938,17 @@ test "scanPath with relative directory path yields absolute filePaths in callbac
     _ = try context.write("subdir/image.png", &MINIMAL_PNG);
 
     const relativePath = try context.relativeToCwd(subDir);
+    defer std.testing.allocator.free(relativePath);
     try std.testing.expect(!std.fs.path.isAbsolute(relativePath));
 
-    const scanned = try context.scan(log, relativePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, relativePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expect(std.fs.path.isAbsolute(scanned.files.items[0].filePath));
-    try std.testing.expectEqualStrings(try path.join(context.arena.allocator(), &.{ subDir, "image.png" }), scanned.files.items[0].filePath);
+    const expectedImagePath = try path.join(std.testing.allocator, &.{ subDir, "image.png" });
+    defer std.testing.allocator.free(expectedImagePath);
+    try std.testing.expectEqualStrings(expectedImagePath, scanned.files.items[0].filePath);
 }
 
 test "scanPaths with relative paths yields absolute filePaths in callbacks" {
@@ -850,14 +960,18 @@ test "scanPaths with relative paths yields absolute filePaths in callbacks" {
     const file2 = try context.write("r2.jpg", &MINIMAL_JPEG);
 
     const rel1 = try context.relativeToCwd(file1);
+    defer std.testing.allocator.free(rel1);
     const rel2 = try context.relativeToCwd(file2);
+    defer std.testing.allocator.free(rel2);
     try std.testing.expect(!std.fs.path.isAbsolute(rel1));
     try std.testing.expect(!std.fs.path.isAbsolute(rel2));
 
-    const scanned = try context.scanMany(log, &.{ rel1, rel2 });
+    var scanned = try context.scanMany(log, &.{ rel1, rel2 });
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len);
-    const resolved = try context.arena.allocator().alloc([]const u8, 2);
+    const resolved = try std.testing.allocator.alloc([]const u8, 2);
+    defer std.testing.allocator.free(resolved);
     for (scanned.files.items, 0..) |file, index| {
         try std.testing.expect(std.fs.path.isAbsolute(file.filePath));
         resolved[index] = file.filePath;
@@ -874,8 +988,10 @@ test "should call progress callback when scanning directory" {
     defer context.deinit(log);
     _ = try context.write("subdir/image.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expect(progress.updates.items.len > 0);
 }
@@ -885,14 +1001,18 @@ test "should call progress callback when scanning zip file" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    const zipPath = try context.write("test.zip", try buildZip(allocator, &.{.{
+    const allocator = std.testing.allocator;
+    const progressZipData = try buildZip(allocator, &.{.{
         .name = "image.png",
         .data = &MINIMAL_PNG,
-    }}));
+    }});
+    defer allocator.free(progressZipData);
+    const zipPath = try context.write("test.zip", progressZipData);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, zipPath, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expect(progress.updates.items.len > 0);
     var found = false;
@@ -909,17 +1029,21 @@ test "a zip name cut through a character outside the Basic Multilingual Plane is
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // 49 letters and an emoji, which is two UTF-16 code units, so cutting to 50 units keeps only its high
     // surrogate, and a lone surrogate is written out as U+FFFD.
     const rootName = "a" ** 49 ++ "\u{1F600}.zip";
-    const zipPath = try context.write(rootName, try buildZip(allocator, &.{.{
+    const unicodeZipData = try buildZip(allocator, &.{.{
         .name = "image.png",
         .data = &MINIMAL_PNG,
-    }}));
+    }});
+    defer allocator.free(unicodeZipData);
+    const zipPath = try context.write(rootName, unicodeZipData);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, zipPath, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expectEqualStrings("a" ** 49 ++ "\u{FFFD}", progress.updates.items[0]);
 }
@@ -935,8 +1059,10 @@ test "should track ignored files count" {
     _ = try context.write("file2.unknown", "content");
     _ = try context.write("file3.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expect(progress.numFilesIgnored > 0);
 }
@@ -951,8 +1077,10 @@ test "should track failed files count" {
     _ = try context.write("invalid.zip", "not a zip");
     _ = try context.write("z.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(u64, 1), progress.numFilesFailed);
 }
@@ -964,8 +1092,10 @@ test "should track currently scanning path through progress callback" {
     defer context.deinit(log);
     _ = try context.write("subdir/image.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    _ = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     // Should have been set during scanning
     try std.testing.expect(progress.currentPath != null);
@@ -980,7 +1110,8 @@ test "should include image files" {
     defer context.deinit(log);
     const filePath = try context.write("test.png", &MINIMAL_PNG);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expect(std.mem.startsWith(u8, scanned.files.items[0].contentType, "image/"));
@@ -993,7 +1124,8 @@ test "should include video files" {
     defer context.deinit(log);
     const filePath = try context.write("test.mp4", &MINIMAL_MP4);
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expect(std.mem.startsWith(u8, scanned.files.items[0].contentType, "video/"));
@@ -1006,7 +1138,8 @@ test "should exclude SVG files" {
     defer context.deinit(log);
     const filePath = try context.write("test.svg", "<svg></svg>");
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -1018,7 +1151,8 @@ test "should exclude PSD files" {
     defer context.deinit(log);
     const filePath = try context.write("test.psd", "PSD content");
 
-    const scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, filePath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -1029,7 +1163,8 @@ test "should handle empty directory" {
     try context.init();
     defer context.deinit(log);
 
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -1039,9 +1174,12 @@ test "should handle empty zip file" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const zipPath = try context.write("empty.zip", try buildZip(context.arena.allocator(), &.{}));
+    const emptyZipData = try buildZip(std.testing.allocator, &.{});
+    defer std.testing.allocator.free(emptyZipData);
+    const zipPath = try context.write("empty.zip", emptyZipData);
 
-    const scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -1051,11 +1189,14 @@ test "should handle zip file with only directories" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const zipPath = try context.write("dirs-only.zip", try buildZip(context.arena.allocator(), &.{.{
+    const directoriesZipData = try buildZip(std.testing.allocator, &.{.{
         .name = "subfolder/",
-    }}));
+    }});
+    defer std.testing.allocator.free(directoriesZipData);
+    const zipPath = try context.write("dirs-only.zip", directoriesZipData);
 
-    const scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    var scanned = try context.scan(log, zipPath, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), scanned.files.items.len);
 }
@@ -1087,7 +1228,8 @@ test "should handle file that becomes directory during scan" {
 
     // Start scanning, then delete file and create directory with same name
     const changer = try std.Thread.spawn(.{}, replaceFileWithDirectory, .{filePath});
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
     changer.join();
 
     // Should have handled gracefully
@@ -1099,15 +1241,23 @@ test "should handle very long file paths" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var deepPath: []const u8 = "";
     var level: usize = 0;
     while (level < 10) : (level += 1) {
-        deepPath = if (deepPath.len == 0) try std.fmt.allocPrint(allocator, "level{d}", .{level}) else try std.fmt.allocPrint(allocator, "{s}/level{d}", .{ deepPath, level });
+        const nextDeepPath = if (deepPath.len == 0) try std.fmt.allocPrint(allocator, "level{d}", .{level}) else try std.fmt.allocPrint(allocator, "{s}/level{d}", .{ deepPath, level });
+        if (deepPath.len > 0) {
+            allocator.free(deepPath);
+        }
+        deepPath = nextDeepPath;
     }
-    const filePath = try context.write(try std.fs.path.join(allocator, &.{ deepPath, "image.png" }), &MINIMAL_PNG);
+    defer if (deepPath.len > 0) allocator.free(deepPath);
+    const joinedPath = try std.fs.path.join(allocator, &.{ deepPath, "image.png" });
+    defer allocator.free(joinedPath);
+    const filePath = try context.write(joinedPath, &MINIMAL_PNG);
 
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(filePath, scanned.files.items[0].filePath);
@@ -1120,7 +1270,8 @@ test "should handle files with special characters in names" {
     defer context.deinit(log);
     const filePath = try context.write("image with spaces.png", &MINIMAL_PNG);
 
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqualStrings(filePath, scanned.files.items[0].filePath);
@@ -1138,8 +1289,10 @@ test "should respect custom ignore patterns" {
     var scanned = try context.scan(log, context.testDir, .{
         .ignorePatterns = &.{ ".tmp", ".bak" },
     }, null);
+    defer scanned.deinit();
 
     const fileNames = try scanned.baseNames();
+    defer std.testing.allocator.free(fileNames);
     try expectContains(fileNames, "image.png");
     try expectNotContains(fileNames, "temp.tmp");
     try expectNotContains(fileNames, "backup.bak");
@@ -1154,50 +1307,45 @@ test "should use default ignore patterns when none provided" {
     _ = try context.write("node_modules/package.png", &MINIMAL_PNG);
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, null);
+    defer scanned.deinit();
 
     try std.testing.expect(scanned.anyContains("image.png", false));
     try std.testing.expect(!scanned.anyContains("node_modules", false));
 }
 
 test "should construct path for file directly in root zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{"/path/to/root.zip"}, "image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{"/path/to/root.zip"}, "image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("/path/to/root.zip/image.png", result);
 }
 
 test "should construct path for file in nested zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{ "/path/to/root.zip", "nested.zip" }, "image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{ "/path/to/root.zip", "nested.zip" }, "image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("/path/to/root.zip/nested.zip/image.png", result);
 }
 
 test "should construct path for file in deeply nested zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{ "/path/to/root.zip", "parent1.zip", "parent2.zip", "parent3.zip" }, "image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{ "/path/to/root.zip", "parent1.zip", "parent2.zip", "parent3.zip" }, "image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("/path/to/root.zip/parent1.zip/parent2.zip/parent3.zip/image.png", result);
 }
 
 test "should handle nested zip names with paths" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{ "/path/to/root.zip", "folder/nested.zip", "subfolder/deep.zip" }, "image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{ "/path/to/root.zip", "folder/nested.zip", "subfolder/deep.zip" }, "image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("/path/to/root.zip/folder/nested.zip/subfolder/deep.zip/image.png", result);
 }
 
 test "should handle file names with paths" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{ "/path/to/root.zip", "nested.zip" }, "folder/subfolder/image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{ "/path/to/root.zip", "nested.zip" }, "folder/subfolder/image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("/path/to/root.zip/nested.zip/folder/subfolder/image.png", result);
 }
 
 test "should handle Windows-style paths" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try constructLogicalPath(arena.allocator(), &.{ "C:\\path\\to\\root.zip", "nested.zip" }, "image.png");
+    const result = try constructLogicalPath(std.testing.allocator, &.{ "C:\\path\\to\\root.zip", "nested.zip" }, "image.png");
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("C:\\path\\to\\root.zip/nested.zip/image.png", result);
 }
 
@@ -1207,10 +1355,10 @@ test "counts empty files and empty nested zips in a zip as failed" {
     try context.init();
     defer context.deinit(log);
     // The scan logs the skipped files; a passing test must write nothing to stderr, so the log is muted.
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // (A file after the zip, so the progress reported for it includes the zip's counts.)
     _ = try context.write("z.png", &MINIMAL_PNG);
-    _ = try context.write("with-empty.zip", try buildZip(allocator, &.{
+    const withEmptyZipData = try buildZip(allocator, &.{
         .{
             .name = "empty.png",
             .data = "",
@@ -1223,10 +1371,14 @@ test "counts empty files and empty nested zips in a zip as failed" {
             .name = "image.png",
             .data = &MINIMAL_PNG,
         },
-    }));
+    });
+    defer allocator.free(withEmptyZipData);
+    _ = try context.write("with-empty.zip", withEmptyZipData);
     var progress = context.progress();
+    defer progress.deinit();
 
     var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), scanned.files.items.len);
     try std.testing.expect(scanned.anyContains("image.png", true));
@@ -1241,8 +1393,10 @@ test "should ignore FastBid sheet files" {
     _ = try context.write("sheet.fbs", "not an image");
     _ = try context.write("z.png", &MINIMAL_PNG);
     var progress = context.progress();
+    defer progress.deinit();
 
-    const scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    var scanned = try context.scan(log, context.testDir, defaultScannerOptions, &progress);
+    defer scanned.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), scanned.files.items.len);
     try std.testing.expectEqual(@as(u64, 1), progress.numFilesIgnored);

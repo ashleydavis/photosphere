@@ -13,8 +13,17 @@ const applyToJson = bdb.js_value.applyToJson;
 // where a number with a fraction becomes a float. A field whose value is undefined is left out of a document and
 // written as null in an array, as JSON.stringify does.
 //
+// The arrays and objects of the result are allocated for the caller, which frees each of them once it has finished with
+// the value. Their strings are the BSON document's own slices, except the string made from a Date, Binary or ObjectId,
+// which this allocates and hands to the caller with the value.
+//
 pub fn bsonValueToJson(allocator: std.mem.Allocator, rawValue: BsonValue) anyerror!std.json.Value {
-    const value = try applyToJson(allocator, rawValue);
+    var value = try applyToJson(allocator, rawValue);
+    // A Long becomes a new document, which is freed once it has been copied into the result. A Date, Binary and
+    // ObjectId become a new string, which the result takes ownership of.
+    defer if (rawValue == .int64) {
+        value.deinit(allocator);
+    };
     switch (value) {
         .number => |number| {
             return numberToJson(number);
@@ -39,6 +48,7 @@ pub fn bsonValueToJson(allocator: std.mem.Allocator, rawValue: BsonValue) anyerr
         },
         .array => |elements| {
             var array = try std.json.Array.initCapacity(allocator, elements.len);
+            errdefer array.deinit();
             for (elements) |element| {
                 array.appendAssumeCapacity(try bsonValueToJson(allocator, element));
             }
@@ -55,6 +65,8 @@ pub fn bsonValueToJson(allocator: std.mem.Allocator, rawValue: BsonValue) anyerr
 
 //
 // Converts a BSON document to a JSON object, leaving out the fields whose value is undefined.
+// The object and its keys are allocated for the caller, which frees the object once it has finished with it. The keys
+// are the document's own key slices, with the values as bsonValueToJson writes them.
 //
 pub fn bsonDocumentToJsonObject(allocator: std.mem.Allocator, document: BsonDocument) anyerror!std.json.ObjectMap {
     var object: std.json.ObjectMap = .empty;

@@ -51,8 +51,13 @@ fn getMediaFileInfo(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.
         },
     };
     const assetId = arguments.get("assetId").?.string;
-    const asset = try getAsset(io, log, database.bsonDatabase, assetId) orelse {
-        return textResult(allocator, try std.fmt.allocPrint(allocator, "Media file {s} not found.", .{assetId}));
+    var asset = try getAsset(io, log, database.bsonDatabase, assetId) orelse {
+        const text = try std.fmt.allocPrint(allocator, "Media file {s} not found.", .{assetId});
+        defer allocator.free(text);
+        return textResult(allocator, text);
     };
-    return textResult(allocator, try jsonStringifyIndented(allocator, .{ .document = asset }));
+    defer asset.deinitFields(toolContext.allocator);
+    const text = try jsonStringifyIndented(allocator, .{ .document = asset });
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

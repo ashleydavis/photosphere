@@ -102,9 +102,23 @@ fn searchMediaFiles(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.
         optionalString(arguments, "dateTo"),
         @intFromFloat(arguments.get("limit").?.number),
     );
+    defer {
+        for (@constCast(assets)) |*asset| {
+            asset.deinitFields(toolContext.allocator);
+        }
+        allocator.free(assets);
+    }
     const summaries = try allocator.alloc(BsonValue, assets.len);
     for (assets, 0..) |asset, assetIndex| {
         summaries[assetIndex] = try toAssetSummary(allocator, asset);
     }
-    return textResult(allocator, try jsonStringifyIndented(allocator, .{ .array = summaries }));
+    defer {
+        for (summaries) |*summary| {
+            summary.document.deinitFields(allocator);
+        }
+        allocator.free(summaries);
+    }
+    const text = try jsonStringifyIndented(allocator, .{ .array = summaries });
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

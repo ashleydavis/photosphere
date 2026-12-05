@@ -52,6 +52,7 @@ fn buildTestTrees(allocator: std.mem.Allocator) !TestTrees {
     // Create first tree
     var treeA = try buildTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" });
     try merkle_tree.deleteItem(allocator, &treeA, "file3.txt");
+    merkle_verify.freeMerkleTree(allocator, treeA.merkle);
     treeA.merkle = try merkle_tree.buildMerkleTree(allocator, treeA.sort);
     treeA.dirty = false;
 
@@ -60,6 +61,7 @@ fn buildTestTrees(allocator: std.mem.Allocator) !TestTrees {
     treeB = try merkle_tree.addItem(allocator, &treeB, try createHashedItem(allocator, "file4.txt", "Modified content")); // Modified
     treeB = try merkle_tree.addItem(allocator, &treeB, try createHashedItem(allocator, "file5.txt", "file5.txt"));
     treeB = try merkle_tree.addItem(allocator, &treeB, try createHashedItem(allocator, "file6.txt", "file6.txt")); // New file
+    merkle_verify.freeMerkleTree(allocator, treeB.merkle);
     treeB.merkle = try merkle_tree.buildMerkleTree(allocator, treeB.sort);
     treeB.dirty = false;
 
@@ -93,12 +95,15 @@ fn expectNames(expected: []const []const u8, actual: []const []const u8) !void {
 
 test "should identify files only in first tree" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const trees = try buildTestTrees(allocator);
+    const allocator = std.testing.allocator;
+    var trees = try buildTestTrees(allocator);
+    defer trees.treeA.deinit(allocator);
+    defer trees.treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &trees.treeA, &trees.treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // File2 exists in A but not in B
     try std.testing.expect(contains(diff.onlyInA, "file2.txt"));
@@ -109,12 +114,15 @@ test "should identify files only in first tree" {
 
 test "should identify files only in second tree" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const trees = try buildTestTrees(allocator);
+    const allocator = std.testing.allocator;
+    var trees = try buildTestTrees(allocator);
+    defer trees.treeA.deinit(allocator);
+    defer trees.treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &trees.treeA, &trees.treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // File6 exists in B but not in A
     try std.testing.expect(contains(diff.onlyInB, "file6.txt"));
@@ -122,12 +130,15 @@ test "should identify files only in second tree" {
 
 test "should identify modified files" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const trees = try buildTestTrees(allocator);
+    const allocator = std.testing.allocator;
+    var trees = try buildTestTrees(allocator);
+    defer trees.treeA.deinit(allocator);
+    defer trees.treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &trees.treeA, &trees.treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // File4 is modified (different content)
     try std.testing.expect(contains(diff.modified, "file4.txt"));
@@ -139,20 +150,24 @@ test "should identify modified files" {
 
 test "should identify deleted files" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Create two trees with the same files initially
     var treeA = try buildTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" });
-    const treeB = try buildTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" });
+    defer treeA.deinit(allocator);
+    var treeB = try buildTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" });
+    defer treeB.deinit(allocator);
 
     // Delete file3 from treeA
     try merkle_tree.deleteItem(allocator, &treeA, "file3.txt");
+    merkle_verify.freeMerkleTree(allocator, treeA.merkle);
     treeA.merkle = try merkle_tree.buildMerkleTree(allocator, treeA.sort);
     treeA.dirty = false;
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // file3 should be in the onlyInB category (exists in B but not in A)
     try std.testing.expect(contains(diff.onlyInB, "file3.txt"));
@@ -160,13 +175,16 @@ test "should identify deleted files" {
 
 test "should handle identical trees" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const treeA = try buildTree(allocator, &.{ "file1.txt", "file2.txt" });
-    const treeB = try buildTree(allocator, &.{ "file1.txt", "file2.txt" });
+    const allocator = std.testing.allocator;
+    var treeA = try buildTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer treeA.deinit(allocator);
+    var treeB = try buildTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // Should have no differences
     try expectNames(&.{}, diff.onlyInA);
@@ -176,13 +194,16 @@ test "should handle identical trees" {
 
 test "should handle completely different trees" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const treeA = try buildTree(allocator, &.{ "fileA.txt", "fileB.txt" });
-    const treeB = try buildTree(allocator, &.{ "fileC.txt", "fileD.txt" });
+    const allocator = std.testing.allocator;
+    var treeA = try buildTree(allocator, &.{ "fileA.txt", "fileB.txt" });
+    defer treeA.deinit(allocator);
+    var treeB = try buildTree(allocator, &.{ "fileC.txt", "fileD.txt" });
+    defer treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     // All files should be in their respective "only in" categories
     try expectNames(&.{ "fileA.txt", "fileB.txt" }, diff.onlyInA);
@@ -221,11 +242,9 @@ fn buildTreeWithContent(allocator: std.mem.Allocator, files: []const TestFile) !
 //
 test "a name only in A is reported even when B holds its content under another name" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const photo = "the same photo imported twice";
-    const treeA = try buildTreeWithContent(allocator, &.{
+    var treeA = try buildTreeWithContent(allocator, &.{
         .{
             .name = "asset/first-import",
             .content = photo,
@@ -235,14 +254,19 @@ test "a name only in A is reported even when B holds its content under another n
             .content = photo,
         },
     });
-    const treeB = try buildTreeWithContent(allocator, &.{
+    defer treeA.deinit(allocator);
+    var treeB = try buildTreeWithContent(allocator, &.{
         .{
             .name = "asset/second-import",
             .content = photo,
         },
     });
+    defer treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     try expectNames(&.{"asset/first-import"}, diff.onlyInA);
     try expectNames(&.{}, diff.onlyInB);
@@ -251,17 +275,16 @@ test "a name only in A is reported even when B holds its content under another n
 
 test "a name only in B is reported even when A holds its content under another name" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const photo = "the same photo imported twice";
-    const treeA = try buildTreeWithContent(allocator, &.{
+    var treeA = try buildTreeWithContent(allocator, &.{
         .{
             .name = "asset/second-import",
             .content = photo,
         },
     });
-    const treeB = try buildTreeWithContent(allocator, &.{
+    defer treeA.deinit(allocator);
+    var treeB = try buildTreeWithContent(allocator, &.{
         .{
             .name = "asset/first-import",
             .content = photo,
@@ -271,8 +294,12 @@ test "a name only in B is reported even when A holds its content under another n
             .content = photo,
         },
     });
+    defer treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     try expectNames(&.{}, diff.onlyInA);
     try expectNames(&.{"asset/first-import"}, diff.onlyInB);
@@ -302,17 +329,20 @@ const ProgressRecorder = struct {
 
 test "compareTrees reports its progress to the callback" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const treeA = try buildTree(allocator, &.{"file1.txt"});
-    const treeB = try buildTree(allocator, &.{"file1.txt"});
+    const allocator = std.testing.allocator;
+    var treeA = try buildTree(allocator, &.{"file1.txt"});
+    defer treeA.deinit(allocator);
+    var treeB = try buildTree(allocator, &.{"file1.txt"});
+    defer treeB.deinit(allocator);
     var recorder: ProgressRecorder = .{};
 
-    _ = try compare.compareTrees(allocator, console_log, &treeA, &treeB, .{
+    const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, .{
         .context = &recorder,
         .function = ProgressRecorder.record,
     });
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
 
     try std.testing.expectEqual(@as(u32, 1), recorder.count);
     try std.testing.expectEqualStrings("Comparing merkle trees...", recorder.lastMessage);
@@ -320,9 +350,7 @@ test "compareTrees reports its progress to the callback" {
 
 test "should leave out leaves with no name or no content hash" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A tree of one leaf that has a name but no content hash, and one that has a content hash but no name.
     var noHash: merkle_tree.SortNode = .{ .name = "noHash.txt", .nodeCount = 1, .leafCount = 1, .size = 1, .minName = "noHash.txt" };
@@ -330,14 +358,21 @@ test "should leave out leaves with no name or no content hash" {
     var root: merkle_tree.SortNode = .{ .nodeCount = 3, .leafCount = 2, .size = 2, .minName = "", .left = &noName, .right = &noHash };
     var treeA = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
     treeA.sort = &root;
-    const treeB = try buildTree(allocator, &.{"file1.txt"});
+    var treeB = try buildTree(allocator, &.{"file1.txt"});
+    defer treeB.deinit(allocator);
 
     const diff = try compare.compareTrees(allocator, console_log, &treeA, &treeB, null);
+    defer allocator.free(diff.onlyInA);
+    defer allocator.free(diff.onlyInB);
+    defer allocator.free(diff.modified);
     try expectNames(&.{}, diff.onlyInA);
     try expectNames(&.{"file1.txt"}, diff.onlyInB);
     try expectNames(&.{}, diff.modified);
 
     const reversed = try compare.compareTrees(allocator, console_log, &treeB, &treeA, null);
+    defer allocator.free(reversed.onlyInA);
+    defer allocator.free(reversed.onlyInB);
+    defer allocator.free(reversed.modified);
     try expectNames(&.{"file1.txt"}, reversed.onlyInA);
     try expectNames(&.{}, reversed.onlyInB);
 }

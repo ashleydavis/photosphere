@@ -18,6 +18,7 @@
 //
 
 const std = @import("std");
+const ziggy = @import("ziggy");
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
@@ -25,6 +26,7 @@ const node_api = @import("node-api-zig");
 const api = @import("api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const ILog = @import("utils-zig").log.ILog;
+const test_environment = @import("test-environment.zig");
 const test_task_context = @import("test-task-context.zig");
 const errors = utils.errors;
 const config_worker = node_api.config_worker;
@@ -35,6 +37,31 @@ const TestTaskContext = test_task_context.TestTaskContext;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const DEFAULT_AUTO_IMPORT_PAUSE_MS = api.auto_import.DEFAULT_AUTO_IMPORT_PAUSE_MS;
 const DEFAULT_SYNC_PAUSE_MS = api.sync_settings.DEFAULT_SYNC_PAUSE_MS;
+
+//
+// The task services the handler tests run with: no running task, whose place they do not use, and the log each test gives.
+//
+fn testServices(log: ILog) ziggy.task_runner.TaskServices {
+    return .{
+        .task = undefined,
+        .log = log,
+    };
+}
+
+//
+// The task context the handler tests run with: no task or paths, which these handlers do not use.
+//
+fn testTaskContext() ziggy.task_runner.TaskContext {
+    return .{
+        .task_id = "",
+        .task_type = "",
+        .source = "",
+        .max_concurrent_child_tasks = 1,
+        .data_dir = "",
+        .config_path = "",
+        .state_path = "",
+    };
+}
 
 //
 // The path the tests read and write, relative to the temporary sandbox below.
@@ -48,7 +75,6 @@ const CONFIG_PATH = "config.toml";
 //
 const Sandbox = struct {
     // Allocates everything the test makes.
-    arena: std.heap.ArenaAllocator,
 
     // The io the handlers use.
     io: std.Io,
@@ -56,8 +82,9 @@ const Sandbox = struct {
     // The absolute path of the temporary directory.
     tempDir: []const u8,
 
-    // The working directory before the test changed it.
-    previousCwd: []const u8,
+    // The working directory before the test changed it. Sentinelled, because currentPathAlloc allocates it with a
+    // terminator and freeing it as an unsentinelled slice would free the wrong size.
+    previousCwd: [:0]u8,
 
     // The uuids of the task context.
     uuidGenerator: TestUuidGenerator,
@@ -65,19 +92,26 @@ const Sandbox = struct {
     // The task context the handlers take.
     taskContext: TestTaskContext,
 
+    // The config documents read, kept until deinit so the tests can read them without freeing them.
+    documents: std.ArrayList(std.json.Value),
+
+    // The JSON values parsed for the tests, kept until deinit for the same reason.
+    jsonParses: std.ArrayList(std.json.Parsed(std.json.Value)),
+
 
     //
     // Makes the temporary directory and changes into it.
     //
     fn init(self: *Sandbox) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         self.io = std.testing.io;
         self.previousCwd = try std.process.currentPathAlloc(self.io, allocator);
         self.tempDir = try temp_dirs.makeTempDir(allocator, self.io, "config-worker");
         try std.process.setCurrentPath(self.io, self.tempDir);
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
-        self.taskContext.init(self.uuidGenerator.uuidGenerator());
+        try self.taskContext.init(allocator, self.uuidGenerator.uuidGenerator());
+        self.documents = .empty;
+        self.jsonParses = .empty;
     }
 
     //
@@ -88,14 +122,25 @@ const Sandbox = struct {
             @panic("The working directory could not be put back after a test.");
         };
         temp_dirs.removeTempDir(self.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.previousCwd);
+        self.uuidGenerator.deinit(std.testing.allocator);
+        self.taskContext.deinit();
+        for (self.documents.items) |*document| {
+            node_utils.toml.deinit(std.testing.allocator, document);
+        }
+        self.documents.deinit(std.testing.allocator);
+        for (self.jsonParses.items) |*parsed| {
+            parsed.deinit();
+        }
+        self.jsonParses.deinit(std.testing.allocator);
     }
 
     //
     // Gets the allocator of the test.
     //
-    fn arenaAllocator(self: *Sandbox) std.mem.Allocator {
-        return self.arena.allocator();
+    fn arenaAllocator(_: *Sandbox) std.mem.Allocator {
+        return std.testing.allocator;
     }
 
     //
@@ -112,35 +157,42 @@ const Sandbox = struct {
     // Reads the config file back as a parsed document.
     //
     fn readConfigDocument(self: *Sandbox) !std.json.Value {
-        return node_utils.fs.readToml(self.arenaAllocator(), self.io, CONFIG_PATH);
+        const document = try node_utils.fs.readToml(self.arenaAllocator(), self.io, CONFIG_PATH);
+        try self.documents.append(std.testing.allocator, document);
+        return document;
     }
 
     //
     // Parses JSON text into a value.
     //
     fn json(self: *Sandbox, text: []const u8) !std.json.Value {
-        return std.json.parseFromSliceLeaky(std.json.Value, self.arenaAllocator(), text, .{});
+        const parsed = try std.json.parseFromSlice(std.json.Value, self.arenaAllocator(), text, .{});
+        try self.jsonParses.append(std.testing.allocator, parsed);
+        return parsed.value;
     }
 
     //
     // Runs the read-config handler for the config path and returns its result.
     //
-    fn readConfig(self: *Sandbox, log: ILog, configPath: []const u8) !std.json.Value {
+    fn readConfig(self: *Sandbox, log: ILog, configPath: []const u8) !std.json.Parsed(std.json.Value) {
         var object: std.json.ObjectMap = .empty;
         try object.put(self.arenaAllocator(), "configPath", .{
             .string = configPath,
         });
-        return readConfigHandler(self.arenaAllocator(), self.io, test_timers.timers(), log, .{
-            .object = object,
-        }, self.taskContext.context.taskContext());
+        var data: std.json.Value = .{ .object = object };
+        defer test_environment.freeBuiltContainers(self.arenaAllocator(), &data);
+        const resultJson = try readConfigHandler(testServices(log), test_timers.timers(), self.io, self.arenaAllocator(), testTaskContext(), data) orelse return error.MissingResult;
+        defer self.arenaAllocator().free(resultJson);
+        return test_environment.parseResult(self.arenaAllocator(), resultJson);
     }
 
     //
     // Runs the write-config handler with the JSON text as its data.
     //
     fn writeConfig(self: *Sandbox, log: ILog, dataJson: []const u8) !void {
-        const result = try writeConfigHandler(self.arenaAllocator(), self.io, test_timers.timers(), log, try self.json(dataJson), self.taskContext.context.taskContext());
-        try std.testing.expect(result == .null);
+        const result = try writeConfigHandler(testServices(log), test_timers.timers(), self.io, self.arenaAllocator(), testTaskContext(), try self.json(dataJson));
+        defer if (result) |text| self.arenaAllocator().free(text);
+        try std.testing.expect(result == null);
     }
 };
 
@@ -244,7 +296,9 @@ test "reading a sandbox with no config file reports that neither feature's setti
     try sandbox.init();
     defer sandbox.deinit();
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
     try expectBool(false, result, "autoImportSettingsWritten");
@@ -258,7 +312,9 @@ test "reading a sandbox with no config file yields both loops switched off" {
     try sandbox.init();
     defer sandbox.deinit();
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
@@ -279,7 +335,9 @@ test "a corrupt config file reads as the defaults rather than throwing" {
     defer sandbox.deinit();
     try sandbox.writeConfigText("sync = = 1\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
@@ -297,7 +355,9 @@ test "a corrupt config file reports that no section could be read" {
     defer sandbox.deinit();
     try sandbox.writeConfigText("oops = = 1\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
     try expectBool(false, result, "autoImportSettingsWritten");
@@ -312,7 +372,9 @@ test "writing then reading round-trips the syncing settings and the pacing" {
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":true,"onlyOnWifi":false},"databasePath":"photosphere-default","pauseBetweenRunsMs":60000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "sync.settings.enabled");
     try expectBool(false, result, "sync.settings.onlyOnWifi");
@@ -329,7 +391,9 @@ test "writing then reading round-trips the automatic import settings and the def
         \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"},{"type":"folder","path":"/photos/holiday","recurse":false}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "autoImport.settings.enabled");
     const sources = at(result, "autoImport.settings.sources").?.array.items;
@@ -354,7 +418,9 @@ test "writing then reading round-trips both sections written together" {
         \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":true,"onlyOnWifi":true},"databasePath":"photosphere-default","pauseBetweenRunsMs":60000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "autoImport.settings.enabled");
     try expectInteger(5000, result, "autoImport.pauseBetweenRunsMs");
@@ -371,7 +437,9 @@ test "writing then reading says a file that is there is there, even when it says
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":false,"onlyOnWifi":false},"pauseBetweenRunsMs":300000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "syncSettingsWritten");
     try expectBool(false, result, "sync.settings.enabled");
@@ -391,7 +459,9 @@ test "a write of one section leaves the others alone: writing the syncing settin
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":true,"onlyOnWifi":false},"pauseBetweenRunsMs":60000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "autoImport.settings.enabled");
     try expectOneAlbum("holiday-album", result, "autoImport.settings.sources");
@@ -412,7 +482,9 @@ test "a write of one section leaves the others alone: writing the automatic impo
         \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "sync.settings.enabled");
     try expectBool(false, result, "sync.settings.onlyOnWifi");
@@ -457,7 +529,9 @@ test "whether a feature's settings have been written: writing only the automatic
         \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"pauseBetweenRunsMs":5000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "autoImportSettingsWritten");
     try expectBool(false, result, "syncSettingsWritten");
@@ -472,7 +546,9 @@ test "whether a feature's settings have been written: writing only the syncing s
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":true,"onlyOnWifi":true},"pauseBetweenRunsMs":60000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "syncSettingsWritten");
     try expectBool(false, result, "autoImportSettingsWritten");
@@ -485,7 +561,9 @@ test "whether a feature's settings have been written: a file holding only anothe
     defer sandbox.deinit();
     try sandbox.writeConfigText("theme = \"dark\"\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
     try expectBool(false, result, "autoImportSettingsWritten");
@@ -500,7 +578,9 @@ test "whether a feature's settings have been written: both are claimed once both
         \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":false,"onlyOnWifi":true},"pauseBetweenRunsMs":60000}}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "syncSettingsWritten");
     try expectBool(true, result, "autoImportSettingsWritten");
@@ -541,13 +621,17 @@ test "values a hand-edited file may hold: a gap of zero or less falls back to th
     defer sandbox.deinit();
     try sandbox.writeConfigText("[auto_import]\nenabled = true\npause_between_runs_ms = 0\n\n[sync]\nenabled = true\npause_between_runs_ms = 0\n");
 
-    const zeroGap = try sandbox.readConfig(log, CONFIG_PATH);
+    const zeroGap_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer zeroGap_parsed.deinit();
+    const zeroGap = zeroGap_parsed.value;
     try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, zeroGap, "autoImport.pauseBetweenRunsMs");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, zeroGap, "sync.pauseBetweenRunsMs");
 
     try sandbox.writeConfigText("[auto_import]\npause_between_runs_ms = -1000\n\n[sync]\npause_between_runs_ms = -1000\n");
 
-    const negativeGap = try sandbox.readConfig(log, CONFIG_PATH);
+    const negativeGap_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer negativeGap_parsed.deinit();
+    const negativeGap = negativeGap_parsed.value;
     try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, negativeGap, "autoImport.pauseBetweenRunsMs");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, negativeGap, "sync.pauseBetweenRunsMs");
 }
@@ -560,7 +644,9 @@ test "values a hand-edited file may hold: a value that is not a boolean is not t
     defer sandbox.deinit();
     try sandbox.writeConfigText("[sync]\nenabled = \"false\"\nonly_on_wifi = \"no\"\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(false, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
@@ -573,7 +659,9 @@ test "values a hand-edited file may hold: a missing setting falls back rather th
     defer sandbox.deinit();
     try sandbox.writeConfigText("[sync]\nenabled = true\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectBool(true, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
@@ -586,7 +674,9 @@ test "values a hand-edited file may hold: a malformed source is dropped rather t
     defer sandbox.deinit();
     try sandbox.writeConfigText("[auto_import]\nenabled = true\n\n[[auto_import.sources]]\ntype = \"device-album\"\nalbum_id = \"all\"\n\n[[auto_import.sources]]\ntype = \"folder\"\n");
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectOneAlbum("all", result, "autoImport.settings.sources");
 }
@@ -622,7 +712,8 @@ test "saveConfigFile produces a document the reader reads back as the input" {
     };
     try node_api.config_file.saveConfigFile(allocator, sandbox.io, CONFIG_PATH, config);
 
-    const contents = (try readConfig(allocator, sandbox.io, log, CONFIG_PATH)).config;
+    var contents = (try readConfig(allocator, sandbox.io, log, CONFIG_PATH)).config;
+    defer contents.deinit(allocator);
 
     try std.testing.expectEqual(true, contents.autoImport.settings.enabled);
     try std.testing.expect(contents.autoImport.defaultDatabasePath == null);
@@ -639,9 +730,9 @@ test "bad input to the handlers: a write with no config path fails rather than w
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("configPath is required", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("configPath is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"","sync":{"settings":{"enabled":true,"onlyOnWifi":true},"pauseBetweenRunsMs":300000}}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a read with no config path fails rather than reading somewhere else" {
@@ -661,9 +752,9 @@ test "bad input to the handlers: a write with nothing to write fails rather than
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("write-config was given no autoImport section, no sync section and no settings to write, so there is nothing to write.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("write-config was given no autoImport section, no sync section and no settings to write, so there is nothing to write.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml"}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a setting with no key fails rather than being written under an empty name" {
@@ -672,9 +763,9 @@ test "bad input to the handlers: a setting with no key fails rather than being w
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("write-config was given a setting with no key.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("write-config was given a setting with no key.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","entries":[{"key":"","value":true}]}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a write of a section with no settings fails rather than writing a default" {
@@ -683,12 +774,12 @@ test "bad input to the handlers: a write of a section with no settings fails rat
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("autoImport.settings is required", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("autoImport.settings is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","autoImport":{"pauseBetweenRunsMs":5000}}
-    ), sandbox.taskContext.context.taskContext()));
-    try expectThrown("sync.settings is required", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    )));
+    try expectThrown("sync.settings is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","sync":{"pauseBetweenRunsMs":5000}}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a config path that is not a string fails with a sentence" {
@@ -697,12 +788,12 @@ test "bad input to the handlers: a config path that is not a string fails with a
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The read-config task data is not valid: configPath must be a string", readConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("The read-config task data is not valid: configPath must be a string", readConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":5}
-    ), sandbox.taskContext.context.taskContext()));
-    try expectThrown("The write-config task data is not valid: configPath must be a string, and autoImport, sync and entries must hold their parts", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    )));
+    try expectThrown("The write-config task data is not valid: configPath must be a string, and autoImport, sync and entries must hold their parts", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":5}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 // The settings the interface names, which is how a mobile reads and writes what the desktop app and the CLI keep in this same
@@ -718,7 +809,11 @@ test "the settings the interface names: a setting the format declares is written
     );
 
     try expectBool(true, try sandbox.readConfigDocument(), "developer_mode");
-    try expectBool(true, try sandbox.readConfig(log, CONFIG_PATH), "settings.developerMode");
+    {
+        const read = try sandbox.readConfig(log, CONFIG_PATH);
+        defer read.deinit();
+        try expectBool(true, read.value, "settings.developerMode");
+    }
 }
 
 test "the settings the interface names: the searches the user saved are written at the top level and read back by name" {
@@ -731,7 +826,11 @@ test "the settings the interface names: the searches the user saved are written 
     );
 
     try expectStrings(&.{ "beach", "dogs" }, try sandbox.readConfigDocument(), "saved_searches");
-    try expectStrings(&.{ "beach", "dogs" }, try sandbox.readConfig(log, CONFIG_PATH), "settings.savedSearches");
+    {
+        const read = try sandbox.readConfig(log, CONFIG_PATH);
+        defer read.deinit();
+        try expectStrings(&.{ "beach", "dogs" }, read.value, "settings.savedSearches");
+    }
 }
 
 test "the settings the interface names: an entry with no value clears the setting rather than leaving it as it was" {
@@ -747,7 +846,11 @@ test "the settings the interface names: an entry with no value clears the settin
     );
 
     try expectMissing(try sandbox.readConfigDocument(), "developer_mode");
-    try expectMissing(try sandbox.readConfig(log, CONFIG_PATH), "settings.developerMode");
+    {
+        const read = try sandbox.readConfig(log, CONFIG_PATH);
+        defer read.deinit();
+        try expectMissing(read.value, "settings.developerMode");
+    }
 }
 
 test "the settings the interface names: writing a setting leaves a feature's settings exactly as they were" {
@@ -763,7 +866,9 @@ test "the settings the interface names: writing a setting leaves a feature's set
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":true}]}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
     try expectBool(true, result, "sync.settings.enabled");
     try expectBool(false, result, "sync.settings.onlyOnWifi");
     try expectString("the-database", result, "sync.databasePath");
@@ -783,7 +888,9 @@ test "the settings the interface names: writing a setting does not make it look 
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":true}]}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
     try expectBool(false, result, "syncSettingsWritten");
     try expectBool(false, result, "autoImportSettingsWritten");
     try expectMissing(try sandbox.readConfigDocument(), "sync");
@@ -800,7 +907,9 @@ test "the settings the interface names: a setting the state file holds is not an
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":true}]}
     );
 
-    const result = try sandbox.readConfig(log, CONFIG_PATH);
+    const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
     try expectMissing(result, "settings.gallerySort");
     try expectMissing(result, "settings.sidebar-collapsed-databases");
 }
@@ -814,7 +923,11 @@ test "the settings the interface names: a switch is written as a boolean and rea
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":true}]}
     );
 
-    try expectBool(true, try sandbox.readConfig(log, CONFIG_PATH), "settings.developerMode");
+    {
+        const read = try sandbox.readConfig(log, CONFIG_PATH);
+        defer read.deinit();
+        try expectBool(true, read.value, "settings.developerMode");
+    }
 }
 
 test "the settings the interface names: the places automatic import watches are written as sources and read back by name" {
@@ -826,7 +939,9 @@ test "the settings the interface names: the places automatic import watches are 
         \\{"configPath":"config.toml","entries":[{"key":"autoImportSources","value":[{"type":"folder","path":"/photos","recurse":true}]}]}
     );
 
-    const sources = at(try sandbox.readConfig(log, CONFIG_PATH), "settings.autoImportSources").?.array.items;
+    const read = try sandbox.readConfig(log, CONFIG_PATH);
+    defer read.deinit();
+    const sources = at(read.value, "settings.autoImportSources").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), sources.len);
     try std.testing.expectEqualStrings("folder", sources[0].object.get("type").?.string);
     try std.testing.expectEqualStrings("/photos", sources[0].object.get("path").?.string);
@@ -838,9 +953,9 @@ test "bad input to the handlers: a place to watch that is neither a folder nor a
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The config setting \"autoImportSources\" was given a place to watch that is not a folder or a device album.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("The config setting \"autoImportSources\" was given a place to watch that is not a folder or a device album.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","entries":[{"key":"autoImportSources","value":[{"type":"cloud"}]}]}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a list holding something other than text fails rather than being stored" {
@@ -849,9 +964,9 @@ test "bad input to the handlers: a list holding something other than text fails 
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The config setting \"savedSearches\" was given a list that holds something other than text.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("The config setting \"savedSearches\" was given a list that holds something other than text.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","entries":[{"key":"savedSearches","value":["beach",3]}]}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a value no setting can hold fails rather than being stored" {
@@ -860,9 +975,9 @@ test "bad input to the handlers: a value no setting can hold fails rather than b
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The config setting \"developerMode\" cannot hold that kind of value.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("The config setting \"developerMode\" cannot hold that kind of value.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":{"name":"dark"}}]}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }
 
 test "bad input to the handlers: a number for a switch fails rather than being stored" {
@@ -871,7 +986,7 @@ test "bad input to the handlers: a number for a switch fails rather than being s
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The config setting \"developerMode\" cannot hold a value of that type.", writeConfigHandler(sandbox.arenaAllocator(), sandbox.io, test_timers.timers(), log, try sandbox.json(
+    try expectThrown("The config setting \"developerMode\" cannot hold a value of that type.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","entries":[{"key":"developerMode","value":1}]}
-    ), sandbox.taskContext.context.taskContext()));
+    )));
 }

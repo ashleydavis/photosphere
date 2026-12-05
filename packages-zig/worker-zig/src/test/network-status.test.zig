@@ -39,10 +39,8 @@ test "connection type: reading goes to the host and comes back as a type compute
         .reported = "cellular",
     };
 
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    try std.testing.expectEqual(.cellular, try readNetworkConnectionType(std.testing.io, arena.allocator(), host.networkStatusHost()));
+    try std.testing.expectEqual(.cellular, try readNetworkConnectionType(std.testing.io, std.testing.allocator, host.networkStatusHost()));
 }
 
 // The native side returns an error rather than a type when it cannot tell. Read as a connection type it would map to "unknown"

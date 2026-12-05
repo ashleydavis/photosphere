@@ -32,6 +32,12 @@ pub const MergeValueMetadata = struct {
     // Metadata for nested fields (null for undefined).
     //
     fields: ?BsonDocument,
+
+    //
+    // True when `fields` is a document tree the merge built and owns, false when it is borrowed from a value being
+    // merged. mergeFields copies a borrowed tree before embedding it, so the result's metadata is the merge's to free.
+    //
+    fields_owned: bool = false,
 };
 
 //
@@ -127,10 +133,16 @@ fn metadataToDocument(allocator: std.mem.Allocator, metadata: MergeValueMetadata
 pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: MergeValue) anyerror!MergeValue {
 
     var allKeys: std.StringArrayHashMapUnmanaged(void) = .empty;
-    for (try js_value.objectKeys(allocator, value1.value)) |key| {
+    // The set's backing arrays are this function's to free; its keys point into the merged documents.
+    defer allKeys.deinit(allocator);
+    const value1Keys = try js_value.objectKeys(allocator, value1.value);
+    defer allocator.free(value1Keys);
+    for (value1Keys) |key| {
         try allKeys.put(allocator, key, {});
     }
-    for (try js_value.objectKeys(allocator, value2.value)) |key| {
+    const value2Keys = try js_value.objectKeys(allocator, value2.value);
+    defer allocator.free(value2Keys);
+    for (value2Keys) |key| {
         try allKeys.put(allocator, key, {});
     }
 
@@ -147,7 +159,13 @@ pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
     }
 
     var mergeResultValue: BsonDocument = .empty;
+    // Values put into the merged document are borrowed from the inputs or owned by the recursion, so free only the
+    // field list on an error.
+    errdefer mergeResultValue.deinitFields(allocator);
     var mergeResultFields: BsonDocument = .empty;
+    // Each metadata document here is this function's own, with its nested documents, so free the whole tree on an
+    // error. The field names are borrowed from the inputs.
+    errdefer mergeResultFields.deinit(allocator);
 
     for (allKeys.keys()) |key| {
         const fieldMetadata1 = if (value1.metadata.fields) |fields| try optionalMetadata(fields.get(key)) else null;
@@ -168,7 +186,23 @@ pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
         };
         const merged = try mergeValues(allocator, field1, field2);
         try mergeResultValue.put(allocator, key, merged.value);
-        try mergeResultFields.put(allocator, key, .{ .document = try metadataToDocument(allocator, merged.metadata) });
+        var mergedMetadata = merged.metadata;
+        // A value that came from an input borrows its nested metadata, which this result cannot own or free. Copy it so
+        // the merged metadata tree is this function's to free.
+        if (!mergedMetadata.fields_owned) {
+            mergedMetadata.fields = try js_value.cloneDocument(allocator, mergedMetadata.fields orelse .empty);
+        }
+        var metadataDocument = metadataToDocument(allocator, mergedMetadata) catch |err| {
+            // metadataToDocument allocates only its own field list, so the nested metadata tree is freed here.
+            if (mergedMetadata.fields) |*fields| {
+                fields.deinit(allocator);
+            }
+            return err;
+        };
+        mergeResultFields.put(allocator, key, .{ .document = metadataDocument }) catch |err| {
+            metadataDocument.deinit(allocator);
+            return err;
+        };
     }
 
     return .{
@@ -178,6 +212,7 @@ pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
             // Using Math.min ensures fields without explicit timestamps don't appear newer than they should be.
             .timestamp = @min(value1.metadata.timestamp, value2.metadata.timestamp),
             .fields = mergeResultFields,
+            .fields_owned = true,
         },
     };
 }
@@ -214,7 +249,9 @@ pub fn mergeValues(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
         // would leave every copy keeping its own edit forever. The winner is the value whose JSON sorts higher,
         // which every copy chooses the same way whichever way the sync runs.
         const json1 = try js_value.jsonStringifyIndented(allocator, value1.value);
+        defer allocator.free(json1);
         const json2 = try js_value.jsonStringifyIndented(allocator, value2.value);
+        defer allocator.free(json2);
         return if (std.mem.order(u8, json1, json2) == .gt) value1 else value2;
     }
     else {
@@ -230,8 +267,14 @@ pub fn mergeValues(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
 pub fn cleanupMetadata(allocator: std.mem.Allocator, metadata: Metadata, timestamp: f64) anyerror!?Metadata {
 
     var cleanedMetadata: Metadata = .empty;
+    // On an error the timestamp value may still be borrowed, so free only this document's own field list.
+    errdefer cleanedMetadata.deinitFields(allocator);
     try cleanedMetadata.put(allocator, "timestamp", metadata.get("timestamp") orelse .undefined);
     var cleanedFields: ?BsonDocument = null;
+    // The cleaned fields are newly built documents this function owns, so they can be freed in full.
+    errdefer if (cleanedFields) |*fields| {
+        fields.deinit(allocator);
+    };
 
     if (try optionalMetadata(metadata.get("fields"))) |metadataFields| {
         for (metadataFields.fields.items) |field| {
@@ -254,6 +297,11 @@ pub fn cleanupMetadata(allocator: std.mem.Allocator, metadata: Metadata, timesta
                     }
                     try cleanedFields.?.put(allocator, field.key, .{ .document = cleanedField });
                 }
+                else {
+                    // The cleaned field is kept nowhere, so free it.
+                    var droppedField = cleanedField;
+                    droppedField.deinit(allocator);
+                }
             }
         }
     }
@@ -267,6 +315,11 @@ pub fn cleanupMetadata(allocator: std.mem.Allocator, metadata: Metadata, timesta
         return cleanedMetadata;
     }
     else if (cleanedTimestamp == null or cleanedTimestamp.? <= timestamp) {
+        // Nothing survives, so free the cleaned document and the fields this call built for it.
+        cleanedMetadata.deinitFields(allocator);
+        if (cleanedFields) |*fields| {
+            fields.deinit(allocator);
+        }
         return null;
     }
     else {
@@ -303,12 +356,32 @@ pub fn mergeRecords(allocator: std.mem.Allocator, record1: IInternalRecord, reco
     const result = try mergeFields(allocator, value1, value2);
 
     // Clean up empty fields in metadata.
-    const cleanedMetadata = try cleanupMetadata(allocator, try metadataToDocument(allocator, result.metadata), 0);
+    var metadataDocument = metadataToDocument(allocator, result.metadata) catch |err| {
+        // The merged metadata tree is this function's own, so free it when the wrapper cannot be built.
+        if (result.metadata.fields) |mergedFields| {
+            var fields = mergedFields;
+            fields.deinit(allocator);
+        }
+        return err;
+    };
+    defer {
+        // Every document in the merged metadata tree was built or copied by mergeFields, so free the whole tree. Its
+        // field names are borrowed. The wrapper's own field list is separate from the tree it embeds.
+        if (result.metadata.fields) |mergedFields| {
+            var fields = mergedFields;
+            fields.deinit(allocator);
+        }
+        metadataDocument.deinitFields(allocator);
+    }
+    const cleanedMetadata = try cleanupMetadata(allocator, metadataDocument, 0);
 
     const merged: IInternalRecord = .{
         ._id = record1._id,
         .fields = result.value.document,
         .metadata = cleanedMetadata orelse .empty,
+        // The cleaned metadata is a document tree this function built, so the record that stores it owns the whole
+        // tree and frees it with deinit. The field names stay borrowed.
+        .ownsMetadataTree = true,
     };
 
     return merged;

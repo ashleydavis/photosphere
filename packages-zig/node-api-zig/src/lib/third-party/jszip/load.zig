@@ -18,6 +18,7 @@ pub fn load(allocator: std.mem.Allocator, files: *Files, data: []const u8) !void
     var zipEntries: ZipEntries = .{
         .allocator = allocator,
     };
+    defer zipEntries.deinit();
     try zipEntries.load(data);
 
     for (zipEntries.files.items) |input| {
@@ -30,10 +31,22 @@ pub fn load(allocator: std.mem.Allocator, files: *Files, data: []const u8) !void
             .dosPermissions = input.dosPermissions,
         });
 
-        // JSZip: `if (!input.dir) { zip.file(safeName).unsafeOriginalName = unsafeName; }`. zip.file(name) gives null
-        // for a folder, so this throws when the entry's unix permissions made fileAdd store it as a folder.
-        if (!input.dir) {
-            if (files.get(safeName) == null) {
+        // The name is the archive's only if the files kept it. A folder stored without a trailing slash, or a name
+        // already in the files, is filed under another name, and this one is freed here.
+        var kept = false;
+        for (files.names.items) |name| {
+            if (name.ptr == safeName.ptr) {
+                kept = true;
+                break;
+            }
+        }
+        if (!kept) {
+            // A name already in the files is updated in place, which is a file the caller can set the original name
+            // on. Only a name that is in no file at all (a folder whose trailing slash was added) leaves zip.file(name)
+            // null, and setting a property on null is what JSZip throws on.
+            const existsInFiles = files.get(safeName) != null;
+            allocator.free(safeName);
+            if (!input.dir and !existsInFiles) {
                 return errors.throwError("TypeError: Cannot set properties of null (setting 'unsafeOriginalName')", .{});
             }
         }

@@ -81,17 +81,20 @@ pub const MobileVault = struct {
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .key = key,
         }, .{});
+        defer allocator.free(request);
         const answer = try self.callHost(allocator, io, "secureStoreGet", request);
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, answer, .{}) catch {
+        defer allocator.free(answer);
+        var parsed = std.json.parseFromSlice(std.json.Value, allocator, answer, .{}) catch {
             return errors.throwError("The mobile's answer to secureStoreGet could not be read.", .{});
         };
-        const value = if (parsed == .object) parsed.object.get("value") else null;
+        defer parsed.deinit();
+        const value = if (parsed.value == .object) parsed.value.object.get("value") else null;
         if (value == null) {
             return errors.throwError("The mobile's answer to secureStoreGet has no value.", .{});
         }
         return switch (value.?) {
             .null => null,
-            .string => |text| text,
+            .string => |text| try allocator.dupe(u8, text),
             else => errors.throwError("The mobile's answer to secureStoreGet has a value that is not text.", .{}),
         };
     }
@@ -104,7 +107,9 @@ pub const MobileVault = struct {
             .key = key,
             .value = value,
         }, .{});
-        _ = try self.callHost(allocator, io, "secureStoreSet", request);
+        defer allocator.free(request);
+        const answer = try self.callHost(allocator, io, "secureStoreSet", request);
+        allocator.free(answer);
     }
 
     //
@@ -114,7 +119,9 @@ pub const MobileVault = struct {
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .key = key,
         }, .{});
-        _ = try self.callHost(allocator, io, "secureStoreDelete", request);
+        defer allocator.free(request);
+        const answer = try self.callHost(allocator, io, "secureStoreDelete", request);
+        allocator.free(answer);
     }
 
     //
@@ -122,37 +129,53 @@ pub const MobileVault = struct {
     //
     fn readKeys(self: *MobileVault, allocator: std.mem.Allocator, io: std.Io) ![]const []const u8 {
         const answer = try self.callHost(allocator, io, "secureStoreKeys", "null");
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, answer, .{}) catch {
+        defer allocator.free(answer);
+        var parsed = std.json.parseFromSlice(std.json.Value, allocator, answer, .{}) catch {
             return errors.throwError("The mobile's answer to secureStoreKeys could not be read.", .{});
         };
-        const keys = if (parsed == .object) parsed.object.get("keys") else null;
+        defer parsed.deinit();
+        const keys = if (parsed.value == .object) parsed.value.object.get("keys") else null;
         if (keys == null or keys.? != .array) {
             return errors.throwError("The mobile's answer to secureStoreKeys has no list of keys.", .{});
         }
         var names: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (names.items) |name| {
+                allocator.free(name);
+            }
+            names.deinit(allocator);
+        }
         for (keys.?.array.items) |item| {
             if (item != .string) {
                 return errors.throwError("The mobile's answer to secureStoreKeys has a key that is not text.", .{});
             }
-            try names.append(allocator, item.string);
+            try names.append(allocator, try allocator.dupe(u8, item.string));
         }
-        return names.items;
+        return names.toOwnedSlice(allocator);
     }
 
     //
     // Retrieves a secret by name. Returns null if there is none of that name.
     // The worker's keychain vault reads the value alone, but IVault returns a whole secret, so the type is read too, and a value
     // with no type throws rather than return a secret with a made-up type.
+    // The returned secret's strings are allocated with the allocator and owned by the caller.
     //
     pub fn get(self: *MobileVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?ISecret {
-        const value = try self.readItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name })) orelse {
+        const valueKey = try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name });
+        defer allocator.free(valueKey);
+        const value = try self.readItem(allocator, io, valueKey) orelse {
             return null;
         };
-        const secret_type = try self.readItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, name })) orelse {
+        errdefer allocator.free(value);
+        const typeKey = try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, name });
+        defer allocator.free(typeKey);
+        const secret_type = try self.readItem(allocator, io, typeKey) orelse {
             return errors.throwError("The mobile's keychain holds a value for the secret \"{s}\" but no type.", .{name});
         };
+        errdefer allocator.free(secret_type);
+        const ownedName = try allocator.dupe(u8, name);
         return .{
-            .name = name,
+            .name = ownedName,
             .type = secret_type,
             .value = value,
         };
@@ -163,8 +186,12 @@ pub const MobileVault = struct {
     // rather than a listed secret with no value.
     //
     pub fn set(self: *MobileVault, allocator: std.mem.Allocator, io: std.Io, secret: ISecret) !void {
-        try self.writeItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, secret.name }), secret.value);
-        try self.writeItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, secret.name }), secret.type);
+        const valueKey = try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, secret.name });
+        defer allocator.free(valueKey);
+        try self.writeItem(allocator, io, valueKey, secret.value);
+        const typeKey = try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, secret.name });
+        defer allocator.free(typeKey);
+        try self.writeItem(allocator, io, typeKey, secret.type);
     }
 
     //
@@ -172,10 +199,26 @@ pub const MobileVault = struct {
     // since the keys were read (a delete running beside the list, which removes the type first) is skipped rather than reported.
     // Unlike listSecrets of the mobile's secret store, which lists names and types only, each secret comes with its value, because
     // IVault.list returns whole secrets.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and owned by the caller.
     //
     pub fn list(self: *MobileVault, allocator: std.mem.Allocator, io: std.Io) ![]ISecret {
+        const keys = try self.readKeys(allocator, io);
+        defer {
+            for (keys) |key| {
+                allocator.free(key);
+            }
+            allocator.free(keys);
+        }
         var secrets: std.ArrayList(ISecret) = .empty;
-        for (try self.readKeys(allocator, io)) |key| {
+        errdefer {
+            for (secrets.items) |secret| {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
+            secrets.deinit(allocator);
+        }
+        for (keys) |key| {
             if (!std.mem.startsWith(u8, key, SECRET_TYPE_KEY_PREFIX)) {
                 continue;
             }
@@ -183,24 +226,49 @@ pub const MobileVault = struct {
             const secret_type = try self.readItem(allocator, io, key) orelse {
                 continue;
             };
-            const value = try self.readItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name })) orelse {
+            const valueKey = std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name }) catch |err| {
+                allocator.free(secret_type);
+                return err;
+            };
+            const value = self.readItem(allocator, io, valueKey) catch |err| {
+                allocator.free(valueKey);
+                allocator.free(secret_type);
+                return err;
+            } orelse {
+                allocator.free(valueKey);
+                allocator.free(secret_type);
                 continue;
             };
-            try secrets.append(allocator, .{
-                .name = name,
+            allocator.free(valueKey);
+            const ownedName = allocator.dupe(u8, name) catch |err| {
+                allocator.free(secret_type);
+                allocator.free(value);
+                return err;
+            };
+            secrets.append(allocator, .{
+                .name = ownedName,
                 .type = secret_type,
                 .value = value,
-            });
+            }) catch |err| {
+                allocator.free(ownedName);
+                allocator.free(secret_type);
+                allocator.free(value);
+                return err;
+            };
         }
-        return secrets.items;
+        return secrets.toOwnedSlice(allocator);
     }
 
     //
     // Deletes a secret by name. The type goes first, so the secret leaves the list before its value goes.
     //
     pub fn delete(self: *MobileVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !void {
-        try self.deleteItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, name }));
-        try self.deleteItem(allocator, io, try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name }));
+        const typeKey = try std.mem.concat(allocator, u8, &.{ SECRET_TYPE_KEY_PREFIX, name });
+        defer allocator.free(typeKey);
+        try self.deleteItem(allocator, io, typeKey);
+        const valueKey = try std.mem.concat(allocator, u8, &.{ SECRET_VALUE_KEY_PREFIX, name });
+        defer allocator.free(valueKey);
+        try self.deleteItem(allocator, io, valueKey);
     }
 
     //

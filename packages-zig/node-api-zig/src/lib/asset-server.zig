@@ -121,6 +121,7 @@ fn constantRoutes() http_server.Router {
 // Makes the core of one connection thread, on the thread, from its copy of the configuration.
 //
 fn createConnectionCore(config: []const u8, native_callbacks: ?*const ziggy.core.NativeCallbacks, allocator: std.mem.Allocator, _: std.Io) anyerror!*anyopaque {
+    // The parsed connection config lives here and is freed once the core is created from it.
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const parsed = try std.json.parseFromSliceLeaky(IConnectionConfig, arena_state.allocator(), config, .{});

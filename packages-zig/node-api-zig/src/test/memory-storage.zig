@@ -37,6 +37,31 @@ pub const MemoryStorage = struct {
     }
 
     //
+    // Frees every file, directory name, lock and stored hash it still holds.
+    //
+    pub fn deinit(self: *MemoryStorage, allocator: std.mem.Allocator) void {
+        for (self.files.keys(), self.files.values()) |filePath, data| {
+            allocator.free(filePath);
+            allocator.free(data);
+        }
+        self.files.deinit(allocator);
+        for (self.directories.keys()) |directory| {
+            allocator.free(directory);
+        }
+        self.directories.deinit(allocator);
+        for (self.locks.keys(), self.locks.values()) |lockPath, lock| {
+            allocator.free(lockPath);
+            allocator.free(lock.owner);
+        }
+        self.locks.deinit(allocator);
+        for (self.storedHashes.keys(), self.storedHashes.values()) |filePath, hash| {
+            allocator.free(filePath);
+            allocator.free(hash);
+        }
+        self.storedHashes.deinit(allocator);
+    }
+
+    //
     // Gets the IStorage interface of this storage.
     //
     pub fn asStorage(self: *MemoryStorage) IStorage {
@@ -47,21 +72,29 @@ pub const MemoryStorage = struct {
     // Stores a file and registers its parent directories (MockStorage.write).
     //
     pub fn putFile(self: *MemoryStorage, filePath: []const u8, data: []const u8) !void {
-        const ownedPath = try self.allocator.dupe(u8, filePath);
         const ownedData = try self.allocator.dupe(u8, data);
-        try self.files.put(self.allocator, ownedPath, ownedData);
+        errdefer self.allocator.free(ownedData);
+        if (self.files.getPtr(filePath)) |existing| {
+            self.allocator.free(existing.*);
+            existing.* = ownedData;
+        }
+        else {
+            const ownedPath = try self.allocator.dupe(u8, filePath);
+            errdefer self.allocator.free(ownedPath);
+            try self.files.put(self.allocator, ownedPath, ownedData);
+        }
 
-        const lastSlash = std.mem.lastIndexOfScalar(u8, ownedPath, '/') orelse {
+        const lastSlash = std.mem.lastIndexOfScalar(u8, filePath, '/') orelse {
             return;
         };
-        var currentDir = ownedPath[0..lastSlash];
-        if (currentDir.len > 0) {
-            try self.directories.put(self.allocator, currentDir, {});
+        var currentDir = filePath[0..lastSlash];
+        if (currentDir.len > 0 and !self.directories.contains(currentDir)) {
+            try self.directories.put(self.allocator, try self.allocator.dupe(u8, currentDir), {});
         }
         while (std.mem.indexOfScalar(u8, currentDir, '/') != null) {
             currentDir = currentDir[0..std.mem.lastIndexOfScalar(u8, currentDir, '/').?];
-            if (currentDir.len > 0) {
-                try self.directories.put(self.allocator, currentDir, {});
+            if (currentDir.len > 0 and !self.directories.contains(currentDir)) {
+                try self.directories.put(self.allocator, try self.allocator.dupe(u8, currentDir), {});
             }
         }
     }
@@ -86,7 +119,9 @@ pub const MemoryStorage = struct {
                 continue;
             }
             const data = try directory.readFileAlloc(io, entry.path, self.allocator, .unlimited);
+            defer self.allocator.free(data);
             const storagePath = try std.fs.path.join(self.allocator, &.{ prefix, entry.path });
+            defer self.allocator.free(storagePath);
 
             // Storage paths use '/', but the walker joins the path with '\' on Windows.
             std.mem.replaceScalar(u8, storagePath, '\\', '/');
@@ -101,6 +136,7 @@ pub const MemoryStorage = struct {
         const cwd = std.Io.Dir.cwd();
         for (self.files.keys(), self.files.values()) |filePath, data| {
             const diskPath = try std.fs.path.join(self.allocator, &.{ directoryPath, filePath });
+            defer self.allocator.free(diskPath);
             if (std.fs.path.dirname(diskPath)) |parent| {
                 try cwd.createDirPath(io, parent);
             }
@@ -143,10 +179,16 @@ pub const MemoryStorage = struct {
         }
         const endIndex = @min(startIndex + max, sorted.len);
         var names: std.ArrayList([]const u8) = .empty;
-        for (sorted[startIndex..endIndex]) |candidate| {
-            try names.append(allocator, relativeName(prefix, candidate));
+        errdefer {
+            for (names.items) |name| {
+                allocator.free(name);
+            }
+            names.deinit(allocator);
         }
-        return .{ .names = names.items, .next = if (endIndex < sorted.len) sorted[endIndex] else null };
+        for (sorted[startIndex..endIndex]) |candidate| {
+            try names.append(allocator, try allocator.dupe(u8, relativeName(prefix, candidate)));
+        }
+        return .{ .names = try names.toOwnedSlice(allocator), .next = if (endIndex < sorted.len) sorted[endIndex] else null, .ownsNames = true };
     }
 
     //
@@ -155,6 +197,7 @@ pub const MemoryStorage = struct {
     pub fn isEmpty(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
         _ = io;
         const pathPrefix = try std.mem.concat(allocator, u8, &.{ path, "/" });
+        defer allocator.free(pathPrefix);
         for (self.directories.keys()) |directory| {
             if (!std.mem.eql(u8, directory, path) and std.mem.startsWith(u8, directory, pathPrefix)) {
                 return false;
@@ -174,6 +217,7 @@ pub const MemoryStorage = struct {
     pub fn listFiles(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         _ = io;
         var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(allocator);
         for (self.files.keys()) |filePath| {
             if (std.mem.startsWith(u8, filePath, path)) {
                 try keys.append(allocator, filePath);
@@ -189,6 +233,7 @@ pub const MemoryStorage = struct {
     pub fn listDirs(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         _ = io;
         var directories: std.ArrayList([]const u8) = .empty;
+        defer directories.deinit(allocator);
         for (self.directories.keys()) |directory| {
             if (!std.mem.startsWith(u8, directory, path)) {
                 continue;
@@ -238,7 +283,17 @@ pub const MemoryStorage = struct {
     //
     pub fn writeStreamHashed(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64, sha256: []const u8) !bool {
         try self.writeStream(allocator, io, filePath, contentType, inputStream, contentLength);
-        try self.storedHashes.put(self.allocator, try self.allocator.dupe(u8, filePath), try self.allocator.dupe(u8, sha256));
+        const ownedHash = try self.allocator.dupe(u8, sha256);
+        errdefer self.allocator.free(ownedHash);
+        if (self.storedHashes.getPtr(filePath)) |existing| {
+            self.allocator.free(existing.*);
+            existing.* = ownedHash;
+        }
+        else {
+            const ownedPath = try self.allocator.dupe(u8, filePath);
+            errdefer self.allocator.free(ownedPath);
+            try self.storedHashes.put(self.allocator, ownedPath, ownedHash);
+        }
         return true;
     }
 
@@ -304,6 +359,7 @@ pub const MemoryStorage = struct {
     pub fn writeStream(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) !void {
         _ = contentLength;
         const data = try inputStream.allocRemaining(allocator, .unlimited);
+        defer allocator.free(data);
         try self.write(allocator, io, filePath, contentType, data);
     }
 
@@ -313,7 +369,10 @@ pub const MemoryStorage = struct {
     pub fn deleteFile(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !void {
         _ = allocator;
         _ = io;
-        _ = self.files.orderedRemove(filePath);
+        if (self.files.fetchOrderedRemove(filePath)) |entry| {
+            self.allocator.free(entry.key);
+            self.allocator.free(entry.value);
+        }
     }
 
     //
@@ -321,12 +380,19 @@ pub const MemoryStorage = struct {
     //
     pub fn deleteDir(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !void {
         _ = io;
-        _ = self.directories.orderedRemove(dirPath);
+        if (self.directories.fetchOrderedRemove(dirPath)) |entry| {
+            self.allocator.free(entry.key);
+        }
         const pathPrefix = try std.mem.concat(allocator, u8, &.{ dirPath, "/" });
+        defer allocator.free(pathPrefix);
         var fileIndex: usize = 0;
         while (fileIndex < self.files.count()) {
             if (std.mem.startsWith(u8, self.files.keys()[fileIndex], pathPrefix)) {
+                const filePath = self.files.keys()[fileIndex];
+                const data = self.files.values()[fileIndex];
                 self.files.orderedRemoveAt(fileIndex);
+                self.allocator.free(filePath);
+                self.allocator.free(data);
             }
             else {
                 fileIndex += 1;
@@ -335,7 +401,9 @@ pub const MemoryStorage = struct {
         var directoryIndex: usize = 0;
         while (directoryIndex < self.directories.count()) {
             if (std.mem.startsWith(u8, self.directories.keys()[directoryIndex], pathPrefix)) {
+                const directory = self.directories.keys()[directoryIndex];
                 self.directories.orderedRemoveAt(directoryIndex);
+                self.allocator.free(directory);
             }
             else {
                 directoryIndex += 1;
@@ -388,7 +456,10 @@ pub const MemoryStorage = struct {
         _ = log;
         _ = allocator;
         _ = io;
-        _ = self.locks.orderedRemove(filePath);
+        if (self.locks.fetchOrderedRemove(filePath)) |entry| {
+            self.allocator.free(entry.key);
+            self.allocator.free(entry.value.owner);
+        }
     }
 
     //
@@ -427,10 +498,10 @@ pub const MemoryStream = struct {
     }
 
     //
-    // Closes the stream (nothing to release).
+    // Frees the stream.
     //
-    pub fn destroy(self: *MemoryStream, io: std.Io) void {
-        _ = self;
+    pub fn destroy(self: *MemoryStream, allocator: std.mem.Allocator, io: std.Io) void {
         _ = io;
+        allocator.destroy(self);
     }
 };

@@ -14,6 +14,7 @@ const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
 const task_queue_zig = @import("ziggy").task_queue;
 const node_api = @import("node-api-zig");
+const node_utils = @import("node-utils-zig");
 const worker = @import("worker-zig");
 const background_work = @import("background-work.zig");
 
@@ -63,13 +64,15 @@ const network_status_vtable: INetworkStatusHost.VTable = .{
 
 fn networkConnectionTypeOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator) anyerror![]const u8 {
     const result = try background_work.callNativeApp(servicesOf(ptr), io, allocator, null, "networkConnectionType", "null");
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, result, .{}) catch {
+    defer allocator.free(result);
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, result, .{}) catch {
         return utils.errors.throwError("The mobile's answer to networkConnectionType could not be read.", .{});
     };
-    if (parsed != .string) {
+    defer parsed.deinit();
+    if (parsed.value != .string) {
         return utils.errors.throwError("The mobile's answer to networkConnectionType was not text.", .{});
     }
-    return parsed.string;
+    return try allocator.dupe(u8, parsed.value.string);
 }
 
 //
@@ -108,9 +111,13 @@ pub fn planAutoImportTask(services: TaskServices, timers: Timers, io: std.Io, al
     // The working directory is not the app's data directory, so the default database is given a place in the dbs directory of it,
     // where short names resolve. Whether this platform has a device photo library is told to the shared task here, the one place that
     // knows the platform, rather than the task sniffing the operating system.
+    const base_dir = try node_api.database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
     var request: std.json.ObjectMap = .empty;
+    defer request.deinit(allocator);
     try request.put(allocator, "appDataPath", .{
-        .string = try node_api.database_base_dir.databaseBaseDir(allocator, context.data_dir),
+        .string = base_dir,
     });
     try request.put(allocator, "hasDevicePhotoLibrary", .{
         .bool = builtin.os.tag == .ios or builtin.abi.isAndroid(),
@@ -119,9 +126,10 @@ pub fn planAutoImportTask(services: TaskServices, timers: Timers, io: std.Io, al
     var uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{};
     var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
     const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
-    const result = try worker.plan_auto_import_worker.planAutoImportHandler(allocator, io, timers, services.log, .{
+    var result = try worker.plan_auto_import_worker.planAutoImportHandler(allocator, io, timers, services.log, .{
         .object = request,
     }, task_context);
+    defer node_utils.fs.deinitJsonValue(allocator, &result);
     return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }
 
@@ -134,7 +142,10 @@ pub fn planSyncTask(services: TaskServices, timers: Timers, io: std.Io, allocato
     var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
     const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
     const host = networkStatusOf(&services);
-    const result = try worker.plan_sync_worker.planSyncHandler(allocator, io, timers, services.log, try node_api.database_base_dir.withTaskDataDir(allocator, data, context.data_dir), task_context, host);
+    var task_data = try node_api.database_base_dir.withTaskDataDir(allocator, data, context.data_dir);
+    defer if (task_data == .object) task_data.object.deinit(allocator);
+    var result = try worker.plan_sync_worker.planSyncHandler(allocator, io, timers, services.log, task_data, task_context, host);
+    defer node_utils.fs.deinitJsonValue(allocator, &result);
     return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }
 
@@ -147,7 +158,10 @@ pub fn planPrefetchTask(services: TaskServices, timers: Timers, io: std.Io, allo
     var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
     const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
     const host = networkStatusOf(&services);
-    const result = try worker.plan_prefetch_worker.planPrefetchHandler(allocator, io, timers, services.log, try node_api.database_base_dir.withTaskDataDir(allocator, data, context.data_dir), task_context, host);
+    var task_data = try node_api.database_base_dir.withTaskDataDir(allocator, data, context.data_dir);
+    defer if (task_data == .object) task_data.object.deinit(allocator);
+    var result = try worker.plan_prefetch_worker.planPrefetchHandler(allocator, io, timers, services.log, task_data, task_context, host);
+    defer node_utils.fs.deinitJsonValue(allocator, &result);
     return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }
 
@@ -170,12 +184,9 @@ fn withConfigPath(allocator: std.mem.Allocator, config_path: []const u8, data: s
 // section, the syncing section and whether each has ever been written, and every setting that has a value under the name the page uses.
 //
 pub fn readConfigTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
-    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
-    var uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{};
-    var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
-    const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
-    const result = try node_api.config_worker.readConfigHandler(allocator, io, timers, services.log, try withConfigPath(allocator, context.config_path, data), task_context);
-    return try std.json.Stringify.valueAlloc(allocator, result, .{});
+    var config_data = try withConfigPath(allocator, context.config_path, data);
+    defer config_data.object.deinit(allocator);
+    return try node_api.config_worker.readConfigHandler(services, timers, io, allocator, context, config_data);
 }
 
 //
@@ -183,11 +194,9 @@ pub fn readConfigTask(services: TaskServices, timers: Timers, io: std.Io, alloca
 // leaves the rest of the config file as it is. The reply is null.
 //
 pub fn writeConfigTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
-    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
-    var uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{};
-    var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
-    const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
-    const result = try node_api.config_worker.writeConfigHandler(allocator, io, timers, services.log, try withConfigPath(allocator, context.config_path, data), task_context);
-    return try std.json.Stringify.valueAlloc(allocator, result, .{});
+    var config_data = try withConfigPath(allocator, context.config_path, data);
+    defer config_data.object.deinit(allocator);
+    _ = try node_api.config_worker.writeConfigHandler(services, timers, io, allocator, context, config_data);
+    return null;
 }
 

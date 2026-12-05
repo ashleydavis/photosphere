@@ -38,7 +38,7 @@ const MockOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *MockOperation, io: std.Io, _: ILog) ![]const u8 {
+    pub fn run(self: *MockOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
         self.calls += 1;
         if (self.neverResolves) {
             try io.sleep(.fromSeconds(3600), .awake);
@@ -66,7 +66,7 @@ const NumberOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *NumberOperation, io: std.Io, _: ILog) !u32 {
+    pub fn run(self: *NumberOperation, _: std.mem.Allocator, io: std.Io, _: ILog) !u32 {
         _ = io;
         return self.value;
     }
@@ -85,7 +85,7 @@ const VoidOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *VoidOperation, io: std.Io, _: ILog) !void {
+    pub fn run(self: *VoidOperation, _: std.mem.Allocator, io: std.Io, _: ILog) !void {
         _ = io;
         self.calls += 1;
     }
@@ -104,7 +104,7 @@ const RuntimeErrorOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *RuntimeErrorOperation, io: std.Io, _: ILog) ![]const u8 {
+    pub fn run(self: *RuntimeErrorOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
         _ = self;
         _ = io;
         return error.FileNotFound;
@@ -127,7 +127,7 @@ const SequenceOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *SequenceOperation, io: std.Io, _: ILog) ![]const u8 {
+    pub fn run(self: *SequenceOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
         _ = io;
         self.calls += 1;
         if (self.calls <= self.failureMessages.len) {
@@ -151,7 +151,7 @@ const LongSourceOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *LongSourceOperation, io: std.Io, _: ILog) ![]const u8 {
+    pub fn run(self: *LongSourceOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
         _ = self;
         try io.sleep(.fromSeconds(3600), .awake);
         return "never";
@@ -172,7 +172,7 @@ const BusyOperation = struct {
     //
     // Runs the operation.
     //
-    pub fn run(self: *BusyOperation, io: std.Io, _: ILog) ![]const u8 {
+    pub fn run(self: *BusyOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
         const start = std.Io.Clock.awake.now(io);
         while (elapsedMilliseconds(io, start) < self.busyMilliseconds) {
             std.atomic.spinLoopHint();
@@ -228,7 +228,7 @@ test "should succeed on first attempt" {
     const io = backoff_time.io();
     var operation: MockOperation = .{};
 
-    const result = try retry.retry(io, log, &operation, 3, 1_000, 2, 30_000, null);
+    const result = try retry.retry(std.testing.allocator, io, log, &operation, 3, 1_000, 2, 30_000, null);
 
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -245,7 +245,7 @@ test "should succeed after retries" {
     const log = mockLog.ilog();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 2 };
 
-    const result = try retry.retry(io, log, &operation, 3, 20, 2, 30_000, null);
+    const result = try retry.retry(std.testing.allocator, io, log, &operation, 3, 20, 2, 30_000, null);
 
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
@@ -267,7 +267,7 @@ test "should throw error after all retries exhausted" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true };
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 3, 20, 2, 30_000, null));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 3, 20, 2, 30_000, null));
 
     try std.testing.expectEqualStrings("Operation failed", errors.lastErrorMessage());
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
@@ -285,7 +285,7 @@ test "should use default maxAttempts of 3" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true };
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 3, 1, 2, 30_000, null));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 3, 1, 2, 30_000, null));
 
     try std.testing.expectEqualStrings("Operation failed", errors.lastErrorMessage());
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
@@ -301,7 +301,7 @@ test "should use default waitTimeMS of 1000" {
     const log = mockLog.ilog();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 1 };
 
-    _ = try retry.retry(io, log, &operation, 2, 1_000, 2, 30_000, null);
+    _ = try retry.retry(std.testing.allocator, io, log, &operation, 2, 1_000, 2, 30_000, null);
 
     try std.testing.expectEqual(@as(u32, 2), operation.calls);
     try std.testing.expectEqual(@as(i64, 1_000), sleptMilliseconds(&backoff_time));
@@ -317,7 +317,7 @@ test "should use default waitTimeScale of 2" {
     const log = mockLog.ilog();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 2 };
 
-    _ = try retry.retry(io, log, &operation, 3, 100, 2, 30_000, null);
+    _ = try retry.retry(std.testing.allocator, io, log, &operation, 3, 100, 2, 30_000, null);
 
     // Slept for 100ms then 200ms.
     try std.testing.expectEqual(@as(i64, 300), sleptMilliseconds(&backoff_time));
@@ -333,7 +333,7 @@ test "should work with custom waitTimeScale" {
     const log = mockLog.ilog();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 2 };
 
-    _ = try retry.retry(io, log, &operation, 3, 100, 3, 30_000, null);
+    _ = try retry.retry(std.testing.allocator, io, log, &operation, 3, 100, 3, 30_000, null);
 
     // Slept for 100ms then 300ms.
     try std.testing.expectEqual(@as(i64, 400), sleptMilliseconds(&backoff_time));
@@ -352,7 +352,7 @@ test "should not sleep on last attempt" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true };
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 2, 100, 2, 30_000, null));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 2, 100, 2, 30_000, null));
 
     try std.testing.expectEqual(@as(u32, 2), operation.calls);
 
@@ -373,7 +373,7 @@ test "should throw error immediately when maxAttempts is 1" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true };
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 1, 100, 2, 30_000, null));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 1, 100, 2, 30_000, null));
 
     try std.testing.expectEqualStrings("Operation failed", errors.lastErrorMessage());
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -387,7 +387,7 @@ test "should throw expected error when maxAttempts is 0" {
     const io = std.testing.io;
     var operation: MockOperation = .{};
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 0, 1_000, 2, 30_000, null));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 0, 1_000, 2, 30_000, null));
 
     try std.testing.expectEqualStrings("Expected there to be an error!", errors.lastErrorMessage());
     try std.testing.expectEqual(@as(u32, 0), operation.calls);
@@ -401,7 +401,7 @@ test "should preserve error type and message" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true, .failsWithFatalError = true, .failureMessage = "Custom error message" };
 
-    try std.testing.expectError(error.FatalError, retry.retry(io, log, &operation, 1, 1_000, 2, 30_000, null));
+    try std.testing.expectError(error.FatalError, retry.retry(std.testing.allocator, io, log, &operation, 1, 1_000, 2, 30_000, null));
     try std.testing.expectEqualStrings("Custom error message", errors.lastErrorMessage());
     try std.testing.expectEqualStrings("FatalError", errors.lastErrorName());
 }
@@ -412,8 +412,8 @@ test "should work with different return types" {
     var string_operation: MockOperation = .{ .result = "string result" };
     var number_operation: NumberOperation = .{ .value = 42 };
 
-    try std.testing.expectEqualStrings("string result", try retry.retry(io, log, &string_operation, 3, 1_000, 2, 30_000, null));
-    try std.testing.expectEqual(@as(u32, 42), try retry.retry(io, log, &number_operation, 3, 1_000, 2, 30_000, null));
+    try std.testing.expectEqualStrings("string result", try retry.retry(std.testing.allocator, io, log, &string_operation, 3, 1_000, 2, 30_000, null));
+    try std.testing.expectEqual(@as(u32, 42), try retry.retry(std.testing.allocator, io, log, &number_operation, 3, 1_000, 2, 30_000, null));
 }
 
 test "should handle operations that return undefined" {
@@ -421,7 +421,7 @@ test "should handle operations that return undefined" {
     const io = std.testing.io;
     var operation: VoidOperation = .{};
 
-    try retry.retry(io, log, &operation, 3, 1_000, 2, 30_000, null);
+    try retry.retry(std.testing.allocator, io, log, &operation, 3, 1_000, 2, 30_000, null);
 
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
 }
@@ -431,7 +431,7 @@ test "should succeed if operation completes before timeout" {
     const io = std.testing.io;
     var operation: MockOperation = .{};
 
-    const result = try retry.retry(io, log, &operation, 3, 100, 2, 50, null);
+    const result = try retry.retry(std.testing.allocator, io, log, &operation, 3, 100, 2, 50, null);
 
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -445,7 +445,7 @@ test "should wrap error with errorContext when provided" {
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true, .failureMessage = "original error" };
 
-    const result = retry.retry(io, log, &operation, 1, 100, 2, 30_000, "context message");
+    const result = retry.retry(std.testing.allocator, io, log, &operation, 1, 100, 2, 30_000, "context message");
 
     try std.testing.expectError(error.Thrown, result);
     try std.testing.expect(utils.wrapped_error.WrappedError.isInstance(error.Thrown));
@@ -461,7 +461,7 @@ test "should wrap a runtime error with errorContext" {
     defer capture.end();
     var operation: RuntimeErrorOperation = .{};
 
-    try std.testing.expectError(error.Thrown, retry.retry(io, log, &operation, 1, 100, 2, 30_000, "context message"));
+    try std.testing.expectError(error.Thrown, retry.retry(std.testing.allocator, io, log, &operation, 1, 100, 2, 30_000, "context message"));
 
     try std.testing.expectEqualStrings("context message: FileNotFound", errors.lastErrorMessage());
     try std.testing.expectEqualStrings("FileNotFound", errors.lastErrorCauseMessage());
@@ -475,7 +475,7 @@ test "should throw original error when errorContext is not provided" {
     defer capture.end();
     var operation: RuntimeErrorOperation = .{};
 
-    try std.testing.expectError(error.FileNotFound, retry.retry(io, log, &operation, 1, 1_000, 2, 30_000, null));
+    try std.testing.expectError(error.FileNotFound, retry.retry(std.testing.allocator, io, log, &operation, 1, 1_000, 2, 30_000, null));
 }
 
 test "rejectAfter should reject with timeout message" {
@@ -505,7 +505,7 @@ test "retryOnce should resolve with the operation result" {
     const io = std.testing.io;
     var operation: MockOperation = .{};
 
-    const result = try retry.retryOnce(io, log, &operation, 1_000);
+    const result = try retry.retryOnce(std.testing.allocator, io, log, &operation, 1_000);
 
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -516,7 +516,7 @@ test "retryOnce should reject with the operation error" {
     const io = std.testing.io;
     var operation: MockOperation = .{ .alwaysFails = true, .failureMessage = "operation failed" };
 
-    try std.testing.expectError(error.Thrown, retry.retryOnce(io, log, &operation, 1_000));
+    try std.testing.expectError(error.Thrown, retry.retryOnce(std.testing.allocator, io, log, &operation, 1_000));
 
     try std.testing.expectEqualStrings("operation failed", errors.lastErrorMessage());
 }
@@ -526,7 +526,7 @@ test "retryOnce should resolve with correct value when operation completes befor
     const io = std.testing.io;
     var operation: NumberOperation = .{ .value = 42 };
 
-    const result = try retry.retryOnce(io, log, &operation, 50);
+    const result = try retry.retryOnce(std.testing.allocator, io, log, &operation, 50);
 
     try std.testing.expectEqual(@as(u32, 42), result);
 }
@@ -649,7 +649,7 @@ test "should log the error of a failed attempt when verbose logging is enabled" 
     defer verbose_log.warnings.deinit();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 1, .failureMessage = "First failure" };
 
-    _ = try retry.retry(io, verbose_log.ilog(), &operation, 2, 1, 2, 30_000, null);
+    _ = try retry.retry(std.testing.allocator, io, verbose_log.ilog(), &operation, 2, 1, 2, 30_000, null);
 
     try std.testing.expectEqualStrings(
         "Error: First failure\n",
@@ -676,7 +676,7 @@ test "each attempt that will be tried again says what went wrong" {
     defer warn_log.warnings.deinit();
     var operation: SequenceOperation = .{ .failureMessages = &.{ "First failure", "Second failure" } };
 
-    const result = try retry.retry(io, warn_log.ilog(), &operation, 3, 1, 2, 30_000, "Failed to copy a file");
+    const result = try retry.retry(std.testing.allocator, io, warn_log.ilog(), &operation, 3, 1, 2, 30_000, "Failed to copy a file");
 
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqualStrings(
@@ -697,7 +697,7 @@ test "a retried attempt without errorContext says an operation failed" {
     defer warn_log.warnings.deinit();
     var operation: MockOperation = .{ .failuresBeforeSuccess = 1, .failureMessage = "First failure" };
 
-    _ = try retry.retry(io, warn_log.ilog(), &operation, 2, 1, 2, 30_000, null);
+    _ = try retry.retry(std.testing.allocator, io, warn_log.ilog(), &operation, 2, 1, 2, 30_000, null);
 
     try std.testing.expectEqualStrings("An operation failed. Retrying after: First failure\n", warn_log.warnings.written());
 }
@@ -710,7 +710,7 @@ test "the last error is reported with its own name, as the first line of its sta
     defer capture.end();
     var operation: MockOperation = .{ .alwaysFails = true, .failsWithFatalError = true };
 
-    try std.testing.expectError(error.FatalError, retry.retry(io, log, &operation, 1, 10, 2, 30_000, null));
+    try std.testing.expectError(error.FatalError, retry.retry(std.testing.allocator, io, log, &operation, 1, 10, 2, 30_000, null));
 
     try std.testing.expectEqualStrings("Operation failed, no more retries allowed. Last error: FatalError: Operation failed\n", capture.allocating.written());
 }

@@ -77,6 +77,7 @@ fn stripComment(text: []const u8) []const u8 {
 //
 fn splitLines(allocator: std.mem.Allocator, source: []const u8) ![]const Line {
     var lines: std.ArrayList(Line) = .empty;
+    errdefer lines.deinit(allocator);
     var iterator = std.mem.splitScalar(u8, source, '\n');
     var number: usize = 0;
     while (iterator.next()) |raw_line| {
@@ -94,7 +95,7 @@ fn splitLines(allocator: std.mem.Allocator, source: []const u8) ![]const Line {
         }
         try lines.append(allocator, .{ .indent = indent, .text = text, .number = number });
     }
-    return lines.items;
+    return try lines.toOwnedSlice(allocator);
 }
 
 //
@@ -173,6 +174,7 @@ const Parser = struct {
         }
 
         var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(self.allocator);
         var didReadContent = false;
         var emptyLines: usize = 0;
         var atMoreIndented = false;
@@ -244,7 +246,7 @@ const Parser = struct {
         while (self.position < self.lines.len and self.lines[self.position].number <= rawIndex) {
             self.position += 1;
         }
-        return .{ .string = result.items };
+        return .{ .string = try result.toOwnedSlice(self.allocator) };
     }
 
     //
@@ -283,6 +285,10 @@ const Parser = struct {
     //
     fn parseSequence(self: *Parser, indent: usize) anyerror!std.json.Value {
         var array = std.json.Array.init(self.allocator);
+        errdefer {
+            var partial: std.json.Value = .{ .array = array };
+            deinit(self.allocator, &partial);
+        }
         while (self.position < self.lines.len) {
             const line = try self.structuralLine(self.position);
             if (line.indent != indent or !isSequenceEntry(line.text)) {
@@ -320,7 +326,9 @@ const Parser = struct {
     //
     fn replaceCurrent(self: *Parser, itemIndent: usize, rest: []const u8) ![]const Line {
         const copy = try self.allocator.dupe(Line, self.lines);
+        errdefer self.allocator.free(copy);
         copy[self.position] = .{ .indent = itemIndent, .text = rest, .number = self.lines[self.position].number };
+        self.allocator.free(self.lines);
         return copy;
     }
 
@@ -329,6 +337,10 @@ const Parser = struct {
     //
     fn parseMapping(self: *Parser, indent: usize, initial: ?std.json.ObjectMap) anyerror!std.json.Value {
         var object: std.json.ObjectMap = initial orelse .empty;
+        errdefer {
+            var partial: std.json.Value = .{ .object = object };
+            deinit(self.allocator, &partial);
+        }
         while (self.position < self.lines.len) {
             const line = try self.structuralLine(self.position);
             if (line.indent != indent) {
@@ -344,6 +356,7 @@ const Parser = struct {
                 return yamlError("can not read a block mapping entry; a multiline key may not be an implicit key", line.number);
             };
             const key = try parseKey(self.allocator, std.mem.trimEnd(u8, line.text[0..colon], " "), line.number);
+            errdefer self.allocator.free(key);
             const rest = std.mem.trimStart(u8, line.text[colon + 1 ..], " ");
             self.position += 1;
             var value: std.json.Value = undefined;
@@ -360,9 +373,13 @@ const Parser = struct {
                 value = try self.parseValue(rest, @intCast(indent), line.number);
             }
             if (object.contains(key)) {
+                deinit(self.allocator, &value);
                 return yamlError("duplicated mapping key", line.number);
             }
-            try object.put(self.allocator, key, value);
+            object.put(self.allocator, key, value) catch |err| {
+                deinit(self.allocator, &value);
+                return err;
+            };
         }
         return .{ .object = object };
     }
@@ -420,7 +437,7 @@ fn parseKey(allocator: std.mem.Allocator, text: []const u8, lineNumber: usize) !
         const parsed = try parseQuoted(allocator, text, lineNumber);
         return parsed.value;
     }
-    return text;
+    return try allocator.dupe(u8, text);
 }
 
 //
@@ -440,6 +457,7 @@ const QuotedScalar = struct {
 fn parseQuoted(allocator: std.mem.Allocator, text: []const u8, lineNumber: usize) !QuotedScalar {
     const quote = text[0];
     var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var index: usize = 1;
     while (index < text.len) {
         const character = text[index];
@@ -450,14 +468,14 @@ fn parseQuoted(allocator: std.mem.Allocator, text: []const u8, lineNumber: usize
                     index += 2;
                     continue;
                 }
-                return .{ .value = result.items, .length = index + 1 };
+                return .{ .value = try result.toOwnedSlice(allocator), .length = index + 1 };
             }
             try result.append(allocator, character);
             index += 1;
             continue;
         }
         if (character == '"') {
-            return .{ .value = result.items, .length = index + 1 };
+            return .{ .value = try result.toOwnedSlice(allocator), .length = index + 1 };
         }
         if (character == '\\' and index + 1 < text.len) {
             const escaped = text[index + 1];
@@ -499,7 +517,7 @@ fn parseQuoted(allocator: std.mem.Allocator, text: []const u8, lineNumber: usize
 //
 // Resolves a plain scalar with the core schema (null, booleans, integers, floats, else a string).
 //
-fn resolvePlain(text: []const u8) std.json.Value {
+fn resolvePlain(allocator: std.mem.Allocator, text: []const u8) !std.json.Value {
     const nulls = [_][]const u8{ "~", "null", "Null", "NULL" };
     for (nulls) |candidate| {
         if (std.mem.eql(u8, text, candidate)) {
@@ -530,7 +548,7 @@ fn resolvePlain(text: []const u8) std.json.Value {
         }
         else |_| {}
     }
-    return .{ .string = text };
+    return .{ .string = try allocator.dupe(u8, text) };
 }
 
 //
@@ -598,6 +616,7 @@ fn isFloat(text: []const u8) bool {
 //
 fn splitFlowItems(allocator: std.mem.Allocator, inner: []const u8) ![]const []const u8 {
     var items: std.ArrayList([]const u8) = .empty;
+    errdefer items.deinit(allocator);
     var depth: usize = 0;
     var start: usize = 0;
     var index: usize = 0;
@@ -628,7 +647,7 @@ fn splitFlowItems(allocator: std.mem.Allocator, inner: []const u8) ![]const []co
     if (last.len > 0) {
         try items.append(allocator, last);
     }
-    return items.items;
+    return try items.toOwnedSlice(allocator);
 }
 
 //
@@ -644,7 +663,13 @@ fn parseInlineValue(allocator: std.mem.Allocator, text: []const u8, lineNumber: 
             return yamlError("unexpected end of the stream within a flow collection", lineNumber);
         }
         var array = std.json.Array.init(allocator);
-        for (try splitFlowItems(allocator, text[1 .. text.len - 1])) |item| {
+        errdefer {
+            var partial: std.json.Value = .{ .array = array };
+            deinit(allocator, &partial);
+        }
+        const arrayItems = try splitFlowItems(allocator, text[1 .. text.len - 1]);
+        defer allocator.free(arrayItems);
+        for (arrayItems) |item| {
             try array.append(try parseInlineValue(allocator, item, lineNumber));
         }
         return .{ .array = array };
@@ -654,7 +679,13 @@ fn parseInlineValue(allocator: std.mem.Allocator, text: []const u8, lineNumber: 
             return yamlError("unexpected end of the stream within a flow collection", lineNumber);
         }
         var object: std.json.ObjectMap = .empty;
-        for (try splitFlowItems(allocator, text[1 .. text.len - 1])) |item| {
+        errdefer {
+            var partial: std.json.Value = .{ .object = object };
+            deinit(allocator, &partial);
+        }
+        const objectItems = try splitFlowItems(allocator, text[1 .. text.len - 1]);
+        defer allocator.free(objectItems);
+        for (objectItems) |item| {
             if (item.len == 0) {
                 return yamlError("expected the node content, but found ','", lineNumber);
             }
@@ -663,6 +694,7 @@ fn parseInlineValue(allocator: std.mem.Allocator, text: []const u8, lineNumber: 
                 continue;
             };
             const key = try parseKey(allocator, std.mem.trimEnd(u8, item[0..colon], " "), lineNumber);
+            errdefer allocator.free(key);
             const rest = std.mem.trimStart(u8, item[colon + 1 ..], " ");
             try object.put(allocator, key, if (rest.len == 0) .null else try parseInlineValue(allocator, rest, lineNumber));
         }
@@ -671,6 +703,7 @@ fn parseInlineValue(allocator: std.mem.Allocator, text: []const u8, lineNumber: 
     if (text[0] == '"' or text[0] == '\'') {
         const quoted = try parseQuoted(allocator, text, lineNumber);
         if (quoted.length != text.len) {
+            allocator.free(quoted.value);
             return yamlError("end of the stream or a document separator is expected", lineNumber);
         }
         return .{ .string = quoted.value };
@@ -678,7 +711,7 @@ fn parseInlineValue(allocator: std.mem.Allocator, text: []const u8, lineNumber: 
     if (text[0] == '|' or text[0] == '>' or text[0] == '&' or text[0] == '*' or text[0] == '!' or text[0] == '@' or text[0] == '`') {
         return yamlError("unsupported YAML construct", lineNumber);
     }
-    return resolvePlain(text);
+    return resolvePlain(allocator, text);
 }
 
 //
@@ -689,7 +722,9 @@ pub fn load(allocator: std.mem.Allocator, documentWithBom: []const u8) !std.json
     // js-yaml drops a byte order mark at the start of the document.
     const source = if (std.mem.startsWith(u8, documentWithBom, "\xEF\xBB\xBF")) documentWithBom[3..] else documentWithBom;
     const lines = try splitLines(allocator, source);
+
     var rawLines: std.ArrayList([]const u8) = .empty;
+    defer rawLines.deinit(allocator);
     var rawIterator = std.mem.splitScalar(u8, source, '\n');
     while (rawIterator.next()) |rawLine| {
         try rawLines.append(allocator, std.mem.trimEnd(u8, rawLine, "\r"));
@@ -698,15 +733,43 @@ pub fn load(allocator: std.mem.Allocator, documentWithBom: []const u8) !std.json
         // A line break is added to a document that does not end with one.
         try rawLines.append(allocator, "");
     }
+
     var parser: Parser = .{ .allocator = allocator, .lines = lines, .position = 0, .rawLines = rawLines.items };
+    defer allocator.free(parser.lines);
     if (lines.len == 0) {
         return .null;
     }
-    const value = try parser.parseBlock(0);
+    var value = try parser.parseBlock(0);
+    errdefer deinit(allocator, &value);
     if (parser.position < parser.lines.len) {
         return yamlError("end of the stream or a document separator is expected", parser.lines[parser.position].number);
     }
     return value;
+}
+
+//
+// Frees a value load parsed: its objects, arrays, keys and strings. Every string of a loaded value is copied, so this
+// frees the whole value. Do not call it on a value built from string literals, whose strings belong to the code that
+// wrote them.
+//
+pub fn deinit(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*item| {
+                deinit(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.keys(), object.values()) |key, *item| {
+                allocator.free(key);
+                deinit(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
 }
 
 //
@@ -1303,7 +1366,7 @@ fn indentString(allocator: std.mem.Allocator, string: Utf16, spaces: usize) !Utf
         }
         try result.appendSlice(allocator, line);
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -1322,12 +1385,13 @@ fn dropEndingNewline(string: Utf16) Utf16 {
 //
 fn foldLine(allocator: std.mem.Allocator, line: Utf16, width: usize) !Utf16 {
     if (line.len == 0 or line[0] == ' ') {
-        return line;
+        return try allocator.dupe(u16, line);
     }
 
     var start: usize = 0;
     var current: usize = 0;
     var result: Utf16Builder = .empty;
+    defer result.deinit(allocator);
 
     // Since a more-indented line adds a \n, breaks can't be followed by a space (/ [^ ]/g).
     var searchFrom: usize = 0;
@@ -1361,7 +1425,8 @@ fn foldLine(allocator: std.mem.Allocator, line: Utf16, width: usize) !Utf16 {
         try result.appendSlice(allocator, line[start..]);
     }
 
-    return result.items[1..]; // drop extra \n joiner
+    // Drop the extra \n joiner, copying the rest into a slice of its own.
+    return try allocator.dupe(u16, result.items[1..]);
 }
 
 //
@@ -1372,7 +1437,9 @@ fn foldString(allocator: std.mem.Allocator, string: Utf16, width: usize) !Utf16 
 
     // first line (possibly an empty line)
     const firstLineFeed = std.mem.indexOfScalar(u16, string, '\n') orelse string.len;
-    try result.appendSlice(allocator, try foldLine(allocator, string[0..firstLineFeed], width));
+    const firstFolded = try foldLine(allocator, string[0..firstLineFeed], width);
+    defer allocator.free(firstFolded);
+    try result.appendSlice(allocator, firstFolded);
 
     // If we haven't reached the first content line yet, don't add an extra \n.
     var previousMoreIndented = string[0] == '\n' or string[0] == ' ';
@@ -1395,11 +1462,13 @@ fn foldString(allocator: std.mem.Allocator, string: Utf16, width: usize) !Utf16 
         if (!previousMoreIndented and !moreIndented and line.len > 0) {
             try result.append(allocator, '\n');
         }
-        try result.appendSlice(allocator, try foldLine(allocator, line, width));
+        const foldedLine = try foldLine(allocator, line, width);
+        defer allocator.free(foldedLine);
+        try result.appendSlice(allocator, foldedLine);
         previousMoreIndented = moreIndented;
     }
 
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -1458,21 +1527,21 @@ fn writeScalar(allocator: std.mem.Allocator, string: Utf16, level: usize, iskey:
     var builder: Utf16Builder = .empty;
     if (string.len == 0) {
         try appendAscii(allocator, &builder, "''");
-        return builder.items;
+        return try builder.toOwnedSlice(allocator);
     }
     for (DEPRECATED_BOOLEANS_SYNTAX) |deprecated| {
         if (utf16EqualsAscii(string, deprecated)) {
             try builder.append(allocator, '\'');
             try builder.appendSlice(allocator, string);
             try builder.append(allocator, '\'');
-            return builder.items;
+            return try builder.toOwnedSlice(allocator);
         }
     }
     if (isDeprecatedBase60(string)) {
         try builder.append(allocator, '\'');
         try builder.appendSlice(allocator, string);
         try builder.append(allocator, '\'');
-        return builder.items;
+        return try builder.toOwnedSlice(allocator);
     }
 
     const indent = DUMP_INDENT * @max(1, level); // no 0-indent scalars
@@ -1500,12 +1569,20 @@ fn writeScalar(allocator: std.mem.Allocator, string: Utf16, level: usize, iskey:
         .literal => {
             try builder.append(allocator, '|');
             try blockHeader(allocator, &builder, string, DUMP_INDENT);
-            try builder.appendSlice(allocator, dropEndingNewline(try indentString(allocator, string, indent)));
+
+            const indented = try indentString(allocator, string, indent);
+            defer allocator.free(indented);
+            try builder.appendSlice(allocator, dropEndingNewline(indented));
         },
         .folded => {
             try builder.append(allocator, '>');
             try blockHeader(allocator, &builder, string, DUMP_INDENT);
-            try builder.appendSlice(allocator, dropEndingNewline(try indentString(allocator, try foldString(allocator, string, lineWidth), indent)));
+
+            const folded = try foldString(allocator, string, lineWidth);
+            defer allocator.free(folded);
+            const indented = try indentString(allocator, folded, indent);
+            defer allocator.free(indented);
+            try builder.appendSlice(allocator, dropEndingNewline(indented));
         },
         .double => {
             try builder.append(allocator, '"');
@@ -1513,7 +1590,7 @@ fn writeScalar(allocator: std.mem.Allocator, string: Utf16, level: usize, iskey:
             try builder.append(allocator, '"');
         },
     }
-    return builder.items;
+    return try builder.toOwnedSlice(allocator);
 }
 
 //
@@ -1531,6 +1608,7 @@ fn writeBlockSequence(allocator: std.mem.Allocator, level: usize, array: std.jso
     var result: Utf16Builder = .empty;
     for (array.items) |value| {
         const dumped = try writeNode(allocator, level + 1, value, true, true, false);
+        defer allocator.free(dumped);
         if (!compact or result.items.len > 0) {
             try appendNextLine(allocator, &result, level);
         }
@@ -1542,7 +1620,7 @@ fn writeBlockSequence(allocator: std.mem.Allocator, level: usize, array: std.jso
         }
         try result.appendSlice(allocator, dumped);
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -1581,15 +1659,18 @@ fn keyOrderLessThan(context: void, left: []const u8, right: []const u8) bool {
 fn writeBlockMapping(allocator: std.mem.Allocator, level: usize, object: std.json.ObjectMap, compact: bool) anyerror!Utf16 {
     var result: Utf16Builder = .empty;
     const objectKeyList = try allocator.dupe([]const u8, object.keys());
+    defer allocator.free(objectKeyList);
     std.sort.insertion([]const u8, objectKeyList, {}, keyOrderLessThan);
     for (objectKeyList) |objectKey| {
         const entry = .{ .key_ptr = &objectKey, .value_ptr = object.getPtr(objectKey).? };
         var pair: Utf16Builder = .empty;
+        defer pair.deinit(allocator);
         if (!compact or result.items.len > 0) {
             try appendNextLine(allocator, &pair, level);
         }
 
         const dumpedKey = try writeNode(allocator, level + 1, .{ .string = entry.key_ptr.* }, true, true, true);
+        defer allocator.free(dumpedKey);
         const explicitPair = dumpedKey.len > 1024;
         if (explicitPair) {
             if (dumpedKey.len > 0 and dumpedKey[0] == '\n') {
@@ -1605,6 +1686,7 @@ fn writeBlockMapping(allocator: std.mem.Allocator, level: usize, object: std.jso
         }
 
         const dumpedValue = try writeNode(allocator, level + 1, entry.value_ptr.*, true, explicitPair, false);
+        defer allocator.free(dumpedValue);
         if (dumpedValue.len > 0 and dumpedValue[0] == '\n') {
             try pair.append(allocator, ':');
         }
@@ -1616,7 +1698,7 @@ fn writeBlockMapping(allocator: std.mem.Allocator, level: usize, object: std.jso
         // Both key and value are valid.
         try result.appendSlice(allocator, pair.items);
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -1628,20 +1710,21 @@ fn representNumber(allocator: std.mem.Allocator, value: std.json.Value) ![]const
         .integer => |integer| return std.fmt.allocPrint(allocator, "{d}", .{integer}),
         .float => |float| {
             if (std.math.isNan(float)) {
-                return ".nan";
+                return try allocator.dupe(u8, ".nan");
             }
             if (std.math.isInf(float)) {
-                return if (float > 0) ".inf" else "-.inf";
+                return try allocator.dupe(u8, if (float > 0) ".inf" else "-.inf");
             }
             if (float == 0 and std.math.signbit(float)) {
-                return "-0.0";
+                return try allocator.dupe(u8, "-0.0");
             }
             var output: std.Io.Writer.Allocating = .init(allocator);
+            defer output.deinit();
             try utils.js_number.writeNumber(&output.writer, float);
             const text = output.written();
             if (@floor(float) == float) {
                 // Number.isInteger: the int type's representer.
-                return text;
+                return try allocator.dupe(u8, text);
             }
             // SCIENTIFIC_WITHOUT_DOT: /^[-+]?[0-9]+e/.
             var index: usize = if (text[0] == '-' or text[0] == '+') 1 else 0;
@@ -1652,9 +1735,9 @@ fn representNumber(allocator: std.mem.Allocator, value: std.json.Value) ![]const
             if (index > digitsStart and index < text.len and text[index] == 'e') {
                 return std.mem.concat(allocator, u8, &.{ text[0..index], ".", text[index..] });
             }
-            return text;
+            return try allocator.dupe(u8, text);
         },
-        .number_string => |text| return text,
+        .number_string => |text| return try allocator.dupe(u8, text),
         else => unreachable,
     }
 }
@@ -1665,11 +1748,20 @@ fn representNumber(allocator: std.mem.Allocator, value: std.json.Value) ![]const
 //
 fn writeNode(allocator: std.mem.Allocator, level: usize, value: std.json.Value, block: bool, compact: bool, iskey: bool) anyerror!Utf16 {
     var builder: Utf16Builder = .empty;
+    errdefer builder.deinit(allocator);
     switch (value) {
         .null => try appendAscii(allocator, &builder, "null"),
         .bool => |flag| try appendAscii(allocator, &builder, if (flag) "true" else "false"),
-        .integer, .float, .number_string => try appendAscii(allocator, &builder, try representNumber(allocator, value)),
-        .string => |text| return writeScalar(allocator, try std.unicode.utf8ToUtf16LeAlloc(allocator, text), level, iskey, block),
+        .integer, .float, .number_string => {
+            const numberText = try representNumber(allocator, value);
+            defer allocator.free(numberText);
+            try appendAscii(allocator, &builder, numberText);
+        },
+        .string => |text| {
+            const utf16 = try std.unicode.utf8ToUtf16LeAlloc(allocator, text);
+            defer allocator.free(utf16);
+            return try writeScalar(allocator, utf16, level, iskey, block);
+        },
         .object => |object| {
             if (block and object.count() != 0) {
                 return writeBlockMapping(allocator, level, object, compact);
@@ -1683,7 +1775,7 @@ fn writeNode(allocator: std.mem.Allocator, level: usize, value: std.json.Value, 
             try appendAscii(allocator, &builder, "[]");
         },
     }
-    return builder.items;
+    return try builder.toOwnedSlice(allocator);
 }
 
 //
@@ -1691,7 +1783,10 @@ fn writeNode(allocator: std.mem.Allocator, level: usize, value: std.json.Value, 
 //
 pub fn dump(allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
     const dumped = try writeNode(allocator, 0, value, true, true, false);
+    defer allocator.free(dumped);
+
     var result: Utf16Builder = .empty;
+    defer result.deinit(allocator);
     try result.appendSlice(allocator, dumped);
     try result.append(allocator, '\n');
     return std.unicode.utf16LeToUtf8Alloc(allocator, result.items);

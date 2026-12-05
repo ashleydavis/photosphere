@@ -3,11 +3,12 @@
 //
 
 const std = @import("std");
+const ziggy = @import("ziggy");
 const ILog = @import("utils-zig").log.ILog;
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
+const node_utils = @import("node-utils-zig");
 const merkle_tree_zig = @import("merkle-tree-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const storage_zig = @import("storage-zig");
 const api = @import("api-zig");
 const open_storage = @import("open-storage.zig");
@@ -19,7 +20,6 @@ const retry = utils.retry.retry;
 const formatFileSize = utils.format.formatFileSize;
 const SortNode = merkle_tree_zig.merkle_tree.SortNode;
 const IHashedData = merkle_tree_zig.merkle_tree.IHashedData;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const IStorage = storage_zig.storage.IStorage;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const LARGE_FILE_TIMEOUT = api.constants.LARGE_FILE_TIMEOUT;
@@ -90,36 +90,51 @@ pub const IVerifyFileResult = struct {
 pub fn verifyFileDataToJson(allocator: std.mem.Allocator, data: IVerifyFileData) !std.json.Value {
     var node: std.json.ObjectMap = .empty;
     if (data.node.contentHash) |contentHash| {
-        try node.put(allocator, "contentHash", .{ .string = try std.fmt.allocPrint(allocator, "{x}", .{contentHash}) });
+        const text = try std.fmt.allocPrint(allocator, "{x}", .{contentHash});
+        try putOwnedField(allocator, &node, "contentHash", .{ .string = text });
     }
     if (data.node.name) |name| {
-        try node.put(allocator, "name", .{ .string = name });
+        try putOwnedString(allocator, &node, "name", name);
     }
-    try node.put(allocator, "nodeCount", .{ .integer = data.node.nodeCount });
-    try node.put(allocator, "leafCount", .{ .integer = data.node.leafCount });
-    try node.put(allocator, "size", .{ .integer = @intCast(data.node.size) });
+    try putOwnedField(allocator, &node, "nodeCount", .{ .integer = data.node.nodeCount });
+    try putOwnedField(allocator, &node, "leafCount", .{ .integer = data.node.leafCount });
+    try putOwnedField(allocator, &node, "size", .{ .integer = @intCast(data.node.size) });
     if (data.node.lastModified) |lastModified| {
-        try node.put(allocator, "lastModified", .{ .integer = lastModified });
+        try putOwnedField(allocator, &node, "lastModified", .{ .integer = lastModified });
     }
-    try node.put(allocator, "minName", .{ .string = data.node.minName });
+    try putOwnedString(allocator, &node, "minName", data.node.minName);
 
     var storageDescriptor: std.json.ObjectMap = .empty;
-    try storageDescriptor.put(allocator, "databasePath", .{ .string = data.storageDescriptor.databasePath });
+    try putOwnedString(allocator, &storageDescriptor, "databasePath", data.storageDescriptor.databasePath);
     if (data.storageDescriptor.encryptionKey) |encryptionKey| {
-        try storageDescriptor.put(allocator, "encryptionKey", .{ .string = encryptionKey });
+        try putOwnedString(allocator, &storageDescriptor, "encryptionKey", encryptionKey);
     }
 
     var object: std.json.ObjectMap = .empty;
-    try object.put(allocator, "node", .{ .object = node });
-    try object.put(allocator, "storageDescriptor", .{ .object = storageDescriptor });
+    try putOwnedField(allocator, &object, "node", .{ .object = node });
+    try putOwnedField(allocator, &object, "storageDescriptor", .{ .object = storageDescriptor });
     if (data.options) |options| {
         var optionsObject: std.json.ObjectMap = .empty;
         if (options.full) |full| {
-            try optionsObject.put(allocator, "full", .{ .bool = full });
+            try putOwnedField(allocator, &optionsObject, "full", .{ .bool = full });
         }
-        try object.put(allocator, "options", .{ .object = optionsObject });
+        try putOwnedField(allocator, &object, "options", .{ .object = optionsObject });
     }
     return .{ .object = object };
+}
+
+//
+// Puts a field of a JSON object, owning a copy of its key and an already owned value.
+//
+fn putOwnedField(allocator: std.mem.Allocator, object: *std.json.ObjectMap, key: []const u8, value: std.json.Value) !void {
+    try object.put(allocator, try allocator.dupe(u8, key), value);
+}
+
+//
+// Puts a string field of a JSON object, owning copies of its key and text.
+//
+fn putOwnedString(allocator: std.mem.Allocator, object: *std.json.ObjectMap, key: []const u8, text: []const u8) !void {
+    try putOwnedField(allocator, object, key, .{ .string = try allocator.dupe(u8, text) });
 }
 
 //
@@ -205,8 +220,23 @@ pub fn verifyFileDataFromJson(allocator: std.mem.Allocator, value: std.json.Valu
 // Converts a verify-file result to the JSON value returned as the task output.
 //
 pub fn verifyFileResultToJson(allocator: std.mem.Allocator, result: IVerifyFileResult) !std.json.Value {
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{ .emit_null_optional_fields = false });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    var object: std.json.ObjectMap = .empty;
+    try putOwnedString(allocator, &object, "fileName", result.fileName);
+    const statusText = switch (result.status) {
+        .unmodified => "unmodified",
+        .modified => "modified",
+        .removed => "removed",
+        .new => "new",
+    };
+    try putOwnedString(allocator, &object, "status", statusText);
+    if (result.reasons) |reasons| {
+        var items: std.json.Array = .init(allocator);
+        for (reasons) |reason| {
+            try items.append(.{ .string = try allocator.dupe(u8, reason) });
+        }
+        try putOwnedField(allocator, &object, "reasons", .{ .array = items });
+    }
+    return .{ .object = object };
 }
 
 //
@@ -253,9 +283,6 @@ const ComputeAssetHashOperation = struct {
     // The text retryOnce puts in its timeout message.
     pub const source = "async () => computeAssetHash(await storage.readStream(fileName), fileInfo)";
 
-    // Allocates the hash.
-    allocator: std.mem.Allocator,
-
     // The storage holding the file.
     storage: IStorage,
 
@@ -268,10 +295,10 @@ const ComputeAssetHashOperation = struct {
     //
     // Streams the file and hashes it.
     //
-    pub fn run(self: *ComputeAssetHashOperation, io: std.Io, log: ILog) !IHashedData {
-        const readStream = try self.storage.readStream(self.allocator, io, log, self.fileName);
-        defer readStream.destroy(io);
-        return computeAssetHash(self.allocator, readStream.reader(), .{
+    pub fn run(self: *ComputeAssetHashOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !IHashedData {
+        const readStream = try self.storage.readStream(allocator, io, log, self.fileName);
+        defer readStream.destroy(allocator, io);
+        return computeAssetHash(allocator, readStream.reader(), .{
             .contentType = self.fileInfo.contentType,
             .length = self.fileInfo.length,
             .lastModified = self.fileInfo.lastModified,
@@ -283,23 +310,36 @@ const ComputeAssetHashOperation = struct {
 // Handler for verifying a single file
 // The task data is the JSON value made by verifyFileDataToJson and the output is an IVerifyFileResult as JSON.
 //
-pub fn verifyFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log: utils.log.ILog, taskData: std.json.Value, context: ITaskContext) anyerror!std.json.Value {
+pub fn verifyFileHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, taskData: std.json.Value) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
     const data = try verifyFileDataFromJson(allocator, taskData);
+    defer if (data.node.contentHash) |contentHash| {
+        allocator.free(contentHash);
+    };
     const node = data.node;
     const storageDescriptor = data.storageDescriptor;
     const fileName = node.name orelse "";
 
-    const opened = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), storageDescriptor.databasePath, storageDescriptor.encryptionKey, null, context.nativeCaller);
-    defer closeStorage(opened);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    var opened = try openStorage(allocator, io, log, base_dir, storageDescriptor.databasePath, storageDescriptor.encryptionKey, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer opened.deinit(allocator);
 
     const storage = opened.storage;
 
-    var infoOperation: retry_operations.InfoOperation("() => storage.info(fileName)") = .{ .allocator = allocator, .storage = storage, .fileName = fileName };
-    const fileInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
-        return verifyFileResultToJson(allocator, .{
+    var infoOperation: retry_operations.InfoOperation("() => storage.info(fileName)") = .{ .storage = storage, .fileName = fileName };
+    const fileInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+        var value = try verifyFileResultToJson(allocator, .{
             .fileName = fileName,
             .status = .removed,
         });
+        defer node_utils.fs.deinitJsonValue(allocator, &value);
+        return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
     };
 
     const sizeChanged = node.size != fileInfo.length;
@@ -308,19 +348,35 @@ pub fn verifyFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, lo
     if (sizeChanged or timestampChanged or full) {
         // File metadata has changed, or a full verify was asked for: check whether the content
         // changed by computing the hash.
-        var hashOperation: ComputeAssetHashOperation = .{ .allocator = allocator, .storage = storage, .fileName = fileName, .fileInfo = fileInfo };
-        const freshHash = try retry(io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+        var hashOperation: ComputeAssetHashOperation = .{ .storage = storage, .fileName = fileName, .fileInfo = fileInfo };
+        const freshHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+        defer allocator.free(freshHash.hash);
         const contentHash = node.contentHash orelse {
             errors.recordError("TypeError", "The \"buf2\" argument must be of type Buffer or Uint8Array. Received undefined", .{});
             return error.Thrown;
         };
         if (!std.mem.eql(u8, freshHash.hash, contentHash)) {
-            // The file content has actually been modified.
+            // The file content has actually been modified. The two reason texts this builds are freed
+            // with the list; the static text appended last is not owned and is never freed.
             var reasons: std.ArrayList([]const u8) = .empty;
+            var sizeReason: ?[]const u8 = null;
+            var timestampReason: ?[]const u8 = null;
+            defer {
+                if (sizeReason) |reason| {
+                    allocator.free(reason);
+                }
+                if (timestampReason) |reason| {
+                    allocator.free(reason);
+                }
+                reasons.deinit(allocator);
+            }
             if (sizeChanged) {
                 const oldSize = try formatFileSize(allocator, node.size);
+                defer allocator.free(oldSize);
                 const newSize = try formatFileSize(allocator, fileInfo.length);
-                try reasons.append(allocator, try std.fmt.allocPrint(allocator, "size changed ({s} → {s})", .{ oldSize, newSize }));
+                defer allocator.free(newSize);
+                sizeReason = try std.fmt.allocPrint(allocator, "size changed ({s} → {s})", .{ oldSize, newSize });
+                try reasons.append(allocator, sizeReason.?);
             }
             if (timestampChanged) {
                 const lastModified = node.lastModified orelse {
@@ -328,34 +384,47 @@ pub fn verifyFileHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, lo
                     return error.Thrown;
                 };
                 const oldTime = try toLocaleString(allocator, lastModified);
+                defer allocator.free(oldTime);
                 const newTime = try toLocaleString(allocator, fileInfo.lastModified);
-                try reasons.append(allocator, try std.fmt.allocPrint(allocator, "timestamp changed ({s} → {s})", .{ oldTime, newTime }));
+                defer allocator.free(newTime);
+                timestampReason = try std.fmt.allocPrint(allocator, "timestamp changed ({s} → {s})", .{ oldTime, newTime });
+                try reasons.append(allocator, timestampReason.?);
             }
             try reasons.append(allocator, "content hash changed");
 
             if (log.verboseEnabled()) {
-                log.verbose(try std.fmt.allocPrint(allocator, "Modified file: {s} - {s}", .{ fileName, try std.mem.join(allocator, ", ", reasons.items) }));
+                const reasonsText = try std.mem.join(allocator, ", ", reasons.items);
+                defer allocator.free(reasonsText);
+                const message = try std.fmt.allocPrint(allocator, "Modified file: {s} - {s}", .{ fileName, reasonsText });
+                defer allocator.free(message);
+                log.verbose(message);
             }
 
-            return verifyFileResultToJson(allocator, .{
+            var value = try verifyFileResultToJson(allocator, .{
                 .fileName = fileName,
                 .status = .modified,
                 .reasons = reasons.items,
             });
+            defer node_utils.fs.deinitJsonValue(allocator, &value);
+            return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
         }
         else {
             // The hash matches - file is unmodified.
-            return verifyFileResultToJson(allocator, .{
+            var value = try verifyFileResultToJson(allocator, .{
                 .fileName = fileName,
                 .status = .unmodified,
             });
+            defer node_utils.fs.deinitJsonValue(allocator, &value);
+            return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
         }
     }
     else {
         // File metadata hasn't changed - file is unmodified.
-        return verifyFileResultToJson(allocator, .{
+        var value = try verifyFileResultToJson(allocator, .{
             .fileName = fileName,
             .status = .unmodified,
         });
+        defer node_utils.fs.deinitJsonValue(allocator, &value);
+        return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
     }
 }

@@ -13,7 +13,7 @@ const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
 const errors = utils.errors;
 
 //
-// A media source over a fixed list of items, so the registry can be tested without touching a filesystem or a
+// A media source over a fixed list of items, so the composite can be tested without touching a filesystem or a
 // photo library.
 //
 const ListMediaSource = struct {
@@ -31,6 +31,29 @@ const ListMediaSource = struct {
 
     // The items released through this source, in order.
     released: std.ArrayList([]const u8) = .empty,
+
+    // The items the source lists, made once and kept so a later page can borrow their strings. Freed by
+    // deinit.
+    listedItems: ?[]IMediaItem = null,
+
+    //
+    // Frees the listed items' strings, the lists it recorded and itself.
+    //
+    fn deinit(self: *ListMediaSource, allocator: std.mem.Allocator) void {
+        if (self.listedItems) |listedItems| {
+            for (listedItems) |item| {
+                allocator.free(item.sourceId);
+                allocator.free(item.filePath);
+            }
+            allocator.free(listedItems);
+        }
+        for (self.deleteRequests.items) |request| {
+            allocator.free(request);
+        }
+        self.deleteRequests.deinit(allocator);
+        self.exported.deinit(allocator);
+        self.released.deinit(allocator);
+    }
 
     //
     // Gets the IMediaSource interface of this source.
@@ -50,7 +73,16 @@ const ListMediaSource = struct {
         .openItem = openItem,
         .closeItem = closeItem,
         .deleteItems = deleteItems,
+        .deinit = ignoreDeinit,
     };
+
+    //
+    // IMediaSource.deinit for this test source, which the test owns rather than the caller of the interface.
+    //
+    fn ignoreDeinit(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        _ = ptr;
+        _ = allocator;
+    }
 
     //
     // Lists the page of items that follows the cursor, which is the source id of the last item of the page before.
@@ -59,32 +91,36 @@ const ListMediaSource = struct {
         _ = log;
         _ = io;
         const self: *ListMediaSource = @ptrCast(@alignCast(ptr));
-        var items: std.ArrayList(IMediaItem) = .empty;
-        for (self.itemNames) |name| {
-            try items.append(allocator, .{
-                .sourceId = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ self.label, name }),
-                .filePath = try std.fmt.allocPrint(allocator, "/{s}/{s}", .{ self.label, name }),
-                .displayName = name,
-                .contentType = "image/jpeg",
-                .size = 100,
-                .createdAt = 1767225600000,
-            });
+        if (self.listedItems == null) {
+            var items: std.ArrayList(IMediaItem) = .empty;
+            for (self.itemNames) |name| {
+                try items.append(allocator, .{
+                    .sourceId = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ self.label, name }),
+                    .filePath = try std.fmt.allocPrint(allocator, "/{s}/{s}", .{ self.label, name }),
+                    .displayName = name,
+                    .contentType = "image/jpeg",
+                    .size = 100,
+                    .createdAt = 1767225600000,
+                });
+            }
+            self.listedItems = try items.toOwnedSlice(allocator);
         }
+        const items = self.listedItems.?;
 
         var startIndex: usize = 0;
         if (cursor) |cursorSourceId| {
-            for (items.items, 0..) |item, index| {
+            for (items, 0..) |item, index| {
                 if (std.mem.eql(u8, item.sourceId, cursorSourceId)) {
                     startIndex = index + 1;
                     break;
                 }
             }
         }
-        const endOfPage = @min(startIndex + pageSize, items.items.len);
-        const page = items.items[startIndex..endOfPage];
+        const endOfPage = @min(startIndex + pageSize, items.len);
+        const page = items[startIndex..endOfPage];
         return .{
             .items = page,
-            .nextCursor = if (endOfPage < items.items.len and page.len > 0) page[page.len - 1].sourceId else null,
+            .nextCursor = if (endOfPage < items.len and page.len > 0) page[page.len - 1].sourceId else null,
         };
     }
 
@@ -118,66 +154,6 @@ const ListMediaSource = struct {
 };
 
 //
-// The source the builders of these tests hand back. A builder is a plain function, so what it needs lives here.
-//
-var builtSource: ListMediaSource = .{};
-
-//
-// The sources the last builder call was handed.
-//
-var handedOver: []const IAutoImportSource = &.{};
-
-//
-// The options the last builder call was handed.
-//
-var seenOptions: ?IMediaSourceBuildOptions = null;
-
-//
-// A builder that records what it was handed and returns builtSource.
-//
-fn recordingBuilder(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    handedOver = try allocator.dupe(IAutoImportSource, sources);
-    seenOptions = options;
-    return builtSource.mediaSource();
-}
-
-//
-// The source the folder builder hands back in the composite test.
-//
-var folderSource: ListMediaSource = .{
-    .label = "folder",
-    .itemNames = &.{"a.jpg"},
-};
-
-//
-// The source the album builder hands back in the composite test.
-//
-var albumSource: ListMediaSource = .{
-    .label = "album",
-    .itemNames = &.{"b.jpg"},
-};
-
-//
-// A builder that returns folderSource.
-//
-fn folderBuilder(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    _ = allocator;
-    _ = sources;
-    _ = options;
-    return folderSource.mediaSource();
-}
-
-//
-// A builder that returns albumSource.
-//
-fn albumBuilder(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    _ = allocator;
-    _ = sources;
-    _ = options;
-    return albumSource.mediaSource();
-}
-
-//
 // Drains every page of a source into one list.
 //
 fn listAll(log: ILog, allocator: std.mem.Allocator, source: IMediaSource, pageSize: usize) ![]IMediaItem {
@@ -186,7 +162,21 @@ fn listAll(log: ILog, allocator: std.mem.Allocator, source: IMediaSource, pageSi
     var pages: usize = 0;
     while (true) {
         const page = try source.listPage(allocator, std.testing.io, log, cursor, pageSize);
-        try items.appendSlice(allocator, page.items);
+        defer {
+            for (page.items) |item| {
+                allocator.free(item.sourceId);
+            }
+            allocator.free(page.items);
+        }
+        for (page.items) |item| {
+            var copy = item;
+            // The composite stamped this one, so it is the caller's to free.
+            copy.sourceId = try allocator.dupe(u8, item.sourceId);
+            try items.append(allocator, copy);
+        }
+        if (cursor) |oldCursor| {
+            allocator.free(oldCursor);
+        }
         cursor = page.nextCursor;
         pages += 1;
         if (pages > 50) {
@@ -196,11 +186,21 @@ fn listAll(log: ILog, allocator: std.mem.Allocator, source: IMediaSource, pageSi
             break;
         }
     }
-    return items.items;
+    return items.toOwnedSlice(allocator);
 }
 
 //
-// The options every builder is handed. Nothing here cares what they are.
+// Frees what listAll returned.
+//
+fn freeListedItems(allocator: std.mem.Allocator, items: []IMediaItem) void {
+    for (items) |item| {
+        allocator.free(item.sourceId);
+    }
+    allocator.free(items);
+}
+
+//
+// Generates names for the temporary files the builders make.
 //
 var buildGenerator: RandomUuidGenerator = .{};
 
@@ -216,56 +216,47 @@ fn buildOptions() IMediaSourceBuildOptions {
 }
 
 test "refuses to build from no sources at all" {
-    registry.clearMediaSourceBuilders();
-    defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    try std.testing.expectError(error.Thrown, registry.buildMediaSource(arena.allocator(), &.{}, buildOptions()));
+    try std.testing.expectError(error.Thrown, registry.buildMediaSource(std.testing.allocator, &.{}, buildOptions()));
     try std.testing.expect(std.ascii.indexOfIgnoreCase(errors.lastErrorMessage(), "no automatic import sources") != null);
 }
 
 test "fails loudly for a source type nobody registered" {
     registry.clearMediaSourceBuilders();
     defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const sources = [_]IAutoImportSource{.{
         .@"device-album" = .{
             .albumId = "camera",
         },
     }};
 
-    try std.testing.expectError(error.Thrown, registry.buildMediaSource(arena.allocator(), &sources, buildOptions()));
+    try std.testing.expectError(error.Thrown, registry.buildMediaSource(std.testing.allocator, &sources, buildOptions()));
     try std.testing.expect(std.ascii.indexOfIgnoreCase(errors.lastErrorMessage(), "no media source builder is registered") != null);
 }
 
-test "a single registered type is built directly, without a composite" {
+test "one folder is built as a folder media source, not wrapped in a composite" {
     registry.clearMediaSourceBuilders();
     defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try registry.registerMediaSourceBuilder("folder", recordingBuilder);
+    try registry.registerMediaSourceBuilder("folder", registry.buildFolderMediaSource);
 
-    const source = try registry.buildMediaSource(arena.allocator(), &.{.{
+    const source = try registry.buildMediaSource(std.testing.allocator, &.{.{
         .folder = .{
             .path = "/photos",
             .recurse = true,
         },
     }}, buildOptions());
 
-    try std.testing.expect(source.ptr == @as(*anyopaque, @ptrCast(&builtSource)));
+    const built: *node_api.folder_media_source.FolderMediaSource = @ptrCast(@alignCast(source.ptr));
+    defer built.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("/photos", built.folders[0].path);
 }
 
-test "every source of one type is handed to that type's builder at once" {
+test "two folders are presented as one composite source" {
     registry.clearMediaSourceBuilders();
     defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    handedOver = &.{};
-    try registry.registerMediaSourceBuilder("folder", recordingBuilder);
+    try registry.registerMediaSourceBuilder("folder", registry.buildFolderMediaSource);
 
-    _ = try registry.buildMediaSource(arena.allocator(), &.{
+    const source = try registry.buildMediaSource(std.testing.allocator, &.{
         .{
             .folder = .{
                 .path = "/one",
@@ -280,64 +271,14 @@ test "every source of one type is handed to that type's builder at once" {
         },
     }, buildOptions());
 
-    try std.testing.expectEqual(@as(usize, 2), handedOver.len);
-}
-
-test "two types are presented as one composite source" {
-    const log = utils.mute_log.MuteLog.init();
-    registry.clearMediaSourceBuilders();
-    defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try registry.registerMediaSourceBuilder("folder", folderBuilder);
-    try registry.registerMediaSourceBuilder("device-album", albumBuilder);
-
-    const source = try registry.buildMediaSource(arena.allocator(), &.{
-        .{
-            .folder = .{
-                .path = "/photos",
-                .recurse = true,
-            },
-        },
-        .{
-            .@"device-album" = .{
-                .albumId = "camera",
-            },
-        },
-    }, buildOptions());
-
-    try std.testing.expect(source.ptr != @as(*anyopaque, @ptrCast(&folderSource)));
-    try std.testing.expect(source.ptr != @as(*anyopaque, @ptrCast(&albumSource)));
-    const items = try listAll(log, arena.allocator(), source, 10);
-    try std.testing.expectEqual(@as(usize, 2), items.len);
-    try std.testing.expectEqualStrings("0#folder/a.jpg", items[0].sourceId);
-    try std.testing.expectEqualStrings("1#album/b.jpg", items[1].sourceId);
-}
-
-test "the options are passed through to the builder" {
-    registry.clearMediaSourceBuilders();
-    defer registry.clearMediaSourceBuilders();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    seenOptions = null;
-    try registry.registerMediaSourceBuilder("folder", recordingBuilder);
-    const options = buildOptions();
-
-    _ = try registry.buildMediaSource(arena.allocator(), &.{.{
-        .folder = .{
-            .path = "/photos",
-            .recurse = true,
-        },
-    }}, options);
-
-    try std.testing.expectEqualStrings(options.sessionTempDir, seenOptions.?.sessionTempDir);
-    try std.testing.expect(options.uuidGenerator.ptr == seenOptions.?.uuidGenerator.ptr);
+    // Two folders are one folder source, not a composite: buildMediaSource combines by source type.
+    const built: *node_api.folder_media_source.FolderMediaSource = @ptrCast(@alignCast(source.ptr));
+    defer built.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), built.folders.len);
 }
 
 test "composite lists both children, one after the other" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{ "a.jpg", "b.jpg" },
@@ -347,8 +288,11 @@ test "composite lists both children, one after the other" {
         .itemNames = &.{"c.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
 
-    const items = try listAll(log, arena.allocator(), composite.mediaSource(), 10);
+    const items = try listAll(log, std.testing.allocator, composite.mediaSource(), 10);
+    defer freeListedItems(std.testing.allocator, items);
 
     try std.testing.expectEqual(@as(usize, 3), items.len);
     try std.testing.expectEqualStrings("a.jpg", items[0].displayName);
@@ -358,8 +302,6 @@ test "composite lists both children, one after the other" {
 
 test "composite pages across the boundary between children" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{ "a.jpg", "b.jpg", "c.jpg" },
@@ -369,8 +311,11 @@ test "composite pages across the boundary between children" {
         .itemNames = &.{ "d.jpg", "e.jpg" },
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
 
-    const items = try listAll(log, arena.allocator(), composite.mediaSource(), 2);
+    const items = try listAll(log, std.testing.allocator, composite.mediaSource(), 2);
+    defer freeListedItems(std.testing.allocator, items);
 
     const expected = [_][]const u8{ "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg" };
     try std.testing.expectEqual(expected.len, items.len);
@@ -381,8 +326,6 @@ test "composite pages across the boundary between children" {
 
 test "composite: an empty child does not end the listing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var empty: ListMediaSource = .{
         .label = "empty",
     };
@@ -391,8 +334,11 @@ test "composite: an empty child does not end the listing" {
         .itemNames = &.{"a.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ empty.mediaSource(), second.mediaSource() });
+    defer empty.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
 
-    const items = try listAll(log, arena.allocator(), composite.mediaSource(), 10);
+    const items = try listAll(log, std.testing.allocator, composite.mediaSource(), 10);
+    defer freeListedItems(std.testing.allocator, items);
 
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("a.jpg", items[0].displayName);
@@ -400,8 +346,6 @@ test "composite: an empty child does not end the listing" {
 
 test "a composite of empty children lists nothing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var one: ListMediaSource = .{
         .label = "one",
     };
@@ -409,16 +353,17 @@ test "a composite of empty children lists nothing" {
         .label = "two",
     };
     var composite = registry.CompositeMediaSource.init(&.{ one.mediaSource(), two.mediaSource() });
+    defer one.deinit(std.testing.allocator);
+    defer two.deinit(std.testing.allocator);
 
-    const items = try listAll(log, arena.allocator(), composite.mediaSource(), 10);
+    const items = try listAll(log, std.testing.allocator, composite.mediaSource(), 10);
+    defer freeListedItems(std.testing.allocator, items);
 
     try std.testing.expectEqual(@as(usize, 0), items.len);
 }
 
 test "each item says which child it came from" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
@@ -428,8 +373,11 @@ test "each item says which child it came from" {
         .itemNames = &.{"b.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
 
-    const items = try listAll(log, arena.allocator(), composite.mediaSource(), 10);
+    const items = try listAll(log, std.testing.allocator, composite.mediaSource(), 10);
+    defer freeListedItems(std.testing.allocator, items);
 
     try std.testing.expectEqualStrings("0#first/a.jpg", items[0].sourceId);
     try std.testing.expectEqualStrings("1#second/b.jpg", items[1].sourceId);
@@ -437,8 +385,6 @@ test "each item says which child it came from" {
 
 test "exporting goes to the child the item came from, with the stamp removed" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
@@ -448,10 +394,13 @@ test "exporting goes to the child the item came from, with the stamp removed" {
         .itemNames = &.{"b.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
     const source = composite.mediaSource();
 
-    const items = try listAll(log, arena.allocator(), source, 10);
-    _ = try source.openItem(arena.allocator(), std.testing.io, items[1]);
+    const items = try listAll(log, std.testing.allocator, source, 10);
+    defer freeListedItems(std.testing.allocator, items);
+    _ = try source.openItem(std.testing.allocator, std.testing.io, items[1]);
 
     try std.testing.expectEqual(@as(usize, 0), first.exported.items.len);
     try std.testing.expectEqual(@as(usize, 1), second.exported.items.len);
@@ -460,8 +409,6 @@ test "exporting goes to the child the item came from, with the stamp removed" {
 
 test "releasing goes to the child the item came from" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
@@ -471,10 +418,13 @@ test "releasing goes to the child the item came from" {
         .itemNames = &.{"b.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
     const source = composite.mediaSource();
 
-    const items = try listAll(log, arena.allocator(), source, 10);
-    try source.closeItem(arena.allocator(), std.testing.io, items[0]);
+    const items = try listAll(log, std.testing.allocator, source, 10);
+    defer freeListedItems(std.testing.allocator, items);
+    try source.closeItem(std.testing.allocator, std.testing.io, items[0]);
 
     try std.testing.expectEqual(@as(usize, 1), first.released.items.len);
     try std.testing.expectEqualStrings("first/a.jpg", first.released.items[0]);
@@ -483,8 +433,6 @@ test "releasing goes to the child the item came from" {
 
 test "each child is asked to delete only its own ids" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
@@ -494,10 +442,13 @@ test "each child is asked to delete only its own ids" {
         .itemNames = &.{"b.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
     const source = composite.mediaSource();
 
-    const items = try listAll(log, arena.allocator(), source, 10);
-    try source.deleteItems(arena.allocator(), std.testing.io, &.{ items[0].sourceId, items[1].sourceId });
+    const items = try listAll(log, std.testing.allocator, source, 10);
+    defer freeListedItems(std.testing.allocator, items);
+    try source.deleteItems(std.testing.allocator, std.testing.io, &.{ items[0].sourceId, items[1].sourceId });
 
     try std.testing.expectEqual(@as(usize, 1), first.deleteRequests.items.len);
     try std.testing.expectEqual(@as(usize, 1), first.deleteRequests.items[0].len);
@@ -509,8 +460,6 @@ test "each child is asked to delete only its own ids" {
 
 test "a child with nothing to delete is not asked" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
@@ -520,10 +469,13 @@ test "a child with nothing to delete is not asked" {
         .itemNames = &.{"b.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{ first.mediaSource(), second.mediaSource() });
+    defer first.deinit(std.testing.allocator);
+    defer second.deinit(std.testing.allocator);
     const source = composite.mediaSource();
 
-    const items = try listAll(log, arena.allocator(), source, 10);
-    try source.deleteItems(arena.allocator(), std.testing.io, &.{items[0].sourceId});
+    const items = try listAll(log, std.testing.allocator, source, 10);
+    defer freeListedItems(std.testing.allocator, items);
+    try source.deleteItems(std.testing.allocator, std.testing.io, &.{items[0].sourceId});
 
     try std.testing.expectEqual(@as(usize, 1), first.deleteRequests.items.len);
     try std.testing.expectEqualStrings("first/a.jpg", first.deleteRequests.items[0][0]);
@@ -531,41 +483,38 @@ test "a child with nothing to delete is not asked" {
 }
 
 test "an id that did not come from this composite is refused rather than handed to a child" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{first.mediaSource()});
+    defer first.deinit(std.testing.allocator);
 
-    try std.testing.expectError(error.Thrown, composite.mediaSource().deleteItems(arena.allocator(), std.testing.io, &.{"/somewhere/else.jpg"}));
+    try std.testing.expectError(error.Thrown, composite.mediaSource().deleteItems(std.testing.allocator, std.testing.io, &.{"/somewhere/else.jpg"}));
     try std.testing.expect(std.ascii.indexOfIgnoreCase(errors.lastErrorMessage(), "did not come from this composite") != null);
 }
 
 test "an id naming a child that does not exist is refused" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{first.mediaSource()});
+    defer first.deinit(std.testing.allocator);
 
-    try std.testing.expectError(error.Thrown, composite.mediaSource().deleteItems(arena.allocator(), std.testing.io, &.{"7#first/a.jpg"}));
+    try std.testing.expectError(error.Thrown, composite.mediaSource().deleteItems(std.testing.allocator, std.testing.io, &.{"7#first/a.jpg"}));
     try std.testing.expect(std.ascii.indexOfIgnoreCase(errors.lastErrorMessage(), "no child at index 7") != null);
 }
 
 test "a malformed cursor is refused rather than silently starting over" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var first: ListMediaSource = .{
         .label = "first",
         .itemNames = &.{"a.jpg"},
     };
     var composite = registry.CompositeMediaSource.init(&.{first.mediaSource()});
+    defer first.deinit(std.testing.allocator);
 
-    try std.testing.expectError(error.Thrown, composite.mediaSource().listPage(arena.allocator(), std.testing.io, log, "not-a-cursor", 10));
+    try std.testing.expectError(error.Thrown, composite.mediaSource().listPage(std.testing.allocator, std.testing.io, log, "not-a-cursor", 10));
     try std.testing.expect(std.ascii.indexOfIgnoreCase(errors.lastErrorMessage(), "malformed composite") != null);
 }

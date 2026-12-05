@@ -35,11 +35,74 @@ pub fn groupOpsByDatabaseId(allocator: std.mem.Allocator, ops: []const IDatabase
 }
 
 //
-// Reads a JSON value as a BSON value.
+// Reads a JSON value as a BSON value. The strings and keys are borrowed from the JSON value, which must outlive the
+// value; the documents' field arrays and the arrays' element arrays are allocated, and freed with
+// deinitBorrowedValue.
 //
 fn toBsonValue(allocator: std.mem.Allocator, value: std.json.Value) !BsonValue {
-    const text = try std.json.Stringify.valueAlloc(allocator, value, .{});
-    return serialization_zig.json_parse.jsonParse(allocator, text);
+    switch (value) {
+        .null => return .null,
+        .bool => |boolean| return .{ .boolean = boolean },
+        .integer => |integer| return .{ .number = @floatFromInt(integer) },
+        .float => |float| return .{ .number = float },
+        .number_string => |text| return .{ .number = try std.fmt.parseFloat(f64, text) },
+        .string => |text| return .{ .string = text },
+        .array => |items| {
+            const elements = try allocator.alloc(BsonValue, items.items.len);
+            var initialized: usize = 0;
+            errdefer {
+                for (elements[0..initialized]) |*element| {
+                    deinitBorrowedValue(element, allocator);
+                }
+                allocator.free(elements);
+            }
+            for (items.items, 0..) |item, index| {
+                elements[index] = try toBsonValue(allocator, item);
+                initialized += 1;
+            }
+            return .{
+                .array = elements,
+            };
+        },
+        .object => |object| {
+            var document: BsonDocument = .empty;
+            errdefer document.deinitFields(allocator);
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                const converted = try toBsonValue(allocator, entry.value_ptr.*);
+                document.put(allocator, entry.key_ptr.*, converted) catch |err| {
+                    var freeable = converted;
+                    deinitBorrowedValue(&freeable, allocator);
+                    return err;
+                };
+            }
+            return .{
+                .document = document,
+            };
+        },
+    }
+}
+
+//
+// Frees the documents and arrays of a value built by toBsonValue: the field arrays and element arrays it allocated.
+// The strings and keys are borrowed from the JSON the value was built from, so they are not freed.
+//
+fn deinitBorrowedValue(value: *BsonValue, allocator: std.mem.Allocator) void {
+    switch (value.*) {
+        .document => |*document| {
+            for (document.fields.items) |*field| {
+                deinitBorrowedValue(&field.value, allocator);
+            }
+            document.fields.deinit(allocator);
+        },
+        .array => |elements| {
+            for (elements) |*element| {
+                deinitBorrowedValue(element, allocator);
+            }
+            allocator.free(elements);
+        },
+        else => {},
+    }
 }
 
 //
@@ -70,6 +133,12 @@ pub fn applyMetadataDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: I
             .set => |setOp| {
                 // Every field except _id: the record is addressed by recordId, so an _id in the fields is ignored.
                 var updates: BsonDocument = .empty;
+                defer updates.deinitFields(allocator);
+                defer {
+                    for (updates.fields.items) |*field| {
+                        deinitBorrowedValue(&field.value, allocator);
+                    }
+                }
                 var iterator = setOp.fields.iterator();
                 while (iterator.next()) |entry| {
                     if (std.mem.eql(u8, entry.key_ptr.*, "_id")) {
@@ -82,17 +151,20 @@ pub fn applyMetadataDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: I
                 });
             },
             .push => |pushOp| {
-                const existing = try metadataCollection.getOne(io, log, op.recordId) orelse {
+                var existing = try metadataCollection.getOne(io, log, op.recordId) orelse {
                     return errors.throwError("Cannot push: metadata record \"{s}\" does not exist.", .{op.recordId});
                 };
+                defer existing.deinitFields(allocator);
                 const previous = existing.get(pushOp.field);
                 var asArray: std.ArrayList(BsonValue) = .empty;
+                defer asArray.deinit(allocator);
                 if (previous) |previousValue| {
                     if (previousValue == .array) {
                         try asArray.appendSlice(allocator, previousValue.array);
                     }
                 }
-                const value = try toBsonValue(allocator, pushOp.value);
+                var value = try toBsonValue(allocator, pushOp.value);
+                defer deinitBorrowedValue(&value, allocator);
                 var included = false;
                 for (asArray.items) |item| {
                     if (isSameValue(item, value)) {
@@ -104,18 +176,22 @@ pub fn applyMetadataDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: I
                     try asArray.append(allocator, value);
                 }
                 var partial: BsonDocument = .empty;
+                defer partial.deinitFields(allocator);
                 try partial.put(allocator, pushOp.field, .{
                     .array = asArray.items,
                 });
                 _ = try metadataCollection.updateOne(io, log, op.recordId, partial, .{});
             },
             .pull => |pullOp| {
-                const existing = try metadataCollection.getOne(io, log, op.recordId) orelse {
+                var existing = try metadataCollection.getOne(io, log, op.recordId) orelse {
                     return errors.throwError("Cannot pull: metadata record \"{s}\" does not exist.", .{op.recordId});
                 };
+                defer existing.deinitFields(allocator);
                 const previous = existing.get(pullOp.field);
-                const value = try toBsonValue(allocator, pullOp.value);
+                var value = try toBsonValue(allocator, pullOp.value);
+                defer deinitBorrowedValue(&value, allocator);
                 var filtered: std.ArrayList(BsonValue) = .empty;
+                defer filtered.deinit(allocator);
                 if (previous) |previousValue| {
                     if (previousValue == .array) {
                         for (previousValue.array) |item| {
@@ -126,6 +202,7 @@ pub fn applyMetadataDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: I
                     }
                 }
                 var partial: BsonDocument = .empty;
+                defer partial.deinitFields(allocator);
                 try partial.put(allocator, pullOp.field, .{
                     .array = filtered.items,
                 });
@@ -143,16 +220,25 @@ pub fn applyMetadataDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: I
 // parameter values; the lock is released before the failure of the try block is returned, as the finally block does.)
 //
 pub fn applyDatabaseOps(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, uuidGenerator: IUuidGenerator, timestampProvider: ITimestampProvider, sessionId: []const u8, ops: []const IDatabaseOp, host: ?utils.native_caller.INativeCaller) !void {
+    _ = host;
     if (ops.len == 0) {
         return;
     }
 
-    const groups = try groupOpsByDatabaseId(allocator, ops);
+    var groups = try groupOpsByDatabaseId(allocator, ops);
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(allocator);
+        }
+        groups.deinit(allocator);
+    }
     for (groups.keys(), groups.values()) |databasePath, pathOps| {
-        const created = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, databasePath, null, null);
+        var created = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, databasePath, null, null);
+        defer created.deinit(allocator);
         const rawStorage = created.rawStorage;
-        const assetStorage = try media_file_database.createLazyDatabaseStorage(allocator, io, log, baseDir, databasePath, null, null, host);
-        const database = try media_file_database.createMediaFileDatabase(allocator, assetStorage, uuidGenerator, timestampProvider);
+        const assetStorage = created.storage;
+        var database = try media_file_database.createMediaFileDatabase(allocator, assetStorage, uuidGenerator, timestampProvider);
+        defer database.deinit();
         try media_file_database.loadSortIndexes(allocator, log, assetStorage, database.metadataCollection);
 
         if (!try api.write_lock.acquireWriteLock(allocator, io, log, rawStorage, sessionId, 3)) {

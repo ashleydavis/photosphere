@@ -120,7 +120,10 @@ fn toJsonValue(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
     const text = try std.json.Stringify.valueAlloc(allocator, value, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    // Numbers are kept as their text, which the caller frees with the rest of the value; reading them would drop the text they are
+    // parsed from.
+    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{ .parse_numbers = false });
 }
 
 //
@@ -153,6 +156,7 @@ pub fn planAutoImportHandler(
     context: ITaskContext,
 ) anyerror!std.json.Value {
     const read = try readConfig(allocator, io, log, context.configPath);
+    defer read.config.deinit(allocator);
     const contents = read.config.autoImport;
     // Where a pass gets its photos when the user has chosen none: the whole photo library where the
     // platform has a device one, and the machine's own photo folders elsewhere. The caller says which,
@@ -160,48 +164,83 @@ pub fn planAutoImportHandler(
     // few filesystem calls a pass would otherwise pay for.
     const has_device_photo_library = capabilityOf(data, "hasDevicePhotoLibrary");
     var default_sources: []const api.auto_import.IAutoImportSource = &api.auto_import.WHOLE_LIBRARY_SOURCES;
-    if (!has_device_photo_library and contents.settings.sources.len == 0) {
-        default_sources = try api.auto_import.foldersAsSources(allocator, try node_utils.photo_folders.getDefaultPhotoFolders(allocator, io));
+    var owned_default_sources: ?[]const api.auto_import.IAutoImportSource = null;
+    var default_folder_paths: ?[]const []const u8 = null;
+    defer {
+        if (owned_default_sources) |sources| {
+            allocator.free(sources);
+        }
+        if (default_folder_paths) |paths| {
+            for (paths) |path| {
+                allocator.free(path);
+            }
+            allocator.free(paths);
+        }
     }
-    var plan = try planAutoImport(allocator, try autoImportSettingsToJson(allocator, contents.settings), contents.defaultDatabasePath, default_sources);
+    if (!has_device_photo_library and contents.settings.sources.len == 0) {
+        default_folder_paths = try node_utils.photo_folders.getDefaultPhotoFolders(allocator, io);
+        owned_default_sources = try api.auto_import.foldersAsSources(allocator, default_folder_paths.?);
+        default_sources = owned_default_sources.?;
+    }
+    var stored_settings_json = try autoImportSettingsToJson(allocator, contents.settings);
+    defer api.auto_import_settings.deinitAutoImportJson(allocator, &stored_settings_json);
+    var plan = try planAutoImport(allocator, stored_settings_json, contents.defaultDatabasePath, default_sources);
+    defer allocator.free(plan.settings.sources);
     // Where the default database is made is a folder of the app's databases directory when the caller names one. A caller whose working
     // directory is not the app's data directory has to, because a relative path would be made wherever that is.
+    var owned_database_path: ?[]const u8 = null;
+    defer if (owned_database_path) |path| allocator.free(path);
     if (plan.isNewDefault) {
         if (data == .object) {
             if (data.object.get("appDataPath")) |appDataPath| {
                 if (appDataPath == .string) {
-                    plan.databasePath = try node_utils.path.join(allocator, &.{ appDataPath.string, api.auto_import.DEFAULT_DATABASE_FOLDER_NAME });
+                    owned_database_path = try node_utils.path.join(allocator, &.{ appDataPath.string, api.auto_import.DEFAULT_DATABASE_FOLDER_NAME });
+                    plan.databasePath = owned_database_path.?;
                 }
             }
         }
     }
 
     var steps: std.ArrayList(IAutoImportPassStep) = .empty;
+    defer {
+        for (steps.items) |*step| {
+            node_utils.fs.deinitJsonValue(allocator, &step.data);
+        }
+        steps.deinit(allocator);
+    }
 
     if (plan.shouldRun) {
         if (plan.isNewDefault) {
             // Made and recorded before the import rather than after, because an import that fails
             // must not leave the next pass creating the database a second time on top of the one
             // that is already there. The same task the desktop app runs to make this database.
-            try steps.append(allocator, .{
-                .@"type" = "create-default-database",
-                .data = try toJsonValue(allocator, ICreateDefaultDatabaseStepData{
-                    .databasePath = plan.databasePath,
-                    .configPath = context.configPath,
+            const create_data = try toJsonValue(allocator, ICreateDefaultDatabaseStepData{
+                .databasePath = plan.databasePath,
+                .configPath = context.configPath,
 
-                    // The user switched automatic import on and photos are about to start arriving
-                    // in this database, so it is the one they should be looking at.
-                    .open = true,
-                }),
+                // The user switched automatic import on and photos are about to start arriving
+                // in this database, so it is the one they should be looking at.
+                .open = true,
             });
+            steps.append(allocator, .{
+                .@"type" = "create-default-database",
+                .data = create_data,
+            }) catch |err| {
+                var owned = create_data;
+                node_utils.fs.deinitJsonValue(allocator, &owned);
+                return err;
+            };
         }
 
         // The options of the import: that it is automatic, then the settings (`{ auto: true, ...plan.settings }`).
         var options: std.json.ObjectMap = .empty;
+        defer options.deinit(allocator);
         try options.put(allocator, "auto", .{
             .bool = true,
         });
-        var settingsIterator = (try autoImportSettingsToJson(allocator, plan.settings)).object.iterator();
+        var plan_settings_json = try autoImportSettingsToJson(allocator, plan.settings);
+        defer api.auto_import_settings.deinitAutoImportJson(allocator, &plan_settings_json);
+        var settingsIterator = plan_settings_json.object.iterator();
         while (settingsIterator.next()) |entry| {
             try options.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
         }
@@ -209,35 +248,46 @@ pub fn planAutoImportHandler(
         // One import task per pass, the same kind of task a manual import runs. It reads its sources
         // to the end and finishes, which is what makes a pass a pass: the loop above it decides when
         // the next one starts.
-        try steps.append(allocator, .{
-            .@"type" = "import-assets",
-            .data = try toJsonValue(allocator, IImportAssetsStepData{
-                .paths = &.{},
-                .storageDescriptor = .{
-                    .databasePath = plan.databasePath,
-                },
-                .sessionId = try context.uuidGenerator.generate(allocator, io),
-                .dryRun = false,
-                .options = .{
-                    .object = options,
-                },
-                // Named here rather than in native code, so a mobile's row reads the same as a
-                // desktop's. No cancel source: the pass is queued by the native driver under a
-                // source of its own that the WebView never learns, and automatic import is switched
-                // off from Settings.
-                .job = .{
-                    .id = try std.fmt.allocPrint(allocator, "auto-import:{s}", .{plan.databasePath}),
-                    .name = "Automatic import",
-                },
-            }),
+        const session_id = try context.uuidGenerator.generate(allocator, io);
+        defer allocator.free(session_id);
+        const job_id = try std.fmt.allocPrint(allocator, "auto-import:{s}", .{plan.databasePath});
+        defer allocator.free(job_id);
+        const import_data = try toJsonValue(allocator, IImportAssetsStepData{
+            .paths = &.{},
+            .storageDescriptor = .{
+                .databasePath = plan.databasePath,
+            },
+            .sessionId = session_id,
+            .dryRun = false,
+            .options = .{
+                .object = options,
+            },
+            // Named here rather than in native code, so a mobile's row reads the same as a
+            // desktop's. No cancel source: the pass is queued by the native driver under a
+            // source of its own that the WebView never learns, and automatic import is switched
+            // off from Settings.
+            .job = .{
+                .id = job_id,
+                .name = "Automatic import",
+            },
         });
+        steps.append(allocator, .{
+            .@"type" = "import-assets",
+            .data = import_data,
+        }) catch |err| {
+            var owned = import_data;
+            node_utils.fs.deinitJsonValue(allocator, &owned);
+            return err;
+        };
     }
 
+    var result_settings_json = try autoImportSettingsToJson(allocator, plan.settings);
+    defer api.auto_import_settings.deinitAutoImportJson(allocator, &result_settings_json);
     return toJsonValue(allocator, IPlanAutoImportResult{
         .shouldRun = plan.shouldRun,
         .databasePath = plan.databasePath,
         .isNewDefault = plan.isNewDefault,
-        .settings = try autoImportSettingsToJson(allocator, plan.settings),
+        .settings = result_settings_json,
         .pauseBetweenRunsMs = contents.pauseBetweenRunsMs,
         .steps = steps.items,
     });

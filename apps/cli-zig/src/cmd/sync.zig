@@ -87,8 +87,18 @@ pub fn configOrigin(config: ?std.json.Value) ?[]const u8 {
 //
 fn similarNamesList(allocator: std.mem.Allocator, similarKeyNames: []const []const u8) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (lines.items) |line| {
+            allocator.free(line);
+        }
+        lines.deinit(allocator);
+    }
     for (similarKeyNames) |similarName| {
-        try lines.append(allocator, try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{try pc.cyan(allocator, similarName)}));
+        const colored = try pc.cyan(allocator, similarName);
+        defer allocator.free(colored);
+        const line = try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{colored});
+        errdefer allocator.free(line);
+        try lines.append(allocator, line);
     }
     return std.mem.join(allocator, "\n", lines.items);
 }
@@ -132,7 +142,7 @@ const ISyncWatchState = struct {
     //
     // Stops the watch when the process is told to terminate.
     //
-    fn stop(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
+    fn stop(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
         _ = io;
         _ = exitCode;
         const self: *ISyncWatchState = @ptrCast(@alignCast(context.?));
@@ -157,12 +167,21 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
         .verbose = options.base.verbose,
         .yes = options.base.yes,
     };
-    const source = try loadDatabase(allocator, io, log, options.base.db, &sourceOptions, uuidGenerator, timestampProvider, sessionId, false);
+    var source = try loadDatabase(allocator, io, log, options.base.db, &sourceOptions, uuidGenerator, timestampProvider, sessionId, false);
+    defer source.deinit(allocator);
 
+    var config: ?std.json.Parsed(std.json.Value) = null;
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     var destPathOption = options.dest;
     if (destPathOption == null) {
-        const config = try loadDatabaseConfig(allocator, io, log, source.rawAssetStorage);
-        destPathOption = configOrigin(config);
+        config = try loadDatabaseConfig(allocator, io, log, source.rawAssetStorage);
+        if (config) |parsed| {
+            destPathOption = configOrigin(parsed.value);
+        }
         if (destPathOption == null) {
             const cwd = if (isSet(options.base.cwd)) options.base.cwd.? else try std.process.currentPathAlloc(io, allocator);
             destPathOption = try getDirectoryForCommand(allocator, io, log, .existing, nonInteractive, cwd);
@@ -171,8 +190,16 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     const destPath = destPathOption.?;
 
     log.info("Starting database sync operation...");
-    log.info(try std.fmt.allocPrint(allocator, "  Source:    {s}", .{try pc.cyan(allocator, if (isSet(options.base.db)) options.base.db.? else ".")}));
-    log.info(try std.fmt.allocPrint(allocator, "  Target:    {s}", .{try pc.cyan(allocator, destPath)}));
+    const message_174_1 = try pc.cyan(allocator, if (isSet(options.base.db)) options.base.db.? else ".");
+    defer allocator.free(message_174_1);
+    const message_174_2 = try std.fmt.allocPrint(allocator, "  Source:    {s}", .{message_174_1});
+    defer allocator.free(message_174_2);
+    log.info(message_174_2);
+    const message_175_1 = try pc.cyan(allocator, destPath);
+    defer allocator.free(message_175_1);
+    const message_175_2 = try std.fmt.allocPrint(allocator, "  Target:    {s}", .{message_175_1});
+    defer allocator.free(message_175_2);
+    log.info(message_175_2);
     log.info("");
 
     // Check if destination database exists and handle encryption (storage scoped to db root, paths use .db/...)
@@ -180,7 +207,9 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
         _ = try configureS3IfNeeded(allocator, io, log, nonInteractive);
     }
 
-    const destMetadataStorage = (try createStorageForPath(allocator, io, destPath, null)).storage;
+    var destMetadataCreated = try createStorageForPath(allocator, io, destPath, null);
+    defer destMetadataCreated.deinit(allocator);
+    const destMetadataStorage = destMetadataCreated.storage;
 
     // Check if destination database exists (uses .db/files.dat from API)
     const destDbExists = try merkleTreeExists(allocator, io, destMetadataStorage);
@@ -191,17 +220,35 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
             // Database is encrypted - user must provide a key
             if (!isSet(options.destKey)) {
                 if (nonInteractive) {
-                    log.err(try pc.red(allocator, "\u{2717} The destination database is encrypted and requires a private key to access."));
-                    log.err(try pc.red(allocator, "  Please provide the private key using the --dest-key option."));
+                    const message_194_1 = try pc.red(allocator, "\u{2717} The destination database is encrypted and requires a private key to access.");
+                    defer allocator.free(message_194_1);
+                    log.err(message_194_1);
+                    const message_195_1 = try pc.red(allocator, "  Please provide the private key using the --dest-key option.");
+                    defer allocator.free(message_195_1);
+                    log.err(message_195_1);
                     log.err("");
                     log.err("Example:");
-                    log.err(try std.fmt.allocPrint(allocator, "    {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi sync --dest-key my-photos.key --dest {s}", .{destPath}))}));
-                    log.err(try std.fmt.allocPrint(allocator, "    {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi sync --dest-key <full or relative path to key> --dest {s}", .{destPath}))}));
-                    exit(io, log, 1);
+                    const message_198_1 = try std.fmt.allocPrint(allocator, "psi sync --dest-key my-photos.key --dest {s}", .{destPath});
+                    defer allocator.free(message_198_1);
+                    const message_198_2 = try pc.cyan(allocator, message_198_1);
+                    defer allocator.free(message_198_2);
+                    const message_198_3 = try std.fmt.allocPrint(allocator, "    {s}", .{message_198_2});
+                    defer allocator.free(message_198_3);
+                    log.err(message_198_3);
+                    const message_199_1 = try std.fmt.allocPrint(allocator, "psi sync --dest-key <full or relative path to key> --dest {s}", .{destPath});
+                    defer allocator.free(message_199_1);
+                    const message_199_2 = try pc.cyan(allocator, message_199_1);
+                    defer allocator.free(message_199_2);
+                    const message_199_3 = try std.fmt.allocPrint(allocator, "    {s}", .{message_199_2});
+                    defer allocator.free(message_199_3);
+                    log.err(message_199_3);
+                    exit(io, allocator, log, 1);
                 }
                 else {
                     // Interactive mode - show key selection menu
-                    log.info(try pc.yellow(allocator, "The destination database is encrypted and requires a private key to access."));
+                    const message_204_1 = try pc.yellow(allocator, "The destination database is encrypted and requires a private key to access.");
+                    defer allocator.free(message_204_1);
+                    log.info(message_204_1);
 
                     // Show menu of available keys
                     const selectedKey = try selectEncryptionKey(allocator, io, log, "Select the encryption key for the destination database:");
@@ -212,25 +259,49 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
             // Verify the key works by trying to load encryption keys
             const destKeyPems = try resolveKeyPemsWithPrompt(allocator, io, options.destKey, nonInteractive, false);
             if (destKeyPems.len == 0) {
-                log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey orelse "undefined"})));
+                const message_215_1 = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey orelse "undefined"});
+                defer allocator.free(message_215_1);
+                const message_215_2 = try pc.red(allocator, message_215_1);
+                defer allocator.free(message_215_2);
+                log.err(message_215_2);
                 const similarKeyNames = try findSimilarKeyNames(allocator, io, options.destKey.?);
-                if (similarKeyNames.len > 0) {
-                    log.info(try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{try similarNamesList(allocator, similarKeyNames)}));
+                defer {
+                    for (similarKeyNames) |similarKeyName| {
+                        allocator.free(similarKeyName);
+                    }
+                    allocator.free(similarKeyNames);
                 }
-                exit(io, log, 1);
+                if (similarKeyNames.len > 0) {
+                    const message_218_1 = try similarNamesList(allocator, similarKeyNames);
+                    defer allocator.free(message_218_1);
+                    const message_218_2 = try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{message_218_1});
+                    defer allocator.free(message_218_2);
+                    log.info(message_218_2);
+                }
+                exit(io, allocator, log, 1);
             }
             _ = loadEncryptionKeysFromPem(allocator, destKeyPems) catch |err| {
-                log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Failed to load encryption key: {s}", .{utils.errors.errorMessage(err)})));
-                log.err(try pc.red(allocator, "  Please check that the key exists. Use \"psi secrets list\" to see available keys."));
-                exit(io, log, 1);
+                const message_223_1 = try std.fmt.allocPrint(allocator, "\u{2717} Failed to load encryption key: {s}", .{utils.errors.errorMessage(err)});
+                defer allocator.free(message_223_1);
+                const message_223_2 = try pc.red(allocator, message_223_1);
+                defer allocator.free(message_223_2);
+                log.err(message_223_2);
+                const message_224_1 = try pc.red(allocator, "  Please check that the key exists. Use \"psi secrets list\" to see available keys.");
+                defer allocator.free(message_224_1);
+                log.err(message_224_1);
+                exit(io, allocator, log, 1);
             };
         }
         else {
             // Database is not encrypted
             if (isSet(options.destKey)) {
-                log.err(try pc.red(allocator, "\u{2717} You specified an encryption key, but the destination database is not encrypted."));
-                log.err(try pc.red(allocator, "  Either remove the --dest-key option, or sync to a different location."));
-                exit(io, log, 1);
+                const message_231_1 = try pc.red(allocator, "\u{2717} You specified an encryption key, but the destination database is not encrypted.");
+                defer allocator.free(message_231_1);
+                log.err(message_231_1);
+                const message_232_1 = try pc.red(allocator, "  Either remove the --dest-key option, or sync to a different location.");
+                defer allocator.free(message_232_1);
+                log.err(message_232_1);
+                exit(io, allocator, log, 1);
             }
         }
     }
@@ -239,7 +310,8 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     var targetOptions: IBaseCommandOptions = options.base;
     targetOptions.db = destPath;
     targetOptions.key = options.destKey; // Use destKey for target database
-    const target = try loadDatabase(allocator, io, log, targetOptions.db, &targetOptions, uuidGenerator, timestampProvider, sessionId, false);
+    var target = try loadDatabase(allocator, io, log, targetOptions.db, &targetOptions, uuidGenerator, timestampProvider, sessionId, false);
+    defer target.deinit(allocator);
 
     if (options.watch orelse false) {
         // Run the same sync over and over as the database changes, rather than once. Paired with
@@ -276,5 +348,5 @@ pub fn syncCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
         log.info("Databases already in sync, nothing to do.");
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

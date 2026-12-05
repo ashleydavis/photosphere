@@ -85,27 +85,27 @@ pub const StreamableHttpRoutes = struct {
     //
     // POST /mcp.
     //
-    fn postRoute(context: ?*anyopaque, request: *http_server.Request, io: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    fn postRoute(context: ?*anyopaque, request: *http_server.Request, io: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
         _ = context;
-        const headers = try readHeaders(allocator, request.http);
-        return postMcp(serverFor(request), allocator, io, request.http, headers);
+        const headers = try readHeaders(request_arena, request.http);
+        return postMcp(serverFor(request), request_arena, io, request.http, headers);
     }
 
     //
     // GET /mcp.
     //
-    fn getRoute(context: ?*anyopaque, request: *http_server.Request, io: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    fn getRoute(context: ?*anyopaque, request: *http_server.Request, io: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
         _ = context;
-        const headers = try readHeaders(allocator, request.http);
-        return getMcp(request, io, allocator, headers);
+        const headers = try readHeaders(request_arena, request.http);
+        return getMcp(request, io, request_arena, headers);
     }
 
     //
     // HEAD /mcp, which the SDK refuses.
     //
-    fn headRoute(context: ?*anyopaque, request: *http_server.Request, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    fn headRoute(context: ?*anyopaque, request: *http_server.Request, _: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
         _ = context;
-        return sendJsonErrorWithHeaders(allocator, request.http, .method_not_allowed, -32000, "Method not allowed.", &.{
+        return sendJsonErrorWithHeaders(request_arena, request.http, .method_not_allowed, -32000, "Method not allowed.", &.{
             .{
                 .name = "Allow",
                 .value = "GET, POST, DELETE",
@@ -124,67 +124,67 @@ pub const StreamableHttpRoutes = struct {
     //
     // The 404 Express sends for anything else.
     //
-    fn notFound(context: ?*anyopaque, request: *http_server.Request, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    fn notFound(context: ?*anyopaque, request: *http_server.Request, _: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
         _ = context;
-        const message = try std.fmt.allocPrint(allocator, "Cannot {s} {s}", .{ @tagName(request.method), try escapeHtml(allocator, request.path) });
-        return sendErrorPage(allocator, request.http, .not_found, message);
+        const message = try std.fmt.allocPrint(request_arena, "Cannot {s} {s}", .{ @tagName(request.method), try escapeHtml(request_arena, request.path) });
+        return sendErrorPage(request_arena, request.http, .not_found, message);
     }
 
     //
     // POST /mcp: reads the body the way `express.json()` does, and gives the messages to the server.
     //
-    fn postMcp(server: *McpServer, allocator: std.mem.Allocator, io: std.Io, request: *std.http.Server.Request, headers: IHeaders) !void {
+    fn postMcp(server: *McpServer, request_arena: std.mem.Allocator, io: std.Io, request: *std.http.Server.Request, headers: IHeaders) !void {
         // Reads a JSON body of at most 100kb, and leaves the body unset for a request that does not say it holds JSON or that has
         // no body, as `express.json()` does.
         const has_body = request.head.method.requestHasBody() and (request.head.content_length != null or request.head.transfer_encoding != .none);
         var parsed_body: ?std.json.Value = null;
         if (has_body and isJsonType(headers.content_type)) {
-            const body_buffer = try allocator.alloc(u8, 16 * 1024);
+            const body_buffer = try request_arena.alloc(u8, 16 * 1024);
             const reader = try request.readerExpectContinue(body_buffer);
-            const text = reader.allocRemaining(allocator, .limited(JSON_BODY_LIMIT)) catch |err| switch (err) {
-                error.StreamTooLong => return sendErrorPage(allocator, request, .payload_too_large, "request entity too large"),
+            const text = reader.allocRemaining(request_arena, .limited(JSON_BODY_LIMIT)) catch |err| switch (err) {
+                error.StreamTooLong => return sendErrorPage(request_arena, request, .payload_too_large, "request entity too large"),
                 else => return err,
             };
-            parsed_body = parseJsonBody(allocator, text) catch {
-                return sendErrorPage(allocator, request, .bad_request, "Unexpected token in JSON");
+            parsed_body = parseJsonBody(request_arena, text) catch {
+                return sendErrorPage(request_arena, request, .bad_request, "Unexpected token in JSON");
             };
         }
 
         // The client MUST include an Accept header, listing both application/json and text/event-stream as supported content types.
         const accept = headers.accept orelse "";
         if (std.mem.indexOf(u8, accept, "application/json") == null or std.mem.indexOf(u8, accept, "text/event-stream") == null) {
-            return sendJsonError(allocator, request, .not_acceptable, -32000, "Not Acceptable: Client must accept both application/json and text/event-stream");
+            return sendJsonError(request_arena, request, .not_acceptable, -32000, "Not Acceptable: Client must accept both application/json and text/event-stream");
         }
         if (std.mem.indexOf(u8, headers.content_type orelse "", "application/json") == null) {
-            return sendJsonError(allocator, request, .unsupported_media_type, -32000, "Unsupported Media Type: Content-Type must be application/json");
+            return sendJsonError(request_arena, request, .unsupported_media_type, -32000, "Unsupported Media Type: Content-Type must be application/json");
         }
 
         // A body `express.json()` left unset is read by the transport itself, as JSON of any kind and with no limit.
         const body = parsed_body orelse body: {
             var text: []const u8 = "";
             if (has_body) {
-                const body_buffer = try allocator.alloc(u8, 16 * 1024);
+                const body_buffer = try request_arena.alloc(u8, 16 * 1024);
                 const reader = try request.readerExpectContinue(body_buffer);
-                text = try reader.allocRemaining(allocator, .unlimited);
+                text = try reader.allocRemaining(request_arena, .unlimited);
             }
-            break :body std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}) catch {
-                return sendJsonError(allocator, request, .bad_request, -32700, "Parse error: Invalid JSON");
+            break :body std.json.parseFromSliceLeaky(std.json.Value, request_arena, text, .{}) catch {
+                return sendJsonError(request_arena, request, .bad_request, -32700, "Parse error: Invalid JSON");
             };
         };
 
         // A single message or a batch of them.
         var messages: std.ArrayList(std.json.Value) = .empty;
         if (body == .array) {
-            try messages.appendSlice(allocator, body.array.items);
+            try messages.appendSlice(request_arena, body.array.items);
         }
         else {
-            try messages.append(allocator, body);
+            try messages.append(request_arena, body);
         }
         var request_count: usize = 0;
         var initialize_count: usize = 0;
         for (messages.items) |message| {
             switch (messageKind(message)) {
-                .invalid => return sendJsonError(allocator, request, .bad_request, -32700, "Parse error: Invalid JSON-RPC message"),
+                .invalid => return sendJsonError(request_arena, request, .bad_request, -32700, "Parse error: Invalid JSON-RPC message"),
                 .request => {
                     request_count += 1;
                     if (isInitializeRequest(message)) {
@@ -195,11 +195,11 @@ pub const StreamableHttpRoutes = struct {
             }
         }
         if (initialize_count > 0 and messages.items.len > 1) {
-            return sendJsonError(allocator, request, .bad_request, -32600, "Invalid Request: Only one initialization request is allowed");
+            return sendJsonError(request_arena, request, .bad_request, -32600, "Invalid Request: Only one initialization request is allowed");
         }
         if (initialize_count == 0) {
-            if (try unsupportedProtocolVersion(allocator, headers)) |text| {
-                return sendJsonError(allocator, request, .bad_request, -32000, text);
+            if (try unsupportedProtocolVersion(request_arena, headers)) |text| {
+                return sendJsonError(request_arena, request, .bad_request, -32000, text);
             }
         }
 
@@ -212,7 +212,7 @@ pub const StreamableHttpRoutes = struct {
             });
         }
 
-        const buffer = try allocator.alloc(u8, 16 * 1024);
+        const buffer = try request_arena.alloc(u8, 16 * 1024);
         var stream = try request.respondStreaming(buffer, .{
             .respond_options = .{
                 .keep_alive = false,
@@ -232,8 +232,8 @@ pub const StreamableHttpRoutes = struct {
             if (messageKind(message) != .request) {
                 continue;
             }
-            const line = try std.json.Stringify.valueAlloc(allocator, message, .{});
-            const answer = try server.handleMessage(allocator, io, line) orelse {
+            const line = try std.json.Stringify.valueAlloc(request_arena, message, .{});
+            const answer = try server.handleMessage(request_arena, io, line) orelse {
                 continue;
             };
             try stream.writer.print("event: message\ndata: {s}\n\n", .{answer});
@@ -248,19 +248,20 @@ pub const StreamableHttpRoutes = struct {
     //
     fn getMcp(connection: *http_server.Request, io: std.Io, given_allocator: std.mem.Allocator, headers: IHeaders) !void {
         const request = connection.http;
+        // This request's error bodies and its streaming buffer are held here and freed when the handler returns.
         var arena_state = std.heap.ArenaAllocator.init(given_allocator);
         defer arena_state.deinit();
-        const allocator = arena_state.allocator();
+        const request_arena = arena_state.allocator();
 
         const accept = headers.accept orelse "";
         if (std.mem.indexOf(u8, accept, "text/event-stream") == null) {
-            return sendJsonError(allocator, request, .not_acceptable, -32000, "Not Acceptable: Client must accept text/event-stream");
+            return sendJsonError(request_arena, request, .not_acceptable, -32000, "Not Acceptable: Client must accept text/event-stream");
         }
-        if (try unsupportedProtocolVersion(allocator, headers)) |text| {
-            return sendJsonError(allocator, request, .bad_request, -32000, text);
+        if (try unsupportedProtocolVersion(request_arena, headers)) |text| {
+            return sendJsonError(request_arena, request, .bad_request, -32000, text);
         }
 
-        const buffer = try allocator.alloc(u8, 1024);
+        const buffer = try request_arena.alloc(u8, 1024);
         var stream = try request.respondStreaming(buffer, .{
             .respond_options = .{
                 .keep_alive = false,
@@ -317,7 +318,7 @@ const IHeaders = struct {
 //
 // Copies the headers the routes read out of the request's head.
 //
-fn readHeaders(allocator: std.mem.Allocator, request: *std.http.Server.Request) !IHeaders {
+fn readHeaders(request_arena: std.mem.Allocator, request: *std.http.Server.Request) !IHeaders {
     var headers: IHeaders = .{
         .accept = null,
         .content_type = null,
@@ -326,13 +327,13 @@ fn readHeaders(allocator: std.mem.Allocator, request: *std.http.Server.Request) 
     var iterator = request.iterateHeaders();
     while (iterator.next()) |header| {
         if (std.ascii.eqlIgnoreCase(header.name, "accept")) {
-            headers.accept = try allocator.dupe(u8, header.value);
+            headers.accept = try request_arena.dupe(u8, header.value);
         }
         else if (std.ascii.eqlIgnoreCase(header.name, "content-type")) {
-            headers.content_type = try allocator.dupe(u8, header.value);
+            headers.content_type = try request_arena.dupe(u8, header.value);
         }
         else if (std.ascii.eqlIgnoreCase(header.name, "mcp-protocol-version")) {
-            headers.protocol_version = try allocator.dupe(u8, header.value);
+            headers.protocol_version = try request_arena.dupe(u8, header.value);
         }
     }
     return headers;
@@ -422,7 +423,7 @@ fn isInitializeRequest(message: std.json.Value) bool {
 //
 // The text that refuses the protocol version of a request, or null when the request names none or names one the server supports.
 //
-fn unsupportedProtocolVersion(allocator: std.mem.Allocator, headers: IHeaders) !?[]const u8 {
+fn unsupportedProtocolVersion(request_arena: std.mem.Allocator, headers: IHeaders) !?[]const u8 {
     const version = headers.protocol_version orelse {
         return null;
     };
@@ -431,8 +432,8 @@ fn unsupportedProtocolVersion(allocator: std.mem.Allocator, headers: IHeaders) !
             return null;
         }
     }
-    const supported_list = try std.mem.join(allocator, ", ", &protocol.SUPPORTED_PROTOCOL_VERSIONS);
-    return try std.fmt.allocPrint(allocator, "Bad Request: Unsupported protocol version: {s} (supported versions: {s})", .{ version, supported_list });
+    const supported_list = try std.mem.join(request_arena, ", ", &protocol.SUPPORTED_PROTOCOL_VERSIONS);
+    return try std.fmt.allocPrint(request_arena, "Bad Request: Unsupported protocol version: {s} (supported versions: {s})", .{ version, supported_list });
 }
 
 //
@@ -449,7 +450,7 @@ fn isJsonType(content_type: ?[]const u8) bool {
 //
 // Reads a JSON body the way `express.json()` does in its strict mode: only an object or an array is accepted.
 //
-fn parseJsonBody(allocator: std.mem.Allocator, text: []const u8) !std.json.Value {
+fn parseJsonBody(request_arena: std.mem.Allocator, text: []const u8) !std.json.Value {
     const trimmed = std.mem.trim(u8, text, " \t\r\n");
     if (trimmed.len == 0) {
         return .{
@@ -459,7 +460,7 @@ fn parseJsonBody(allocator: std.mem.Allocator, text: []const u8) !std.json.Value
     if (trimmed[0] != '{' and trimmed[0] != '[') {
         return error.InvalidJsonBody;
     }
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, trimmed, .{});
+    return std.json.parseFromSliceLeaky(std.json.Value, request_arena, trimmed, .{});
 }
 
 //
@@ -476,16 +477,16 @@ fn pathIsMcp(path: []const u8) bool {
 //
 // Escapes text for a page.
 //
-fn escapeHtml(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+fn escapeHtml(request_arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     var escaped: std.ArrayList(u8) = .empty;
     for (text) |character| {
         switch (character) {
-            '&' => try escaped.appendSlice(allocator, "&amp;"),
-            '<' => try escaped.appendSlice(allocator, "&lt;"),
-            '>' => try escaped.appendSlice(allocator, "&gt;"),
-            '"' => try escaped.appendSlice(allocator, "&quot;"),
-            '\'' => try escaped.appendSlice(allocator, "&#39;"),
-            else => try escaped.append(allocator, character),
+            '&' => try escaped.appendSlice(request_arena, "&amp;"),
+            '<' => try escaped.appendSlice(request_arena, "&lt;"),
+            '>' => try escaped.appendSlice(request_arena, "&gt;"),
+            '"' => try escaped.appendSlice(request_arena, "&quot;"),
+            '\'' => try escaped.appendSlice(request_arena, "&#39;"),
+            else => try escaped.append(request_arena, character),
         }
     }
     return escaped.items;
@@ -519,17 +520,17 @@ const IJsonRpcError = struct {
 //
 // Sends a refusal as a JSON-RPC error with the status.
 //
-fn sendJsonError(allocator: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, code: i32, message: []const u8) !void {
-    return sendJsonErrorWithHeaders(allocator, request, status, code, message, &.{});
+fn sendJsonError(request_arena: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, code: i32, message: []const u8) !void {
+    return sendJsonErrorWithHeaders(request_arena, request, status, code, message, &.{});
 }
 
 //
 // Sends a refusal as a JSON-RPC error with the status and the headers besides the Content-Type.
 //
-fn sendJsonErrorWithHeaders(allocator: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, code: i32, message: []const u8, headers: []const std.http.Header) !void {
+fn sendJsonErrorWithHeaders(request_arena: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, code: i32, message: []const u8, headers: []const std.http.Header) !void {
     var extra_headers: std.ArrayList(std.http.Header) = .empty;
-    try extra_headers.appendSlice(allocator, headers);
-    try extra_headers.append(allocator, .{
+    try extra_headers.appendSlice(request_arena, headers);
+    try extra_headers.append(request_arena, .{
         .name = "Content-Type",
         .value = "application/json",
     });
@@ -541,7 +542,7 @@ fn sendJsonErrorWithHeaders(allocator: std.mem.Allocator, request: *std.http.Ser
         },
         .id = null,
     };
-    try request.respond(try std.json.Stringify.valueAlloc(allocator, body, .{}), .{
+    try request.respond(try std.json.Stringify.valueAlloc(request_arena, body, .{}), .{
         .status = status,
         .keep_alive = false,
         .extra_headers = extra_headers.items,
@@ -552,8 +553,8 @@ fn sendJsonErrorWithHeaders(allocator: std.mem.Allocator, request: *std.http.Ser
 // The page Express sends for an error raised while handling a request.
 // (Zig: the page holds the error's name and message only, with no stack.)
 //
-fn sendErrorPage(allocator: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !void {
-    const page = try std.fmt.allocPrint(allocator, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{s}</pre>\n</body>\n</html>\n", .{text});
+fn sendErrorPage(request_arena: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !void {
+    const page = try std.fmt.allocPrint(request_arena, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{s}</pre>\n</body>\n</html>\n", .{text});
     try request.respond(page, .{
         .status = status,
         .keep_alive = false,

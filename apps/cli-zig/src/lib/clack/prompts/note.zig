@@ -28,7 +28,9 @@ fn defaultNoteFormatter(allocator: std.mem.Allocator, line: []const u8) std.mem.
 // The JavaScript length of a text once its control sequences are stripped (`strip(text).length`).
 //
 fn strippedLength(allocator: std.mem.Allocator, text: []const u8) !usize {
-    return commander.jsLength(try string_width.stripAnsi(allocator, text));
+    const stripped = try string_width.stripAnsi(allocator, text);
+    defer allocator.free(stripped);
+    return commander.jsLength(stripped);
 }
 
 //
@@ -37,10 +39,16 @@ fn strippedLength(allocator: std.mem.Allocator, text: []const u8) !usize {
 pub fn note(allocator: std.mem.Allocator, io: std.Io, message: []const u8, title: []const u8, opts: NoteOptions) !void {
     const format = opts.format orelse defaultNoteFormatter;
     var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(allocator);
+    defer for (lines.items) |line| {
+        allocator.free(line);
+    };
     try lines.append(allocator, "");
     var messageLines = std.mem.splitScalar(u8, message, '\n');
     while (messageLines.next()) |line| {
-        try lines.append(allocator, try format(allocator, line));
+        const formatted = try format(allocator, line);
+        errdefer allocator.free(formatted);
+        try lines.append(allocator, formatted);
     }
     try lines.append(allocator, "");
     const titleLen = try strippedLength(allocator, title);
@@ -54,16 +62,24 @@ pub fn note(allocator: std.mem.Allocator, io: std.Io, message: []const u8, title
     }
     const len = @max(longest, titleLen) + 2;
     var msg: std.ArrayList(u8) = .empty;
+    defer msg.deinit(allocator);
     for (lines.items, 0..) |line, index| {
         if (index > 0) {
             try msg.append(allocator, '\n');
         }
         const padding = try allocator.alloc(u8, len - try strippedLength(allocator, line));
+        defer allocator.free(padding);
         @memset(padding, ' ');
-        try msg.print(allocator, "{s}  {s}{s}{s}", .{ try color.gray(allocator, S_BAR()), line, padding, try color.gray(allocator, S_BAR()) });
+        const leftBar = try color.gray(allocator, S_BAR());
+        defer allocator.free(leftBar);
+        const rightBar = try color.gray(allocator, S_BAR());
+        defer allocator.free(rightBar);
+        try msg.print(allocator, "{s}  {s}{s}{s}", .{ leftBar, line, padding, rightBar });
     }
     if (title.len > 0) {
-        try output.print("   {s}\n{s}\n", .{ try color.reset(allocator, title), msg.items });
+        const resetTitle = try color.reset(allocator, title);
+        defer allocator.free(resetTitle);
+        try output.print("   {s}\n{s}\n", .{ resetTitle, msg.items });
     }
     else {
         try output.print("   {s}\n", .{msg.items});

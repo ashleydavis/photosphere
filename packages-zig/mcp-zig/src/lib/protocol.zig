@@ -12,6 +12,50 @@ const IField = input_schema.IField;
 const console = utils.console;
 
 //
+// Puts a field with an owned copy of its key and an already owned value, so the document can be freed with deinit.
+//
+fn putOwned(allocator: std.mem.Allocator, document: *BsonDocument, key: []const u8, value: BsonValue) !void {
+    try document.putOwnedKey(allocator, try allocator.dupe(u8, key), value);
+}
+
+//
+// Puts a field whose value is a string, owning copies of the key and the text.
+//
+fn putString(allocator: std.mem.Allocator, document: *BsonDocument, key: []const u8, text: []const u8) !void {
+    try putOwned(allocator, document, key, .{ .string = try allocator.dupe(u8, text) });
+}
+
+//
+// Copies a value into memory the allocator owns, so a document of copies can be freed with BsonValue.deinit.
+//
+fn copyValue(allocator: std.mem.Allocator, value: BsonValue) std.mem.Allocator.Error!BsonValue {
+    return switch (value) {
+        .string => |text| .{ .string = try allocator.dupe(u8, text) },
+        .array => |elements| {
+            const copied = try allocator.alloc(BsonValue, elements.len);
+            for (elements, 0..) |element, elementIndex| {
+                copied[elementIndex] = try copyValue(allocator, element);
+            }
+            return .{ .array = copied };
+        },
+        .document => |document| .{ .document = try copyDocument(allocator, document) },
+        .binary => |binary| .{ .binary = .{ .subType = binary.subType, .data = try allocator.dupe(u8, binary.data) } },
+        else => value,
+    };
+}
+
+//
+// Copies every field and value of a document into memory the allocator owns.
+//
+fn copyDocument(allocator: std.mem.Allocator, document: BsonDocument) std.mem.Allocator.Error!BsonDocument {
+    var copied: BsonDocument = .empty;
+    for (document.fields.items) |field| {
+        try putOwned(allocator, &copied, field.key, try copyValue(allocator, field.value));
+    }
+    return copied;
+}
+
+//
 // The MCP server that `psi mcp` runs: initialize, ping, tools/list and tools/call, over newline-delimited
 // JSON-RPC 2.0 messages on stdin and stdout. It is written from the MCP specification
 // (https://modelcontextprotocol.io/specification) and answers the way MCP SDK version 1.29 does.
@@ -65,7 +109,8 @@ pub const ITextContent = struct {
     // The content type, always "text".
     type: []const u8 = "text",
 
-    // The text.
+    // The text. A handler result owns it (textResult duplicates what it is given), and the server frees it after copying it into
+    // the answer. The stack result toolErrorResult builds borrows its text, and that path frees the text itself.
     text: []const u8,
 };
 
@@ -73,7 +118,8 @@ pub const ITextContent = struct {
 // The result of a tool call (the SDK's CallToolResult, limited to the text content these tools return).
 //
 pub const ICallToolResult = struct {
-    // The content blocks of the result.
+    // The content blocks of the result. The handler allocates them with the allocator it is given, and the server frees them once it
+    // has copied them into the response.
     content: []const ITextContent,
 
     // True when the tool failed (left out of the result when null).
@@ -143,6 +189,9 @@ const IRequestError = struct {
 
     // The message.
     message: []const u8,
+
+    // True when the message was allocated with the allocator and is freed once the response has been written.
+    owned: bool = false,
 };
 
 //
@@ -220,9 +269,10 @@ pub const McpServer = struct {
     // when the message gets no answer (a notification, or a response). Everything is allocated with the allocator.
     //
     pub fn handleMessage(self: *McpServer, allocator: std.mem.Allocator, io: std.Io, line: []const u8) !?[]const u8 {
-        const parsed = jsonParse(allocator, line) catch {
+        var parsed = jsonParse(allocator, line) catch {
             return try errorResponse(allocator, .null, .{ .code = ErrorCode.ParseError, .message = "Parse error" });
         };
+        defer parsed.deinit(allocator);
         const message = switch (parsed) {
             .document => |document| document,
             else => {
@@ -260,10 +310,17 @@ pub const McpServer = struct {
         }
 
         const outcome = try self.handleRequest(allocator, io, method.string, params);
-        return switch (outcome) {
-            .result => |result| try resultResponse(allocator, id, result),
-            .failure => |failure| try errorResponse(allocator, id, failure),
-        };
+        switch (outcome) {
+            .result => |result| return try resultResponse(allocator, id, result),
+            .failure => |failure| {
+                defer {
+                    if (failure.owned) {
+                        allocator.free(failure.message);
+                    }
+                }
+                return try errorResponse(allocator, id, failure);
+            },
+        }
     }
 
     //
@@ -291,6 +348,12 @@ pub const McpServer = struct {
     //
     fn handleInitialize(self: *McpServer, allocator: std.mem.Allocator, params: ?BsonValue) !IRequestOutcome {
         var issues: std.ArrayList(BsonValue) = .empty;
+        defer {
+            for (issues.items) |*issue| {
+                issue.deinit(allocator);
+            }
+            issues.deinit(allocator);
+        }
         const paramsDocument = try requireDocument(allocator, &issues, params, &.{.{ .string = "params" }}, "object");
         var requestedVersion: ?[]const u8 = null;
         if (paramsDocument) |document| {
@@ -303,7 +366,7 @@ pub const McpServer = struct {
             }
         }
         if (issues.items.len > 0) {
-            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items) } };
+            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items), .owned = true } };
         }
 
         var protocolVersion: []const u8 = LATEST_PROTOCOL_VERSION;
@@ -314,17 +377,17 @@ pub const McpServer = struct {
         }
 
         var tools: BsonDocument = .empty;
-        try tools.put(allocator, "listChanged", .{ .boolean = true });
+        try putOwned(allocator, &tools, "listChanged", .{ .boolean = true });
         var capabilities: BsonDocument = .empty;
-        try capabilities.put(allocator, "tools", .{ .document = tools });
+        try putOwned(allocator, &capabilities, "tools", .{ .document = tools });
         var serverInfo: BsonDocument = .empty;
-        try serverInfo.put(allocator, "name", .{ .string = self.serverInfo.name });
-        try serverInfo.put(allocator, "version", .{ .string = self.serverInfo.version });
+        try putString(allocator, &serverInfo, "name", self.serverInfo.name);
+        try putString(allocator, &serverInfo, "version", self.serverInfo.version);
         var result: BsonDocument = .empty;
-        try result.put(allocator, "protocolVersion", .{ .string = protocolVersion });
-        try result.put(allocator, "capabilities", .{ .document = capabilities });
-        try result.put(allocator, "serverInfo", .{ .document = serverInfo });
-        try result.put(allocator, "instructions", .{ .string = self.options.instructions });
+        try putString(allocator, &result, "protocolVersion", protocolVersion);
+        try putOwned(allocator, &result, "capabilities", .{ .document = capabilities });
+        try putOwned(allocator, &result, "serverInfo", .{ .document = serverInfo });
+        try putString(allocator, &result, "instructions", self.options.instructions);
         return .{ .result = .{ .document = result } };
     }
 
@@ -333,6 +396,12 @@ pub const McpServer = struct {
     //
     fn handleToolsList(self: *McpServer, allocator: std.mem.Allocator, params: ?BsonValue) !IRequestOutcome {
         var issues: std.ArrayList(BsonValue) = .empty;
+        defer {
+            for (issues.items) |*issue| {
+                issue.deinit(allocator);
+            }
+            issues.deinit(allocator);
+        }
         if (params) |paramsValue| {
             const cursor = paramsValue.document.get("cursor");
             if (cursor != null and cursor.? != .string) {
@@ -340,22 +409,22 @@ pub const McpServer = struct {
             }
         }
         if (issues.items.len > 0) {
-            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items) } };
+            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items), .owned = true } };
         }
 
         const toolList = try allocator.alloc(BsonValue, self.tools.items.len);
         for (self.tools.items, 0..) |tool, toolIndex| {
             var execution: BsonDocument = .empty;
-            try execution.put(allocator, "taskSupport", .{ .string = "forbidden" });
+            try putString(allocator, &execution, "taskSupport", "forbidden");
             var definition: BsonDocument = .empty;
-            try definition.put(allocator, "name", .{ .string = tool.name });
-            try definition.put(allocator, "description", .{ .string = tool.config.description });
-            try definition.put(allocator, "inputSchema", try input_schema.toJsonSchema(allocator, tool.config.inputSchema));
-            try definition.put(allocator, "execution", .{ .document = execution });
+            try putString(allocator, &definition, "name", tool.name);
+            try putString(allocator, &definition, "description", tool.config.description);
+            try putOwned(allocator, &definition, "inputSchema", try input_schema.toJsonSchema(allocator, tool.config.inputSchema));
+            try putOwned(allocator, &definition, "execution", .{ .document = execution });
             toolList[toolIndex] = .{ .document = definition };
         }
         var result: BsonDocument = .empty;
-        try result.put(allocator, "tools", .{ .array = toolList });
+        try putOwned(allocator, &result, "tools", .{ .array = toolList });
         return .{ .result = .{ .document = result } };
     }
 
@@ -365,6 +434,12 @@ pub const McpServer = struct {
     //
     fn handleToolsCall(self: *McpServer, allocator: std.mem.Allocator, io: std.Io, params: ?BsonValue) !IRequestOutcome {
         var issues: std.ArrayList(BsonValue) = .empty;
+        defer {
+            for (issues.items) |*issue| {
+                issue.deinit(allocator);
+            }
+            issues.deinit(allocator);
+        }
         const paramsDocument = try requireDocument(allocator, &issues, params, &.{.{ .string = "params" }}, "object");
         var name: ?[]const u8 = null;
         var arguments: ?BsonDocument = null;
@@ -376,22 +451,39 @@ pub const McpServer = struct {
             }
         }
         if (issues.items.len > 0) {
-            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items) } };
+            return .{ .failure = .{ .code = ErrorCode.InternalError, .message = try input_schema.formatIssues(allocator, issues.items), .owned = true } };
         }
 
         const tool = self.findTool(name.?) orelse {
-            return .{ .result = try toolErrorResult(allocator, try mcpErrorMessage(allocator, ErrorCode.InvalidParams, try std.fmt.allocPrint(allocator, "Tool {s} not found", .{name.?}))) };
+            const notFound = try std.fmt.allocPrint(allocator, "Tool {s} not found", .{name.?});
+            defer allocator.free(notFound);
+            const message = try mcpErrorMessage(allocator, ErrorCode.InvalidParams, notFound);
+            defer allocator.free(message);
+            return .{ .result = try toolErrorResult(allocator, message) };
         };
-        const parsedArguments = switch (try input_schema.parseArguments(allocator, tool.config.inputSchema, arguments)) {
+        var parseResult = try input_schema.parseArguments(allocator, tool.config.inputSchema, arguments);
+        defer parseResult.deinit(allocator);
+        const parsedArguments = switch (parseResult) {
             .success => |parsed| parsed,
             .failure => |argumentIssues| {
-                const detail = try std.fmt.allocPrint(allocator, "Input validation error: Invalid arguments for tool {s}: {s}", .{ tool.name, try input_schema.formatIssues(allocator, argumentIssues) });
-                return .{ .result = try toolErrorResult(allocator, try mcpErrorMessage(allocator, ErrorCode.InvalidParams, detail)) };
+                const formattedIssues = try input_schema.formatIssues(allocator, argumentIssues);
+                defer allocator.free(formattedIssues);
+                const detail = try std.fmt.allocPrint(allocator, "Input validation error: Invalid arguments for tool {s}: {s}", .{ tool.name, formattedIssues });
+                defer allocator.free(detail);
+                const message = try mcpErrorMessage(allocator, ErrorCode.InvalidParams, detail);
+                defer allocator.free(message);
+                return .{ .result = try toolErrorResult(allocator, message) };
             },
         };
         const toolResult = tool.handler(tool.context, allocator, io, parsedArguments) catch |err| {
             return .{ .result = try toolErrorResult(allocator, utils.errors.errorMessage(err)) };
         };
+        defer {
+            for (toolResult.content) |block| {
+                allocator.free(block.text);
+            }
+            allocator.free(toolResult.content);
+        }
         return .{ .result = try callToolResultValue(allocator, toolResult) };
     }
 
@@ -403,6 +495,8 @@ pub const McpServer = struct {
     //
     pub fn serve(self: *McpServer, io: std.Io, reader: *std.Io.Reader) !void {
         while (true) {
+            // One message's line, request, response and tool result live in this arena and are freed when the answer has been written.
+            // serve takes no allocator, so it starts from the page allocator.
             var messageArena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer messageArena.deinit();
             const allocator = messageArena.allocator();
@@ -473,33 +567,32 @@ fn mcpErrorMessage(allocator: std.mem.Allocator, code: f64, message: []const u8)
     try output.writer.writeAll("MCP error ");
     try writeNumber(&output.writer, code);
     try output.writer.print(": {s}", .{message});
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
 // The result of a tool call that failed (the SDK's createToolError).
 //
 fn toolErrorResult(allocator: std.mem.Allocator, message: []const u8) !BsonValue {
-    const content = try allocator.alloc(ITextContent, 1);
-    content[0] = .{ .text = message };
-    return callToolResultValue(allocator, .{ .content = content, .isError = true });
+    var content: [1]ITextContent = .{.{ .text = message }};
+    return callToolResultValue(allocator, .{ .content = &content, .isError = true });
 }
 
 //
-// The JSON value of a tool result.
+// The JSON value of a tool result. The content blocks are copied, so the result owns all its memory.
 //
 fn callToolResultValue(allocator: std.mem.Allocator, toolResult: ICallToolResult) !BsonValue {
     const content = try allocator.alloc(BsonValue, toolResult.content.len);
     for (toolResult.content, 0..) |block, blockIndex| {
         var blockDocument: BsonDocument = .empty;
-        try blockDocument.put(allocator, "type", .{ .string = block.type });
-        try blockDocument.put(allocator, "text", .{ .string = block.text });
+        try putString(allocator, &blockDocument, "type", block.type);
+        try putString(allocator, &blockDocument, "text", block.text);
         content[blockIndex] = .{ .document = blockDocument };
     }
     var result: BsonDocument = .empty;
-    try result.put(allocator, "content", .{ .array = content });
+    try putOwned(allocator, &result, "content", .{ .array = content });
     if (toolResult.isError) |isError| {
-        try result.put(allocator, "isError", .{ .boolean = isError });
+        try putOwned(allocator, &result, "isError", .{ .boolean = isError });
     }
     return .{ .document = result };
 }
@@ -509,9 +602,10 @@ fn callToolResultValue(allocator: std.mem.Allocator, toolResult: ICallToolResult
 //
 fn resultResponse(allocator: std.mem.Allocator, id: BsonValue, result: BsonValue) ![]const u8 {
     var response: BsonDocument = .empty;
-    try response.put(allocator, "result", result);
-    try response.put(allocator, "jsonrpc", .{ .string = "2.0" });
-    try response.put(allocator, "id", id);
+    defer response.deinit(allocator);
+    try putOwned(allocator, &response, "result", result);
+    try putString(allocator, &response, "jsonrpc", "2.0");
+    try putOwned(allocator, &response, "id", try copyValue(allocator, id));
     return stringifyCompact(allocator, .{ .document = response });
 }
 
@@ -520,12 +614,13 @@ fn resultResponse(allocator: std.mem.Allocator, id: BsonValue, result: BsonValue
 //
 fn errorResponse(allocator: std.mem.Allocator, id: BsonValue, failure: IRequestError) ![]const u8 {
     var errorDocument: BsonDocument = .empty;
-    try errorDocument.put(allocator, "code", .{ .number = failure.code });
-    try errorDocument.put(allocator, "message", .{ .string = failure.message });
+    try putOwned(allocator, &errorDocument, "code", .{ .number = failure.code });
+    try putString(allocator, &errorDocument, "message", failure.message);
     var response: BsonDocument = .empty;
-    try response.put(allocator, "jsonrpc", .{ .string = "2.0" });
-    try response.put(allocator, "id", id);
-    try response.put(allocator, "error", .{ .document = errorDocument });
+    defer response.deinit(allocator);
+    try putString(allocator, &response, "jsonrpc", "2.0");
+    try putOwned(allocator, &response, "id", try copyValue(allocator, id));
+    try putOwned(allocator, &response, "error", .{ .document = errorDocument });
     return stringifyCompact(allocator, .{ .document = response });
 }
 
@@ -535,7 +630,7 @@ fn errorResponse(allocator: std.mem.Allocator, id: BsonValue, failure: IRequestE
 pub fn stringifyCompact(allocator: std.mem.Allocator, value: BsonValue) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     try writeCompact(&output.writer, value);
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //

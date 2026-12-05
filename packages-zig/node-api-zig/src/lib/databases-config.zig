@@ -41,7 +41,9 @@ pub const IDatabasesConfig = struct {
 // (Zig: the environment is read on each call.)
 //
 fn DATABASES_FILE(allocator: std.mem.Allocator) ![]const u8 {
-    return node_utils.path.join(allocator, &.{ try fs.getConfigDir(allocator), "databases.toml" });
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    return node_utils.path.join(allocator, &.{ configDir, "databases.toml" });
 }
 
 //
@@ -70,12 +72,45 @@ pub fn tomlToDatabasesConfig(allocator: std.mem.Allocator, toml: std.json.Object
     var databases: std.ArrayList(IDatabaseEntry) = .empty;
     if (arrayProperty(toml, "databases")) |tomlDatabases| {
         for (tomlDatabases) |tomlEntry| {
-            try databases.append(allocator, tomlEntryToDatabaseEntry(tomlEntry));
+            const entry = tomlEntryToDatabaseEntry(tomlEntry);
+            try databases.append(allocator, .{
+                .name = try allocator.dupe(u8, entry.name),
+                .description = try allocator.dupe(u8, entry.description),
+                .path = try allocator.dupe(u8, entry.path),
+                .origin = if (entry.origin) |origin| try allocator.dupe(u8, origin) else null,
+                .s3Key = if (entry.s3Key) |s3Key| try allocator.dupe(u8, s3Key) else null,
+                .encryptionKey = if (entry.encryptionKey) |key| try allocator.dupe(u8, key) else null,
+                .geocodingKey = if (entry.geocodingKey) |key| try allocator.dupe(u8, key) else null,
+            });
         }
     }
     return .{
-        .databases = databases.items,
+        .databases = try databases.toOwnedSlice(allocator),
     };
+}
+
+//
+// Frees a databases config: every string in each entry and the list that holds them.
+//
+pub fn deinitDatabasesConfig(allocator: std.mem.Allocator, config: *const IDatabasesConfig) void {
+    for (config.databases) |entry| {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
+    allocator.free(config.databases);
 }
 
 //
@@ -110,13 +145,15 @@ pub fn namesMatch(left: []const u8, right: []const u8) bool {
 //
 pub fn loadDatabasesConfig(allocator: std.mem.Allocator, io: std.Io) !IDatabasesConfig {
     const databasesFile = try DATABASES_FILE(allocator);
+    defer allocator.free(databasesFile);
     if (!fs.pathExists(io, databasesFile)) {
         return .{
             .databases = &.{},
         };
     }
 
-    const tomlValue = try fs.readToml(allocator, io, databasesFile);
+    var tomlValue = try fs.readToml(allocator, io, databasesFile);
+    defer node_utils.toml.deinit(allocator, &tomlValue);
     const toml = switch (tomlValue) {
         .object => |object| object,
         else => std.json.ObjectMap.empty,
@@ -148,20 +185,69 @@ pub fn loadDatabasesConfig(allocator: std.mem.Allocator, io: std.Io) !IDatabases
 // In Zig the mutator is a value with a method `run(self, allocator, config: IDatabasesConfig) !IDatabasesConfig`.
 //
 pub fn updateDatabasesConfig(allocator: std.mem.Allocator, io: std.Io, mutate: anytype) !void {
+    // The fallback is a TOML value the caller deinits below, and deinit frees every key it holds. Its key is a copy so
+    // that freeing it does not write to the "databases" string literal every other value in this file shares.
+    const databasesKey = try allocator.dupe(u8, "databases");
     var emptyConfig: std.json.ObjectMap = .empty;
-    try emptyConfig.put(allocator, "databases", .{
+    emptyConfig.put(allocator, databasesKey, .{
         .array = .init(allocator),
-    });
+    }) catch |err| {
+        allocator.free(databasesKey);
+        return err;
+    };
+    defer {
+        var fallback: std.json.Value = .{ .object = emptyConfig };
+        node_utils.toml.deinit(allocator, &fallback);
+    }
+    var pending: PendingDatabasesConfig = .{};
+    defer pending.deinit(allocator);
     const tomlMutator: DatabasesConfigTomlMutator(@TypeOf(mutate)) = .{
         .mutate = mutate,
+        .pending = &pending,
     };
-    try fs.updateToml(allocator, io, try DATABASES_FILE(allocator), .{
+    const parse: DatabasesConfigTomlParse = .{};
+    const serialize: DatabasesConfigTomlSerialize = .{
+        .pending = &pending,
+    };
+    const databasesFile = try DATABASES_FILE(allocator);
+    defer allocator.free(databasesFile);
+    try fs.updateFileOptimistic(std.json.Value, allocator, io, databasesFile, .{
         .object = emptyConfig,
-    }, &tomlMutator, 3);
+    }, &tomlMutator, &parse, &serialize, 3);
 }
 
 //
-// The mutator updateDatabasesConfig hands to updateToml: converts the TOML to a config, applies the caller's
+// The configurations the current update converted from the file. They are kept until the TOML built from them has been
+// serialized, because that TOML borrows their strings.
+//
+const PendingDatabasesConfig = struct {
+    // The configuration the file held.
+    current: ?IDatabasesConfig = null,
+
+    // The configuration the caller's mutator returned. Its entries share the current one's strings.
+    updated: ?IDatabasesConfig = null,
+
+    //
+    // Frees both configurations. Only the updated list is freed separately, and only when the mutator replaced it: the
+    // current configuration owns the list and every string, which the updated entries borrow.
+    //
+    fn deinit(self: *PendingDatabasesConfig, allocator: std.mem.Allocator) void {
+        if (self.updated) |updated| {
+            if (self.current) |current| {
+                if (updated.databases.ptr != current.databases.ptr) {
+                    allocator.free(updated.databases);
+                }
+            }
+        }
+        if (self.current) |*current| {
+            deinitDatabasesConfig(allocator, current);
+        }
+        self.* = .{};
+    }
+};
+
+//
+// The mutator updateDatabasesConfig hands to updateFileOptimistic: converts the TOML to a config, applies the caller's
 // mutator and converts the result back.
 //
 fn DatabasesConfigTomlMutator(comptime MutateType: type) type {
@@ -169,22 +255,93 @@ fn DatabasesConfigTomlMutator(comptime MutateType: type) type {
         // The caller's mutator.
         mutate: MutateType,
 
+        // The configurations this run converted, freed once the TOML it returns has been serialized.
+        pending: *PendingDatabasesConfig,
+
         //
         // Converts, mutates and converts back.
         //
         pub fn run(self: *const @This(), allocator: std.mem.Allocator, currentToml: std.json.Value) !std.json.Value {
+            // A retry runs this again, so the configurations of the abandoned attempt are freed first.
+            self.pending.deinit(allocator);
             const tomlObject = switch (currentToml) {
                 .object => |object| object,
                 else => std.json.ObjectMap.empty,
             };
-            const updated = try self.mutate.run(allocator, try tomlToDatabasesConfig(allocator, tomlObject));
+            const current = try tomlToDatabasesConfig(allocator, tomlObject);
+            self.pending.current = current;
+            const updated = try self.mutate.run(allocator, current);
+            self.pending.updated = updated;
             return databasesConfigToToml(allocator, updated);
         }
     };
 }
 
 //
+// Parses the text of databases.toml, for updateFileOptimistic.
+//
+const DatabasesConfigTomlParse = struct {
+    //
+    // Parses the text.
+    //
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, raw: []const u8) !std.json.Value {
+        _ = self;
+        return node_utils.toml.parse(allocator, raw);
+    }
+
+    //
+    // Frees the value run parsed.
+    //
+    pub fn freeValue(self: *const @This(), allocator: std.mem.Allocator, value: *std.json.Value) void {
+        _ = self;
+        node_utils.toml.deinit(allocator, value);
+    }
+};
+
+//
+// Serializes the mutated TOML, then frees it and the configurations it was built from, for updateFileOptimistic.
+//
+const DatabasesConfigTomlSerialize = struct {
+    // The configurations the TOML borrows from.
+    pending: *PendingDatabasesConfig,
+
+    //
+    // Serializes the value.
+    //
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
+        var mutable = value;
+        defer freeJsonContainers(allocator, &mutable);
+        defer self.pending.deinit(allocator);
+        return node_utils.toml.stringify(allocator, value);
+    }
+};
+
+//
+// Frees the maps and arrays of a JSON value this module built. The keys and strings it holds are literals or borrow from
+// the configuration, so they are left alone.
+//
+fn freeJsonContainers(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
+
+//
 // Returns all configured database entries.
+// The entries and their strings are allocated with allocator, so the caller owns them and frees them
+// (deinitDatabasesConfig of a config holding this list frees all of it).
 //
 pub fn getDatabases(allocator: std.mem.Allocator, io: std.Io) ![]const IDatabaseEntry {
     const config = try loadDatabasesConfig(allocator, io);
@@ -193,13 +350,46 @@ pub fn getDatabases(allocator: std.mem.Allocator, io: std.Io) ![]const IDatabase
 
 //
 // Finds a database entry by name using case-insensitive matching.
-// Returns the first match if any. Returns undefined if no entry matches.
+// Returns the first match if any, or null if no entry matches. The entry and its strings are copied
+// into allocator, so the caller owns them and frees them.
 //
 pub fn findDatabase(allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?IDatabaseEntry {
-    const config = try loadDatabasesConfig(allocator, io);
+    var config = try loadDatabasesConfig(allocator, io);
+    defer deinitDatabasesConfig(allocator, &config);
     for (config.databases) |dbEntry| {
         if (namesMatch(dbEntry.name, name)) {
-            return dbEntry;
+            var owned: IDatabaseEntry = undefined;
+            owned.name = try allocator.dupe(u8, dbEntry.name);
+            errdefer allocator.free(owned.name);
+            owned.description = try allocator.dupe(u8, dbEntry.description);
+            errdefer allocator.free(owned.description);
+            owned.path = try allocator.dupe(u8, dbEntry.path);
+            errdefer allocator.free(owned.path);
+            owned.origin = if (dbEntry.origin) |origin| try allocator.dupe(u8, origin) else null;
+            errdefer {
+                if (owned.origin) |origin| {
+                    allocator.free(origin);
+                }
+            }
+            owned.s3Key = if (dbEntry.s3Key) |s3Key| try allocator.dupe(u8, s3Key) else null;
+            errdefer {
+                if (owned.s3Key) |s3Key| {
+                    allocator.free(s3Key);
+                }
+            }
+            owned.encryptionKey = if (dbEntry.encryptionKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.encryptionKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            owned.geocodingKey = if (dbEntry.geocodingKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.geocodingKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            return owned;
         }
     }
     return null;
@@ -225,7 +415,7 @@ const AddDatabaseEntryMutator = struct {
         try databases.appendSlice(allocator, config.databases);
         try databases.append(allocator, self.entry);
         var updated = config;
-        updated.databases = databases.items;
+        updated.databases = try databases.toOwnedSlice(allocator);
         return updated;
     }
 };
@@ -343,14 +533,24 @@ const RenameRecentDatabaseChange = struct {
     //
     // Rewrites every recents slot holding the old name.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
         var recentNames: std.ArrayList([]const u8) = .empty;
-        if (try values.get(?[]const []const u8, "databases.recent_names")) |existing| {
-            for (existing) |recentName| {
-                try recentNames.append(arena, if (namesMatch(recentName, self.originalName)) self.newName else recentName);
+        defer recentNames.deinit(allocator);
+        const maybe_existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "databases.recent_names");
+        defer {
+            if (maybe_existing) |found| {
+                for (found) |recentName| {
+                    allocator.free(recentName);
+                }
+                allocator.free(found);
             }
         }
-        try values.set("databases.recent_names", recentNames.items);
+        if (maybe_existing) |existing| {
+            for (existing) |recentName| {
+                try recentNames.append(allocator, if (namesMatch(recentName, self.originalName)) self.newName else recentName);
+            }
+        }
+        try values.set(allocator, "databases.recent_names", recentNames.items);
     }
 };
 
@@ -379,7 +579,7 @@ const RemoveDatabaseEntryMutator = struct {
         try updatedDatabases.appendSlice(allocator, config.databases);
         _ = updatedDatabases.orderedRemove(foundIndex);
         var updated = config;
-        updated.databases = updatedDatabases.items;
+        updated.databases = try updatedDatabases.toOwnedSlice(allocator);
         return updated;
     }
 };
@@ -405,6 +605,7 @@ pub fn removeDatabaseEntry(allocator: std.mem.Allocator, io: std.Io, state_path:
 //
 // Returns the recently opened database names as the state file holds them, most recent first, including
 // any that no longer have a record in databases.toml.
+// The names and the list holding them are allocated with allocator, so the caller frees them.
 //
 pub fn getRecentDatabaseNames(allocator: std.mem.Allocator, io: std.Io, state_path: []const u8) ![]const []const u8 {
     return (try config_state.state.get(?[]const []const u8, allocator, io, state_path, "databases.recent_names")) orelse &.{};
@@ -414,11 +615,39 @@ pub fn getRecentDatabaseNames(allocator: std.mem.Allocator, io: std.Io, state_pa
 // Returns the most recently opened databases, ordered most-recent first, at most
 // MAX_RECENT_DATABASES of them.
 // Names that no longer resolve to an entry in the databases list are silently dropped.
+// The entries and their strings are copied into allocator, so the caller owns them and frees them.
 //
 pub fn getRecentDatabases(allocator: std.mem.Allocator, io: std.Io, state_path: []const u8) ![]const IDatabaseEntry {
-    const config = try loadDatabasesConfig(allocator, io);
+    var config = try loadDatabasesConfig(allocator, io);
+    defer deinitDatabasesConfig(allocator, &config);
     const recentNames = try getRecentDatabaseNames(allocator, io, state_path);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     var result: std.ArrayList(IDatabaseEntry) = .empty;
+    errdefer {
+        for (result.items) |entry| {
+            allocator.free(entry.name);
+            allocator.free(entry.description);
+            allocator.free(entry.path);
+            if (entry.origin) |origin| {
+                allocator.free(origin);
+            }
+            if (entry.s3Key) |s3Key| {
+                allocator.free(s3Key);
+            }
+            if (entry.encryptionKey) |key| {
+                allocator.free(key);
+            }
+            if (entry.geocodingKey) |key| {
+                allocator.free(key);
+            }
+        }
+        result.deinit(allocator);
+    }
     for (recentNames) |recentName| {
         if (result.items.len >= MAX_RECENT_DATABASES) {
             break;
@@ -431,10 +660,41 @@ pub fn getRecentDatabases(allocator: std.mem.Allocator, io: std.Io, state_path: 
             }
         }
         if (found) |foundEntry| {
-            try result.append(allocator, foundEntry);
+            var owned: IDatabaseEntry = undefined;
+            owned.name = try allocator.dupe(u8, foundEntry.name);
+            errdefer allocator.free(owned.name);
+            owned.description = try allocator.dupe(u8, foundEntry.description);
+            errdefer allocator.free(owned.description);
+            owned.path = try allocator.dupe(u8, foundEntry.path);
+            errdefer allocator.free(owned.path);
+            owned.origin = if (foundEntry.origin) |origin| try allocator.dupe(u8, origin) else null;
+            errdefer {
+                if (owned.origin) |origin| {
+                    allocator.free(origin);
+                }
+            }
+            owned.s3Key = if (foundEntry.s3Key) |s3Key| try allocator.dupe(u8, s3Key) else null;
+            errdefer {
+                if (owned.s3Key) |s3Key| {
+                    allocator.free(s3Key);
+                }
+            }
+            owned.encryptionKey = if (foundEntry.encryptionKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.encryptionKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            owned.geocodingKey = if (foundEntry.geocodingKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.geocodingKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            try result.append(allocator, owned);
         }
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -476,16 +736,26 @@ const RemoveRecentDatabaseNameChange = struct {
     //
     // Drops the name from the recents and leaves everything else as it was.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
         var recentNames: std.ArrayList([]const u8) = .empty;
-        if (try values.get(?[]const []const u8, "databases.recent_names")) |existing| {
+        defer recentNames.deinit(allocator);
+        const maybe_existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "databases.recent_names");
+        defer {
+            if (maybe_existing) |found| {
+                for (found) |recentName| {
+                    allocator.free(recentName);
+                }
+                allocator.free(found);
+            }
+        }
+        if (maybe_existing) |existing| {
             for (existing) |recentName| {
                 if (!namesMatch(recentName, self.name)) {
-                    try recentNames.append(arena, recentName);
+                    try recentNames.append(allocator, recentName);
                 }
             }
         }
-        try values.set("databases.recent_names", recentNames.items);
+        try values.set(allocator, "databases.recent_names", recentNames.items);
     }
 };
 
@@ -520,6 +790,23 @@ pub fn markDatabaseOpened(allocator: std.mem.Allocator, io: std.Io, state_path: 
     const foundEntry = try findDatabase(allocator, io, name) orelse {
         return;
     };
+    defer {
+        allocator.free(foundEntry.name);
+        allocator.free(foundEntry.description);
+        allocator.free(foundEntry.path);
+        if (foundEntry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (foundEntry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (foundEntry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (foundEntry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try config_state.state.update(allocator, io, state_path, MarkDatabaseOpenedChange{ .name = foundEntry.name });
 }
 
@@ -533,17 +820,27 @@ const MarkDatabaseOpenedChange = struct {
     //
     // Puts the name first in the recents, trimming the list.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
         var recentNames: std.ArrayList([]const u8) = .empty;
-        try recentNames.append(arena, self.name);
-        if (try values.get(?[]const []const u8, "databases.recent_names")) |existing| {
+        defer recentNames.deinit(allocator);
+        const maybe_existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "databases.recent_names");
+        defer {
+            if (maybe_existing) |found| {
+                for (found) |recentName| {
+                    allocator.free(recentName);
+                }
+                allocator.free(found);
+            }
+        }
+        try recentNames.append(allocator, self.name);
+        if (maybe_existing) |existing| {
             for (existing) |recentName| {
                 if (!namesMatch(recentName, self.name)) {
-                    try recentNames.append(arena, recentName);
+                    try recentNames.append(allocator, recentName);
                 }
             }
         }
-        try values.set("databases.recent_names", recentNames.items[0..@min(recentNames.items.len, MAX_RECENT_DATABASES)]);
+        try values.set(allocator, "databases.recent_names", recentNames.items[0..@min(recentNames.items.len, MAX_RECENT_DATABASES)]);
     }
 };
 

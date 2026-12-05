@@ -62,19 +62,38 @@ test "notify-database-opened adds an entry for a database that has none, with th
     const allocator = std.testing.allocator;
     const database_path = try makeDatabase(&app, "opened-new", "{\"origin\":\"/the/origin\"}");
     defer allocator.free(database_path);
-    const path_json = try utils.json.stringify(allocator, database_path);
+    const path_json = try std.json.Stringify.valueAlloc(allocator, database_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(path_json);
     const reply = try app.requestOk("notify-database-opened", path_json);
     defer allocator.free(reply);
     try std.testing.expectEqualStrings("null", reply);
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const entry = (try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "opened-new")).?;
+    const entry = (try node_api.databases_config.findDatabase(allocator, std.testing.io, "opened-new")).?;
+    defer {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try std.testing.expectEqualStrings(database_path, entry.path);
     try std.testing.expectEqualStrings("/the/origin", entry.origin.?);
-    const last = (try node_api.databases_config.getLastDatabase(arena.allocator(), std.testing.io, try app.statePath(arena.allocator()))).?;
+    const state_path = try app.statePath(allocator);
+    defer allocator.free(state_path);
+    const last = (try node_api.databases_config.getLastDatabase(allocator, std.testing.io, state_path)).?;
+    defer allocator.free(last);
     try std.testing.expectEqualStrings(database_path, last);
-    const recents = try node_api.databases_config.getRecentDatabases(arena.allocator(), std.testing.io, try app.statePath(arena.allocator()));
+    const recents = try node_api.databases_config.getRecentDatabases(allocator, std.testing.io, state_path);
+    defer node_api.databases_config.deinitDatabasesConfig(allocator, &.{ .databases = recents });
     try std.testing.expectEqual(@as(usize, 1), recents.len);
     try app.onState(@as([]const u8, database_path), struct {
         fn check(path: []const u8, state: *main_state.MainState, _: ziggy.core.HandlerServices, _: ziggy.timers.Timers, _: std.Io) anyerror!void {
@@ -91,7 +110,7 @@ test "notify-database-opened refreshes the origin of a database that is already 
     const allocator = std.testing.allocator;
     const database_path = try makeDatabase(&app, "opened-existing", "{\"origin\":\"/new/origin\"}");
     defer allocator.free(database_path);
-    const path_json = try utils.json.stringify(allocator, database_path);
+    const path_json = try std.json.Stringify.valueAlloc(allocator, database_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(path_json);
     const entry_json = try utils.json.stringify(allocator, .{
         .name = "listed",
@@ -102,12 +121,30 @@ test "notify-database-opened refreshes the origin of a database that is already 
     defer allocator.free(entry_json);
     allocator.free(try app.requestOk("add-database", entry_json));
     allocator.free(try app.requestOk("notify-database-opened", path_json));
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const entry = (try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "listed")).?;
+    const entry = (try node_api.databases_config.findDatabase(allocator, std.testing.io, "listed")).?;
+    defer {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try std.testing.expectEqualStrings("/new/origin", entry.origin.?);
     try std.testing.expectEqualStrings("mine", entry.description);
-    const recents = try node_api.databases_config.getRecentDatabases(arena.allocator(), std.testing.io, try app.statePath(arena.allocator()));
+    const state_path = try app.statePath(allocator);
+    defer allocator.free(state_path);
+    const recents = try node_api.databases_config.getRecentDatabases(allocator, std.testing.io, state_path);
+    defer node_api.databases_config.deinitDatabasesConfig(allocator, &.{ .databases = recents });
     try std.testing.expectEqualStrings("listed", recents[0].name);
 }
 
@@ -127,15 +164,15 @@ test "notify-database-closed forgets the database to reopen and the open databas
     const allocator = std.testing.allocator;
     const database_path = try makeDatabase(&app, "closed-one", "{}");
     defer allocator.free(database_path);
-    const path_json = try utils.json.stringify(allocator, database_path);
+    const path_json = try std.json.Stringify.valueAlloc(allocator, database_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(path_json);
     allocator.free(try app.requestOk("notify-database-opened", path_json));
     const reply = try app.requestOk("notify-database-closed", "null");
     defer allocator.free(reply);
     try std.testing.expectEqualStrings("null", reply);
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    try std.testing.expect((try node_api.databases_config.getLastDatabase(arena.allocator(), std.testing.io, try app.statePath(arena.allocator()))) == null);
+    const state_path = try app.statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expect((try node_api.databases_config.getLastDatabase(allocator, std.testing.io, state_path)) == null);
     try app.onState(@as(u8, 0), struct {
         fn check(_: u8, state: *main_state.MainState, _: ziggy.core.HandlerServices, _: ziggy.timers.Timers, _: std.Io) anyerror!void {
             try std.testing.expect(!state.is_database_open);
@@ -192,7 +229,7 @@ test "main-command set-sync-allowed records the decision, and an edit then queue
     try setSyncDebounceMs(&app, 30);
     const database_path = try makeDatabase(&app, "sync-me", "{}");
     defer allocator.free(database_path);
-    const path_json = try utils.json.stringify(allocator, database_path);
+    const path_json = try std.json.Stringify.valueAlloc(allocator, database_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(path_json);
     allocator.free(try app.requestOk("notify-database-opened", path_json));
     // Syncing is not allowed yet, so an edit queues nothing.
@@ -267,7 +304,8 @@ fn awaitChildrenTask(services: ziggy.task_runner.TaskServices, timers: ziggy.tim
     defer queue.deinit(io, allocator, log);
     var child_index: usize = 0;
     while (child_index < 4) : (child_index += 1) {
-        _ = try queue.addTask(io, allocator, log, "spin", .null, null, null);
+        const child_id = try queue.addTask(io, allocator, log, "spin", .null, null, null);
+        allocator.free(child_id);
     }
     try services.sendEvent(io, allocator, .{
         .childrenQueued = true,
@@ -351,9 +389,9 @@ test "resetSyncState cancels the tasks of the database that was open when anothe
     defer allocator.free(first_path);
     const second_path = try makeDatabase(&app, "reset-second", "{}");
     defer allocator.free(second_path);
-    const first_json = try utils.json.stringify(allocator, first_path);
+    const first_json = try std.json.Stringify.valueAlloc(allocator, first_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(first_json);
-    const second_json = try utils.json.stringify(allocator, second_path);
+    const second_json = try std.json.Stringify.valueAlloc(allocator, second_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(second_json);
     allocator.free(try app.requestOk("notify-database-opened", first_json));
     const message = try utils.json.stringify(allocator, .{
@@ -410,9 +448,24 @@ test "a replication that worked registers its destination and tells the user, an
     });
     try waitFor(&app, "{\"kind\":\"app\",\"data\":{\"type\":\"databases-changed\",\"data\":null}}");
     try waitFor(&app, "{\"kind\":\"app\",\"data\":{\"type\":\"show-notification\",\"data\":{\"message\":\"Replication completed for \\\"copy\\\"\",\"color\":\"success\"}}}");
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const entry = (try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "copy")).?;
+    const entry = (try node_api.databases_config.findDatabase(allocator, std.testing.io, "copy")).?;
+    defer {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try std.testing.expectEqualStrings("/replicas/copy", entry.path);
     try std.testing.expectEqualStrings("/photos", entry.origin.?);
     try std.testing.expectEqualStrings("key-1", entry.encryptionKey.?);
@@ -427,7 +480,7 @@ test "a replication that worked registers its destination and tells the user, an
         .started = true,
     });
     try waitFor(&app, "\"message\":\"Replication failed: Unknown error\"");
-    try std.testing.expect((try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "other")) == null);
+    try std.testing.expect((try node_api.databases_config.findDatabase(std.testing.allocator, std.testing.io, "other")) == null);
 }
 
 test "a sync that fails tells the page it completed, and one that succeeds does not" {
@@ -498,7 +551,7 @@ test "the periodic sync queues a sync for the open database when syncing is allo
     const allocator = std.testing.allocator;
     const database_path = try makeDatabase(&app, "periodic", "{}");
     defer allocator.free(database_path);
-    const path_json = try utils.json.stringify(allocator, database_path);
+    const path_json = try std.json.Stringify.valueAlloc(allocator, database_path, .{ .emit_null_optional_fields = false });
     defer allocator.free(path_json);
     allocator.free(try app.requestOk("notify-database-opened", path_json));
     try app.onState(@as(u8, 0), struct {
@@ -613,7 +666,6 @@ test "a replication of a database that is already listed does not list it again 
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    const allocator = std.testing.allocator;
     const end: ziggy.types.TaskEnd = .{
         .task_id = "rep-1",
         .task_type = "replicate-database",
@@ -629,9 +681,8 @@ test "a replication of a database that is already listed does not list it again 
     try endTask(&app, end);
     try waitForCount(&app, "Replication completed for", 2);
     try std.testing.expectEqual(@as(usize, 1), app.native_app.countContaining(std.testing.io, std.testing.allocator, "\"type\":\"databases-changed\""));
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const databases = try node_api.databases_config.getDatabases(arena.allocator(), std.testing.io);
+    const databases = try node_api.databases_config.getDatabases(std.testing.allocator, std.testing.io);
+    defer node_api.databases_config.deinitDatabasesConfig(std.testing.allocator, &.{ .databases = databases });
     try std.testing.expectEqual(@as(usize, 1), databases.len);
 }
 

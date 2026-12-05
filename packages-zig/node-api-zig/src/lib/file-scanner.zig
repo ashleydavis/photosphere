@@ -206,7 +206,19 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, log: ILog, dirPath: [
 
     // Phase 1: List and yield all files in the current directory
     var files: std.ArrayList(IDirectoryEntry) = .empty;
+    defer {
+        for (files.items) |file| {
+            allocator.free(file.name);
+        }
+        files.deinit(allocator);
+    }
     var dirs: std.ArrayList(IDirectoryEntry) = .empty;
+    defer {
+        for (dirs.items) |dir| {
+            allocator.free(dir.name);
+        }
+        dirs.deinit(allocator);
+    }
     {
         var directory = try std.Io.Dir.cwd().openDir(io, dirPath, .{ .iterate = true });
         defer directory.close(io);
@@ -216,10 +228,14 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, log: ILog, dirPath: [
                 continue;
             }
             if (entry.kind == .file) {
-                try files.append(allocator, .{ .name = try allocator.dupe(u8, entry.name) });
+                const name = try allocator.dupe(u8, entry.name);
+                errdefer allocator.free(name);
+                try files.append(allocator, .{ .name = name });
             }
             else if (entry.kind == .directory) {
-                try dirs.append(allocator, .{ .name = try allocator.dupe(u8, entry.name) });
+                const name = try allocator.dupe(u8, entry.name);
+                errdefer allocator.free(name);
+                try dirs.append(allocator, .{ .name = name });
             }
         }
     }
@@ -240,6 +256,7 @@ fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, log: ILog, dirPath: [
 
     for (dirs.items) |dir| {
         const subDirPath = try path.join(allocator, &.{ dirPath, dir.name });
+        defer allocator.free(subDirPath);
         try walkDirectory(allocator, io, log, subDirPath, ignorePatterns, visitor);
     }
 }
@@ -278,6 +295,7 @@ fn formatZipDisplayPath(allocator: std.mem.Allocator, zipPathStack: []const []co
 //
 pub fn constructLogicalPath(allocator: std.mem.Allocator, zipPathStack: []const []const u8, fileName: []const u8) ![]const u8 {
     const logicalPathParts = try allocator.alloc([]const u8, zipPathStack.len + 1);
+    defer allocator.free(logicalPathParts);
     @memcpy(logicalPathParts[0..zipPathStack.len], zipPathStack);
     logicalPathParts[zipPathStack.len] = fileName;
     return std.mem.join(allocator, "/", logicalPathParts);
@@ -298,7 +316,8 @@ fn formatZipProgressPath(allocator: std.mem.Allocator, zipPathStack: []const []c
         // Just the root zip
         return truncatedRoot;
     }
-    else if (zipPathStack.len == 2) {
+    defer allocator.free(truncatedRoot);
+    if (zipPathStack.len == 2) {
         // Root + 1 nested zip, no "..."
         const lastNestedZip = path.basename(zipPathStack[1]);
         return std.fmt.allocPrint(allocator, "{s} / {s}", .{ truncatedRoot, lastNestedZip });
@@ -325,12 +344,12 @@ fn truncateUtf16(allocator: std.mem.Allocator, text: []const u8, maximum: usize)
             if (units < maximum) {
                 return std.fmt.allocPrint(allocator, "{s}\u{FFFD}", .{text[0..index]});
             }
-            return text[0..index];
+            return allocator.dupe(u8, text[0..index]);
         }
         units += characterUnits;
         index += @min(sequenceLength, text.len - index);
     }
-    return text;
+    return allocator.dupe(u8, text);
 }
 
 //
@@ -373,23 +392,33 @@ fn scanZipFile(
 ) anyerror!void {
     _ = fileStat;
     const displayPath = try formatZipDisplayPath(allocator, zipPathStack);
-    log.verbose(try std.fmt.allocPrint(allocator, "Scanning zip file \"{s}\" for media files.", .{displayPath}));
+    defer allocator.free(displayPath);
+    const scanningMessage = try std.fmt.allocPrint(allocator, "Scanning zip file \"{s}\" for media files.", .{displayPath});
+    defer allocator.free(scanningMessage);
+    log.verbose(scanningMessage);
 
     if (progressCallback) |callback| {
         const progressPath = try formatZipProgressPath(allocator, zipPathStack);
+        defer allocator.free(progressPath);
         state.currentlyScanning = progressPath;
         callback.call(log, state.currentlyScanning, state);
     }
 
-    var zip = JSZip.init(allocator);
     const zipBuffer = std.Io.Dir.cwd().readFileAlloc(io, zipFilePath, allocator, .unlimited) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Failed to read zip file {s}", .{displayPath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Failed to read zip file {s}", .{displayPath});
+        defer allocator.free(message);
+        log.exception(message, err);
         state.numFilesFailed += 1;
         return;
     };
+    defer allocator.free(zipBuffer);
 
+    var zip = JSZip.init(allocator);
+    defer zip.deinit();
     const unpacked = zip.loadAsync(zipBuffer) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Failed to load zip file {s}", .{displayPath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Failed to load zip file {s}", .{displayPath});
+        defer allocator.free(message);
+        log.exception(message, err);
         state.numFilesFailed += 1;
         return;
     };
@@ -398,13 +427,17 @@ fn scanZipFile(
         const zipObject = unpacked.files.get(fileName).?;
         if (!zipObject.dir) {
             const contentType = try getMimeType(allocator, fileName) orelse {
-                log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with unknown content type.", .{ fileName, displayPath }));
+                const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with unknown content type.", .{ fileName, displayPath });
+                defer allocator.free(message);
+                log.verbose(message);
                 state.numFilesIgnored += 1;
                 continue;
             };
 
             if (!shouldIncludeFile(contentType)) {
-                log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with content type \"{s}\".", .{ fileName, displayPath, contentType }));
+                const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with content type \"{s}\".", .{ fileName, displayPath, contentType });
+                defer allocator.free(message);
+                log.verbose(message);
                 state.numFilesIgnored += 1;
                 continue;
             }
@@ -420,13 +453,16 @@ fn scanZipFile(
                 // If it's a zip file, extract it to a temporary file, scan it, then delete it
                 // Build the path stack for nested zips - add this zip name to the existing stack
                 const nestedZipPathStack = try std.mem.concat(allocator, []const u8, &.{ zipPathStack, &.{fileName} });
+                defer allocator.free(nestedZipPathStack);
 
                 // Extract nested zip from this zip file to temp file
                 var tempZipPath: ?[]const u8 = null;
                 extractNestedZip(allocator, io, log, zipObject, fileName, displayPath, zipFileInfo, nestedZipPathStack, visitFile, progressCallback, state, options, tempDir, uuidGenerator, &tempZipPath) catch |err| {
                     // Keep file for inspection on error
                     if (tempZipPath) |keptPath| {
-                        log.verbose(try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{keptPath}));
+                        const message = try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{keptPath});
+                        defer allocator.free(message);
+                        log.verbose(message);
                     }
                     return err;
                 };
@@ -437,7 +473,9 @@ fn scanZipFile(
                 extractFile(allocator, io, log, zipObject, fileName, displayPath, contentType, zipPathStack, visitFile, state, tempDir, uuidGenerator, &tempFilePath) catch |err| {
                     // Keep file for inspection on error
                     if (tempFilePath) |keptPath| {
-                        log.verbose(try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{keptPath}));
+                        const message = try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{keptPath});
+                        defer allocator.free(message);
+                        log.verbose(message);
                     }
                     return err;
                 };
@@ -468,8 +506,15 @@ fn extractNestedZip(
     tempZipPath: *?[]const u8,
 ) anyerror!void {
     const nestedZipBuffer = try zipObject.asyncNodeBuffer(allocator);
-    tempZipPath.* = try path.join(allocator, &.{ tempDir, try std.fmt.allocPrint(allocator, "{s}.zip", .{try uuidGenerator.generate(allocator, io)}) });
-    log.verbose(try std.fmt.allocPrint(allocator, "Extracting nested zip file \"{s}\" from {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempZipPath.*.? }));
+    defer allocator.free(nestedZipBuffer);
+    const generatedId = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(generatedId);
+    const nestedZipName = try std.fmt.allocPrint(allocator, "{s}.zip", .{generatedId});
+    defer allocator.free(nestedZipName);
+    tempZipPath.* = try path.join(allocator, &.{ tempDir, nestedZipName });
+    const extractionMessage = try std.fmt.allocPrint(allocator, "Extracting nested zip file \"{s}\" from {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempZipPath.*.? });
+    defer allocator.free(extractionMessage);
+    log.verbose(extractionMessage);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = tempZipPath.*.?,
         .data = nestedZipBuffer,
@@ -478,9 +523,15 @@ fn extractNestedZip(
     // Verify the file was written correctly
     const zipStats = try statPath(io, tempZipPath.*.?);
     if (zipStats.size == 0) {
-        log.err(try std.fmt.allocPrint(allocator, "Extracted nested zip file \"{s}\" from {s} is empty (0 bytes), skipping", .{ fileName, displayPath }));
+        const emptyMessage = try std.fmt.allocPrint(allocator, "Extracted nested zip file \"{s}\" from {s} is empty (0 bytes), skipping", .{ fileName, displayPath });
+        defer allocator.free(emptyMessage);
+        log.err(emptyMessage);
         state.numFilesFailed += 1;
-        log.verbose(try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{tempZipPath.*.?}));
+        const keptMessage = try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{tempZipPath.*.?});
+        defer allocator.free(keptMessage);
+        log.verbose(keptMessage);
+        allocator.free(tempZipPath.*.?);
+        tempZipPath.* = null;
         return;
     }
 
@@ -499,6 +550,8 @@ fn extractNestedZip(
         tempDir,
         uuidGenerator,
     );
+    allocator.free(tempZipPath.*.?);
+    tempZipPath.* = null;
 }
 
 //
@@ -521,9 +574,16 @@ fn extractFile(
     tempFilePath: *?[]const u8,
 ) anyerror!void {
     const fileBuffer = try zipObject.asyncNodeBuffer(allocator);
+    defer allocator.free(fileBuffer);
     const fileExt = path.extname(fileName);
-    tempFilePath.* = try path.join(allocator, &.{ tempDir, try std.fmt.allocPrint(allocator, "{s}{s}", .{ try uuidGenerator.generate(allocator, io), fileExt }) });
-    log.verbose(try std.fmt.allocPrint(allocator, "Extracting file \"{s}\" from zip {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempFilePath.*.? }));
+    const generatedId = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(generatedId);
+    const extractedName = try std.fmt.allocPrint(allocator, "{s}{s}", .{ generatedId, fileExt });
+    defer allocator.free(extractedName);
+    tempFilePath.* = try path.join(allocator, &.{ tempDir, extractedName });
+    const extractionMessage = try std.fmt.allocPrint(allocator, "Extracting file \"{s}\" from zip {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempFilePath.*.? });
+    defer allocator.free(extractionMessage);
+    log.verbose(extractionMessage);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = tempFilePath.*.?,
         .data = fileBuffer,
@@ -532,9 +592,15 @@ fn extractFile(
     // Verify the file was written correctly
     const stats = try statPath(io, tempFilePath.*.?);
     if (stats.size == 0) {
-        log.err(try std.fmt.allocPrint(allocator, "Extracted file \"{s}\" from zip {s} is empty (0 bytes), skipping", .{ fileName, displayPath }));
+        const emptyMessage = try std.fmt.allocPrint(allocator, "Extracted file \"{s}\" from zip {s} is empty (0 bytes), skipping", .{ fileName, displayPath });
+        defer allocator.free(emptyMessage);
+        log.err(emptyMessage);
         state.numFilesFailed += 1;
-        log.verbose(try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{tempFilePath.*.?}));
+        const keptMessage = try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{tempFilePath.*.?});
+        defer allocator.free(keptMessage);
+        log.verbose(keptMessage);
+        allocator.free(tempFilePath.*.?);
+        tempFilePath.* = null;
         return;
     }
 
@@ -597,26 +663,37 @@ const DirectoryScan = struct {
 
         const contentType = try getMimeType(allocator, orderedFile.fileName);
         const filePath = orderedFile.fileName;
+        // The visitor is handed the path and owns it; every branch that does not reach the visitor frees it.
+        var visitorTookThePath = false;
+        defer if (!visitorTookThePath) allocator.free(filePath);
         const knownContentType = contentType orelse {
-            log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath}));
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath});
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         };
 
         if (!shouldIncludeFile(knownContentType)) {
-            log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, knownContentType }));
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, knownContentType });
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         }
 
         const stats = statPath(self.io, filePath) catch |err| {
-            log.verbose(try std.fmt.allocPrint(allocator, "Could not get file info for \"{s}\", skipping: {s}", .{ filePath, errors.errorMessage(err) }));
+            const message = try std.fmt.allocPrint(allocator, "Could not get file info for \"{s}\", skipping: {s}", .{ filePath, errors.errorMessage(err) });
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         };
 
         if (stats.kind != .file) {
-            log.verbose(try std.fmt.allocPrint(allocator, "\"{s}\" is not a file, skipping.", .{filePath}));
+            const message = try std.fmt.allocPrint(allocator, "\"{s}\" is not a file, skipping.", .{filePath});
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         }
@@ -633,7 +710,8 @@ const DirectoryScan = struct {
             try scanZipFile(allocator, self.io, log, filePath, fileInfo, &.{filePath}, self.visitFile, self.progressCallback, state, self.options, self.tempDir, self.uuidGenerator);
         }
         else {
-            // Otherwise, process the file directly.
+            // Otherwise, process the file directly. The visitor owns the path it is handed.
+            visitorTookThePath = true;
             try self.visitFile.call(log, .{
                 .filePath = filePath,
                 .fileStat = fileInfo,
@@ -660,7 +738,9 @@ fn scanDirectory(
     tempDir: []const u8,
     uuidGenerator: IUuidGenerator,
 ) anyerror!void {
-    log.verbose(try std.fmt.allocPrint(allocator, "Scanning directory \"{s}\" for media files.", .{directoryPath}));
+    const startingMessage = try std.fmt.allocPrint(allocator, "Scanning directory \"{s}\" for media files.", .{directoryPath});
+    defer allocator.free(startingMessage);
+    log.verbose(startingMessage);
 
     if (progressCallback) |callback| {
         state.currentlyScanning = path.basename(directoryPath);
@@ -682,7 +762,9 @@ fn scanDirectory(
         .function = DirectoryScan.visitOrderedFile,
     });
 
-    log.verbose(try std.fmt.allocPrint(allocator, "Finished scanning directory \"{s}\" for media files.", .{directoryPath}));
+    const finishedMessage = try std.fmt.allocPrint(allocator, "Finished scanning directory \"{s}\" for media files.", .{directoryPath});
+    defer allocator.free(finishedMessage);
+    log.verbose(finishedMessage);
 }
 
 //
@@ -702,23 +784,34 @@ fn scanPathInternal(
 ) anyerror!void {
     // Resolve to absolute path so workers (which may have different cwd) can access the file
     const currentPath = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentPath);
     const filePath = try std.fs.path.resolve(allocator, &.{ currentPath, unresolvedFilePath });
+    // The visitor is handed the path and owns it. Every other branch, including a directory that is walked and
+    // the zip scan that reads but does not keep it, frees it here.
+    var visitorTookThePath = false;
+    defer if (!visitorTookThePath) allocator.free(filePath);
 
     const stats = statPath(io, filePath) catch |err| {
-        log.verbose(try std.fmt.allocPrint(allocator, "Path \"{s}\" does not exist: {s}", .{ filePath, errors.errorMessage(err) }));
+        const message = try std.fmt.allocPrint(allocator, "Path \"{s}\" does not exist: {s}", .{ filePath, errors.errorMessage(err) });
+        defer allocator.free(message);
+        log.verbose(message);
         return;
     };
 
     if (stats.kind == .file) {
         // It's a file
         const contentType = try getMimeType(allocator, filePath) orelse {
-            log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath}));
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath});
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         };
 
         if (!shouldIncludeFile(contentType)) {
-            log.verbose(try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, contentType }));
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, contentType });
+            defer allocator.free(message);
+            log.verbose(message);
             state.numFilesIgnored += 1;
             return;
         }
@@ -748,7 +841,8 @@ fn scanPathInternal(
             );
         }
         else {
-            // Otherwise, process the file directly.
+            // Otherwise, process the file directly. The visitor owns the path it is handed.
+            visitorTookThePath = true;
             try visitFile.call(log, .{
                 .filePath = filePath,
                 .fileStat = fileInfo,
@@ -782,8 +876,11 @@ pub fn scanPaths(
 ) !void {
     // Create a file-scanner subdirectory under the session temp directory
     const tempDir = try path.join(allocator, &.{ sessionTempDir, "file-scanner" });
+    defer allocator.free(tempDir);
     try std.Io.Dir.cwd().createDirPath(io, tempDir);
-    log.verbose(try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir}));
+    const message = try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir});
+    defer allocator.free(message);
+    log.verbose(message);
 
     var state: ScannerState = .{
         .currentlyScanning = null,
@@ -813,8 +910,11 @@ pub fn scanPath(
 ) !void {
     // Create a file-scanner subdirectory under the session temp directory
     const tempDir = try path.join(allocator, &.{ sessionTempDir, "file-scanner" });
+    defer allocator.free(tempDir);
     try std.Io.Dir.cwd().createDirPath(io, tempDir);
-    log.verbose(try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir}));
+    const message = try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir});
+    defer allocator.free(message);
+    log.verbose(message);
 
     var state: ScannerState = .{
         .currentlyScanning = null,

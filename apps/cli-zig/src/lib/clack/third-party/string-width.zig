@@ -144,6 +144,7 @@ fn matchOscParameters(text: []const u8, start: usize) ?usize {
 //
 pub fn stripAnsi(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         const sequence_length = ansiSequenceLength(text, index);
@@ -154,7 +155,7 @@ pub fn stripAnsi(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
         try result.append(allocator, text[index]);
         index += 1;
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //

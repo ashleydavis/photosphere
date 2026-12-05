@@ -11,6 +11,7 @@ const lastErrorMessage = utils.errors.lastErrorMessage;
 const recordError = utils.errors.recordError;
 const HashCache = node_api.hash_cache.HashCache;
 const getHashCacheDir = node_api.hash_cache.getHashCacheDir;
+const freeEntries = node_api.hash_cache.freeEntries;
 const computeFileHash = node_api.hash.computeFileHash;
 const parseInt = utils.js_number.parseInt;
 
@@ -40,8 +41,8 @@ pub const IHashCacheToolOptions = struct {
 //
 fn openHashCache(allocator: std.mem.Allocator, io: std.Io, log: ILog, options: IHashCacheToolOptions) !*HashCache {
     const hashCache = try allocator.create(HashCache);
-    hashCache.* = try HashCache.init(try getHashCacheDir(allocator, options.db), false);
-    _ = try hashCache.load(io, log);
+    hashCache.* = try HashCache.init(allocator, try getHashCacheDir(allocator, options.db), false);
+    _ = try hashCache.load(allocator, io, log);
     return hashCache;
 }
 
@@ -67,6 +68,7 @@ fn hashFile(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) ![]c
 //
 pub fn bufferFromHex(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
     var index: usize = 0;
     while (index + 1 < text.len) : (index += 2) {
         const high = std.fmt.charToDigit(text[index], 16) catch {
@@ -77,7 +79,7 @@ pub fn bufferFromHex(allocator: std.mem.Allocator, text: []const u8) ![]const u8
         };
         try bytes.append(allocator, high * 16 + low);
     }
-    return bytes.items;
+    return try bytes.toOwnedSlice(allocator);
 }
 
 //
@@ -104,8 +106,10 @@ pub fn cachedLength(length: f64) !u64 {
 //
 pub fn hashFileCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !void {
     const hash = try hashFile(allocator, io, filePath);
-    log.info(try std.fmt.allocPrint(allocator, "{x}", .{hash}));
-    exit(io, log, 0);
+    const message_108_1 = try std.fmt.allocPrint(allocator, "{x}", .{hash});
+    defer allocator.free(message_108_1);
+    log.info(message_108_1);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -122,15 +126,17 @@ pub fn hashCacheAddCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
 
     const hashCache = try openHashCache(allocator, io, log, options);
     // The modification time is kept as whole milliseconds, truncated towards zero.
-    try hashCache.addHash(filePath, .{
+    try hashCache.addHash(allocator, filePath, .{
         .hash = hash,
         .length = fileStat.size,
         .lastModified = fileStat.mtime.toMilliseconds(),
     });
-    try hashCache.save(io, log);
+    try hashCache.save(allocator, io, log);
 
-    log.info(try std.fmt.allocPrint(allocator, "{x}", .{hash}));
-    exit(io, log, 0);
+    const message_133_1 = try std.fmt.allocPrint(allocator, "{x}", .{hash});
+    defer allocator.free(message_133_1);
+    log.info(message_133_1);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -139,14 +145,14 @@ pub fn hashCacheAddCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
 //
 pub fn hashCacheSetCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, entryKey: []const u8, hashHex: []const u8, length: []const u8, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
-    try hashCache.addHash(entryKey, .{
+    try hashCache.addHash(allocator, entryKey, .{
         .hash = try bufferFromHex(allocator, hashHex),
         .length = try cachedLength(parseInt(length, 10)),
         .lastModified = 0,
     });
-    try hashCache.save(io, log);
+    try hashCache.save(allocator, io, log);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -155,14 +161,14 @@ pub fn hashCacheSetCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
 //
 pub fn hashCacheSetSourceCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceId: []const u8, hashHex: []const u8, length: []const u8, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
-    try hashCache.addSourceHash(sourceId, .{
+    try hashCache.addSourceHash(allocator, sourceId, .{
         .hash = try bufferFromHex(allocator, hashHex),
         .length = try cachedLength(parseInt(length, 10)),
         .lastModified = 0,
     });
-    try hashCache.save(io, log);
+    try hashCache.save(allocator, io, log);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -173,11 +179,13 @@ pub fn hashCacheSetSourceCommand(allocator: std.mem.Allocator, io: std.Io, log: 
 pub fn hashCacheGetCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, entryKey: []const u8, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
     const cacheEntry = try hashCache.getHash(allocator, entryKey) orelse {
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 
-    log.info(try std.fmt.allocPrint(allocator, "{x}", .{cacheEntry.hash}));
-    exit(io, log, 0);
+    const message_180_1 = try std.fmt.allocPrint(allocator, "{x}", .{cacheEntry.hash});
+    defer allocator.free(message_180_1);
+    log.info(message_180_1);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -189,11 +197,11 @@ pub fn hashCacheGetAssetIdCommand(allocator: std.mem.Allocator, io: std.Io, log:
     const hashCache = try openHashCache(allocator, io, log, options);
     const cacheEntry = try hashCache.getHash(allocator, entryKey);
     if (cacheEntry == null or cacheEntry.?.assetId == null) {
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     log.info(cacheEntry.?.assetId.?);
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -202,12 +210,12 @@ pub fn hashCacheGetAssetIdCommand(allocator: std.mem.Allocator, io: std.Io, log:
 //
 pub fn hashCacheRemoveCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, entryKey: []const u8, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
-    const removed = try hashCache.removeHash(entryKey);
+    const removed = try hashCache.removeHash(allocator, entryKey);
     if (removed) {
-        try hashCache.save(io, log);
+        try hashCache.save(allocator, io, log);
     }
 
-    exit(io, log, if (removed) 0 else 1);
+    exit(io, allocator, log, if (removed) 0 else 1);
 }
 
 //
@@ -216,11 +224,13 @@ pub fn hashCacheRemoveCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
 //
 pub fn hashCacheListCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
-    for (try hashCache.getAllEntries(allocator)) |cacheEntry| {
+    const entries = try hashCache.getAllEntries(allocator);
+    defer freeEntries(allocator, entries);
+    for (entries.items) |cacheEntry| {
         log.info(cacheEntry.key);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -228,8 +238,10 @@ pub fn hashCacheListCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog,
 //
 pub fn hashCacheCountCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);
-    log.info(try std.fmt.allocPrint(allocator, "{d}", .{hashCache.getEntryCount()}));
-    exit(io, log, 0);
+    const message_234_1 = try std.fmt.allocPrint(allocator, "{d}", .{hashCache.getEntryCount()});
+    defer allocator.free(message_234_1);
+    log.info(message_234_1);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -237,6 +249,8 @@ pub fn hashCacheCountCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog
 // itself without having to work out how the path is derived.
 //
 pub fn hashCacheDirCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, options: IHashCacheToolOptions) !void {
-    log.info(try getHashCacheDir(allocator, options.db));
-    exit(io, log, 0);
+    const message_243_1 = try getHashCacheDir(allocator, options.db);
+    defer allocator.free(message_243_1);
+    log.info(message_243_1);
+    exit(io, allocator, log, 0);
 }

@@ -16,22 +16,28 @@ const main_state = @import("main-state.zig");
 // The asset server's port can fail to be found, and the failure reaches the native app, which does not load the page. The native app
 // makes the window, so this function is where the core's side of creating the main window happens.
 //
+// The caller frees the query with the allocator.
+//
 pub fn pageQuery(services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, test_mode: bool) anyerror![]const u8 {
     const state = main_state.current();
     const port = try state.startAssetServer(services, io, main_state.stateAllocator());
     const query = try buildQuery(allocator, port, test_mode);
+    errdefer allocator.free(query);
     try state.mainWindowCreated(services, timers, io, main_state.stateAllocator());
     return query;
 }
 
 //
-// Writes the query for the asset server's port, with `testMode=1` in test mode.
+// Writes the query for the asset server's port, with `testMode=1` in test mode. The caller frees the query with the allocator.
 //
 pub fn buildQuery(allocator: std.mem.Allocator, port: u16, test_mode: bool) ![]const u8 {
     const rest_api_url = try std.fmt.allocPrint(allocator, "http://localhost:{d}", .{port});
+    defer allocator.free(rest_api_url);
     const test_mode_parameter: []const u8 = if (test_mode) "&testMode=1" else "";
+    const encoded_url = try encodeUriComponent(allocator, rest_api_url);
+    defer allocator.free(encoded_url);
     return std.fmt.allocPrint(allocator, "restApiUrl={s}{s}", .{
-        try encodeUriComponent(allocator, rest_api_url),
+        encoded_url,
         test_mode_parameter,
     });
 }

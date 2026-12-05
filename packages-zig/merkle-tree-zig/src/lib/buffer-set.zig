@@ -65,6 +65,7 @@ pub const BufferSet = struct {
         if (bucket == null) {
             var newBucket: std.ArrayList([]const u8) = .empty;
             try newBucket.append(self.allocator, buffer);
+            errdefer newBucket.deinit(self.allocator);
             try self._map.put(self.allocator, hash, newBucket);
         }
         else {
@@ -90,32 +91,48 @@ pub const BufferSet = struct {
     }
 
     //
-    // Removes the buffer with the same content from the set. Returns false when there is none.
+    // Removes the buffer with the same content from the set, returning it so its owner can free it, or null when there
+    // is none.
     //
-    pub fn delete(self: *BufferSet, buffer: []const u8) !bool {
+    pub fn delete(self: *BufferSet, buffer: []const u8) !?[]const u8 {
         const hash = try _hash(buffer);
         const bucket = self._map.getPtr(hash) orelse {
-            return false;
+            return null;
         };
 
         const index = findBufferIndex(bucket.items, buffer) orelse {
-            return false;
+            return null;
         };
 
-        _ = bucket.orderedRemove(index);
+        const removed = bucket.orderedRemove(index);
 
         // Remove bucket if empty
         if (bucket.items.len == 0) {
+            // The set no longer holds the bucket, so free its storage before dropping it.
+            bucket.deinit(self.allocator);
             _ = self._map.orderedRemove(hash);
         }
 
-        return true;
+        return removed;
+    }
+
+    //
+    // Frees the buckets the set holds. The buffers themselves belong to whoever added them.
+    //
+    pub fn deinit(self: *BufferSet) void {
+        for (self._map.values()) |*bucket| {
+            bucket.deinit(self.allocator);
+        }
+        self._map.deinit(self.allocator);
     }
 
     //
     // Removes every buffer from the set.
     //
     pub fn clear(self: *BufferSet) void {
+        for (self._map.values()) |*bucket| {
+            bucket.deinit(self.allocator);
+        }
         self._map.clearRetainingCapacity();
     }
 

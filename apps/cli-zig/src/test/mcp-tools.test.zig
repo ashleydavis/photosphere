@@ -28,7 +28,6 @@ const v6_asset_id = "89171cd9-a652-4047-b869-1154bf2c95a1";
 //
 const IToolsTestEnvironment = struct {
     // Owns the test's memory.
-    arena: std.heap.ArenaAllocator,
 
     // The environment variables of the test.
     environ_map: std.process.Environ.Map,
@@ -52,30 +51,39 @@ const IToolsTestEnvironment = struct {
     // so their runner stays valid.
     mediaTools: media_tools.MediaTools,
 
+    // The command context `psi mcp` starts with, whose memory the environment frees.
+    context: init_cmd.ICommandContext,
+
     //
     // Sets up the environment, the command context and the server.
     //
     fn init(self: *IToolsTestEnvironment, name: []const u8) !void {
         const console_log = utils.mute_log.MuteLog.init();
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         self.mediaTools = try media_tools.MediaTools.init();
         self.root = try helpers.makeTempDir(allocator, name);
-        try helpers.copyDirectory(allocator, "../../test/dbs/v6", try std.fs.path.join(allocator, &.{ self.root, "db" }));
+        const dbDir = try std.fs.path.join(allocator, &.{ self.root, "db" });
+        defer allocator.free(dbDir);
+        try helpers.copyDirectory(allocator, "../../test/dbs/v6", dbDir);
         const configDir = try std.fs.path.join(allocator, &.{ self.root, "config" });
+        defer allocator.free(configDir);
         try std.Io.Dir.cwd().createDirPath(io, configDir);
         const tmpDir = try std.fs.path.join(allocator, &.{ self.root, "tmp" });
+        defer allocator.free(tmpDir);
         try std.Io.Dir.cwd().createDirPath(io, tmpDir);
 
         self.environ_map = std.process.Environ.Map.init(allocator);
         // The PATH of the process running the tests is kept.
-        const parent = try std.testing.environ.createMap(allocator);
+        var parent = try std.testing.environ.createMap(allocator);
+        defer parent.deinit();
         if (parent.get("PATH")) |searchPath| {
             try self.environ_map.put("PATH", searchPath);
         }
         try self.environ_map.put("PHOTOSPHERE_CONFIG_DIR", configDir);
         try self.environ_map.put("PHOTOSPHERE_STATE_DIR", configDir);
-        try self.environ_map.put("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ self.root, "cache" }));
+        const cacheDir = try std.fs.path.join(allocator, &.{ self.root, "cache" });
+        defer allocator.free(cacheDir);
+        try self.environ_map.put("PHOTOSPHERE_CACHE_DIR", cacheDir);
         try self.environ_map.put("PHOTOSPHERE_VAULT_TYPE", "plaintext");
         try self.environ_map.put("PHOTOSPHERE_VAULT_DIR", try helpers.emptySharedVaultDir(allocator));
         // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
@@ -88,6 +96,7 @@ const IToolsTestEnvironment = struct {
         self.log = console_log;
 
         const context = try init_cmd.initContext(allocator, io, self.log, &self.mediaTools, .{ .yes = true, .workers = "2" });
+        self.context = context;
         self.toolContext = try allocator.create(IMcpToolContext);
         self.toolContext.* = .{
             .uuidGenerator = context.uuidGenerator,
@@ -104,7 +113,8 @@ const IToolsTestEnvironment = struct {
     // Shuts the worker pool down, restores the process state and deletes the test's directory.
     //
     fn deinit(self: *IToolsTestEnvironment) void {
-        node_utils.termination.invokeTerminationCallbacks(io, self.log, 0) catch |err| {
+        const allocator = std.testing.allocator;
+        node_utils.termination.invokeTerminationCallbacks(io, allocator, self.log, 0) catch |err| {
             std.debug.print("The termination callbacks failed: {t}\n", .{err});
         };
         node_utils.termination.clearTerminationCallbacks();
@@ -112,18 +122,54 @@ const IToolsTestEnvironment = struct {
         utils.console.setCapture(null, null);
         node_utils.process_env.setEnvironMap(null);
         std.Io.Dir.cwd().deleteTree(io, self.root) catch {};
+        allocator.free(self.root);
+        self.environ_map.deinit();
+        self.stdout_capture.deinit();
+        self.server.deinit(allocator);
+        allocator.destroy(self.server);
+        if (self.toolContext.getDatabase()) |database| {
+            var current = database;
+            current.initResult.deinit(allocator);
+            allocator.free(database.databasePath);
+        }
+        allocator.destroy(self.toolContext);
+
+        // The command context, which initContext allocates for the life of the process.
+        const pool: *ziggy.worker_pool.WorkerPool = @ptrCast(@alignCast(self.context.workerPool.ptr));
+        const logHandler = pool.options.on_log;
+        const configPath = pool.options.worker_options.configPath;
+        const statePath = pool.options.worker_options.statePath;
+        var timers = ziggy.timers.TimerList.init();
+        pool.destroy(io, allocator, timers.interface(), self.log);
+        if (logHandler) |handler| {
+            cli.worker_log.freeLogHandler(allocator, handler);
+        }
+        allocator.free(configPath);
+        allocator.free(statePath);
+        allocator.free(self.context.sessionId);
+        allocator.free(self.context.sessionTempDir);
+        const generator: *utils.random_uuid_generator.RandomUuidGenerator = @ptrCast(@alignCast(self.context.uuidGenerator.ptr));
+        allocator.destroy(generator);
+        const provider: *utils.timestamp_provider.TimestampProvider = @ptrCast(@alignCast(self.context.timestampProvider.ptr));
+        allocator.destroy(provider);
+
         self.mediaTools.deinit();
-        self.arena.deinit();
     }
 
     //
     // Registers the test's database in databases.toml under a name.
     //
     fn registerDatabase(self: *IToolsTestEnvironment, name: []const u8, description: []const u8) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
+        const configPath = try std.fs.path.join(allocator, &.{ self.root, "config", "databases.toml" });
+        defer allocator.free(configPath);
+        const dbPath = try std.fs.path.join(allocator, &.{ self.root, "db" });
+        defer allocator.free(dbPath);
+        const toml = try helpers.databasesToml(allocator, name, description, dbPath);
+        defer allocator.free(toml);
         try std.Io.Dir.cwd().writeFile(io, .{
-            .sub_path = try std.fs.path.join(allocator, &.{ self.root, "config", "databases.toml" }),
-            .data = try helpers.databasesToml(allocator, name, description, try std.fs.path.join(allocator, &.{ self.root, "db" })),
+            .sub_path = configPath,
+            .data = toml,
         });
     }
 
@@ -131,14 +177,14 @@ const IToolsTestEnvironment = struct {
     // The path of the test's database, as a tool reports it.
     //
     fn databasePath(self: *IToolsTestEnvironment) ![]const u8 {
-        return std.fs.path.join(self.arena.allocator(), &.{ self.root, "db" });
+        return std.fs.path.join(std.testing.allocator, &.{ self.root, "db" });
     }
 
     //
     // Calls a tool with the JSON of its arguments and returns the text of its result.
     //
     fn call(self: *IToolsTestEnvironment, toolName: []const u8, argumentsJson: []const u8) !IToolText {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const request = try utils.json.stringify(allocator, .{
             .jsonrpc = "2.0",
             .id = 1,
@@ -148,14 +194,17 @@ const IToolsTestEnvironment = struct {
                 .arguments = utils.json.Raw{ .text = argumentsJson },
             },
         });
+        defer allocator.free(request);
         const answer = (try self.server.handleMessage(allocator, io, request)).?;
-        const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, answer, .{});
-        const result = parsed.object.get("result").?.object;
+        defer allocator.free(answer);
+        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, answer, .{});
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
         const content = result.get("content").?.array.items;
         try std.testing.expectEqual(@as(usize, 1), content.len);
         try std.testing.expectEqualStrings("text", content[0].object.get("type").?.string);
         return .{
-            .text = content[0].object.get("text").?.string,
+            .text = try allocator.dupe(u8, content[0].object.get("text").?.string),
             .isError = if (result.get("isError")) |isError| isError.bool else false,
         };
     }
@@ -165,6 +214,7 @@ const IToolsTestEnvironment = struct {
     //
     fn expectText(self: *IToolsTestEnvironment, toolName: []const u8, argumentsJson: []const u8, expected: []const u8) !void {
         const result = try self.call(toolName, argumentsJson);
+        defer result.deinit(std.testing.allocator);
         try std.testing.expectEqualStrings(expected, result.text);
         try std.testing.expect(!result.isError);
     }
@@ -173,14 +223,20 @@ const IToolsTestEnvironment = struct {
     // Opens the test's database with open_database.
     //
     fn openDatabase(self: *IToolsTestEnvironment) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
+        const dbPath = try self.databasePath();
+        defer allocator.free(dbPath);
         const arguments: IOpenDatabaseArguments = .{
-            .path = try self.databasePath(),
+            .path = dbPath,
         };
+        const argumentsJson = try std.json.Stringify.valueAlloc(allocator, arguments, .{ .emit_null_optional_fields = false });
+        defer allocator.free(argumentsJson);
+        const expected = try std.fmt.allocPrint(allocator, "Opened database at {s}", .{dbPath});
+        defer allocator.free(expected);
         try self.expectText(
             "open_database",
-            try ziggy.json.stringify(allocator, arguments),
-            try std.fmt.allocPrint(allocator, "Opened database at {s}", .{try self.databasePath()}),
+            argumentsJson,
+            expected,
         );
     }
 };
@@ -216,41 +272,60 @@ const IToolText = struct {
 
     // True when the result is an error.
     isError: bool,
+
+    //
+    // Frees the text, which belongs to the test's allocator.
+    //
+    fn deinit(self: *const IToolText, allocator: std.mem.Allocator) void {
+        allocator.free(self.text);
+    }
 };
 
 test "list_databases lists the databases of databases.toml, or says that there are none" {
     var environment: IToolsTestEnvironment = undefined;
     try environment.init("mcp-list-databases");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try environment.expectText("list_databases", "{}", "No databases are configured. Use `psi dbs add <path>` to register one, or `psi init` to create a new one.");
 
     try environment.registerDatabase("photos", "My photos");
-    try environment.expectText("list_databases", "{}", try std.fmt.allocPrint(allocator, "Configured databases:\n- photos ({s})\n  My photos", .{try environment.databasePath()}));
+    const photosPath = try environment.databasePath();
+    defer allocator.free(photosPath);
+    const listed = try std.fmt.allocPrint(allocator, "Configured databases:\n- photos ({s})\n  My photos", .{photosPath});
+    defer allocator.free(listed);
+    try environment.expectText("list_databases", "{}", listed);
 
     // A database without a description is listed on one line.
     try environment.registerDatabase("photos", "");
-    try environment.expectText("list_databases", "{}", try std.fmt.allocPrint(allocator, "Configured databases:\n- photos ({s})", .{try environment.databasePath()}));
+    const listedPlain = try std.fmt.allocPrint(allocator, "Configured databases:\n- photos ({s})", .{photosPath});
+    defer allocator.free(listedPlain);
+    try environment.expectText("list_databases", "{}", listedPlain);
 }
 
 test "open_database opens a database by path or by name, and close_database closes it" {
     var environment: IToolsTestEnvironment = undefined;
     try environment.init("mcp-open-database");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try environment.expectText("close_database", "{}", "No database is currently open.");
 
     try environment.openDatabase();
-    try std.testing.expectEqualStrings(try environment.databasePath(), environment.toolContext.getDatabase().?.databasePath);
-    try environment.expectText("close_database", "{}", try std.fmt.allocPrint(allocator, "Closed database at {s}", .{try environment.databasePath()}));
+    const openedPath = try environment.databasePath();
+    defer allocator.free(openedPath);
+    try std.testing.expectEqualStrings(openedPath, environment.toolContext.getDatabase().?.databasePath);
+    const closedText = try std.fmt.allocPrint(allocator, "Closed database at {s}", .{openedPath});
+    defer allocator.free(closedText);
+    try environment.expectText("close_database", "{}", closedText);
     try std.testing.expect(environment.toolContext.getDatabase() == null);
     try environment.expectText("close_database", "{}", "No database is currently open.");
 
     try environment.registerDatabase("MyPhotos", "");
-    try environment.expectText("open_database", "{\"path\":\"myphotos\"}", try std.fmt.allocPrint(allocator, "Opened database at {s}", .{try environment.databasePath()}));
-    try std.testing.expectEqualStrings(try environment.databasePath(), environment.toolContext.getDatabase().?.databasePath);
+    const reopenedText = try std.fmt.allocPrint(allocator, "Opened database at {s}", .{openedPath});
+    defer allocator.free(reopenedText);
+    try environment.expectText("open_database", "{\"path\":\"myphotos\"}", reopenedText);
+    try std.testing.expectEqualStrings(openedPath, environment.toolContext.getDatabase().?.databasePath);
     try std.testing.expect(environment.toolContext.getDatabase().?.encryptionKey == null);
 }
 
@@ -327,24 +402,31 @@ test "get_media_file_info returns the record of a media file, or says that it is
     var environment: IToolsTestEnvironment = undefined;
     try environment.init("mcp-media-file-info");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try environment.openDatabase();
     const result = try environment.call("get_media_file_info", "{\"assetId\":\"" ++ v6_asset_id ++ "\"}");
+    defer result.deinit(allocator);
     try std.testing.expect(!result.isError);
 
     // The whole record, written as JSON indented by 2 spaces: the same as the recorded answer in the
     // session of mcp-session-expected.jsonl (id 9).
     const expected = try std.Io.Dir.cwd().readFileAlloc(io, "src/test/fixtures/mcp-session-expected.jsonl", allocator, .unlimited);
+    defer allocator.free(expected);
     var lines = std.mem.splitScalar(u8, expected, '\n');
-    var expectedText: ?[]const u8 = null;
+    var expectedTextOwned: ?[]const u8 = null;
+    defer if (expectedTextOwned) |text| {
+        allocator.free(text);
+    };
     while (lines.next()) |line| {
         if (std.mem.endsWith(u8, line, "\"id\":9}")) {
-            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, line, .{});
-            expectedText = parsed.object.get("result").?.object.get("content").?.array.items[0].object.get("text").?.string;
+            const parsed = try std.json.parseFromSlice(std.json.Value, allocator, line, .{});
+            defer parsed.deinit();
+            expectedTextOwned = try allocator.dupe(u8, parsed.value.object.get("result").?.object.get("content").?.array.items[0].object.get("text").?.string);
         }
     }
-    try std.testing.expectEqualStrings(expectedText.?, result.text);
+    const expectedText = expectedTextOwned.?;
+    try std.testing.expectEqualStrings(expectedText, result.text);
     try std.testing.expect(std.mem.startsWith(u8, result.text, "{\n  \"_id\": \"" ++ v6_asset_id ++ "\",\n  \"width\": 2560,"));
 
     try environment.expectText("get_media_file_info", "{\"assetId\":\"00000000-0000-4000-8000-000000000000\"}", "Media file 00000000-0000-4000-8000-000000000000 not found.");
@@ -383,7 +465,7 @@ test "save_media_file writes the original, display or thumbnail file of a media 
     var environment: IToolsTestEnvironment = undefined;
     try environment.init("mcp-save-media-file");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try environment.openDatabase();
     const kinds = [_][]const u8{ "original", "display", "thumb" };
@@ -391,36 +473,56 @@ test "save_media_file writes the original, display or thumbnail file of a media 
     const sizes = [_]usize{ 2049800, 696014, 130591 };
     for (kinds, storagePrefixes, sizes) |kind, storagePrefix, size| {
         const outputPath = try std.mem.concat(allocator, u8, &.{ environment.root, "/out/", kind, "/file.bin" });
+        defer allocator.free(outputPath);
+        const argumentsJson = try ziggy.json.stringify(allocator, ISaveMediaFileArguments{
+            .assetId = v6_asset_id,
+            .outputPath = outputPath,
+            .type = kind,
+        });
+        defer allocator.free(argumentsJson);
+        const expected = try std.fmt.allocPrint(allocator, "Wrote {d} bytes to {s}", .{ size, outputPath });
+        defer allocator.free(expected);
         try environment.expectText(
             "save_media_file",
-            try ziggy.json.stringify(allocator, ISaveMediaFileArguments{
-                .assetId = v6_asset_id,
-                .outputPath = outputPath,
-                .type = kind,
-            }),
-            try std.fmt.allocPrint(allocator, "Wrote {d} bytes to {s}", .{ size, outputPath }),
+            argumentsJson,
+            expected,
         );
         const written = try std.Io.Dir.cwd().readFileAlloc(io, outputPath, allocator, .unlimited);
-        const stored = try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(allocator, &.{ environment.root, "db", storagePrefix, v6_asset_id }), allocator, .unlimited);
+        defer allocator.free(written);
+        const storedPath = try std.fs.path.join(allocator, &.{ environment.root, "db", storagePrefix, v6_asset_id });
+        defer allocator.free(storedPath);
+        const stored = try std.Io.Dir.cwd().readFileAlloc(io, storedPath, allocator, .unlimited);
+        defer allocator.free(stored);
         try std.testing.expectEqualSlices(u8, stored, written);
     }
 
     // The type defaults to the original.
+    const defaultPath = try std.mem.concat(allocator, u8, &.{ environment.root, "/default.bin" });
+    defer allocator.free(defaultPath);
+    const defaultArguments = try ziggy.json.stringify(allocator, ISaveMediaFileArguments{
+        .assetId = v6_asset_id,
+        .outputPath = defaultPath,
+        .type = null,
+    });
+    defer allocator.free(defaultArguments);
+    const defaultExpected = try std.fmt.allocPrint(allocator, "Wrote 2049800 bytes to {s}/default.bin", .{environment.root});
+    defer allocator.free(defaultExpected);
     try environment.expectText(
         "save_media_file",
-        try ziggy.json.stringify(allocator, ISaveMediaFileArguments{
-            .assetId = v6_asset_id,
-            .outputPath = try std.mem.concat(allocator, u8, &.{ environment.root, "/default.bin" }),
-            .type = null,
-        }),
-        try std.fmt.allocPrint(allocator, "Wrote 2049800 bytes to {s}/default.bin", .{environment.root}),
+        defaultArguments,
+        defaultExpected,
     );
 
     // A media file that is not stored fails the tool.
-    const missing = try environment.call("save_media_file", try utils.json.stringify(allocator, .{
+    const missingPath = try std.fs.path.join(allocator, &.{ environment.root, "missing.bin" });
+    defer allocator.free(missingPath);
+    const missingArguments = try utils.json.stringify(allocator, .{
         .assetId = "missing",
-        .outputPath = try std.fs.path.join(allocator, &.{ environment.root, "missing.bin" }),
-    }));
+        .outputPath = missingPath,
+    });
+    defer allocator.free(missingArguments);
+    const missing = try environment.call("save_media_file", missingArguments);
+    defer missing.deinit(allocator);
     try std.testing.expect(missing.isError);
 }
 
@@ -499,8 +601,10 @@ test "import_media_files imports files into the open database, or previews the i
 // The number of media files list_media_files lists.
 //
 fn countMediaFiles(environment: *IToolsTestEnvironment) !usize {
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
     const result = try environment.call("list_media_files", "{\"limit\":200}");
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, result.text, .{});
-    return parsed.object.get("mediaFiles").?.array.items.len;
+    defer result.deinit(allocator);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, result.text, .{});
+    defer parsed.deinit();
+    return parsed.value.object.get("mediaFiles").?.array.items.len;
 }

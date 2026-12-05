@@ -124,6 +124,10 @@ pub const ISortedIndexEntry = struct {
     // the entry was added in this session (so it is the same JS object as that field); null when the entry was loaded
     // from storage (a distinct JS object). See strictEqualsValue.)
     valueIdentity: ?*const BsonValue = null,
+
+    // True when the entry owns its id, value and fields, as an entry loaded from a leaf file does, so deinit frees
+    // them. False for an entry added in this session, whose strings and values belong to the record it came from.
+    ownsData: bool = false,
 };
 
 //
@@ -175,7 +179,8 @@ pub const ISortIndexRecord = BsonDocument;
 // Result of a paginated sort index query.
 //
 pub const ISortIndexResult = struct {
-    // Records for the requested page
+    // Records for the requested page. The caller frees this slice with the index's allocator and each record's field
+    // list with deinitFields; the keys and values are borrowed from the leaf entries.
     records: []ISortIndexRecord,
 
     // Total number of records in the collection
@@ -325,6 +330,10 @@ pub const SortIndex = struct {
     // The ID of the root page of the B-tree.
     rootPageId: ?[]const u8 = null,
 
+    // True when rootPageId is an allocation of its own, freed in deinit, as a loaded index's is. False when it is a
+    // key of treeNodes, which deinit frees with the map.
+    ownsRootPageId: bool = false,
+
     // Optional type for value conversion.
     type: ?SortDataType,
 
@@ -336,6 +345,10 @@ pub const SortIndex = struct {
 
     // Map of all tree nodes
     treeNodes: TreeNodeMap = .empty,
+
+    // Page ids freed from treeNodes by a drop or a rebuild, freed in deinit. A caller may still hold a page id that
+    // getPage returned (those slices are borrowed), so the ids are kept alive until the index is freed.
+    retiredPageIds: std.ArrayList([]const u8) = .empty,
 
     // UUID generator for creating unique identifiers
     uuidGenerator: IUuidGenerator,
@@ -352,10 +365,6 @@ pub const SortIndex = struct {
     // Callback fired on first dirty transition per commit cycle
     onDirtyCallback: ?DirtyCallback,
 
-    // Callback fired when the index is dropped
-    // (Zig: the same context and function shape as the onDirty callback.)
-    onDropCallback: ?DirtyCallback,
-
     //
     // Creates a sort index. All writes are deferred until commit().
     // type: optional type for value conversion before comparison.
@@ -363,7 +372,6 @@ pub const SortIndex = struct {
     // If not set, type will be inferred from the values.
     // onDirty: called when the sort index first transitions from clean to dirty (has uncommitted changes).
     // Used by BsonCollection to propagate the dirty flag upward.
-    // onDrop: called when the sort index is dropped. Used by BsonCollection to evict the cache entry.
     //
     pub fn init(
         allocator: std.mem.Allocator,
@@ -375,22 +383,128 @@ pub const SortIndex = struct {
         uuidGenerator: IUuidGenerator,
         sortDataType: ?SortDataType,
         onDirty: ?DirtyCallback,
-        onDrop: ?DirtyCallback,
     ) !SortIndex {
-        const indexDirectory = try storage_zig.storage_factory.pathJoin(allocator, &.{ baseDirectory, "indexes", collectionName, try std.mem.concat(allocator, u8, &.{ fieldName, "_", @tagName(direction) }) });
+        const indexName = try std.mem.concat(allocator, u8, &.{ fieldName, "_", @tagName(direction) });
+        defer allocator.free(indexName);
+        const indexDirectory = try storage_zig.storage_factory.pathJoin(allocator, &.{ baseDirectory, "indexes", collectionName, indexName });
+        // The index keeps its own copy of the field name: the caller's may be a temporary, such as a parsed listing name.
+        const ownedFieldName = try allocator.dupe(u8, fieldName);
+        errdefer allocator.free(ownedFieldName);
         return .{
             .allocator = allocator,
             .storage = storage,
             .indexDirectory = indexDirectory,
-            .fieldName = fieldName,
+            .fieldName = ownedFieldName,
             .direction = direction,
             .type = sortDataType,
             .treeFilePath = try storage_zig.storage_factory.pathJoin(allocator, &.{ indexDirectory, "tree.dat" }),
             .checkpointFilePath = try storage_zig.storage_factory.pathJoin(allocator, &.{ indexDirectory, "build.checkpoint" }),
             .uuidGenerator = uuidGenerator,
             .onDirtyCallback = onDirty,
-            .onDropCallback = onDrop,
         };
+    }
+
+    //
+    // Frees the paths the index made and the tree and leaf nodes it holds.
+    //
+    pub fn deinit(self: *SortIndex) void {
+        const allocator = self.allocator;
+        allocator.free(self.fieldName);
+        allocator.free(self.indexDirectory);
+        allocator.free(self.treeFilePath);
+        allocator.free(self.checkpointFilePath);
+        if (self.ownsRootPageId) {
+            if (self.rootPageId) |rootPageId| {
+                allocator.free(rootPageId);
+            }
+        }
+        // The nodes are freed while every key is still in the map: a node's child or leaf id may be one of those keys
+        // (the map owns it then), and ownsPageId can only tell while the key's bytes are intact. Freeing a key before
+        // its node would make that lookup miss it and free the same id twice.
+        for (self.treeNodes.values()) |node| {
+            self.freeTreeNode(node);
+        }
+        for (self.treeNodes.keys()) |pageId| {
+            allocator.free(pageId);
+        }
+        self.treeNodes.deinit(allocator);
+        for (self.retiredPageIds.items) |retiredPageId| {
+            allocator.free(retiredPageId);
+        }
+        self.retiredPageIds.deinit(allocator);
+        for (self.leafCache.values()) |entry| {
+            freeLeafRecords(allocator, entry.records);
+        }
+        self.leafCache.deinit(allocator);
+    }
+
+    //
+    // Frees one leaf page's records: the entries loaded from its file own their data, and an entry added in this
+    // session borrows it, so only the loaded ones are freed.
+    //
+    fn freeLeafRecords(allocator: std.mem.Allocator, records: *LeafRecords) void {
+        for (records.items) |*record| {
+            if (record.ownsData) {
+                allocator.free(record._id);
+                record.value.deinit(allocator);
+                record.fields.deinit(allocator);
+            }
+        }
+        records.deinit(allocator);
+        allocator.destroy(records);
+    }
+
+    //
+    // Returns true when a node owns the page id it holds, so it frees it. A node borrows an id when it is a key of
+    // the tree node map or a retired page id, both of which are freed elsewhere, and an empty id is a shared literal
+    // that nothing frees.
+    //
+    fn ownsPageId(self: *SortIndex, pageId: []const u8) bool {
+        if (pageId.len == 0) {
+            return false;
+        }
+        // The map's own key is the page id the index owns. A node's copy of the same id (a child or leaf pointer
+        // built by a split) is a different allocation, so it is ours to free even though its text is equal.
+        if (self.treeNodes.getKeyPtr(pageId)) |storedKey| {
+            if (storedKey.ptr == pageId.ptr) {
+                return false;
+            }
+        }
+        for (self.retiredPageIds.items) |retiredPageId| {
+            if (retiredPageId.ptr == pageId.ptr) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //
+    // Frees a tree node's keys, the child page ids and next/previous leaf ids it owns, and the node itself. The
+    // caller frees the node's own page id, a key of the tree node map or a retired id, separately.
+    //
+    fn freeTreeNode(self: *SortIndex, node: *IBTreeNode) void {
+        const allocator = self.allocator;
+        for (node.keys.items) |*key| {
+            key.deinit(allocator);
+        }
+        node.keys.deinit(allocator);
+        for (node.children.items) |childId| {
+            if (self.ownsPageId(childId)) {
+                allocator.free(childId);
+            }
+        }
+        node.children.deinit(allocator);
+        if (node.nextLeaf) |nextLeaf| {
+            if (self.ownsPageId(nextLeaf)) {
+                allocator.free(nextLeaf);
+            }
+        }
+        if (node.previousLeaf) |previousLeaf| {
+            if (self.ownsPageId(previousLeaf)) {
+                allocator.free(previousLeaf);
+            }
+        }
+        allocator.destroy(node);
     }
 
     //
@@ -433,19 +547,21 @@ pub const SortIndex = struct {
     // Deserializer function for tree data
     //
     fn deserializeTree(allocator: std.mem.Allocator, self: *SortIndex, deserializer: IDeserializer) anyerror!ITreeData {
-        _ = self;
         // Read metadata directly as binary data
         const totalEntries = try deserializer.readUInt32();
         const totalPages = try deserializer.readUInt32();
 
         // Read rootPageId with length prefix
         const rootPageId = try allocator.dupe(u8, try deserializer.readBuffer());
+        errdefer allocator.free(rootPageId);
 
         // Read fieldName with length prefix
         const fieldName = try allocator.dupe(u8, try deserializer.readBuffer());
+        errdefer allocator.free(fieldName);
 
         // Read direction with length prefix
         const direction = try allocator.dupe(u8, try deserializer.readBuffer());
+        errdefer allocator.free(direction);
 
         // Read type as a single byte: 0 for no type, 1 for date, 2 for string, 3 for number
         const typeValue = try deserializer.readUInt8();
@@ -471,14 +587,28 @@ pub const SortIndex = struct {
 
         // Read each node
         var treeNodes: TreeNodeMap = .empty;
+        errdefer {
+            for (treeNodes.keys(), treeNodes.values()) |pageId, node| {
+                allocator.free(pageId);
+                self.freeTreeNode(node);
+            }
+            treeNodes.deinit(allocator);
+        }
         var nodeIndex: u32 = 0;
         while (nodeIndex < nodeCount) : (nodeIndex += 1) {
             // Read pageId with length prefix
             const pageId = try allocator.dupe(u8, try deserializer.readBuffer());
 
             // Deserialize node directly from the deserializer
-            const node = try deserializeNode(allocator, deserializer);
-            try treeNodes.put(allocator, pageId, node);
+            const node = deserializeNode(allocator, deserializer) catch |err| {
+                allocator.free(pageId);
+                return err;
+            };
+            treeNodes.put(allocator, pageId, node) catch |err| {
+                allocator.free(pageId);
+                self.freeTreeNode(node);
+                return err;
+            };
         }
 
         return .{
@@ -508,7 +638,7 @@ pub const SortIndex = struct {
             return true; // Already loaded
         }
 
-        const treeData = try serialization.load(
+        const loadResult = try serialization.loadWithBuffer(
             ITreeData,
             self.allocator,
             io,
@@ -518,14 +648,28 @@ pub const SortIndex = struct {
             "IDXT",
             self,
             &tree_deserializers,
-        ) orelse {
+        );
+        // The deserializer copies every string out of the file, so the file buffer is no longer needed.
+        if (loadResult.buffer) |buffer| {
+            self.allocator.free(buffer);
+        }
+        const treeData = loadResult.data orelse {
             return false;
         };
+        // The field name and direction are part of the file format but are not kept: the index uses the ones it was
+        // constructed with.
+        defer self.allocator.free(treeData.fieldName);
+        defer self.allocator.free(treeData.direction);
 
         self.totalEntries = treeData.totalEntries;
         self.totalPages = treeData.totalPages;
         if (treeData.rootPageId.len > 0) {
             self.rootPageId = treeData.rootPageId;
+            // A loaded root page id is an allocation of its own; the tree node map holds a separate copy of the key.
+            self.ownsRootPageId = true;
+        }
+        else {
+            self.allocator.free(treeData.rootPageId);
         }
         self.treeNodes = treeData.treeNodes;
         self.type = treeData.type;
@@ -583,8 +727,9 @@ pub const SortIndex = struct {
 
         try serializer.writeUInt32(0); // Each node used to store a buffer prefixed with the length. Write this for backward compatibility.
 
-        // Serialize keys as BSON
-        const keysDocument = try BsonDocument.fromFields(allocator, &.{.{ .key = "keys", .value = .{ .array = node.keys.items } }});
+        // Serialize keys as BSON. The document borrows the node's keys, so only its field list is freed.
+        var keysDocument = try BsonDocument.fromFields(allocator, &.{.{ .key = "keys", .value = .{ .array = node.keys.items } }});
+        defer keysDocument.deinitFields(allocator);
         try serializer.writeBSON(keysDocument);
 
         // Write children count (4 bytes) and children data
@@ -609,31 +754,60 @@ pub const SortIndex = struct {
 
         _ = try deserializer.readUInt32(); // Each node use to be stored a buffer prefixed with the lenght. Need to drop this.
 
-        // Read keys as BSON
+        // Read keys as BSON. Each key is copied out of the document, which is freed at the end of this function, so the
+        // node owns its keys.
         const keysData = try deserializer.readBSON();
+        defer {
+            var mutableKeysData = keysData;
+            mutableKeysData.deinit(allocator);
+        }
         var keys: std.ArrayList(BsonValue) = .empty;
+        errdefer {
+            for (keys.items) |*key| {
+                key.deinit(allocator);
+            }
+            keys.deinit(allocator);
+        }
         if (keysData.get("keys")) |keysValue| {
             if (keysValue == .array) {
-                try keys.appendSlice(allocator, keysValue.array);
+                for (keysValue.array) |keyValue| {
+                    var copiedKey = try copyLoadedValue(allocator, keyValue);
+                    keys.append(allocator, copiedKey) catch |err| {
+                        copiedKey.deinit(allocator);
+                        return err;
+                    };
+                }
             }
         }
 
         // Read children count and data
         const childrenCount = try deserializer.readUInt32();
         var children: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (children.items) |childId| {
+                allocator.free(childId);
+            }
+            children.deinit(allocator);
+        }
 
         var childIndex: u32 = 0;
         while (childIndex < childrenCount) : (childIndex += 1) {
-            try children.append(allocator, try allocator.dupe(u8, try deserializer.readString()));
+            const childId = try allocator.dupe(u8, try deserializer.readString());
+            children.append(allocator, childId) catch |err| {
+                allocator.free(childId);
+                return err;
+            };
         }
 
         // Read nextLeaf (empty string becomes undefined)
         const nextLeafText = try deserializer.readString();
         const nextLeaf: ?[]const u8 = if (nextLeafText.len > 0) try allocator.dupe(u8, nextLeafText) else null;
+        errdefer if (nextLeaf) |nextLeafId| allocator.free(nextLeafId);
 
         // Read previousLeaf (empty string becomes undefined)
         const previousLeafText = try deserializer.readString();
         const previousLeaf: ?[]const u8 = if (previousLeafText.len > 0) try allocator.dupe(u8, previousLeafText) else null;
+        errdefer if (previousLeaf) |previousLeafId| allocator.free(previousLeafId);
 
         // parentId is not present in the serialized format anymore
         // It will be reconstructed after loading all nodes
@@ -664,6 +838,7 @@ pub const SortIndex = struct {
     fn serializeTree(allocator: std.mem.Allocator, treeData: ITreeData, serializer: ISerializer) anyerror!void {
         // Sort entries by pageId for deterministic ordering
         const sortedPageIds = try allocator.dupe([]const u8, treeData.treeNodes.keys());
+        defer allocator.free(sortedPageIds);
         std.mem.sort([]const u8, sortedPageIds, {}, pageIdLessThan);
 
         // Write metadata directly as binary data
@@ -714,6 +889,7 @@ pub const SortIndex = struct {
         const json = try std.json.Stringify.valueAlloc(self.allocator, checkpoint.*, .{
             .emit_null_optional_fields = true,
         });
+        defer self.allocator.free(json);
         try self.storage.write(self.allocator, io, self.checkpointFilePath, "application/json", json);
     }
 
@@ -722,6 +898,8 @@ pub const SortIndex = struct {
         const buffer = try self.storage.read(self.allocator, io, log, self.checkpointFilePath) orelse {
             return null;
         };
+        // The parse copies everything it keeps out of the buffer, so the buffer is no longer needed.
+        defer self.allocator.free(buffer);
         return std.json.parseFromSliceLeaky(IBuildCheckpoint, self.allocator, buffer, .{ .ignore_unknown_fields = true }) catch {
             // Corrupted checkpoint, return null to start fresh
             return null;
@@ -880,6 +1058,12 @@ pub const SortIndex = struct {
     pub fn build(self: *SortIndex, io: std.Io, log: ILog, collection: *IBsonCollection) !void {
         // Load checkpoint if it exists (incremental build)
         var loadedCheckpoint = try self.loadCheckpoint(io, log);
+        // The completed shards list is copied into the working list below; the parsed one is freed at the end.
+        defer {
+            if (loadedCheckpoint) |checkpointToFree| {
+                self.allocator.free(checkpointToFree.completedShards);
+            }
+        }
 
         // If no checkpoint and index is already loaded, return early
         if (loadedCheckpoint == null and self.loaded) {
@@ -894,13 +1078,28 @@ pub const SortIndex = struct {
             if (!loaded) {
                 // No existing index - if checkpoint exists, it's stale (e.g., after rebuild)
                 // Delete the stale checkpoint and start fresh
-                if (loadedCheckpoint != null) {
+                if (loadedCheckpoint) |staleCheckpoint| {
                     self.deleteCheckpoint(io);
+                    self.allocator.free(staleCheckpoint.completedShards);
                     loadedCheckpoint = null;
                 }
 
                 // Create new index
-                // Clear any existing tree nodes to start fresh
+                // Clear any existing tree nodes to start fresh, freeing each one first: the map only holds pointers,
+                // so clearing it would lose them.
+                if (self.ownsRootPageId) {
+                    if (self.rootPageId) |rootPageId| {
+                        self.allocator.free(rootPageId);
+                    }
+                }
+                self.rootPageId = null;
+                self.ownsRootPageId = false;
+                // The page ids stay alive until deinit: a caller may hold one that getPage returned.
+                try self.retiredPageIds.ensureUnusedCapacity(self.allocator, self.treeNodes.count());
+                for (self.treeNodes.keys(), self.treeNodes.values()) |pageId, node| {
+                    self.retiredPageIds.appendAssumeCapacity(pageId);
+                    self.freeTreeNode(node);
+                }
                 self.treeNodes.clearRetainingCapacity();
 
                 // Create an empty root leaf node to start with (empty children array means it's a leaf)
@@ -909,6 +1108,8 @@ pub const SortIndex = struct {
 
                 const rootPageId = try self.uuidGenerator.generate(self.allocator, io); // Generate a new UUID for the root page ID.
                 self.rootPageId = rootPageId;
+                // The root is a key of treeNodes, which deinit frees with the map.
+                self.ownsRootPageId = false;
 
                 // Store in the tree nodes map
                 try self.treeNodes.put(self.allocator, rootPageId, emptyRoot);
@@ -941,6 +1142,7 @@ pub const SortIndex = struct {
             try self.saveCheckpoint(io, &checkpoint);
         }
         var completedShards: std.ArrayList(f64) = .empty;
+        defer completedShards.deinit(self.allocator);
         try completedShards.appendSlice(self.allocator, checkpoint.completedShards);
 
         // Temporarily set loaded to false to allow building to continue
@@ -948,10 +1150,27 @@ pub const SortIndex = struct {
         self.loaded = false;
 
         var state: BuildState = .{};
+        // The caches only hold pointers to records owned by leafCache or flushed into it, so only the maps' own
+        // storage is freed here.
+        defer state.leafRecordsCache.deinit(self.allocator);
+        defer state.dirtyLeafNodes.deinit(self.allocator);
 
         // Iterate through shards and process records with checkpoint support
         var shardIndex: u32 = 0;
         var shards = collection.iterateShards();
+        // The iterator frees its listed ids when it reaches the end; this frees them if the loop leaves early,
+        // as an error from the body does. The keys are the map's own copies, including the ones added from the
+        // shard cache.
+        defer {
+            if (shards.shardIdsToRead) |*shardIds| {
+                var shardIdIterator = shardIds.keyIterator();
+                while (shardIdIterator.next()) |shardIdKey| {
+                    shards.collection.allocator.free(shardIdKey.*);
+                }
+                shardIds.deinit(shards.collection.allocator);
+                shards.shardIdsToRead = null;
+            }
+        }
         while (try shards.next(io, log)) |shardRecords| {
             // Skip if shard is already completed
             if (isShardCompleted(&checkpoint, shardIndex)) {
@@ -1079,28 +1298,40 @@ pub const SortIndex = struct {
             // Verify both values are compatible types
             if (inferredType == .date) {
                 if (!js_value.isDate(second) and !std.mem.eql(u8, js_value.typeOf(second), "string")) {
+                    const json1 = try js_value.jsonStringifyIndented(self.allocator, first);
+                    defer self.allocator.free(json1);
+                    const json2 = try js_value.jsonStringifyIndented(self.allocator, second);
+                    defer self.allocator.free(json2);
                     return errors.throwError("Type mismatch in compareValues: first value is Date, second value is {s},\n{s}\n{s}", .{
                         js_value.typeOf(second),
-                        try js_value.jsonStringifyIndented(self.allocator, first),
-                        try js_value.jsonStringifyIndented(self.allocator, second),
+                        json1,
+                        json2,
                     });
                 }
             }
             else if (inferredType == .number) {
                 if (!std.mem.eql(u8, js_value.typeOf(second), "number")) {
+                    const json1 = try js_value.jsonStringifyIndented(self.allocator, first);
+                    defer self.allocator.free(json1);
+                    const json2 = try js_value.jsonStringifyIndented(self.allocator, second);
+                    defer self.allocator.free(json2);
                     return errors.throwError("Type mismatch in compareValues: first value is number, second value is {s},\n{s}\n{s}", .{
                         js_value.typeOf(second),
-                        try js_value.jsonStringifyIndented(self.allocator, first),
-                        try js_value.jsonStringifyIndented(self.allocator, second),
+                        json1,
+                        json2,
                     });
                 }
             }
             else if (inferredType == .string) {
                 if (!std.mem.eql(u8, js_value.typeOf(second), "string")) {
+                    const json1 = try js_value.jsonStringifyIndented(self.allocator, first);
+                    defer self.allocator.free(json1);
+                    const json2 = try js_value.jsonStringifyIndented(self.allocator, second);
+                    defer self.allocator.free(json2);
                     return errors.throwError("Type mismatch in compareValues: first value is string, second value is {s},\n{s}\n{s}", .{
                         js_value.typeOf(second),
-                        try js_value.jsonStringifyIndented(self.allocator, first),
-                        try js_value.jsonStringifyIndented(self.allocator, second),
+                        json1,
+                        json2,
                     });
                 }
             }
@@ -1123,7 +1354,9 @@ pub const SortIndex = struct {
         else if (inferredType == .string) {
             // Convert to strings for string comparison
             const stringA = try js_value.toString(self.allocator, first);
+            defer self.allocator.free(stringA);
             const stringB = try js_value.toString(self.allocator, second);
+            defer self.allocator.free(stringB);
 
             // Use localeCompare for proper string comparison
             const compareResult = locale_compare.localeCompare(stringA, stringB);
@@ -1180,8 +1413,11 @@ pub const SortIndex = struct {
             // Write record ID with length prefix
             try serializer.writeBuffer(entry._id);
 
-            // Write value as BSON with length prefix
-            try serializer.writeBSON(try BsonDocument.fromFields(allocator, &.{.{ .key = "value", .value = entry.value }}));
+            // Write value as BSON with length prefix. The document borrows the entry's value, so only its field list
+            // is freed.
+            var valueDocument = try BsonDocument.fromFields(allocator, &.{.{ .key = "value", .value = entry.value }});
+            defer valueDocument.deinitFields(allocator);
+            try serializer.writeBSON(valueDocument);
 
             // Write record as BSON with length prefix
             try serializer.writeBSON(entry.fields);
@@ -1194,6 +1430,33 @@ pub const SortIndex = struct {
     fn updateLeaf(self: *SortIndex, pageId: []const u8, leafRecords: *LeafRecords) !void {
         try self.leafCache.put(self.allocator, pageId, .{ .records = leafRecords, .dirty = true });
         self.markDirty();
+    }
+
+    //
+    // Copies a value into memory the allocator owns, so a loaded entry can free it with BsonValue.deinit.
+    //
+    fn copyLoadedValue(allocator: std.mem.Allocator, value: BsonValue) std.mem.Allocator.Error!BsonValue {
+        return switch (value) {
+            .string => |text| .{ .string = try allocator.dupe(u8, text) },
+            .array => |elements| {
+                const copied = try allocator.alloc(BsonValue, elements.len);
+                errdefer allocator.free(copied);
+                for (elements, 0..) |element, elementIndex| {
+                    copied[elementIndex] = try copyLoadedValue(allocator, element);
+                }
+                return .{ .array = copied };
+            },
+            .document => |document| blk: {
+                var copied: BsonDocument = .empty;
+                errdefer copied.deinit(allocator);
+                for (document.fields.items) |field| {
+                    try copied.putOwnedKey(allocator, try allocator.dupe(u8, field.key), try copyLoadedValue(allocator, field.value));
+                }
+                break :blk .{ .document = copied };
+            },
+            .binary => |binary| .{ .binary = .{ .subType = binary.subType, .data = try allocator.dupe(u8, binary.data) } },
+            else => value,
+        };
     }
 
     //
@@ -1213,9 +1476,14 @@ pub const SortIndex = struct {
             // Read record ID with length prefix
             const recordId = try allocator.dupe(u8, try deserializer.readBuffer());
 
-            // Read value BSON with length prefix
+            // Read value BSON with length prefix. The value is copied out of the document, which is then freed, so the
+            // entry owns the value and nothing else points into the document.
             const valueObj = try deserializer.readBSON();
-            const value = valueObj.get("value") orelse BsonValue.undefined;
+            defer {
+                var mutableValueObj = valueObj;
+                mutableValueObj.deinit(allocator);
+            }
+            const value = try copyLoadedValue(allocator, valueObj.get("value") orelse BsonValue.undefined);
 
             // Read record BSON with length prefix
             const fields = try deserializer.readBSON();
@@ -1224,6 +1492,7 @@ pub const SortIndex = struct {
                 ._id = recordId,
                 .value = value,
                 .fields = fields,
+                .ownsData = true,
             });
         }
 
@@ -1245,7 +1514,8 @@ pub const SortIndex = struct {
             return cached.records;
         }
         const filePath = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, pageId });
-        const leafRecords = try serialization.load(
+        defer self.allocator.free(filePath);
+        const loadResult = try serialization.loadWithBuffer(
             *LeafRecords,
             self.allocator,
             io,
@@ -1256,6 +1526,11 @@ pub const SortIndex = struct {
             self,
             &leaf_deserializers,
         );
+        // The deserializer copies every entry out of the file, so the file buffer is no longer needed.
+        if (loadResult.buffer) |buffer| {
+            self.allocator.free(buffer);
+        }
+        const leafRecords = loadResult.data;
         if (leafRecords) |loaded| {
             try self.leafCache.put(self.allocator, pageId, .{ .records = loaded, .dirty = false });
         }
@@ -1267,6 +1542,14 @@ pub const SortIndex = struct {
     // The file will be deleted from storage on the next commit.
     //
     fn markLeafForDelete(self: *SortIndex, leafId: []const u8) !void {
+        // Reuse the records already cached for the leaf (they are empty by the time this is called) so the records
+        // object is freed once, by commit when it deletes the leaf, rather than being replaced and leaked.
+        if (self.leafCache.getPtr(leafId)) |existing| {
+            existing.records.clearRetainingCapacity();
+            existing.dirty = true;
+            self.markDirty();
+            return;
+        }
         const emptyRecords = try self.allocator.create(LeafRecords);
         emptyRecords.* = .empty;
         try self.leafCache.put(self.allocator, leafId, .{ .records = emptyRecords, .dirty = true });
@@ -1293,6 +1576,7 @@ pub const SortIndex = struct {
         // Save leaf nodes.
         //
         var deletedLeafIds: std.ArrayList([]const u8) = .empty;
+        defer deletedLeafIds.deinit(self.allocator);
         var leafEntries = self.leafCache.iterator();
         while (leafEntries.next()) |leafEntry| {
             const leafId = leafEntry.key_ptr.*;
@@ -1301,17 +1585,20 @@ pub const SortIndex = struct {
                 if (entry.records.items.len == 0) {
                     // Leaf was marked for deletion.
                     const filePath = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, leafId });
+                    defer self.allocator.free(filePath);
                     try self.storage.deleteFile(self.allocator, io, filePath);
                     try deletedLeafIds.append(self.allocator, leafId);
                 }
                 else {
                     // Leaf records were updated.
+                    const filePath = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, leafId });
+                    defer self.allocator.free(filePath);
                     try serialization.save(
                         self.allocator,
                         io,
                         log,
                         self.storage,
-                        try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, leafId }),
+                        filePath,
                         entry.records,
                         1,
                         "IDXP",
@@ -1322,7 +1609,9 @@ pub const SortIndex = struct {
             }
         }
         for (deletedLeafIds.items) |deletedLeafId| {
-            _ = self.leafCache.orderedRemove(deletedLeafId);
+            if (self.leafCache.fetchOrderedRemove(deletedLeafId)) |removedEntry| {
+                freeLeafRecords(self.allocator, removedEntry.value.records);
+            }
         }
 
         //
@@ -1352,17 +1641,6 @@ pub const SortIndex = struct {
         //
         // No longer dirty.
         //
-        self._dirty = false;
-    }
-
-    //
-    // Ejects all cached leaf data from memory. Throws if there are uncommitted changes.
-    //
-    pub fn flush(self: *SortIndex) !void {
-        if (self.dirty()) {
-            return errors.throwError("Sort index {s}-{s} is dirty, can't flush the cache.", .{ self.fieldName, @tagName(self.direction) });
-        }
-        self.leafCache.clearRetainingCapacity();
         self._dirty = false;
     }
 
@@ -1458,10 +1736,22 @@ pub const SortIndex = struct {
         self.totalPages = 0;
         self.loaded = false;
         self._loadAttempted = false;
-        self.treeNodes.clearRetainingCapacity();
-        if (self.onDropCallback) |callback| {
-            callback.function(callback.context);
+        // Free every node before clearing the map: the map only holds pointers, so clearing it would lose them.
+        if (self.ownsRootPageId) {
+            if (self.rootPageId) |rootPageId| {
+                self.allocator.free(rootPageId);
+            }
         }
+        // The root page id pointed at a node that is now gone.
+        self.rootPageId = null;
+        self.ownsRootPageId = false;
+        // The page ids stay alive until deinit: a caller may hold one that getPage returned.
+        try self.retiredPageIds.ensureUnusedCapacity(self.allocator, self.treeNodes.count());
+        for (self.treeNodes.keys(), self.treeNodes.values()) |pageId, node| {
+            self.retiredPageIds.appendAssumeCapacity(pageId);
+            self.freeTreeNode(node);
+        }
+        self.treeNodes.clearRetainingCapacity();
         return existed;
     }
 
@@ -1495,8 +1785,13 @@ pub const SortIndex = struct {
                     const entryIndex = findEntryIndex(leafRecords.?, recordId);
 
                     if (entryIndex != null) {
-                        // Remove the entry
-                        _ = leafRecords.?.orderedRemove(entryIndex.?);
+                        // Remove the entry, freeing it when it was loaded from a leaf file.
+                        var removedEntry = leafRecords.?.orderedRemove(entryIndex.?);
+                        if (removedEntry.ownsData) {
+                            self.allocator.free(removedEntry._id);
+                            removedEntry.value.deinit(self.allocator);
+                            removedEntry.fields.deinit(self.allocator);
+                        }
 
                         // Check if the leaf node is now empty and needs to be removed
                         if (leafRecords.?.items.len == 0 and self.totalPages > 1) {
@@ -1530,7 +1825,13 @@ pub const SortIndex = struct {
                                 const prevLeafNode = self.getNode(prevLeafId.?);
                                 if (prevLeafNode != null and prevLeafNode.?.children.items.len == 0) {
                                     // Update the next pointer to skip this empty node
-                                    prevLeafNode.?.nextLeaf = leafNode.?.nextLeaf;
+                                    const copiedNextLeaf: ?[]const u8 = if (leafNode.?.nextLeaf) |nextLeaf| try self.allocator.dupe(u8, nextLeaf) else null;
+                                    if (prevLeafNode.?.nextLeaf) |oldNextLeaf| {
+                                        if (self.ownsPageId(oldNextLeaf)) {
+                                            self.allocator.free(oldNextLeaf);
+                                        }
+                                    }
+                                    prevLeafNode.?.nextLeaf = copiedNextLeaf;
                                     self.markDirty();
                                 }
                             }
@@ -1539,6 +1840,11 @@ pub const SortIndex = struct {
                             if (isSet(leafNode.?.nextLeaf)) {
                                 const nextLeafNode = self.getNode(leafNode.?.nextLeaf.?);
                                 if (nextLeafNode != null and nextLeafNode.?.children.items.len == 0) {
+                                    if (nextLeafNode.?.previousLeaf) |oldPreviousLeaf| {
+                                        if (self.ownsPageId(oldPreviousLeaf)) {
+                                            self.allocator.free(oldPreviousLeaf);
+                                        }
+                                    }
                                     nextLeafNode.?.previousLeaf = prevLeafId;
                                     self.markDirty();
                                 }
@@ -1547,8 +1853,16 @@ pub const SortIndex = struct {
                             // Remove leaf records file
                             try self.markLeafForDelete(leafId);
 
-                            // Remove the node from the treeNodes map
-                            _ = self.treeNodes.orderedRemove(leafId);
+                            // Remove the node from the treeNodes map, freeing the node. The page id stays alive
+                            // until deinit: a caller may still hold one that getPage returned (those slices are
+                            // borrowed).
+                            if (self.treeNodes.fetchOrderedRemove(leafId)) |removed| {
+                                const removedLeafNode = removed.value;
+                                // Keep the page id alive: a caller may still hold one that getPage returned. The
+                                // traversed id can be a parent's copy of it, so the map's own key is the one retired.
+                                try self.retiredPageIds.append(self.allocator, removed.key);
+                                self.freeTreeNode(removedLeafNode);
+                            }
 
                             // Decrement total pages since we're effectively removing this page
                             self.totalPages -= 1;
@@ -1570,6 +1884,14 @@ pub const SortIndex = struct {
                 // We need to find the pages that might contain records with this value
                 // First, get all records with this value
                 const matchingValues = try self.findByValue(io, log, oldValue, oldField.?.identity);
+                // The results are the caller's: the slice and each record's field list are freed here. The keys and
+                // values in them are borrowed from the leaf entries, so only the field lists are freed.
+                defer {
+                    for (matchingValues) |*matchingValue| {
+                        matchingValue.deinitFields(self.allocator);
+                    }
+                    self.allocator.free(matchingValues);
+                }
                 if (matchingValues.len > 0) {
                     // Start with the leftmost leaf and traverse the chain
                     var currentId = self.findLeftmostLeaf() orelse {
@@ -1588,8 +1910,13 @@ pub const SortIndex = struct {
                                 const entryIndex = findEntryIndex(leafRecords.?, recordId);
 
                                 if (entryIndex != null) {
-                                    // Remove the entry
-                                    _ = leafRecords.?.orderedRemove(entryIndex.?);
+                                    // Remove the entry, freeing it when it was loaded from a leaf file.
+                                    var removedEntry = leafRecords.?.orderedRemove(entryIndex.?);
+                                    if (removedEntry.ownsData) {
+                                        self.allocator.free(removedEntry._id);
+                                        removedEntry.value.deinit(self.allocator);
+                                        removedEntry.fields.deinit(self.allocator);
+                                    }
 
                                     // Check if the leaf node is now empty and needs to be removed
                                     if (leafRecords.?.items.len == 0 and self.totalPages > 1) {
@@ -1597,7 +1924,13 @@ pub const SortIndex = struct {
                                         if (isSet(prevNodeId)) {
                                             const prevNode = self.getNode(prevNodeId.?);
                                             if (prevNode != null and prevNode.?.children.items.len == 0) {
-                                                prevNode.?.nextLeaf = currentNode.?.nextLeaf;
+                                                const copiedNextLeaf: ?[]const u8 = if (currentNode.?.nextLeaf) |nextLeaf| try self.allocator.dupe(u8, nextLeaf) else null;
+                                                if (prevNode.?.nextLeaf) |oldNextLeaf| {
+                                                    if (self.ownsPageId(oldNextLeaf)) {
+                                                        self.allocator.free(oldNextLeaf);
+                                                    }
+                                                }
+                                                prevNode.?.nextLeaf = copiedNextLeaf;
                                                 self.markDirty();
                                             }
                                         }
@@ -1606,6 +1939,11 @@ pub const SortIndex = struct {
                                         if (isSet(currentNode.?.nextLeaf)) {
                                             const nextNode = self.getNode(currentNode.?.nextLeaf.?);
                                             if (nextNode != null and nextNode.?.children.items.len == 0) {
+                                                if (nextNode.?.previousLeaf) |oldPreviousLeaf| {
+                                                    if (self.ownsPageId(oldPreviousLeaf)) {
+                                                        self.allocator.free(oldPreviousLeaf);
+                                                    }
+                                                }
                                                 nextNode.?.previousLeaf = prevNodeId;
                                                 self.markDirty();
                                             }
@@ -1614,8 +1952,17 @@ pub const SortIndex = struct {
                                         // Remove leaf records file
                                         try self.markLeafForDelete(currentId);
 
-                                        // Remove the node from the treeNodes map
-                                        _ = self.treeNodes.orderedRemove(currentId);
+                                        // Remove the node from the treeNodes map, freeing the node. The page id stays
+                                        // alive until deinit: a caller may still hold one that getPage returned
+                                        // (those slices are borrowed).
+                                        if (self.treeNodes.fetchOrderedRemove(currentId)) |removed| {
+                                            const removedLeafNode = removed.value;
+                                            // Keep the page id alive: a caller may still hold one that getPage
+                                            // returned. The traversed id can be a parent's copy of it, so the
+                                            // map's own key is the one retired.
+                                            try self.retiredPageIds.append(self.allocator, removed.key);
+                                            self.freeTreeNode(removedLeafNode);
+                                        }
 
                                         // Decrement total pages since we're effectively removing this page
                                         self.totalPages -= 1;
@@ -1678,8 +2025,13 @@ pub const SortIndex = struct {
                 const entryIndex = findEntryIndex(leafRecords.?, recordId);
 
                 if (entryIndex != null) {
-                    // Remove the entry
-                    _ = leafRecords.?.orderedRemove(entryIndex.?);
+                    // Remove the entry, freeing it when it was loaded from a leaf file.
+                    var removedEntry = leafRecords.?.orderedRemove(entryIndex.?);
+                    if (removedEntry.ownsData) {
+                        self.allocator.free(removedEntry._id);
+                        removedEntry.value.deinit(self.allocator);
+                        removedEntry.fields.deinit(self.allocator);
+                    }
 
                     // If this was the first entry and there are more entries,
                     // update the key in parent nodes
@@ -1718,7 +2070,13 @@ pub const SortIndex = struct {
                             const prevLeafNode = self.getNode(prevLeafId.?);
                             if (prevLeafNode != null and prevLeafNode.?.children.items.len == 0) {
                                 // Update the next pointer to skip this empty node
-                                prevLeafNode.?.nextLeaf = leafNode.?.nextLeaf;
+                                const copiedNextLeaf: ?[]const u8 = if (leafNode.?.nextLeaf) |nextLeaf| try self.allocator.dupe(u8, nextLeaf) else null;
+                                if (prevLeafNode.?.nextLeaf) |oldNextLeaf| {
+                                    if (self.ownsPageId(oldNextLeaf)) {
+                                        self.allocator.free(oldNextLeaf);
+                                    }
+                                }
+                                prevLeafNode.?.nextLeaf = copiedNextLeaf;
                                 self.markDirty();
                             }
                         }
@@ -1727,6 +2085,11 @@ pub const SortIndex = struct {
                         if (isSet(leafNode.?.nextLeaf)) {
                             const nextLeafNode = self.getNode(leafNode.?.nextLeaf.?);
                             if (nextLeafNode != null and nextLeafNode.?.children.items.len == 0) {
+                                if (nextLeafNode.?.previousLeaf) |oldPreviousLeaf| {
+                                    if (self.ownsPageId(oldPreviousLeaf)) {
+                                        self.allocator.free(oldPreviousLeaf);
+                                    }
+                                }
                                 nextLeafNode.?.previousLeaf = prevLeafId;
                                 self.markDirty();
                             }
@@ -1735,8 +2098,16 @@ pub const SortIndex = struct {
                         // Remove leaf records file
                         try self.markLeafForDelete(leafId);
 
-                        // Remove the node from the treeNodes map
-                        _ = self.treeNodes.orderedRemove(leafId);
+                        // Remove the node from the treeNodes map, freeing the node. The page id stays alive
+                        // until deinit: a caller may still hold one that getPage returned (those slices are
+                        // borrowed).
+                        if (self.treeNodes.fetchOrderedRemove(leafId)) |removed| {
+                            const removedLeafNode = removed.value;
+                            // Keep the page id alive: a caller may still hold one that getPage returned. The
+                            // traversed id can be a parent's copy of it, so the map's own key is the one retired.
+                            try self.retiredPageIds.append(self.allocator, removed.key);
+                            self.freeTreeNode(removedLeafNode);
+                        }
 
                         // Decrement total pages since we're effectively removing this page
                         self.totalPages -= 1;
@@ -1758,6 +2129,14 @@ pub const SortIndex = struct {
         if (!recordDeleted) {
             // First, get all records with this value
             const matchingValues = try self.findByValue(io, log, value, field.identity);
+            // The results are the caller's: the slice and each record's field list are freed here. The keys and
+            // values in them are borrowed from the leaf entries, so only the field lists are freed.
+            defer {
+                for (matchingValues) |*matchingValue| {
+                    matchingValue.deinitFields(self.allocator);
+                }
+                self.allocator.free(matchingValues);
+            }
 
             // If there are records with this value, we need to search through the leaves
             if (matchingValues.len > 0) {
@@ -1779,8 +2158,13 @@ pub const SortIndex = struct {
                             const entryIndex = findEntryIndex(leafRecords.?, recordId);
 
                             if (entryIndex != null) {
-                                // Remove the entry
-                                _ = leafRecords.?.orderedRemove(entryIndex.?);
+                                // Remove the entry, freeing it when it was loaded from a leaf file.
+                                var removedEntry = leafRecords.?.orderedRemove(entryIndex.?);
+                                if (removedEntry.ownsData) {
+                                    self.allocator.free(removedEntry._id);
+                                    removedEntry.value.deinit(self.allocator);
+                                    removedEntry.fields.deinit(self.allocator);
+                                }
 
                                 // If this was the first entry and there are more entries,
                                 // update the key in parent nodes
@@ -1794,7 +2178,13 @@ pub const SortIndex = struct {
                                     if (isSet(prevNodeId)) {
                                         const prevNode = self.getNode(prevNodeId.?);
                                         if (prevNode != null and prevNode.?.children.items.len == 0) {
-                                            prevNode.?.nextLeaf = currentNode.?.nextLeaf;
+                                            const copiedNextLeaf: ?[]const u8 = if (currentNode.?.nextLeaf) |nextLeaf| try self.allocator.dupe(u8, nextLeaf) else null;
+                                            if (prevNode.?.nextLeaf) |oldNextLeaf| {
+                                                if (self.ownsPageId(oldNextLeaf)) {
+                                                    self.allocator.free(oldNextLeaf);
+                                                }
+                                            }
+                                            prevNode.?.nextLeaf = copiedNextLeaf;
                                             self.markDirty();
                                         }
                                     }
@@ -1803,6 +2193,11 @@ pub const SortIndex = struct {
                                     if (isSet(currentNode.?.nextLeaf)) {
                                         const nextNode = self.getNode(currentNode.?.nextLeaf.?);
                                         if (nextNode != null and nextNode.?.children.items.len == 0) {
+                                            if (nextNode.?.previousLeaf) |oldPreviousLeaf| {
+                                                if (self.ownsPageId(oldPreviousLeaf)) {
+                                                    self.allocator.free(oldPreviousLeaf);
+                                                }
+                                            }
                                             nextNode.?.previousLeaf = prevNodeId;
                                             self.markDirty();
                                         }
@@ -1811,8 +2206,17 @@ pub const SortIndex = struct {
                                     // Remove leaf records file
                                     try self.markLeafForDelete(currentId);
 
-                                    // Remove the node from the treeNodes map
-                                    _ = self.treeNodes.orderedRemove(currentId);
+                                    // Remove the node from the treeNodes map, freeing the node. The page id stays
+                                    // alive until deinit: a caller may still hold one that getPage returned
+                                    // (those slices are borrowed).
+                                    if (self.treeNodes.fetchOrderedRemove(currentId)) |removed| {
+                                        const removedLeafNode = removed.value;
+                                        // Keep the page id alive: a caller may still hold one that getPage
+                                        // returned. The traversed id can be a parent's copy of it, so the
+                                        // map's own key is the one retired.
+                                        try self.retiredPageIds.append(self.allocator, removed.key);
+                                        self.freeTreeNode(removedLeafNode);
+                                    }
 
                                     // Decrement total pages since we're effectively removing this page
                                     self.totalPages -= 1;
@@ -1918,7 +2322,10 @@ pub const SortIndex = struct {
         // If this isn't the leftmost child (i > 0), it has a key in the parent
         if (indexOfChild(parentNode.children.items, nodeId)) |childIndex| {
             if (childIndex > 0 and try self.compareValues(parentNode.keys.items[childIndex - 1], oldKey) == 0) {
-                parentNode.keys.items[childIndex - 1] = newKey;
+                // The node owns its keys, so the new key is copied and the owned key it replaces is freed.
+                const copiedKey = try copyLoadedValue(self.allocator, newKey);
+                parentNode.keys.items[childIndex - 1].deinit(self.allocator);
+                parentNode.keys.items[childIndex - 1] = copiedKey;
                 self.markDirty();
             }
         }
@@ -2085,6 +2492,11 @@ pub const SortIndex = struct {
         if (isSet(newNode.nextLeaf)) {
             if (self.getNode(newNode.nextLeaf.?)) |nextNode| {
                 if (nextNode.children.items.len == 0) {
+                    if (nextNode.previousLeaf) |oldPreviousLeaf| {
+                        if (self.ownsPageId(oldPreviousLeaf)) {
+                            self.allocator.free(oldPreviousLeaf);
+                        }
+                    }
                     nextNode.previousLeaf = newNodeId;
                 }
             }
@@ -2099,7 +2511,15 @@ pub const SortIndex = struct {
                 // Internal node (has children)
                 .parentId = null,
             };
-            try newRoot.keys.append(self.allocator, newEntries.items[0].value);
+            {
+                // The node owns its keys, so the separator is copied out of the leaf entry rather than borrowed from it.
+                const separatorKey = try copyLoadedValue(self.allocator, newEntries.items[0].value);
+                errdefer {
+                    var mutableSeparatorKey = separatorKey;
+                    mutableSeparatorKey.deinit(self.allocator);
+                }
+                try newRoot.keys.append(self.allocator, separatorKey);
+            }
             try newRoot.children.append(self.allocator, nodeId);
             try newRoot.children.append(self.allocator, newNodeId);
             try self.treeNodes.put(self.allocator, newRootId, newRoot);
@@ -2110,6 +2530,8 @@ pub const SortIndex = struct {
 
             // Update the root page ID
             self.rootPageId = newRootId;
+            // The new root is a key of treeNodes, which deinit frees with the map.
+            self.ownsRootPageId = false;
         }
         else if (isSet(node.parentId)) {
             // Non-root node splitting - we need to insert the new node into the parent
@@ -2122,7 +2544,16 @@ pub const SortIndex = struct {
                         try parentNode.children.insert(self.allocator, childIndex + 1, newNodeId);
 
                         // Insert the separator key (first key in new leaf) in the parent's keys array
-                        try parentNode.keys.insert(self.allocator, childIndex, newEntries.items[0].value);
+                        {
+                            // The node owns its keys, so the separator is copied out of the leaf entry rather than
+                            // borrowed from it.
+                            const separatorKey = try copyLoadedValue(self.allocator, newEntries.items[0].value);
+                            errdefer {
+                                var mutableSeparatorKey = separatorKey;
+                                mutableSeparatorKey.deinit(self.allocator);
+                            }
+                            try parentNode.keys.insert(self.allocator, childIndex, separatorKey);
+                        }
 
                         // If the parent node is now too large, we need to split it too
                         if (@as(f64, @floatFromInt(parentNode.keys.items.len)) > (DEFAULT_KEY_SIZE * SPLIT_KEYS_THRESHOLD)) {
@@ -2182,6 +2613,9 @@ pub const SortIndex = struct {
 
     // Find records by exact value using binary search on the sorted index
     // (Zig: valueIdentity is the identity of the value when it is a JS object (see strictEqualsValue), or null.)
+    // The caller frees the returned slice with the index's allocator and each record's field list with deinitFields.
+    // The keys and values in the records are borrowed from the leaf entries. The empty result is a static empty slice,
+    // which freeing does nothing.
     pub fn findByValue(self: *SortIndex, io: std.Io, log: ILog, value: BsonValue, valueIdentity: ?*const BsonValue) ![]ISortIndexRecord {
         try self.tryLoad(io, log);
         if (!self.loaded) {
@@ -2189,6 +2623,9 @@ pub const SortIndex = struct {
         }
 
         var matchingEntries: std.ArrayList(ISortedIndexEntry) = .empty;
+        // The entries are only used to build the returned records, which borrow from the leaf entries rather than
+        // from this list, so the list's storage is freed here.
+        defer matchingEntries.deinit(self.allocator);
 
         // First try to find the specific leaf that should contain this value
         const leafId = try self.findLeafForValue(value) orelse {
@@ -2321,7 +2758,7 @@ pub const SortIndex = struct {
         const middleIndex = node.keys.items.len / 2;
 
         // The middle key will be promoted to the parent
-        const middleKey = node.keys.items[middleIndex];
+        var middleKey = node.keys.items[middleIndex];
 
         // Create a new internal node for the right half
         const newNodeId = try self.uuidGenerator.generate(self.allocator, io);
@@ -2342,6 +2779,11 @@ pub const SortIndex = struct {
 
         // Remove the middle key from the original node (it goes up to the parent)
         _ = node.keys.orderedRemove(middleIndex);
+        // The key left the node, so from here it is freed unless one of the branches below takes it.
+        var middleKeyTaken = false;
+        errdefer if (!middleKeyTaken) {
+            middleKey.deinit(self.allocator);
+        };
 
         // Update parent references for all children of the new node
         for (newNode.children.items) |childId| {
@@ -2359,6 +2801,7 @@ pub const SortIndex = struct {
                 .parentId = null,
             };
             try newRoot.keys.append(self.allocator, middleKey);
+            middleKeyTaken = true;
             try newRoot.children.append(self.allocator, nodeId);
             try newRoot.children.append(self.allocator, newNodeId);
             try self.treeNodes.put(self.allocator, newRootId, newRoot);
@@ -2369,6 +2812,8 @@ pub const SortIndex = struct {
 
             // Update the root page ID
             self.rootPageId = newRootId;
+            // The new root is a key of treeNodes, which deinit frees with the map.
+            self.ownsRootPageId = false;
         }
         else if (isSet(node.parentId)) {
             // Insert into parent node
@@ -2382,6 +2827,7 @@ pub const SortIndex = struct {
 
                         // Insert the middle key
                         try parentNode.keys.insert(self.allocator, childIndex, middleKey);
+                        middleKeyTaken = true;
 
                         // Check if the parent needs to be split
                         if (@as(f64, @floatFromInt(parentNode.keys.items.len)) > (DEFAULT_KEY_SIZE * SPLIT_KEYS_THRESHOLD)) {
@@ -2390,6 +2836,9 @@ pub const SortIndex = struct {
                     }
                 }
             }
+        }
+        if (!middleKeyTaken) {
+            middleKey.deinit(self.allocator);
         }
     }
 

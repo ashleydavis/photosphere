@@ -22,9 +22,11 @@ pub fn stringify(allocator: std.mem.Allocator, value: BsonValue) !?[]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     const written = try writeStable(allocator, &output.writer, value);
     if (!written) {
+        output.deinit();
         return null;
     }
-    return output.written();
+    // The caller frees the result, so it must be an allocation of exactly the written length.
+    return try output.toOwnedSlice();
 }
 
 //
@@ -47,7 +49,11 @@ fn keyLessThan(context: void, left: []const u8, right: []const u8) bool {
 // Returns false when the value is undefined and nothing was written.
 //
 fn writeStable(allocator: std.mem.Allocator, writer: *std.Io.Writer, rawValue: BsonValue) !bool {
-    const value = try js_value.applyToJson(allocator, rawValue);
+    var value = try js_value.applyToJson(allocator, rawValue);
+    // A Date, Binary, ObjectId or Long becomes a new string or document, which the caller must free.
+    defer if (rawValue == .date or rawValue == .binary or rawValue == .objectId or rawValue == .int64) {
+        value.deinit(allocator);
+    };
     switch (value) {
         .undefined => {
             return false;
@@ -83,6 +89,7 @@ fn writeStable(allocator: std.mem.Allocator, writer: *std.Io.Writer, rawValue: B
         },
         .document => |document| {
             const keys = try allocator.alloc([]const u8, document.fields.items.len);
+            defer allocator.free(keys);
             for (document.fields.items, 0..) |field, fieldIndex| {
                 keys[fieldIndex] = field.key;
             }
@@ -91,6 +98,7 @@ fn writeStable(allocator: std.mem.Allocator, writer: *std.Io.Writer, rawValue: B
             var wroteField = false;
             for (keys) |key| {
                 var fieldOutput: std.Io.Writer.Allocating = .init(allocator);
+                defer fieldOutput.deinit();
                 if (!try writeStable(allocator, &fieldOutput.writer, document.get(key).?)) {
                     continue;
                 }

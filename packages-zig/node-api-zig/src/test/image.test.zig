@@ -65,7 +65,9 @@ const TEST_JPG_PHOTO_DATE = "2025-05-27T09:54:16.000Z";
 fn expectMetadata(allocator: std.mem.Allocator, expected: ?[]const u8, actual: ?serialization_zig.bson.BsonValue) !void {
     if (expected) |text| {
         try std.testing.expect(actual != null);
-        try std.testing.expectEqualStrings(text, try bdb.js_value.jsonStringifyIndented(allocator, actual.?));
+        const actualText = try bdb.js_value.jsonStringifyIndented(allocator, actual.?);
+        defer allocator.free(actualText);
+        try std.testing.expectEqualStrings(text, actualText);
     }
     else {
         try std.testing.expect(actual == null);
@@ -83,6 +85,24 @@ fn expectOptionalString(expected: ?[]const u8, actual: ?[]const u8) !void {
     else {
         try std.testing.expect(actual == null);
     }
+}
+
+//
+// Frees what getImageDetails returned: the EXIF document, the photo date and the three picture paths.
+//
+fn deinitDetails(allocator: std.mem.Allocator, details: anytype) void {
+    if (details.metadata) |metadataValue| {
+        var ownedMetadata = metadataValue;
+        ownedMetadata.deinit(allocator);
+    }
+    if (details.photoDate) |photoDateText| {
+        allocator.free(photoDateText);
+    }
+    if (details.displayPath) |displayPath| {
+        allocator.free(displayPath);
+    }
+    allocator.free(details.thumbnailPath);
+    allocator.free(details.microPath);
 }
 
 //
@@ -105,11 +125,13 @@ fn expectCoordinates(expected: ?utils.reverse_geocode.ILocation, actual: ?utils.
 //
 fn describeImage(log: ILog, allocator: std.mem.Allocator, runner: InProcessRunner, filePath: []const u8) ![]const u8 {
     const result = try runner.run(runner.context, std.testing.io, log, allocator, "magick", &.{ "identify", "-format", "%w %h %m %Q exif:[%[EXIF:*]]", filePath });
+    defer allocator.free(result.output);
     if (result.exit_code != 0) {
         std.debug.print("identify failed with exit code {d}:\n{s}\n", .{ result.exit_code, result.output });
         return error.TestUnexpectedResult;
     }
-    return std.mem.trimEnd(u8, result.output, "\r\n");
+    // The caller frees the description, so it is an exact-size copy of the trimmed output.
+    return try allocator.dupe(u8, std.mem.trimEnd(u8, result.output, "\r\n"));
 }
 
 //
@@ -137,9 +159,7 @@ const IMetadataCase = struct {
 
 test "getImageMetadata reads the metadata" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
 
@@ -192,6 +212,13 @@ test "getImageMetadata reads the metadata" {
     for (cases) |expected| {
         errdefer std.debug.print("case: {s}\n", .{expected.filePath});
         const metadata = try image.getImageMetadata(allocator, std.testing.io, log, expected.filePath, expected.contentType);
+        defer if (metadata.metadata) |tagsValue| {
+            var ownedTags = tagsValue;
+            ownedTags.deinit(allocator);
+        };
+        defer if (metadata.photoDate) |photoDateText| {
+            allocator.free(photoDateText);
+        };
         try expectMetadata(allocator, expected.metadata, metadata.metadata);
         try expectCoordinates(expected.coordinates, metadata.coordinates);
         try expectOptionalString(expected.photoDate, metadata.photoDate);
@@ -233,12 +260,10 @@ const IDetailsCase = struct {
 
 test "getImageDetails produces the details and the files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
 
@@ -346,19 +371,33 @@ test "getImageDetails produces the details and the files" {
     for (cases) |expected| {
         errdefer std.debug.print("case: {s}\n", .{expected.filePath});
         const tempDir = try temp_dirs.makeTempDir(allocator, std.testing.io, "image-details");
+        defer allocator.free(tempDir);
         defer temp_dirs.removeTempDir(std.testing.io, tempDir);
         var generator: CountingUuidGenerator = .{};
         const details = try image.getImageDetails(allocator, std.testing.io, log, runner, expected.filePath, tempDir, expected.contentType, generator.uuidGenerator(), expected.filePath);
+        defer deinitDetails(allocator, details);
         try std.testing.expectEqual(expected.resolution, details.resolution);
 
         // Image.resize names each file temp_resize_<id>.jpg in the temp directory, and the IDs are generated in the
         // order the files are made: display, thumbnail, micro.
-        try std.testing.expectEqualStrings(try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-1.jpg" }), details.displayPath.?);
-        try std.testing.expectEqualStrings(try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-2.jpg" }), details.thumbnailPath);
-        try std.testing.expectEqualStrings(try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-3.jpg" }), details.microPath);
-        try std.testing.expectEqualStrings(expected.display, try describeImage(log, allocator, runner, details.displayPath.?));
-        try std.testing.expectEqualStrings(expected.thumbnail, try describeImage(log, allocator, runner, details.thumbnailPath));
-        try std.testing.expectEqualStrings(expected.micro, try describeImage(log, allocator, runner, details.microPath));
+        const expectedDisplayPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-1.jpg" });
+        defer allocator.free(expectedDisplayPath);
+        try std.testing.expectEqualStrings(expectedDisplayPath, details.displayPath.?);
+        const expectedThumbnailPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-2.jpg" });
+        defer allocator.free(expectedThumbnailPath);
+        try std.testing.expectEqualStrings(expectedThumbnailPath, details.thumbnailPath);
+        const expectedMicroPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-3.jpg" });
+        defer allocator.free(expectedMicroPath);
+        try std.testing.expectEqualStrings(expectedMicroPath, details.microPath);
+        const displayDescription = try describeImage(log, allocator, runner, details.displayPath.?);
+        defer allocator.free(displayDescription);
+        try std.testing.expectEqualStrings(expected.display, displayDescription);
+        const thumbnailDescription = try describeImage(log, allocator, runner, details.thumbnailPath);
+        defer allocator.free(thumbnailDescription);
+        try std.testing.expectEqualStrings(expected.thumbnail, thumbnailDescription);
+        const microDescription = try describeImage(log, allocator, runner, details.microPath);
+        defer allocator.free(microDescription);
+        try std.testing.expectEqualStrings(expected.micro, microDescription);
         try std.testing.expectEqualStrings("image/jpeg", details.thumbnailContentType);
         try expectOptionalString("image/jpeg", details.displayContentType);
         try expectMetadata(allocator, expected.metadata, details.metadata);
@@ -400,6 +439,7 @@ fn appendIfd(allocator: std.mem.Allocator, tiff: *std.ArrayList(u8), tags: []con
     const ifdOffset: u32 = @intCast(tiff.items.len);
     var dataOffset: u32 = ifdOffset + 2 + 12 * @as(u32, @intCast(tags.len)) + 4;
     var data: std.ArrayList(u8) = .empty;
+    defer data.deinit(allocator);
     try appendLittle(allocator, tiff, u16, @intCast(tags.len));
     for (tags) |exifTag| {
         try appendLittle(allocator, tiff, u16, exifTag.tag);
@@ -425,11 +465,13 @@ fn appendIfd(allocator: std.mem.Allocator, tiff: *std.ArrayList(u8), tags: []con
 //
 fn rationals(allocator: std.mem.Allocator, pairs: []const [2]u32) ![]const u8 {
     var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     for (pairs) |pair| {
         try appendLittle(allocator, &output, u32, pair[0]);
         try appendLittle(allocator, &output, u32, pair[1]);
     }
-    return output.items;
+    // The caller frees the bytes by their exact size.
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -438,6 +480,7 @@ fn rationals(allocator: std.mem.Allocator, pairs: []const [2]u32) ![]const u8 {
 //
 fn writeJpegWithExif(allocator: std.mem.Allocator, io: std.Io, dir: []const u8, orientation: u16, gpsTags: []const IExifTag) ![]const u8 {
     var tiff: std.ArrayList(u8) = .empty;
+    defer tiff.deinit(allocator);
     try tiff.appendSlice(allocator, "II");
     try appendLittle(allocator, &tiff, u16, 42);
     try appendLittle(allocator, &tiff, u32, 8);
@@ -454,7 +497,9 @@ fn writeJpegWithExif(allocator: std.mem.Allocator, io: std.Io, dir: []const u8, 
     try appendIfd(allocator, &tiff, gpsTags);
 
     const original = try test_files.readFile(allocator, io, "../test/multiple-files/test-1.jpeg");
+    defer allocator.free(original);
     var jpeg: std.ArrayList(u8) = .empty;
+    defer jpeg.deinit(allocator);
     try jpeg.appendSlice(allocator, original[0..2]);
     try jpeg.appendSlice(allocator, &.{ 0xFF, 0xE1 });
     var segmentLength: [2]u8 = undefined;
@@ -475,31 +520,38 @@ test "getImageDetails turns a photo its Orientation says is on its side, and ign
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(memory.log);
     const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-rotated");
+    defer allocator.free(tempDir);
     defer temp_dirs.removeTempDir(io, tempDir);
+    const latitudeRationals = try rationals(allocator, &.{ .{ 95, 1 }, .{ 0, 1 }, .{ 0, 1 } });
+    defer allocator.free(latitudeRationals);
+    const longitudeRationals = try rationals(allocator, &.{ .{ 10, 1 }, .{ 30, 1 }, .{ 0, 1 } });
+    defer allocator.free(longitudeRationals);
     const filePath = try writeJpegWithExif(allocator, io, tempDir, 6, &.{
         .{ .tag = 0x0001, .tiffType = 2, .count = 2, .value = "N\x00" },
-        .{ .tag = 0x0002, .tiffType = 5, .count = 3, .value = try rationals(allocator, &.{ .{ 95, 1 }, .{ 0, 1 }, .{ 0, 1 } }) },
+        .{ .tag = 0x0002, .tiffType = 5, .count = 3, .value = latitudeRationals },
         .{ .tag = 0x0003, .tiffType = 2, .count = 2, .value = "E\x00" },
-        .{ .tag = 0x0004, .tiffType = 5, .count = 3, .value = try rationals(allocator, &.{ .{ 10, 1 }, .{ 30, 1 }, .{ 0, 1 } }) },
+        .{ .tag = 0x0004, .tiffType = 5, .count = 3, .value = longitudeRationals },
     });
+    defer allocator.free(filePath);
 
     var generator: CountingUuidGenerator = .{};
     const details = try image.getImageDetails(allocator, io, memory.log, runner, filePath, tempDir, "image/jpeg", generator.uuidGenerator(), filePath);
+    defer deinitDetails(allocator, details);
 
     // Orientation 6 turns the 100x80 photo a quarter turn, into 80x100, as the display is made, and the smaller versions
     // are made from the display: the short side is now the width, so each is minSize wide and Math.trunc(100 / 80 * minSize) high.
     try std.testing.expectEqual(node_api.media_file_database.IResolution{ .width = 80, .height = 100 }, details.resolution);
-    try std.testing.expectEqualStrings("1000 1250 JPEG 95 exif:[]", try describeImage(memory.log, allocator, runner, details.displayPath.?));
+    const displayDetails = try describeImage(memory.log, allocator, runner, details.displayPath.?);
+    defer allocator.free(displayDetails);
+    try std.testing.expectEqualStrings("1000 1250 JPEG 95 exif:[]", displayDetails);
 
     // The turn is made by the command that writes the display, so no whole turned copy of the photo is written: the
     // temp directory holds the photo and the three pictures, named by the first three generated IDs.
@@ -510,6 +562,12 @@ test "getImageDetails turns a photo its Orientation says is on its side, and ign
     while (try entries.next(io)) |entry| {
         try tempEntries.append(allocator, try allocator.dupe(u8, entry.name));
     }
+    defer {
+        for (tempEntries.items) |name| {
+            allocator.free(name);
+        }
+        tempEntries.deinit(allocator);
+    }
     std.mem.sort([]const u8, tempEntries.items, {}, struct {
         //
         // Orders names alphabetically.
@@ -518,13 +576,23 @@ test "getImageDetails turns a photo its Orientation says is on its side, and ign
             return std.mem.lessThan(u8, left, right);
         }
     }.lessThan);
-    try std.testing.expectEqualStrings("exif.jpg temp_resize_generated-1.jpg temp_resize_generated-2.jpg temp_resize_generated-3.jpg", try std.mem.join(allocator, " ", tempEntries.items));
-    try std.testing.expectEqualStrings(try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-1.jpg" }), details.displayPath.?);
-    try std.testing.expectEqualStrings("300 375 JPEG 90 exif:[]", try describeImage(memory.log, allocator, runner, details.thumbnailPath));
-    try std.testing.expectEqualStrings("40 50 JPEG 75 exif:[]", try describeImage(memory.log, allocator, runner, details.microPath));
+    const joinedNames = try std.mem.join(allocator, " ", tempEntries.items);
+    defer allocator.free(joinedNames);
+    try std.testing.expectEqualStrings("exif.jpg temp_resize_generated-1.jpg temp_resize_generated-2.jpg temp_resize_generated-3.jpg", joinedNames);
+    const expectedDisplayPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-1.jpg" });
+    defer allocator.free(expectedDisplayPath);
+    try std.testing.expectEqualStrings(expectedDisplayPath, details.displayPath.?);
+    const thumbnailDescription = try describeImage(memory.log, allocator, runner, details.thumbnailPath);
+    defer allocator.free(thumbnailDescription);
+    try std.testing.expectEqualStrings("300 375 JPEG 90 exif:[]", thumbnailDescription);
+    const microDescription = try describeImage(memory.log, allocator, runner, details.microPath);
+    defer allocator.free(microDescription);
+    try std.testing.expectEqualStrings("40 50 JPEG 75 exif:[]", microDescription);
 
     try std.testing.expect(details.coordinates == null);
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), try std.fmt.allocPrint(allocator, "Ignoring out of range GPS coordinates: lat 95, lng 10.5, for asset {s}.", .{filePath})) != null);
+    const ignoredCoordinates = try std.fmt.allocPrint(allocator, "Ignoring out of range GPS coordinates: lat 95, lng 10.5, for asset {s}.", .{filePath});
+    defer allocator.free(ignoredCoordinates);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), ignoredCoordinates) != null);
 }
 
 test "getImageMetadata drops and logs coordinates that are not finite, and gives up on GPS tags that are not arrays" {
@@ -534,26 +602,39 @@ test "getImageMetadata drops and logs coordinates that are not finite, and gives
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(memory.log);
     const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-metadata-gps");
+    defer allocator.free(tempDir);
     defer temp_dirs.removeTempDir(io, tempDir);
 
     // 0/0 degrees is NaN and 1/0 degrees is infinity.
+    const nanLatitudeRationals = try rationals(allocator, &.{ .{ 0, 0 }, .{ 0, 1 }, .{ 0, 1 } });
+    defer allocator.free(nanLatitudeRationals);
+    const nanLongitudeRationals = try rationals(allocator, &.{ .{ 1, 0 }, .{ 0, 1 }, .{ 0, 1 } });
+    defer allocator.free(nanLongitudeRationals);
     const nanPath = try writeJpegWithExif(allocator, io, tempDir, 1, &.{
-        .{ .tag = 0x0002, .tiffType = 5, .count = 3, .value = try rationals(allocator, &.{ .{ 0, 0 }, .{ 0, 1 }, .{ 0, 1 } }) },
-        .{ .tag = 0x0004, .tiffType = 5, .count = 3, .value = try rationals(allocator, &.{ .{ 1, 0 }, .{ 0, 1 }, .{ 0, 1 } }) },
+        .{ .tag = 0x0002, .tiffType = 5, .count = 3, .value = nanLatitudeRationals },
+        .{ .tag = 0x0004, .tiffType = 5, .count = 3, .value = nanLongitudeRationals },
     });
+    defer allocator.free(nanPath);
     const nanMetadata = try image.getImageMetadata(allocator, io, memory.log, nanPath, "image/jpeg");
+    defer if (nanMetadata.metadata) |tagsValue| {
+        var ownedTags = tagsValue;
+        ownedTags.deinit(allocator);
+    };
+    defer if (nanMetadata.photoDate) |photoDateText| {
+        allocator.free(photoDateText);
+    };
     try std.testing.expect(nanMetadata.coordinates == null);
     try std.testing.expect(nanMetadata.metadata != null);
     // The sign of the NaN that 0/0 gives depends on the processor, so Zig prints "nan" or "-nan".
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Ignoring out of range GPS coordinates: lat ") != null);
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), try std.fmt.allocPrint(allocator, "nan, lng inf, for asset {s}.", .{nanPath})) != null);
+    const nonFiniteMessage = try std.fmt.allocPrint(allocator, "nan, lng inf, for asset {s}.", .{nanPath});
+    defer allocator.free(nonFiniteMessage);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), nonFiniteMessage) != null);
 
     // A SHORT latitude is a number and an ASCII longitude a string: destructuring [degrees, minutes, seconds] out of
     // the number throws, so no metadata is read at all.
@@ -561,24 +642,33 @@ test "getImageMetadata drops and logs coordinates that are not finite, and gives
         .{ .tag = 0x0002, .tiffType = 3, .count = 1, .value = "\x05\x00" },
         .{ .tag = 0x0004, .tiffType = 2, .count = 3, .value = "12\x00" },
     });
+    defer allocator.free(scalarPath);
     const scalarMetadata = try image.getImageMetadata(allocator, io, memory.log, scalarPath, "image/jpeg");
+    defer if (scalarMetadata.metadata) |tagsValue| {
+        var ownedTags = tagsValue;
+        ownedTags.deinit(allocator);
+    };
+    defer if (scalarMetadata.photoDate) |photoDateText| {
+        allocator.free(photoDateText);
+    };
     try std.testing.expect(scalarMetadata.metadata == null);
     try std.testing.expect(scalarMetadata.coordinates == null);
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{scalarPath})) != null);
+    const failedMessage = try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{scalarPath});
+    defer allocator.free(failedMessage);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), failedMessage) != null);
 }
 
 test "getImageDetails refuses a file whose content type no image tool can read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-unsupported");
+    defer allocator.free(tempDir);
     defer temp_dirs.removeTempDir(io, tempDir);
     var uuidGenerator: CountingUuidGenerator = .{};
 
@@ -589,13 +679,12 @@ test "getImageDetails refuses a file whose content type no image tool can read" 
 
 test "getImageDetails makes the pictures of a HEIC from FFmpeg's decode of it, with the date and place from its EXIF item" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-heic");
+    defer allocator.free(tempDir);
     defer temp_dirs.removeTempDir(io, tempDir);
     // The bundled ImageMagick has no HEIC support and a machine's own ffmpeg may be too old to join a HEIC's tiles, so the tools the
     // app ships are used.
@@ -604,16 +693,29 @@ test "getImageDetails makes the pictures of a HEIC from FFmpeg's decode of it, w
     var generator: CountingUuidGenerator = .{};
     const heicPath = "../test/heic/tiled.heic";
     const details = try image.getImageDetails(allocator, io, log, mediaTools.runner(), heicPath, tempDir, "image/heic", generator.uuidGenerator(), heicPath);
+    defer deinitDetails(allocator, details);
 
     // The 1000x700 picture is a grid of four 512 pixel tiles: the size is the decoded picture's, not a tile's or the grid's 1024x1024.
     try std.testing.expectEqual(node_api.media_file_database.IResolution{ .width = 1000, .height = 700 }, details.resolution);
 
     // The first ID names the decoded JPEG, the next three the display, the thumbnail and the micro image made from it.
-    try std.testing.expectEqualStrings("1000 700", (try describeImage(log, allocator, mediaTools.runner(), try std.fs.path.join(allocator, &.{ tempDir, "temp_heic_generated-1.jpg" })))[0..8]);
-    try std.testing.expectEqualStrings(try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-2.jpg" }), details.displayPath.?);
-    try std.testing.expectEqualStrings("1428 1000 JPEG 95 exif:[]", try describeImage(log, allocator, mediaTools.runner(), details.displayPath.?));
-    try std.testing.expectEqualStrings("428 300 JPEG 90 exif:[]", try describeImage(log, allocator, mediaTools.runner(), details.thumbnailPath));
-    try std.testing.expectEqualStrings("57 40 JPEG 76 exif:[]", try describeImage(log, allocator, mediaTools.runner(), details.microPath));
+    const decodedPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_heic_generated-1.jpg" });
+    defer allocator.free(decodedPath);
+    const decodedDescription = try describeImage(log, allocator, mediaTools.runner(), decodedPath);
+    defer allocator.free(decodedDescription);
+    try std.testing.expectEqualStrings("1000 700", decodedDescription[0..8]);
+    const expectedHeicDisplayPath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_generated-2.jpg" });
+    defer allocator.free(expectedHeicDisplayPath);
+    try std.testing.expectEqualStrings(expectedHeicDisplayPath, details.displayPath.?);
+    const heicDisplayDescription = try describeImage(log, allocator, mediaTools.runner(), details.displayPath.?);
+    defer allocator.free(heicDisplayDescription);
+    try std.testing.expectEqualStrings("1428 1000 JPEG 95 exif:[]", heicDisplayDescription);
+    const heicThumbnailDescription = try describeImage(log, allocator, mediaTools.runner(), details.thumbnailPath);
+    defer allocator.free(heicThumbnailDescription);
+    try std.testing.expectEqualStrings("428 300 JPEG 90 exif:[]", heicThumbnailDescription);
+    const heicMicroDescription = try describeImage(log, allocator, mediaTools.runner(), details.microPath);
+    defer allocator.free(heicMicroDescription);
+    try std.testing.expectEqualStrings("57 40 JPEG 76 exif:[]", heicMicroDescription);
 
     try expectOptionalString("2021-05-06T07:08:09.000Z", details.photoDate);
     try std.testing.expectApproxEqAbs(@as(f64, -27.4705), details.coordinates.?.lat, 0.00001);
@@ -657,12 +759,10 @@ test "fitInBox gives the size ImageMagick fits an image into a box at" {
 
 test "getImageDetails makes pictures of a JPEG the same sizes as resizing it without the reduced decode does" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
 
@@ -675,22 +775,39 @@ test "getImageDetails makes pictures of a JPEG the same sizes as resizing it wit
             return error.FormatTestImageMissing;
         }
         const tempDir = try temp_dirs.makeTempDir(allocator, std.testing.io, "image-details-sizes");
+        defer allocator.free(tempDir);
         defer temp_dirs.removeTempDir(std.testing.io, tempDir);
 
         var generator: CountingUuidGenerator = .{};
         const details = try image.getImageDetails(allocator, std.testing.io, log, runner, photoPath, tempDir, "image/jpeg", generator.uuidGenerator(), photoPath);
+        defer deinitDetails(allocator, details);
 
         // The pictures as resizeImage makes them, each fitted into its box from the one before it with no reduced decode.
         var plainGenerator: CountingUuidGenerator = .{
             .generated = 100,
         };
         const plainDisplay = try image.resizeImage(allocator, std.testing.io, log, runner, photoPath, tempDir, details.resolution, node_api.media_file_database.DISPLAY_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.DISPLAY_QUALITY, null);
+        defer allocator.free(plainDisplay);
         const plainThumbnail = try image.resizeImage(allocator, std.testing.io, log, runner, plainDisplay, tempDir, details.resolution, node_api.media_file_database.THUMBNAIL_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.THUMBNAIL_QUALITY, null);
+        defer allocator.free(plainThumbnail);
         const plainMicro = try image.resizeImage(allocator, std.testing.io, log, runner, plainThumbnail, tempDir, details.resolution, node_api.media_file_database.MICRO_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.MICRO_QUALITY, null);
+        defer allocator.free(plainMicro);
 
-        try std.testing.expectEqualStrings(try describeImage(log, allocator, runner, plainDisplay), try describeImage(log, allocator, runner, details.displayPath.?));
-        try std.testing.expectEqualStrings(try describeImage(log, allocator, runner, plainThumbnail), try describeImage(log, allocator, runner, details.thumbnailPath));
-        try std.testing.expectEqualStrings(try describeImage(log, allocator, runner, plainMicro), try describeImage(log, allocator, runner, details.microPath));
+        const plainDisplayDescription = try describeImage(log, allocator, runner, plainDisplay);
+        defer allocator.free(plainDisplayDescription);
+        const displayDescription = try describeImage(log, allocator, runner, details.displayPath.?);
+        defer allocator.free(displayDescription);
+        try std.testing.expectEqualStrings(plainDisplayDescription, displayDescription);
+        const plainThumbnailDescription = try describeImage(log, allocator, runner, plainThumbnail);
+        defer allocator.free(plainThumbnailDescription);
+        const thumbnailDescription = try describeImage(log, allocator, runner, details.thumbnailPath);
+        defer allocator.free(thumbnailDescription);
+        try std.testing.expectEqualStrings(plainThumbnailDescription, thumbnailDescription);
+        const plainMicroDescription = try describeImage(log, allocator, runner, plainMicro);
+        defer allocator.free(plainMicroDescription);
+        const microDescription = try describeImage(log, allocator, runner, details.microPath);
+        defer allocator.free(microDescription);
+        try std.testing.expectEqualStrings(plainMicroDescription, microDescription);
     }
 }
 
@@ -717,6 +834,7 @@ const ILargeJpegCase = struct {
 //
 fn pictureDifference(log: ILog, allocator: std.mem.Allocator, runner: InProcessRunner, firstPath: []const u8, secondPath: []const u8) !f64 {
     const result = try runner.run(runner.context, std.testing.io, log, allocator, "magick", &.{ firstPath, secondPath, "-metric", "RMSE", "-compare", "-format", "%[distortion]", "info:" });
+    defer allocator.free(result.output);
     if (result.exit_code != 0) {
         std.debug.print("compare failed with exit code {d}:\n{s}\n", .{ result.exit_code, result.output });
         return error.TestUnexpectedResult;
@@ -726,12 +844,10 @@ fn pictureDifference(log: ILog, allocator: std.mem.Allocator, runner: InProcessR
 
 test "getImageDetails makes the pictures of a large JPEG with its reduced decode at the size and the way up a full decode makes them" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -783,22 +899,29 @@ test "getImageDetails makes the pictures of a large JPEG with its reduced decode
             return error.FormatTestImageMissing;
         }
         const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-large-jpeg");
+        defer allocator.free(tempDir);
         defer temp_dirs.removeTempDir(io, tempDir);
 
         var generator: CountingUuidGenerator = .{};
         const details = try image.getImageDetails(allocator, io, log, runner, expected.filePath, tempDir, "image/jpeg", generator.uuidGenerator(), expected.filePath);
+        defer deinitDetails(allocator, details);
 
         // The pictures made the way they were before the reduced decode, from a full decode turned by ImageMagick's own
         // reading of the EXIF rather than by getImageDetails, each fitted into its box from the one before it.
         const uprightPath = try std.fs.path.join(allocator, &.{ tempDir, "upright.jpg" });
+        defer allocator.free(uprightPath);
         const turned = try runner.run(runner.context, io, log, allocator, "magick", &.{ expected.filePath, "-auto-orient", "-quality", "100", uprightPath });
+        defer allocator.free(turned.output);
         try std.testing.expectEqual(@as(u8, 0), turned.exit_code);
         var plainGenerator: CountingUuidGenerator = .{
             .generated = 100,
         };
         const plainDisplay = try image.resizeImage(allocator, io, log, runner, uprightPath, tempDir, details.resolution, node_api.media_file_database.DISPLAY_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.DISPLAY_QUALITY, null);
+        defer allocator.free(plainDisplay);
         const plainThumbnail = try image.resizeImage(allocator, io, log, runner, plainDisplay, tempDir, details.resolution, node_api.media_file_database.THUMBNAIL_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.THUMBNAIL_QUALITY, null);
+        defer allocator.free(plainThumbnail);
         const plainMicro = try image.resizeImage(allocator, io, log, runner, plainThumbnail, tempDir, details.resolution, node_api.media_file_database.MICRO_MIN_SIZE, plainGenerator.uuidGenerator(), node_api.media_file_database.MICRO_QUALITY, null);
+        defer allocator.free(plainMicro);
 
         const pictures = [_][3][]const u8{
             .{ details.displayPath.?, plainDisplay, expected.displaySize },
@@ -808,8 +931,13 @@ test "getImageDetails makes the pictures of a large JPEG with its reduced decode
         for (pictures) |picture| {
             errdefer std.debug.print("picture: {s}\n", .{picture[0]});
             const description = try describeImage(log, allocator, runner, picture[0]);
-            try std.testing.expectEqualStrings(try describeImage(log, allocator, runner, picture[1]), description);
-            try std.testing.expect(std.mem.startsWith(u8, description, try std.fmt.allocPrint(allocator, "{s} ", .{picture[2]})));
+            defer allocator.free(description);
+            const otherDescription = try describeImage(log, allocator, runner, picture[1]);
+            defer allocator.free(otherDescription);
+            try std.testing.expectEqualStrings(otherDescription, description);
+            const sizePrefix = try std.fmt.allocPrint(allocator, "{s} ", .{picture[2]});
+            defer allocator.free(sizePrefix);
+            try std.testing.expect(std.mem.startsWith(u8, description, sizePrefix));
 
             // A picture the wrong way up or turned the wrong way puts blue where red is in the full decode's, which is a
             // difference of about a half. The reduced decode's own difference, the blur of decoding at an eighth's scale, measured
@@ -836,12 +964,10 @@ const ISizeCase = struct {
 
 test "getImageDetails reads the size of every non-JPEG image type from the image tool alone" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -988,9 +1114,11 @@ test "getImageDetails reads the size of every non-JPEG image type from the image
             return error.FormatTestImageMissing;
         }
         const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-size");
+        defer allocator.free(tempDir);
         defer temp_dirs.removeTempDir(io, tempDir);
         var generator: CountingUuidGenerator = .{};
         const details = try image.getImageDetails(allocator, io, log, runner, expected.filePath, tempDir, expected.contentType, generator.uuidGenerator(), expected.filePath);
+        defer deinitDetails(allocator, details);
         try std.testing.expectEqual(expected.resolution, details.resolution);
     }
 }
@@ -1027,12 +1155,10 @@ fn describeOrientation(log: ILog, allocator: std.mem.Allocator, runner: InProces
 
 test "getImageDetails makes the display, thumbnail and micro of each cached EXIF Orientation JPEG upright and the right size" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -1077,11 +1203,25 @@ test "getImageDetails makes the display, thumbnail and micro of each cached EXIF
             return error.FormatTestImageMissing;
         }
         const tempDir = try temp_dirs.makeTempDir(allocator, io, "image-details-orientation");
+        defer allocator.free(tempDir);
         defer temp_dirs.removeTempDir(io, tempDir);
         var generator: CountingUuidGenerator = .{};
         const details = try image.getImageDetails(allocator, io, log, runner, expected.filePath, tempDir, "image/jpeg", generator.uuidGenerator(), expected.filePath);
-        try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.displaySize, expected.redCorners }), try describeOrientation(log, allocator, runner, details.displayPath.?));
-        try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.thumbnailSize, expected.redCorners }), try describeOrientation(log, allocator, runner, details.thumbnailPath));
-        try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.microSize, expected.redCorners }), try describeOrientation(log, allocator, runner, details.microPath));
+        defer deinitDetails(allocator, details);
+        const expectedDisplay = try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.displaySize, expected.redCorners });
+        defer allocator.free(expectedDisplay);
+        const actualDisplay = try describeOrientation(log, allocator, runner, details.displayPath.?);
+        defer allocator.free(actualDisplay);
+        try std.testing.expectEqualStrings(expectedDisplay, actualDisplay);
+        const expectedThumbnail = try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.thumbnailSize, expected.redCorners });
+        defer allocator.free(expectedThumbnail);
+        const actualThumbnail = try describeOrientation(log, allocator, runner, details.thumbnailPath);
+        defer allocator.free(actualThumbnail);
+        try std.testing.expectEqualStrings(expectedThumbnail, actualThumbnail);
+        const expectedMicro = try std.fmt.allocPrint(allocator, "{s} {s}", .{ expected.microSize, expected.redCorners });
+        defer allocator.free(expectedMicro);
+        const actualMicro = try describeOrientation(log, allocator, runner, details.microPath);
+        defer allocator.free(actualMicro);
+        try std.testing.expectEqualStrings(expectedMicro, actualMicro);
     }
 }

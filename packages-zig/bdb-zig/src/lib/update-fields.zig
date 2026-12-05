@@ -21,19 +21,26 @@ pub fn updateFields(allocator: std.mem.Allocator, oldFields: BsonValue, updates:
     }
 
     // If no updates, return the original fields.
-    if (updates == .null or updates == .undefined or (try js_value.objectKeys(allocator, updates)).len == 0) {
+    if (updates == .null or updates == .undefined) {
+        return currentFields;
+    }
+    const updateKeys = try js_value.objectKeys(allocator, updates);
+    defer allocator.free(updateKeys);
+    if (updateKeys.len == 0) {
         return currentFields;
     }
 
-    // Create a new root object for immutability.
-    var updatedFields: BsonDocument = .empty;
-    for (try js_value.objectKeys(allocator, currentFields)) |key| {
-        try updatedFields.put(allocator, key, try js_value.getProperty(currentFields, key));
-    }
+    // Copy every existing field with its value, so the result owns its whole document tree and can be freed with
+    // deinit. The field names stay borrowed, as they are in the document it copies.
+    var updatedFields: BsonDocument = try js_value.cloneDocument(allocator, currentFields.document);
+    errdefer updatedFields.deinit(allocator);
 
-    for (try js_value.objectKeys(allocator, updates)) |key| {
+    for (updateKeys) |key| {
         if (try js_value.getProperty(updates, key) == .undefined) {
-            // Field is being deleted
+            // Field is being deleted, so free the copied value the new document would otherwise own.
+            if (updatedFields.getPtr(key)) |removed| {
+                removed.deinit(allocator);
+            }
             _ = updatedFields.remove(key);
         }
         else {
@@ -43,14 +50,20 @@ pub fn updateFields(allocator: std.mem.Allocator, oldFields: BsonValue, updates:
             // Check if both old and new values are nested objects (not arrays)
             const isNewObject = js_value.isObject(newValue);
             const isOldObject = js_value.isObject(oldValue);
+            var replacement: BsonValue = undefined;
             if (isNewObject and isOldObject) {
                 // Both are nested objects - recurse
-                try updatedFields.put(allocator, key, try updateFields(allocator, oldValue, newValue));
+                replacement = try updateFields(allocator, oldValue, newValue);
             }
             else {
                 // Replace the field value (including when converting to/from object)
-                try updatedFields.put(allocator, key, newValue);
+                replacement = try js_value.cloneValue(allocator, newValue);
             }
+            errdefer replacement.deinit(allocator);
+            if (updatedFields.getPtr(key)) |replaced| {
+                replaced.deinit(allocator);
+            }
+            try updatedFields.put(allocator, key, replacement);
         }
     }
 

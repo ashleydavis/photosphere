@@ -77,7 +77,8 @@ pub const IBlock = struct {
     //
     // Ends the block: stops swallowing keys, shows the cursor again and restores the terminal.
     //
-    pub fn unblock(self: *IBlock) !void {
+    pub fn unblock(self: *IBlock, allocator: std.mem.Allocator) !void {
+        defer allocator.destroy(self);
         self.stopped.store(true, .release);
         if (self.thread) |thread| {
             thread.join();
@@ -92,7 +93,6 @@ pub const IBlock = struct {
         if (self.input.isTTY() and builtin.os.tag != .windows) {
             try self.input.setRawMode(false);
         }
-        std.heap.smp_allocator.destroy(self);
     }
 
     //
@@ -109,6 +109,7 @@ pub const IBlock = struct {
             const keypress = self.input.nextKeypress() catch {
                 return;
             };
+            defer self.input.allocator.free(keypress.key.sequence);
             const name = keypress.key.name;
             if (isActionKey(&.{ keypress.char, name, keypress.key.sequence }, .cancel)) {
                 if (self.options.hideCursor) {
@@ -136,10 +137,11 @@ pub const IBlock = struct {
 // Swallows the keys typed while something (a spinner) is drawn: switches the input to raw mode, hides the cursor
 // and erases the echo of each key, until unblock is called. Ctrl+C ends the process.
 //
-pub fn block(io: std.Io, options: BlockOptions) !*IBlock {
+pub fn block(allocator: std.mem.Allocator, io: std.Io, options: BlockOptions) !*IBlock {
     const input = options.input orelse common.resolveInput(io, .{});
     const output = options.output orelse common.resolveOutput(io, .{});
-    const blocked = try std.heap.smp_allocator.create(IBlock);
+    const blocked = try allocator.create(IBlock);
+    errdefer allocator.destroy(blocked);
     blocked.* = .{
         .input = input,
         .output = output,

@@ -28,29 +28,44 @@ fn walkAll(log: ILog, allocator: std.mem.Allocator, storage: storage_zig.storage
 //
 fn walkAllOn(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: storage_zig.storage.IStorage, dirPath: []const u8, ignorePatterns: []const walk_directory.IgnorePattern) ![]const []const u8 {
     var walker = try walk_directory.walkDirectory(allocator, io, storage, dirPath, ignorePatterns);
+    defer walker.deinit();
     var fileNames: std.ArrayList([]const u8) = .empty;
+    defer fileNames.deinit(allocator);
     while (try walker.next(log)) |orderedFile| {
         try fileNames.append(allocator, orderedFile.fileName);
     }
-    return fileNames.items;
+    return fileNames.toOwnedSlice(allocator);
+}
+
+//
+// Frees file names returned by a FileStorage walk, which owns each name.
+//
+fn freeFileNames(allocator: std.mem.Allocator, fileNames: []const []const u8) void {
+    for (fileNames) |fileName| {
+        allocator.free(fileName);
+    }
+    allocator.free(fileNames);
 }
 
 test "walkDirectory yields the files of a directory before the files of its subdirectories, in sorted order" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "walk-directory");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     const files = [_][]const u8{ "b.txt", "a.txt", "asset/10", "asset/2", "asset/deep/x", "display/1", ".db/tree.dat", ".db/bson/db.dat", "node_modules/m", ".git/HEAD", "sub/.DS_Store" };
     for (files) |file| {
-        try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ tempDir, file }), "x");
+        const filePath = try std.fs.path.join(allocator, &.{ tempDir, file });
+        defer allocator.free(filePath);
+        try test_files.writeFile(io, filePath, "x");
     }
     var fileStorage = FileStorage.init("fs:");
     var wrapper = try StoragePrefixWrapper.init(allocator, fileStorage.storage(), tempDir);
+    defer allocator.free(wrapper.location);
 
     const withDefaults = try walkAll(log, allocator, wrapper.storage(), "", &walk_directory.default_ignore_patterns);
+    defer freeFileNames(allocator, withDefaults);
     const expectedWithDefaults = [_][]const u8{ "a.txt", "b.txt", ".db/tree.dat", ".db/bson/db.dat", "asset/2", "asset/10", "asset/deep/x", "display/1" };
     try std.testing.expectEqual(expectedWithDefaults.len, withDefaults.len);
     for (expectedWithDefaults, withDefaults) |expectedName, actualName| {
@@ -58,6 +73,7 @@ test "walkDirectory yields the files of a directory before the files of its subd
     }
 
     const withoutDb = try walkAll(log, allocator, wrapper.storage(), "", &.{ matchesDbDirectory, walk_directory.matchesGit, walk_directory.matchesNodeModules });
+    defer freeFileNames(allocator, withoutDb);
     const expectedWithoutDb = [_][]const u8{ "a.txt", "b.txt", "asset/2", "asset/10", "asset/deep/x", "display/1", "sub/.DS_Store" };
     try std.testing.expectEqual(expectedWithoutDb.len, withoutDb.len);
     for (expectedWithoutDb, withoutDb) |expectedName, actualName| {
@@ -65,17 +81,17 @@ test "walkDirectory yields the files of a directory before the files of its subd
     }
 
     const bsonOnly = try walkAll(log, allocator, wrapper.storage(), ".db/bson", &.{});
+    defer freeFileNames(allocator, bsonOnly);
     try std.testing.expectEqual(@as(usize, 1), bsonOnly.len);
     try std.testing.expectEqualStrings(".db/bson/db.dat", bsonOnly[0]);
 }
 
 test "walkDirectory yields nothing for a missing directory" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fileStorage = FileStorage.init("fs:");
     const fileNames = try walkAll(log, allocator, fileStorage.storage(), "/definitely/missing/directory", &walk_directory.default_ignore_patterns);
+    defer freeFileNames(allocator, fileNames);
     try std.testing.expectEqual(@as(usize, 0), fileNames.len);
 }
 
@@ -125,10 +141,9 @@ fn listDirsWithEmptyToken(ptr: *anyopaque, allocator: std.mem.Allocator, io: std
 //
 test "walkDirectory stops listing on an empty continuation token" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = @import("recording-storage.zig").RecordingStorage.init(allocator);
+    defer recording.deinit();
     var vtable = storage_zig.storage.implement(@import("recording-storage.zig").RecordingStorage).*;
     vtable.listFiles = listFilesWithEmptyToken;
     vtable.listDirs = listDirsWithEmptyToken;
@@ -139,6 +154,7 @@ test "walkDirectory stops listing on an empty continuation token" {
     };
     emptyTokenListingCount = 0;
     const fileNames = try walkAll(log, allocator, storage, "dir", &.{});
+    defer freeFileNames(allocator, fileNames);
     try std.testing.expectEqual(@as(usize, 1), fileNames.len);
     try std.testing.expectEqualStrings("dir/only-file", fileNames[0]);
     try std.testing.expectEqual(@as(usize, 1), emptyTokenListingCount);
@@ -195,10 +211,9 @@ fn noDirsListDirs(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, pat
 //
 test "walkDirectory follows a listing across pages" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = @import("recording-storage.zig").RecordingStorage.init(allocator);
+    defer recording.deinit();
     var vtable = storage_zig.storage.implement(@import("recording-storage.zig").RecordingStorage).*;
     vtable.listFiles = pagedListFiles;
     vtable.listDirs = noDirsListDirs;
@@ -209,6 +224,7 @@ test "walkDirectory follows a listing across pages" {
     };
     pageListingsAnswered = 0;
     const fileNames = try walkAll(log, allocator, storage, "dir", &.{});
+    defer freeFileNames(allocator, fileNames);
     try std.testing.expectEqual(@as(usize, 2), fileNames.len);
     try std.testing.expectEqualStrings("dir/first-page", fileNames[0]);
     try std.testing.expectEqualStrings("dir/second-page", fileNames[1]);
@@ -221,10 +237,9 @@ test "walkDirectory follows a listing across pages" {
 //
 test "walkDirectory skips an ignored name and carries on to the next page" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = @import("recording-storage.zig").RecordingStorage.init(allocator);
+    defer recording.deinit();
     var vtable = storage_zig.storage.implement(@import("recording-storage.zig").RecordingStorage).*;
     vtable.listFiles = struct {
         fn listFiles(ptr: *anyopaque, list_allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!storage_zig.storage.IListResult {
@@ -253,6 +268,7 @@ test "walkDirectory skips an ignored name and carries on to the next page" {
         .location = "rec:",
     };
     const fileNames = try walkAll(log, allocator, storage, "dir", &walk_directory.default_ignore_patterns);
+    defer freeFileNames(allocator, fileNames);
     try std.testing.expectEqual(@as(usize, 1), fileNames.len);
     try std.testing.expectEqualStrings("dir/kept", fileNames[0]);
 }
@@ -265,10 +281,9 @@ test "walkDirectory gives up when the listing keeps failing" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = @import("recording-storage.zig").RecordingStorage.init(allocator);
+    defer recording.deinit();
     var vtable = storage_zig.storage.implement(@import("recording-storage.zig").RecordingStorage).*;
     vtable.listFiles = struct {
         fn listFiles(ptr: *anyopaque, list_allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!storage_zig.storage.IListResult {
@@ -289,6 +304,7 @@ test "walkDirectory gives up when the listing keeps failing" {
 
     // Keep retry's final error, which it writes straight to the console, out of the test output.
     var captured: std.Io.Writer.Allocating = .init(allocator);
+    defer captured.deinit();
     utils.console.setCapture(null, &captured.writer);
     defer utils.console.setCapture(null, null);
 

@@ -2,74 +2,21 @@ const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
-const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
+const recording_task_context = @import("recording-task-context.zig");
 const virtual_time_io = @import("../../../utils-zig/src/test/virtual-time-io.zig");
 const errors = utils.errors;
 const consolidateDatabaseHandler = node_api.consolidate_database_worker.consolidateDatabaseHandler;
-const TaskContext = task_queue_zig.task_context.TaskContext;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 
 //
 // The thumbnail of the one asset in test/dbs/1-asset-2, which a database consolidated into it pulls down.
 //
 const REMOTE_THUMB_PATH = "thumb/476dffbb-af9e-4cda-8006-b02f3851e86c";
-
-//
-// A task context that records the events sent through it.
-//
-const RecordingContext = struct {
-    // Deterministic uuids.
-    uuidGenerator: node_utils.test_uuid_generator.TestUuidGenerator,
-
-    // Deterministic time.
-    timestampProvider: node_utils.test_timestamp_provider.TestTimestampProvider,
-
-    // The task context.
-    context: TaskContext,
-
-    // The messages a run streamed, as JSON text, so a test can check what the interface would have been told.
-    sentMessages: std.ArrayList([]const u8),
-
-    // Allocates the recorded messages.
-    allocator: std.mem.Allocator,
-
-    //
-    // Records a message.
-    //
-    fn sendEvent(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-        const self: *RecordingContext = @ptrCast(@alignCast(context.?));
-        const text = std.json.Stringify.valueAlloc(self.allocator, message, .{}) catch |err| {
-            std.debug.panic("The recording context could not write a message: {s}", .{@errorName(err)});
-        };
-        self.sentMessages.append(self.allocator, text) catch |err| {
-            std.debug.panic("The recording context could not keep a message: {s}", .{@errorName(err)});
-        };
-    }
-};
-
-//
-// A task context that records the events sent through it.
-//
-fn makeContext(allocator: std.mem.Allocator) !*RecordingContext {
-    const recording = try allocator.create(RecordingContext);
-    recording.* = .{
-        .uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator),
-        .timestampProvider = .{},
-        .context = undefined,
-        .sentMessages = .empty,
-        .allocator = allocator,
-    };
-    recording.context = TaskContext.init(recording.uuidGenerator.uuidGenerator(), recording.timestampProvider.timestampProvider(), "session-1", "consolidate-task-id", .{
-        .context = recording,
-        .function = RecordingContext.sendEvent,
-    }, 10, "", "");
-    return recording;
-}
 
 //
 // The directories of a test: a copy of one test database as the local database and a copy of another as the remote.
@@ -103,11 +50,13 @@ fn makeDirectories(allocator: std.mem.Allocator, io: std.Io, localName: []const 
 }
 
 //
-// Deletes the directories of a test.
+// Deletes the directories of a test and frees the paths that named them.
 //
-fn removeDirectories(io: std.Io, dirs: Directories) void {
+fn removeDirectories(allocator: std.mem.Allocator, io: std.Io, dirs: Directories) void {
     temp_dirs.removeTempDir(io, dirs.localRoot);
     temp_dirs.removeTempDir(io, dirs.remoteRoot);
+    allocator.free(dirs.local);
+    allocator.free(dirs.remote);
 }
 
 //
@@ -132,96 +81,120 @@ fn pathIn(allocator: std.mem.Allocator, dir: []const u8, fileName: []const u8) !
 // Reads the merkle tree file of a database, which consolidation rewrites when it acts on the database.
 //
 fn readTreeFile(allocator: std.mem.Allocator, io: std.Io, databaseDir: []const u8) ![]const u8 {
-    return test_files.readFile(allocator, io, try pathIn(allocator, databaseDir, ".db/files.dat"));
+    const filePath = try pathIn(allocator, databaseDir, ".db/files.dat");
+    defer allocator.free(filePath);
+    return test_files.readFile(allocator, io, filePath);
 }
 
 test "a missing database path is refused rather than acted on" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
     const remoteTree = try readTreeFile(allocator, io, dirs.remote);
+    defer allocator.free(remoteTree);
 
-    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, "", dirs.remote), recording.context.taskContext()));
+    var data = try makeData(allocator, "", dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data));
     try std.testing.expectEqualStrings("databasePath is required", errors.lastErrorMessage());
-    try std.testing.expectEqualStrings(remoteTree, try readTreeFile(allocator, io, dirs.remote));
+    const remoteTreeAfter = try readTreeFile(allocator, io, dirs.remote);
+    defer allocator.free(remoteTreeAfter);
+    try std.testing.expectEqualStrings(remoteTree, remoteTreeAfter);
 }
 
 test "a missing remote path is refused rather than acted on" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
     const localTree = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTree);
 
-    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, ""), recording.context.taskContext()));
+    var data = try makeData(allocator, dirs.local, "");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data));
     try std.testing.expectEqualStrings("remotePath is required", errors.lastErrorMessage());
-    try std.testing.expectEqualStrings(localTree, try readTreeFile(allocator, io, dirs.local));
+    const localTreeAfter = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTreeAfter);
+    try std.testing.expectEqualStrings(localTree, localTreeAfter);
 }
 
 test "a remote with no database in it is refused, rather than consolidated into nothing" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
     const localTree = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTree);
     const emptyRemote = try pathIn(allocator, dirs.remoteRoot, "empty");
+    defer allocator.free(emptyRemote);
+    var data = try makeData(allocator, dirs.local, emptyRemote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
 
-    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, emptyRemote), recording.context.taskContext()));
+    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "no database at") != null);
-    try std.testing.expectEqualStrings(localTree, try readTreeFile(allocator, io, dirs.local));
+    const localTreeAfter = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTreeAfter);
+    try std.testing.expectEqualStrings(localTree, localTreeAfter);
 }
 
 test "returns what the consolidation did" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
 
     // test/dbs/50-assets holds the one photo of test/dbs/1-asset-2 and 59 others, 10 of which have no metadata
     // record and are skipped.
     const dirs = try makeDirectories(allocator, io, "50-assets", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
 
-    const result = try consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, dirs.remote), recording.context.taskContext());
+    var data = try makeData(allocator, dirs.local, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(i64, 49), result.object.get("pushedCount").?.integer);
     try std.testing.expectEqual(@as(i64, 1), result.object.get("alreadyPresentCount").?.integer);
@@ -231,131 +204,182 @@ test "pulls the remote's records and thumbnails down afterwards" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
 
-    _ = try consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, dirs.remote), recording.context.taskContext());
+    var data = try makeData(allocator, dirs.local, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
 
     // Without this the local database is a partial replica with nothing local to show, so the
     // gallery is empty until something happens to read each file, and a machine that goes
     // offline straight after consolidating shows nothing at all.
-    try std.testing.expectEqualStrings(try test_files.readFile(allocator, io, try pathIn(allocator, dirs.remote, REMOTE_THUMB_PATH)), try test_files.readFile(allocator, io, try pathIn(allocator, dirs.local, REMOTE_THUMB_PATH)));
+    const remoteThumbPath = try pathIn(allocator, dirs.remote, REMOTE_THUMB_PATH);
+    defer allocator.free(remoteThumbPath);
+    const remoteThumb = try test_files.readFile(allocator, io, remoteThumbPath);
+    defer allocator.free(remoteThumb);
+    const localThumbPath = try pathIn(allocator, dirs.local, REMOTE_THUMB_PATH);
+    defer allocator.free(localThumbPath);
+    const localThumb = try test_files.readFile(allocator, io, localThumbPath);
+    defer allocator.free(localThumb);
+    try std.testing.expectEqualStrings(remoteThumb, localThumb);
     const shardPath = ".db/bson/collections/metadata/shards/10";
-    try std.testing.expectEqualStrings(try test_files.readFile(allocator, io, try pathIn(allocator, dirs.remote, shardPath)), try test_files.readFile(allocator, io, try pathIn(allocator, dirs.local, shardPath)));
+    const remoteShardPath = try pathIn(allocator, dirs.remote, shardPath);
+    defer allocator.free(remoteShardPath);
+    const remoteShard = try test_files.readFile(allocator, io, remoteShardPath);
+    defer allocator.free(remoteShard);
+    const localShardPath = try pathIn(allocator, dirs.local, shardPath);
+    defer allocator.free(localShardPath);
+    const localShard = try test_files.readFile(allocator, io, localShardPath);
+    defer allocator.free(localShard);
+    try std.testing.expectEqualStrings(remoteShard, localShard);
 }
 
 test "does not pull anything down when the consolidation failed" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
 
     // Another session holds the remote's write lock, so the push blows up.
-    const remoteRawStorage = try test_files.directoryStorage(allocator, io, dirs.remote);
+    var remoteCreated = try test_files.directoryStorage(allocator, io, dirs.remote);
+    defer remoteCreated.deinit(allocator);
+    const remoteRawStorage = remoteCreated.storage;
     try std.testing.expect(try api.write_lock.acquireWriteLock(allocator, io, log, remoteRawStorage, "another-session", 1));
 
-    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, dirs.remote), recording.context.taskContext()));
+    var data = try makeData(allocator, dirs.local, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "Failed to acquire the write lock on the remote database") != null);
 
-    try std.testing.expect(!test_files.fileExists(io, try pathIn(allocator, dirs.local, REMOTE_THUMB_PATH)));
+    const localThumbPath = try pathIn(allocator, dirs.local, REMOTE_THUMB_PATH);
+    defer allocator.free(localThumbPath);
+    try std.testing.expect(!test_files.fileExists(io, localThumbPath));
 }
 
 test "streams progress as assets are pushed, so a long upload is not silent" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
 
     // test/dbs/1-asset has one photo test/dbs/1-asset-2 does not, and test/dbs/v6 another, so a copy of 1-asset with
     // v6's photo pushed into it has two to push.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
     const second = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(second);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(second).?);
-    _ = try consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, second, dirs.local), recording.context.taskContext());
-    recording.sentMessages.clearRetainingCapacity();
+    var firstData = try makeData(allocator, second, dirs.local);
+    defer test_environment.freeBuiltContainers(allocator, &firstData);
+    const firstResultJson = try consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), firstData) orelse return error.MissingResult;
+    defer allocator.free(firstResultJson);
+    recording.clearEvents();
     const twoAssets = try pathIn(allocator, dirs.localRoot, "two-assets");
+    defer allocator.free(twoAssets);
     try temp_dirs.copyDirectory(allocator, io, dirs.local, twoAssets);
 
-    _ = try consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, twoAssets, dirs.remote), recording.context.taskContext());
+    var secondData = try makeData(allocator, twoAssets, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &secondData);
+    const secondResultJson = try consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), secondData) orelse return error.MissingResult;
+    defer allocator.free(secondResultJson);
 
-    try std.testing.expectEqual(@as(usize, 2), recording.sentMessages.items.len);
-    try std.testing.expectEqualStrings("{\"type\":\"consolidate-progress\",\"pushed\":1,\"total\":2}", recording.sentMessages.items[0]);
-    try std.testing.expectEqualStrings("{\"type\":\"consolidate-progress\",\"pushed\":2,\"total\":2}", recording.sentMessages.items[1]);
+    try std.testing.expectEqual(@as(usize, 2), recording.events().len);
+    const sent = recording.events();
+    try std.testing.expectEqualStrings("consolidate-progress", sent[0].object.get("type").?.string);
+    try std.testing.expectEqual(@as(i64, 1), sent[0].object.get("pushed").?.integer);
+    try std.testing.expectEqual(@as(i64, 2), sent[0].object.get("total").?.integer);
+    try std.testing.expectEqualStrings("consolidate-progress", sent[1].object.get("type").?.string);
+    try std.testing.expectEqual(@as(i64, 2), sent[1].object.get("pushed").?.integer);
+    try std.testing.expectEqual(@as(i64, 2), sent[1].object.get("total").?.integer);
 }
 
 test "does nothing when the two databases are already the same database" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
 
     // Two copies of one test database carry the same database id.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
     const localTreeBefore = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTreeBefore);
 
-    const result = try consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, dirs.remote), recording.context.taskContext());
+    var data = try makeData(allocator, dirs.local, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(i64, 0), result.object.get("pushedCount").?.integer);
     try std.testing.expectEqual(@as(i64, 0), result.object.get("alreadyPresentCount").?.integer);
-    try std.testing.expectEqualStrings(localTreeBefore, try readTreeFile(allocator, io, dirs.local));
+    const localTreeAfter = try readTreeFile(allocator, io, dirs.local);
+    defer allocator.free(localTreeAfter);
+    try std.testing.expectEqualStrings(localTreeBefore, localTreeAfter);
 }
 
 test "fails when another session holds the local database's write lock" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const recording = try makeContext(allocator);
+    var recording: RecordingTaskContext = undefined;
+    try recording.init(allocator, null, null);
+    defer recording.deinit();
     // The handler logs what it skips and what it fails on; a passing test must write nothing to stderr, so the log is muted.
     const dirs = try makeDirectories(allocator, io, "1-asset", "1-asset-2");
-    defer removeDirectories(io, dirs);
+    defer removeDirectories(allocator, io, dirs);
 
-    const localRawStorage = try test_files.directoryStorage(allocator, io, dirs.local);
+    var localCreated = try test_files.directoryStorage(allocator, io, dirs.local);
+    defer localCreated.deinit(allocator);
+    const localRawStorage = localCreated.storage;
     try std.testing.expect(try api.write_lock.acquireWriteLock(allocator, io, log, localRawStorage, "another-session", 1));
 
-    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, dirs.local, dirs.remote), recording.context.taskContext()));
+    var data = try makeData(allocator, dirs.local, dirs.remote);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try std.testing.expectError(error.Thrown, consolidateDatabaseHandler(recording.services(log), test_timers.timers(), io, allocator, recording.context(), data));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "Failed to acquire the write lock on the local database") != null);
 }

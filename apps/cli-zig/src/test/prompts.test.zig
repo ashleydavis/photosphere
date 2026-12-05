@@ -26,6 +26,9 @@ const PromptRun = struct {
 
     // The submitted value as text (booleans as "true"/"false"), or null.
     value: ?[]const u8,
+
+    // True when value was allocated by the prompt and must be freed by the caller.
+    value_owned: bool,
 };
 
 //
@@ -70,21 +73,23 @@ fn runCase(allocator: std.mem.Allocator, promptCase: std.json.Value, input: *Pro
             .initialValue = if (options.get("initialValue")) |initialValue| initialValue.bool else null,
         });
         if (prompts.isCancel(result)) {
-            return .{ .cancelled = true, .value = null };
+            return .{ .cancelled = true, .value = null, .value_owned = false };
         }
-        return .{ .cancelled = false, .value = if (result.value) "true" else "false" };
+        return .{ .cancelled = false, .value = if (result.value) "true" else "false", .value_owned = false };
     }
     if (std.mem.eql(u8, kind, "select")) {
+        const selectOpts = try selectOptions(allocator, options.get("options").?);
+        defer allocator.free(selectOpts);
         const result = try prompts.select(allocator, io, .{
             .common = common,
             .message = options.get("message").?.string,
-            .options = try selectOptions(allocator, options.get("options").?),
+            .options = selectOpts,
             .initialValue = optionalString(options, "initialValue"),
         });
         if (prompts.isCancel(result)) {
-            return .{ .cancelled = true, .value = null };
+            return .{ .cancelled = true, .value = null, .value_owned = false };
         }
-        return .{ .cancelled = false, .value = result.value };
+        return .{ .cancelled = false, .value = result.value, .value_owned = true };
     }
     if (std.mem.eql(u8, kind, "text")) {
         const result = try prompts.text(allocator, io, .{
@@ -96,9 +101,9 @@ fn runCase(allocator: std.mem.Allocator, promptCase: std.json.Value, input: *Pro
             .validate = validate,
         });
         if (prompts.isCancel(result)) {
-            return .{ .cancelled = true, .value = null };
+            return .{ .cancelled = true, .value = null, .value_owned = false };
         }
-        return .{ .cancelled = false, .value = result.value };
+        return .{ .cancelled = false, .value = result.value, .value_owned = true };
     }
     if (std.mem.eql(u8, kind, "password")) {
         const result = try prompts.password(allocator, io, .{
@@ -107,9 +112,9 @@ fn runCase(allocator: std.mem.Allocator, promptCase: std.json.Value, input: *Pro
             .validate = validate,
         });
         if (prompts.isCancel(result)) {
-            return .{ .cancelled = true, .value = null };
+            return .{ .cancelled = true, .value = null, .value_owned = false };
         }
-        return .{ .cancelled = false, .value = result.value.? };
+        return .{ .cancelled = false, .value = result.value.?, .value_owned = true };
     }
     if (std.mem.eql(u8, kind, "multiline")) {
         const result = try prompts.multiline(allocator, io, .{
@@ -117,21 +122,19 @@ fn runCase(allocator: std.mem.Allocator, promptCase: std.json.Value, input: *Pro
             .message = options.get("message").?.string,
         });
         if (prompts.isCancel(result)) {
-            return .{ .cancelled = true, .value = null };
+            return .{ .cancelled = true, .value = null, .value_owned = false };
         }
-        return .{ .cancelled = false, .value = result.value };
+        return .{ .cancelled = false, .value = result.value, .value_owned = true };
     }
     if (std.mem.eql(u8, kind, "outro")) {
         try prompts.outro(io, options.get("message").?.string, common);
-        return .{ .cancelled = false, .value = null };
+        return .{ .cancelled = false, .value = null, .value_owned = false };
     }
     unreachable;
 }
 
 test "prompts render and answer exactly like the recorded prompts" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(true);
     defer cli.picocolors.setColorSupportOverride(null);
     // The fixture was generated with stdout not a TTY (no process.stdout.columns), and the build runner gives
@@ -140,16 +143,21 @@ test "prompts render and answer exactly like the recorded prompts" {
 
     // The fixture was generated with TERM=xterm-256color, which also makes clack use unicode symbols on Windows.
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try environ_map.put("TERM", "xterm-256color");
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     const fixture = try helpers.loadFixture(allocator, "prompts.json");
-    for (fixture.array.items, 0..) |promptCase, caseIndex| {
+    defer fixture.deinit();
+    for (fixture.value.array.items, 0..) |promptCase, caseIndex| {
         const keys = try helpers.stringArray(allocator, promptCase.object.get("keys").?);
+        defer allocator.free(keys);
         const pending = helpers.boolField(promptCase, "pending");
         const input = try helpers.chunkedInput(allocator, keys);
+        defer helpers.freeChunkedInput(allocator, input);
         var output = std.Io.Writer.Allocating.init(allocator);
+        defer output.deinit();
         errdefer std.debug.print("case {d}: {s} keys={f}\n", .{ caseIndex, helpers.stringField(promptCase, "prompt"), std.json.fmt(keys, .{}) });
 
         if (pending) {
@@ -159,6 +167,7 @@ test "prompts render and answer exactly like the recorded prompts" {
             continue;
         }
         const run = try runCase(allocator, promptCase, input, &output.writer);
+        defer if (run.value_owned) allocator.free(run.value.?);
         try std.testing.expectEqualStrings(helpers.stringField(promptCase, "output"), output.written());
         try std.testing.expectEqual(helpers.boolField(promptCase, "cancelled"), run.cancelled);
         const expected_value = promptCase.object.get("value").?;
@@ -178,39 +187,41 @@ test "isCancel is true only for cancel" {
 }
 
 test "keys left in the chunk that finished a prompt are lost" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const input = try helpers.chunkedInput(allocator, &.{ "yn", "\x1b[B", "\r", "n", "a", "m", "e", "\r" });
+    defer helpers.freeChunkedInput(allocator, input);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
     const common: prompts.CommonOptions = .{ .input = input, .output = &output.writer };
     const first = try prompts.confirm(allocator, io, .{ .common = common, .message = "First?" });
     try std.testing.expect(first.value);
     const second = try prompts.select(allocator, io, .{ .common = common, .message = "Second?", .options = &.{ .{ .value = "a" }, .{ .value = "b" } } });
+    defer allocator.free(second.value);
     try std.testing.expectEqualStrings("b", second.value);
     const third = try prompts.text(allocator, io, .{ .common = common, .message = "Third?" });
+    defer allocator.free(third.value);
     try std.testing.expectEqualStrings("name", third.value);
 }
 
 test "the end of a test input is reported as EndOfStream" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const input = try helpers.chunkedInput(allocator, &.{});
+    defer helpers.freeChunkedInput(allocator, input);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
     try std.testing.expectError(error.EndOfStream, prompts.confirm(allocator, std.testing.io, .{ .common = .{ .input = input, .output = &output.writer }, .message = "Continue?" }));
 }
 
 // Ctrl+D as the first key of a prompt closes its readline interface, which pauses the input and leaves the prompt
 // unresolved for good in TypeScript, so it ends the input as the end of a test input does.
 test "a text prompt ends its input on ctrl-d with an empty line" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // The "x" and the return after the Ctrl+D would answer the prompt if it carried on reading.
     const input = try helpers.chunkedInput(allocator, &.{ "\x04", "x", "\r" });
+    defer helpers.freeChunkedInput(allocator, input);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
     try std.testing.expectError(error.EndOfStream, prompts.text(allocator, std.testing.io, .{ .common = .{ .input = input, .output = &output.writer }, .message = "Title?" }));
 }
 
@@ -253,23 +264,27 @@ const empty_and_non_ascii_cases =
     "m\\n\\u001b[?25h\"}]";
 
 test "an empty placeholder or hint is left out, and a placeholder's first character is its first UTF-16 code unit" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(true);
     defer cli.picocolors.setColorSupportOverride(null);
     try std.testing.expect(cli.tty.columns(cli.tty.stdout_fd) == null);
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try environ_map.put("TERM", "xterm-256color");
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
-    const cases = try std.json.parseFromSliceLeaky(std.json.Value, allocator, empty_and_non_ascii_cases, .{});
-    for (cases.array.items) |promptCase| {
+    var cases = try std.json.parseFromSlice(std.json.Value, allocator, empty_and_non_ascii_cases, .{});
+    defer cases.deinit();
+    for (cases.value.array.items) |promptCase| {
         const keys = try helpers.stringArray(allocator, promptCase.object.get("keys").?);
+        defer allocator.free(keys);
         const input = try helpers.chunkedInput(allocator, keys);
+        defer helpers.freeChunkedInput(allocator, input);
         var output = std.Io.Writer.Allocating.init(allocator);
+        defer output.deinit();
         const run = try runCase(allocator, promptCase, input, &output.writer);
+        defer if (run.value_owned) allocator.free(run.value.?);
         try std.testing.expectEqualStrings(helpers.stringField(promptCase, "output"), output.written());
         try std.testing.expect(!run.cancelled);
         try std.testing.expectEqualStrings(helpers.stringField(promptCase, "value"), run.value.?);
@@ -294,23 +309,27 @@ const astral_password_cases =
     "01b[39m  \\u001b[2m\\u25aa\\u25aa\\u25aa\\u001b[22m\\n\\u001b[?25h\"}]";
 
 test "the password prompt masks each UTF-16 code unit, as replaceAll(/./g, mask) does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(true);
     defer cli.picocolors.setColorSupportOverride(null);
     try std.testing.expect(cli.tty.columns(cli.tty.stdout_fd) == null);
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try environ_map.put("TERM", "xterm-256color");
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
-    const cases = try std.json.parseFromSliceLeaky(std.json.Value, allocator, astral_password_cases, .{});
-    for (cases.array.items) |promptCase| {
+    var cases = try std.json.parseFromSlice(std.json.Value, allocator, astral_password_cases, .{});
+    defer cases.deinit();
+    for (cases.value.array.items) |promptCase| {
         const keys = try helpers.stringArray(allocator, promptCase.object.get("keys").?);
+        defer allocator.free(keys);
         const input = try helpers.chunkedInput(allocator, keys);
+        defer helpers.freeChunkedInput(allocator, input);
         var output = std.Io.Writer.Allocating.init(allocator);
+        defer output.deinit();
         const run = try runCase(allocator, promptCase, input, &output.writer);
+        defer if (run.value_owned) allocator.free(run.value.?);
         try std.testing.expectEqualStrings(helpers.stringField(promptCase, "output"), output.written());
         try std.testing.expect(!run.cancelled);
         try std.testing.expectEqualStrings(helpers.stringField(promptCase, "value"), run.value.?);

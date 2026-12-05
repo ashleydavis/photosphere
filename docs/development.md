@@ -63,7 +63,7 @@ Then run the one-time, per-platform environment setup:
 bun run setup
 ```
 
-This fans out to each package's own `setup` script (`bun --filter '*' setup`), which for the Photosphere App installs the Android SDK and NDK on Linux and macOS, checks Xcode on macOS, and fetches the WebView2 SDK and the WiX Toolset and installs Microsoft's C++ toolchain on Windows, each skipping cleanly on a platform it does not apply to, so the command succeeds everywhere. The Android step installs a JDK 17 when none is found, which prompts once for sudo. See the [Photosphere App README](../apps/photosphere/README.md).
+This fans out to each package's own `setup` script (`bun --filter '*' setup`), which for the Photosphere App installs the Android SDK and NDK on Linux and macOS, checks Xcode on macOS, fetches the WebView2 SDK on every platform so `zig build compile` can check the Windows native app, and on Windows also fetches the WiX Toolset and installs Microsoft's C++ toolchain, each skipping cleanly on a platform it does not apply to, so the command succeeds everywhere. The Android step installs a JDK 17 when none is found, which prompts once for sudo. See the [Photosphere App README](../apps/photosphere/README.md).
 
 Install the git hooks, which stop a commit that does not compile and a push whose tests fail:
 
@@ -89,7 +89,7 @@ Everything below is run from the repo root.
 |---|---|
 | `bun run build:ziggy:<platform>` / `bun run <platform>` | Build, or build and launch, the Photosphere App on `linux`, `windows`, `macos`, `android` or `ios`. See the [Photosphere App README](../apps/photosphere/README.md) for every command and where each runs. |
 | `bun run build:cli` | Build the Zig CLI (`zig-out/bin/psi`). It runs `zig build`. |
-| `zig build` / `zig build test` | Build the Zig CLI (`zig-out/bin/psi`), or run every Zig test: the packages in `packages-zig` and the CLI. Both are steps of the one `build.zig` at the root of the repository, which also has `photosphere-backend`, `photosphere-linux` and `photosphere-windows`; `zig build --help` lists them. `bun run test:zig` runs the tests. |
+| `zig build` / `zig build test` / `zig build compile` | Build the Zig CLI (`zig-out/bin/psi`), run every Zig test (the packages in `packages-zig` and the CLI), or compile every Zig source file and test set without running anything. All are steps of the one `build.zig` at the root of the repository, which also has `photosphere-backend`, `photosphere-linux` and `photosphere-windows`; `zig build --help` lists them. `bun run test:zig` runs the tests. |
 | `bun run test:ziggy` / `bun run test:ziggy:and` / `bun run test:ziggy:ios` | Photosphere App smoke tests, on the host operating system, the Android emulator/device or the iOS simulator/device. `PHOTOSPHERE_SMOKE_SCENARIO=<number or name>` runs one scenario. |
 | `bun run compile` | Compile all TypeScript. Optional, but the way to check a change still compiles. |
 | `bun run test` | Unit tests. |

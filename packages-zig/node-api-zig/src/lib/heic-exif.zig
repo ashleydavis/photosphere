@@ -329,11 +329,13 @@ pub fn exifAsJpeg(allocator: std.mem.Allocator, buffer: []const u8) !?[]const u8
 
     // Start of image, the APP1 segment (its length counts itself), "Exif\0\0", the TIFF data, and end of image.
     var jpeg: std.ArrayList(u8) = .empty;
+    errdefer jpeg.deinit(allocator);
     try jpeg.appendSlice(allocator, &.{ 0xFF, 0xD8, 0xFF, 0xE1 });
     const segmentLength: u16 = @intCast(2 + 6 + tiff.len);
     try jpeg.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToBig(u16, segmentLength)));
     try jpeg.appendSlice(allocator, "Exif\x00\x00");
     try jpeg.appendSlice(allocator, tiff);
     try jpeg.appendSlice(allocator, &.{ 0xFF, 0xD9 });
-    return jpeg.items;
+    // The caller frees the JPEG by its exact size.
+    return try jpeg.toOwnedSlice(allocator);
 }

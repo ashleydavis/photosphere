@@ -68,29 +68,42 @@ fn addNodeName(merkleFileNames: *IMerkleFileNames, _: ILog, node: *SortNode) any
 
 //
 // Finds files that exist in storage but are no longer in the merkle tree.
-// Returns an array of orphaned file paths.
+// Returns an array of orphaned file paths. The caller frees each path and then the array.
 //
 pub fn findOrphans(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, merkleTree: *const IMerkleTree) ![]const []const u8 {
     var orphans: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (orphans.items) |orphan| {
+            allocator.free(orphan);
+        }
+        orphans.deinit(allocator);
+    }
 
     // Collect all file names from the merkle tree
     var merkleFileNames: IMerkleFileNames = .{
         .allocator = allocator,
         .names = .empty,
     };
+    defer merkleFileNames.names.deinit(allocator);
 
     if (merkleTree.sort) |sort| {
         try traverseTreeAsync(SortNode, sort, log, &merkleFileNames, addNodeName);
     }
 
-    log.verbose(try std.fmt.allocPrint(allocator, "Found {d} files in merkle tree", .{merkleFileNames.names.count()}));
+    const foundMessage = try std.fmt.allocPrint(allocator, "Found {d} files in merkle tree", .{merkleFileNames.names.count()});
+    defer allocator.free(foundMessage);
+    log.verbose(foundMessage);
 
     // Walk through asset storage and find files not in merkle tree
     // Ignore .db directory (metadata storage) and metadata directory (BSON database storage)
     const ignorePatterns = [_]IgnorePattern{ matchesDb, matchesMetadata, matchesDsStore };
 
     var walker = try walkDirectory(allocator, io, assetStorage, "/", &ignorePatterns);
+    defer walker.deinit();
     while (try walker.next(log)) |file| {
+        // The walker allocates each path for the caller, which frees it once the file has been examined.
+        defer allocator.free(file.fileName);
+
         // Normalize path: remove leading slash to match merkle tree format
         const fileName = withoutLeadingSlash(file.fileName);
 
@@ -99,9 +112,11 @@ pub fn findOrphans(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetSto
             continue;
         }
 
-        // This is an orphan
-        try orphans.append(allocator, fileName);
+        // This is an orphan, and the caller frees the copy along with the returned list.
+        const orphan = try allocator.dupe(u8, fileName);
+        errdefer allocator.free(orphan);
+        try orphans.append(allocator, orphan);
     }
 
-    return orphans.items;
+    return orphans.toOwnedSlice(allocator);
 }

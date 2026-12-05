@@ -29,13 +29,26 @@ const prefetch_index = @intFromEnum(background_work.Pass.prefetch);
 //
 fn expectKeepAliveCalls(app: *TestApp, expected: []const bool) !void {
     const io = std.testing.io;
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var calls: []const bool = &.{};
+    var calls_owned: ?[]bool = null;
+    defer {
+        if (calls_owned) |owned| {
+            allocator.free(owned);
+        }
+    }
     var waited_ms: u32 = 0;
     while (waited_ms < 2_000) : (waited_ms += 1) {
-        calls = try std.json.parseFromSliceLeaky([]const bool, allocator, try app.native_app.keepAliveCalls(io, allocator), .{});
+        const text = try app.native_app.keepAliveCalls(io, allocator);
+        defer allocator.free(text);
+        var parsed = try std.json.parseFromSlice([]const bool, allocator, text, .{});
+        defer parsed.deinit();
+        if (calls_owned) |owned| {
+            allocator.free(owned);
+            calls_owned = null;
+        }
+        calls_owned = try allocator.dupe(bool, parsed.value);
+        calls = calls_owned.?;
         if (calls.len >= expected.len) {
             break;
         }

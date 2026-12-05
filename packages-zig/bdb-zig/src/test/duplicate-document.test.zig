@@ -20,8 +20,9 @@ var random_uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{}
 //
 // Creates the collection under test.
 //
-fn newCollection(allocator: std.mem.Allocator, storage: *MemoryStorage) !*IBsonCollection {
+fn newCollection(allocator: std.mem.Allocator, storage: *MemoryStorage, database: **BsonDatabase) !*IBsonCollection {
     const db = try BsonDatabase.init(allocator, storage.asStorage(), "", random_uuid_generator.uuidGenerator(), test_clock.timestamp_provider.timestampProvider());
+    database.* = db;
     return db.collection("testCollection");
 }
 
@@ -42,20 +43,24 @@ fn makeDocument(allocator: std.mem.Allocator, id: ?[]const u8, name: []const u8,
 // Gets a record by id through its shard.
 //
 fn getRecord(collection: *IBsonCollection, log: ILog, id: []const u8) !?bdb.shard.IInternalRecord {
-    const shard = try collection.shard(try collection.getShardId(id));
+    const shardId = try collection.getShardId(id);
+    defer collection.allocator.free(shardId);
+    const shard = try collection.shard(shardId);
     return shard.record(io, log, id);
 }
 
 test "should throw error when inserting document with duplicate ID" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
+    defer storage.deinit(allocator);
+    var database: *BsonDatabase = undefined;
+    const collection = try newCollection(allocator, &storage, &database);
+    defer database.deinit();
 
     // Create a test document with a specific ID
     var testDoc = try makeDocument(allocator, "12345678-1234-1234-1234-123456789012", "Test Document", 42);
+    defer testDoc.deinitFields(allocator);
 
     // First insert should succeed
     try collection.insertOne(io, log, &testDoc, null);
@@ -67,15 +72,18 @@ test "should throw error when inserting document with duplicate ID" {
 
 test "should allow inserting documents with different IDs" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
+    defer storage.deinit(allocator);
+    var database: *BsonDatabase = undefined;
+    const collection = try newCollection(allocator, &storage, &database);
+    defer database.deinit();
 
     // Create two test documents with different IDs
     var testDoc1 = try makeDocument(allocator, "12345678-1234-1234-1234-123456789012", "Test Document 1", 42);
+    defer testDoc1.deinitFields(allocator);
     var testDoc2 = try makeDocument(allocator, "87654321-4321-4321-4321-210987654321", "Test Document 2", 100);
+    defer testDoc2.deinitFields(allocator);
 
     // Both inserts should succeed
     try collection.insertOne(io, log, &testDoc1, null);
@@ -94,28 +102,45 @@ test "should allow inserting documents with different IDs" {
 
 test "should generate ID if not provided and not allow duplicate inserts" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
+    defer storage.deinit(allocator);
+    var database: *BsonDatabase = undefined;
+    const collection = try newCollection(allocator, &storage, &database);
+    defer database.deinit();
 
     // Create a test document without an ID
     var testDoc = try makeDocument(allocator, null, "Test Document", 42);
 
     // First insert should succeed and assign an ID
     try collection.insertOne(io, log, &testDoc, null);
+    defer {
+        allocator.free(testDoc.get("_id").?.string);
+        testDoc.deinitFields(allocator);
+    }
 
     // Get the inserted document's ID
     const allRecords = try collection.getAll(io, log, null);
+    defer {
+        for (allRecords.records) |externalRecord| {
+            var recordDocument = externalRecord;
+            recordDocument.deinitFields(allocator);
+        }
+        allocator.free(allRecords.records);
+        if (allRecords.next) |next| {
+            allocator.free(next);
+        }
+    }
     const insertedDoc = allRecords.records[0];
     const generatedId = insertedDoc.get("_id").?.string;
 
     // Create a new document with the same generated ID
     var duplicateDoc = try makeDocument(allocator, generatedId, "Duplicate Document", 100);
+    defer duplicateDoc.deinitFields(allocator);
 
     // Inserting with the same ID should throw an error
     try std.testing.expectError(error.Thrown, collection.insertOne(io, log, &duplicateDoc, null));
     const expectedMessage = try std.fmt.allocPrint(allocator, "Document with ID {s} already exists", .{generatedId});
+    defer allocator.free(expectedMessage);
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), expectedMessage) != null);
 }

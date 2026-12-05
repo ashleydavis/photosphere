@@ -33,9 +33,10 @@ const MemoryReadStream = struct {
     //
     // Nothing to release.
     //
-    fn destroyFunction(ptr: *anyopaque, streamIo: std.Io) void {
-        _ = ptr;
+    fn destroyFunction(ptr: *anyopaque, allocator: std.mem.Allocator, streamIo: std.Io) void {
         _ = streamIo;
+        const self: *MemoryReadStream = @ptrCast(@alignCast(ptr));
+        allocator.destroy(self);
     }
 
     // The IReadStream functions.
@@ -78,9 +79,10 @@ const FailingReadStream = struct {
     //
     // Nothing to release.
     //
-    fn destroyFunction(ptr: *anyopaque, streamIo: std.Io) void {
-        _ = ptr;
+    fn destroyFunction(ptr: *anyopaque, allocator: std.mem.Allocator, streamIo: std.Io) void {
         _ = streamIo;
+        const self: *FailingReadStream = @ptrCast(@alignCast(ptr));
+        allocator.destroy(self);
     }
 
     // The IReadStream functions.
@@ -130,8 +132,8 @@ const MockStorage = struct {
     //
     // Adds a file.
     //
-    fn put(self: *MockStorage, filePath: []const u8, data: []const u8) !void {
-        try self.files.put(std.heap.page_allocator, try std.heap.page_allocator.dupe(u8, filePath), try std.heap.page_allocator.dupe(u8, data));
+    fn put(self: *MockStorage, allocator: std.mem.Allocator, filePath: []const u8, data: []const u8) !void {
+        try self.files.put(allocator, try allocator.dupe(u8, filePath), try allocator.dupe(u8, data));
     }
 
     //
@@ -144,13 +146,13 @@ const MockStorage = struct {
     //
     // Frees the files.
     //
-    fn deinit(self: *MockStorage) void {
+    fn deinit(self: *MockStorage, allocator: std.mem.Allocator) void {
         var iterator = self.files.iterator();
         while (iterator.next()) |entry| {
-            std.heap.page_allocator.free(entry.key_ptr.*);
-            std.heap.page_allocator.free(entry.value_ptr.*);
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.*);
         }
-        self.files.deinit(std.heap.page_allocator);
+        self.files.deinit(allocator);
     }
 
     pub fn isEmpty(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, path: []const u8) !bool {
@@ -225,7 +227,7 @@ const MockStorage = struct {
     pub fn write(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, filePath: []const u8, contentType: ?[]const u8, data: []const u8) !void {
         _ = .{ allocator, storageIo, contentType };
         self.writeCalled = true;
-        try self.put(filePath, data);
+        try self.put(allocator, filePath, data);
     }
 
     pub fn readStream(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, log: ILog, filePath: []const u8) !IReadStream {
@@ -253,12 +255,16 @@ const MockStorage = struct {
             return error.DiskFull;
         }
         const data = try inputStream.allocRemaining(allocator, .unlimited);
-        try self.put(filePath, data);
+        defer allocator.free(data);
+        try self.put(allocator, filePath, data);
     }
 
     pub fn deleteFile(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, filePath: []const u8) !void {
-        _ = .{ allocator, storageIo };
-        _ = self.files.remove(filePath);
+        _ = storageIo;
+        if (self.files.fetchRemove(filePath)) |entry| {
+            allocator.free(entry.key);
+            allocator.free(entry.value);
+        }
     }
 
     pub fn deleteDir(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, dirPath: []const u8) !void {
@@ -296,23 +302,22 @@ const MockStorage = struct {
 // Reads all bytes from a stream and destroys it.
 //
 fn readAll(allocator: std.mem.Allocator, stream: IReadStream) ![]u8 {
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     return stream.reader().allocRemaining(allocator, .unlimited);
 }
 
 test "read() returns local data without calling origin when local has the file" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try local.put("foo.txt", "local");
-    try origin.put("foo.txt", "origin");
+    defer origin.deinit(std.testing.allocator);
+    try local.put(std.testing.allocator, "foo.txt", "local");
+    try origin.put(std.testing.allocator, "foo.txt", "origin");
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const result = try lazy.storage().read(arena.allocator(), io, log, "foo.txt");
+    const result = try lazy.storage().read(std.testing.allocator, io, log, "foo.txt");
+    defer std.testing.allocator.free(result.?);
 
     try std.testing.expectEqualStrings("local", result.?);
     try std.testing.expect(!origin.readCalled);
@@ -320,16 +325,15 @@ test "read() returns local data without calling origin when local has the file" 
 
 test "read() fetches from origin when local returns undefined, caches locally, and returns data" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try origin.put("bar.txt", "from-origin");
+    defer origin.deinit(std.testing.allocator);
+    try origin.put(std.testing.allocator, "bar.txt", "from-origin");
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const result = try lazy.storage().read(arena.allocator(), io, log, "bar.txt");
+    const result = try lazy.storage().read(std.testing.allocator, io, log, "bar.txt");
+    defer std.testing.allocator.free(result.?);
 
     try std.testing.expectEqualStrings("from-origin", result.?);
 
@@ -339,30 +343,29 @@ test "read() fetches from origin when local returns undefined, caches locally, a
 
 test "read() returns undefined when both local and origin have nothing" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
+    defer origin.deinit(std.testing.allocator);
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    try std.testing.expect((try lazy.storage().read(arena.allocator(), io, log, "missing.txt")) == null);
+    const result = try lazy.storage().read(std.testing.allocator, io, log, "missing.txt");
+    defer if (result) |bytes| std.testing.allocator.free(bytes);
+    try std.testing.expect(result == null);
 }
 
 test "readStream() returns local stream directly when file exists locally" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try local.put("img.jpg", "localdata");
-    try origin.put("img.jpg", "origindata");
+    defer origin.deinit(std.testing.allocator);
+    try local.put(std.testing.allocator, "img.jpg", "localdata");
+    try origin.put(std.testing.allocator, "img.jpg", "origindata");
     origin.readStreamFails = true;
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const data = try readAll(arena.allocator(), try lazy.storage().readStream(arena.allocator(), io, log, "img.jpg"));
+    const data = try readAll(std.testing.allocator, try lazy.storage().readStream(std.testing.allocator, io, log, "img.jpg"));
+    defer std.testing.allocator.free(data);
 
     try std.testing.expectEqualStrings("localdata", data);
     try std.testing.expect(!origin.readStreamCalled);
@@ -370,16 +373,15 @@ test "readStream() returns local stream directly when file exists locally" {
 
 test "readStream() fetches from origin and tees when file is missing locally" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try origin.put("vid.mp4", "videodata");
+    defer origin.deinit(std.testing.allocator);
+    try origin.put(std.testing.allocator, "vid.mp4", "videodata");
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const data = try readAll(arena.allocator(), try lazy.storage().readStream(arena.allocator(), io, log, "vid.mp4"));
+    const data = try readAll(std.testing.allocator, try lazy.storage().readStream(std.testing.allocator, io, log, "vid.mp4"));
+    defer std.testing.allocator.free(data);
 
     try std.testing.expectEqualStrings("videodata", data);
 
@@ -389,40 +391,39 @@ test "readStream() fetches from origin and tees when file is missing locally" {
 
 test "readStream() streams data correctly even if local cache write fails" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try origin.put("doc.pdf", "pdfdata");
+    defer origin.deinit(std.testing.allocator);
+    try origin.put(std.testing.allocator, "doc.pdf", "pdfdata");
 
     // Make the local writeStream always reject.
     local.writeStreamFails = true;
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const data = try readAll(arena.allocator(), try lazy.storage().readStream(arena.allocator(), io, log, "doc.pdf"));
+    const data = try readAll(std.testing.allocator, try lazy.storage().readStream(std.testing.allocator, io, log, "doc.pdf"));
+    defer std.testing.allocator.free(data);
 
     try std.testing.expectEqualStrings("pdfdata", data);
 }
 
 test "readStream() tees a file larger than the stream buffers" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
+    defer origin.deinit(std.testing.allocator);
     const big = try allocator.alloc(u8, 200_000);
+    defer allocator.free(big);
     for (big, 0..) |*byte, index| {
         byte.* = @intCast(index % 251);
     }
-    try origin.put("big.bin", big);
+    try origin.put(std.testing.allocator, "big.bin", big);
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
     const data = try readAll(allocator, try lazy.storage().readStream(allocator, io, log, "big.bin"));
+    defer allocator.free(data);
 
     try std.testing.expectEqualSlices(u8, big, data);
     try std.testing.expectEqualSlices(u8, big, local.get("big.bin").?);
@@ -431,22 +432,22 @@ test "readStream() tees a file larger than the stream buffers" {
 // Nothing may be left stalled waiting for the cache stream to drain after the cache write fails.
 test "readStream() streams a file larger than the stream buffers in full when the local cache write fails" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
+    defer origin.deinit(std.testing.allocator);
     const big = try allocator.alloc(u8, 200_000);
+    defer allocator.free(big);
     for (big, 0..) |*byte, index| {
         byte.* = @intCast(index % 251);
     }
-    try origin.put("big.bin", big);
+    try origin.put(std.testing.allocator, "big.bin", big);
     local.writeStreamFails = true;
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
     const data = try readAll(allocator, try lazy.storage().readStream(allocator, io, log, "big.bin"));
+    defer allocator.free(data);
 
     try std.testing.expectEqualSlices(u8, big, data);
 }
@@ -455,50 +456,44 @@ test "readStream() streams a file larger than the stream buffers in full when th
 // is cached.
 test "readStream() fails the caller's read and caches nothing when the origin stream fails" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
-    try origin.put("broken.bin", "somedata");
+    defer origin.deinit(std.testing.allocator);
+    try origin.put(std.testing.allocator, "broken.bin", "somedata");
     origin.streamReadFails = true;
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    const stream = try lazy.storage().readStream(arena.allocator(), io, log, "broken.bin");
-    try std.testing.expectError(error.ReadFailed, stream.reader().allocRemaining(arena.allocator(), .unlimited));
+    const stream = try lazy.storage().readStream(std.testing.allocator, io, log, "broken.bin");
+    try std.testing.expectError(error.ReadFailed, stream.reader().allocRemaining(std.testing.allocator, .unlimited));
 
     // Destroying the stream waits for the cache write, which ended with the failure.
-    stream.destroy(io);
+    stream.destroy(std.testing.allocator, io);
     try std.testing.expect(local.get("broken.bin") == null);
 }
 
 test "write() writes to local only and never touches origin" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
+    defer origin.deinit(std.testing.allocator);
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
-    try lazy.storage().write(arena.allocator(), io, "out.txt", null, "hello");
+    try lazy.storage().write(std.testing.allocator, io, "out.txt", null, "hello");
 
     try std.testing.expectEqualStrings("hello", local.get("out.txt").?);
     try std.testing.expect(!origin.writeCalled);
 }
 
 test "writeStream() writes to local only and never touches origin" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var local: MockStorage = .{};
-    defer local.deinit();
+    defer local.deinit(std.testing.allocator);
     var origin: MockStorage = .{};
-    defer origin.deinit();
+    defer origin.deinit(std.testing.allocator);
 
     var lazy = LazyOriginStorage.init(local.storage(), origin.storage());
     var input = std.Io.Reader.fixed("streamdata");
-    try lazy.storage().writeStream(arena.allocator(), io, "stream.bin", null, &input, null);
+    try lazy.storage().writeStream(std.testing.allocator, io, "stream.bin", null, &input, null);
 
     try std.testing.expectEqualStrings("streamdata", local.get("stream.bin").?);
     try std.testing.expect(!origin.writeStreamCalled);
@@ -506,15 +501,19 @@ test "writeStream() writes to local only and never touches origin" {
 
 test "every other operation goes to the local storage and never to the origin" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const localDir = try temp_dirs.makeTempDir(allocator, io, "lazy-local");
+    defer allocator.free(localDir);
     defer temp_dirs.removeTempDir(io, localDir);
     const originDir = try temp_dirs.makeTempDir(allocator, io, "lazy-origin");
+    defer allocator.free(originDir);
     defer temp_dirs.removeTempDir(io, originDir);
-    const local = try test_files.directoryStorage(allocator, io, localDir);
-    const origin = try test_files.directoryStorage(allocator, io, originDir);
+    var localCreated = try test_files.directoryStorage(allocator, io, localDir);
+    defer localCreated.deinit(allocator);
+    var originCreated = try test_files.directoryStorage(allocator, io, originDir);
+    defer originCreated.deinit(allocator);
+    const local = localCreated.storage;
+    const origin = originCreated.storage;
     var lazy = LazyOriginStorage.init(local, origin);
     const storage = lazy.storage();
 
@@ -526,8 +525,12 @@ test "every other operation goes to the local storage and never to the origin" {
     try std.testing.expect(!try storage.isEmpty(allocator, io, "dir"));
     try std.testing.expect(try storage.fileExists(allocator, io, "dir/file.txt"));
     try std.testing.expect(try storage.dirExists(allocator, io, "dir"));
-    try std.testing.expectEqual(@as(usize, 1), (try storage.listFiles(allocator, io, "dir", 10, null)).names.len);
-    try std.testing.expectEqual(@as(usize, 1), (try storage.listDirs(allocator, io, "", 10, null)).names.len);
+    var files = try storage.listFiles(allocator, io, "dir", 10, null);
+    defer files.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), files.names.len);
+    var directories = try storage.listDirs(allocator, io, "", 10, null);
+    defer directories.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), directories.names.len);
     const fileInfo = (try storage.info(allocator, io, "dir/file.txt")).?;
     try std.testing.expectEqual(@as(u64, "content".len), fileInfo.length);
     try std.testing.expectEqual(local.readableLength(fileInfo), storage.readableLength(fileInfo));
@@ -536,12 +539,16 @@ test "every other operation goes to the local storage and never to the origin" {
     try std.testing.expect((try storage.storedHash(allocator, io, "dir/file.txt")) == null);
 
     try storage.copyTo(allocator, io, "dir/file.txt", "dir/copy.txt");
-    try std.testing.expectEqualStrings("content", (try local.read(allocator, io, log, "dir/copy.txt")).?);
+    const copied = (try local.read(allocator, io, log, "dir/copy.txt")).?;
+    defer allocator.free(copied);
+    try std.testing.expectEqualStrings("content", copied);
     try storage.deleteFile(allocator, io, "dir/copy.txt");
     try std.testing.expect(!try local.fileExists(allocator, io, "dir/copy.txt"));
 
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, "write.lock", "owner"));
-    try std.testing.expectEqualStrings("owner", (try storage.checkWriteLock(allocator, io, "write.lock")).?.owner);
+    var writeLock = (try storage.checkWriteLock(allocator, io, "write.lock")).?;
+    defer writeLock.deinit(allocator);
+    try std.testing.expectEqualStrings("owner", writeLock.owner);
     try storage.releaseWriteLock(allocator, io, log, "write.lock");
     try std.testing.expect((try local.checkWriteLock(allocator, io, "write.lock")) == null);
 

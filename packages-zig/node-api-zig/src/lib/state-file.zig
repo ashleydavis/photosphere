@@ -67,10 +67,30 @@ pub fn loadStateFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, state_
             .sort = try readStateSetting(?[]const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "gallery.sort" }),
             .rowHeight = if (row_height) |height| .{ .float = height } else null,
         },
-        .news = .{
-            .shownNewsIds = (try readStateSetting(?[]const []const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.shown_news_ids" })) orelse &.{},
-            .lastShownUpdateVersion = try readStateSetting(?[]const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.last_shown_update_version" }),
-            .feed = try state_format.newsFeedFromStored(allocator, try readStateSetting(?[]const state_format.IStoredNewsFeedItem, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.feed" })),
+        .news = blk: {
+            const storedFeed = try readStateSetting(?[]const state_format.IStoredNewsFeedItem, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.feed" });
+            defer if (storedFeed) |items| {
+                for (items) |item| {
+                    if (item.id) |text| {
+                        allocator.free(text);
+                    }
+                    if (item.message) |text| {
+                        allocator.free(text);
+                    }
+                    if (item.color) |text| {
+                        allocator.free(text);
+                    }
+                    if (item.link) |text| {
+                        allocator.free(text);
+                    }
+                }
+                allocator.free(items);
+            };
+            break :blk .{
+                .shownNewsIds = (try readStateSetting(?[]const []const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.shown_news_ids" })) orelse &.{},
+                .lastShownUpdateVersion = try readStateSetting(?[]const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "news.last_shown_update_version" }),
+                .feed = try state_format.newsFeedFromStored(allocator, storedFeed),
+            };
         },
         .databases = .{
             .recentNames = (try readStateSetting(?[]const []const u8, allocator, io, log, .{ .statePath = state_path, .keyPath = "databases.recent_names" })) orelse &.{},

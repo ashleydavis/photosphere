@@ -437,12 +437,26 @@ fn forwardToPage(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io,
 // text to give the client, or an `error`, the reason the page could not do what was requested. It is passed to the MCP server, whose
 // connection thread holding the call gives it to the client. The response is null.
 //
-pub fn mcpToolResponseHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: McpToolResponseRequest) !void {
+pub fn mcpToolResponseHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(McpToolResponseRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     const state = main_state.current();
     const running = state.mcp_server orelse {
-        return;
+        return .{
+            .result = .none,
+        };
     };
     const failure = request.@"error" orelse "";
     const text = try json.stringify(allocator, IToolResponse{
@@ -450,7 +464,11 @@ pub fn mcpToolResponseHandler(services: HandlerServices, timers: Timers, io: std
         .failed = failure.len > 0,
         .text = if (failure.len > 0) failure else request.result orelse "",
     });
+    defer allocator.free(text);
     try running.http_server.post(io, text);
+    return .{
+        .result = .none,
+    };
 }
 
 //

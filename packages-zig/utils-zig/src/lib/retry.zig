@@ -6,7 +6,7 @@ const wrapped_error = @import("ziggy").utils.wrapped_error;
 
 //
 // An operation is a value (usually a pointer to a struct)
-// with a method `run(self, io: std.Io, log: ILog) !ReturnT`. This gets ReturnT for an operation type.
+// with a method `run(self, allocator: std.mem.Allocator, io: std.Io, log: ILog) !ReturnT`. This gets ReturnT for an operation type.
 //
 pub fn OperationResult(comptime OperationT: type) type {
     const ContextT = switch (@typeInfo(OperationT)) {
@@ -31,9 +31,9 @@ pub fn rejectAfter(comptime ReturnT: type, io: std.Io, ms: u64) anyerror!ReturnT
 // second thread to run one of them, and a task runs only on its own thread, so here the operation runs to its end and gives its own
 // result. timeoutMS is kept so the callers read as the TypeScript does.
 //
-pub fn retryOnce(io: std.Io, log: logging.ILog, operation: anytype, timeoutMS: u64) anyerror!OperationResult(@TypeOf(operation)) {
+pub fn retryOnce(allocator: std.mem.Allocator, io: std.Io, log: logging.ILog, operation: anytype, timeoutMS: u64) anyerror!OperationResult(@TypeOf(operation)) {
     _ = timeoutMS;
-    return operation.run(io, log);
+    return operation.run(allocator, io, log);
 }
 
 //
@@ -61,13 +61,13 @@ fn logRetryWarning(log: logging.ILog, errorContext: ?[]const u8, err: anyerror) 
 // Retrys a failing operation a number of times, logging each failure that is retried to the log given.
 // Each attempt is raced against a timeout and rejected if it doesn't complete in time.
 //
-pub fn retry(io: std.Io, log: logging.ILog, operation: anytype, maxAttempts: u32, waitTimeMS: u64, waitTimeScale: u64, timeoutMS: u64, errorContext: ?[]const u8) anyerror!OperationResult(@TypeOf(operation)) {
+pub fn retry(allocator: std.mem.Allocator, io: std.Io, log: logging.ILog, operation: anytype, maxAttempts: u32, waitTimeMS: u64, waitTimeScale: u64, timeoutMS: u64, errorContext: ?[]const u8) anyerror!OperationResult(@TypeOf(operation)) {
     var attempts_left = maxAttempts;
     var wait_time_ms = waitTimeMS;
 
     while (attempts_left > 0) {
         attempts_left -= 1;
-        if (retryOnce(io, log, operation, timeoutMS)) |result| {
+        if (retryOnce(allocator, io, log, operation, timeoutMS)) |result| {
             return result;
         }
         else |err| {

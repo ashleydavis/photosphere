@@ -38,11 +38,10 @@ const HashRecorder = struct {
 };
 
 test "adds new file when the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file1.txt", "original content"));
     try std.testing.expectEqual(@as(u32, 1), tree.sort.?.leafCount);
 
@@ -53,11 +52,10 @@ test "adds new file when the file does not exist" {
 }
 
 test "updates existing file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     const file = try createHashedItem(allocator, "file1.txt", "original content");
     tree = try merkle_tree.upsertItem(allocator, &tree, file);
     tree.dirty = false;
@@ -65,24 +63,25 @@ test "updates existing file" {
 
     try std.testing.expectEqual(@as(u32, 1), tree.sort.?.leafCount);
     try std.testing.expectEqualSlices(u8, file.hash, (merkle_tree.findItemInTree(tree.sort, "file1.txt")).?.contentHash.?);
-    const originalRootHash = tree.merkle.?.hash;
+    var originalRootHash: [32]u8 = undefined;
+    @memcpy(&originalRootHash, tree.merkle.?.hash);
 
     const updatedFile = try createHashedItem(allocator, "file1.txt", "updated content");
     tree = try merkle_tree.upsertItem(allocator, &tree, updatedFile);
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
     try std.testing.expectEqual(@as(u32, 1), tree.sort.?.leafCount); // Still just one file
     try std.testing.expectEqualSlices(u8, updatedFile.hash, (merkle_tree.findItemInTree(tree.sort, "file1.txt")).?.contentHash.?);
-    try std.testing.expect(!std.mem.eql(u8, originalRootHash, tree.merkle.?.hash));
+    try std.testing.expect(!std.mem.eql(u8, &originalRootHash, tree.merkle.?.hash));
 }
 
 test "maintains tree structure when updating files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file1.txt", "content 1"));
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file2.txt", "content 2"));
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file3.txt", "content 3"));
@@ -101,11 +100,10 @@ test "maintains tree structure when updating files" {
 
 test "propagates hash changes up the tree when updating" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "A.txt", "content A"));
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "B.txt", "content B"));
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "C.txt", "content C"));
@@ -115,11 +113,25 @@ test "propagates hash changes up the tree when updating" {
 
     // Record original node hashes using depth-first traversal
     var originalHashes: HashRecorder = .{ .allocator = allocator, .hashes = .empty };
+    defer originalHashes.hashes.deinit(allocator);
     try traverse.traverseTreeAsync(MerkleNode, tree.merkle, console_log, &originalHashes, HashRecorder.record);
+
+    // Copy the hashes, because the merkle tree they point into is rebuilt below.
+    var originalHashCopies: std.ArrayList([]u8) = .empty;
+    defer {
+        for (originalHashCopies.items) |hash| {
+            allocator.free(hash);
+        }
+        originalHashCopies.deinit(allocator);
+    }
+    for (originalHashes.hashes.items) |hash| {
+        try originalHashCopies.append(allocator, try allocator.dupe(u8, hash));
+    }
 
     // Update one file
     const updatedFileC = try createHashedItem(allocator, "C.txt", "updated content C");
     tree = try merkle_tree.upsertItem(allocator, &tree, updatedFileC);
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
@@ -131,9 +143,10 @@ test "propagates hash changes up the tree when updating" {
     //   /  \      /  \
     //  A(2) B(3) C(5) D(6)
     var newHashes: HashRecorder = .{ .allocator = allocator, .hashes = .empty };
+    defer newHashes.hashes.deinit(allocator);
     try traverse.traverseTreeAsync(MerkleNode, tree.merkle, console_log, &newHashes, HashRecorder.record);
 
-    const original = originalHashes.hashes.items;
+    const original = originalHashCopies.items;
     const updated = newHashes.hashes.items;
     try std.testing.expect(!std.mem.eql(u8, updated[5], original[5])); // C node hash changed
     try std.testing.expect(!std.mem.eql(u8, updated[4], original[4])); // CD node hash changed
@@ -145,29 +158,30 @@ test "propagates hash changes up the tree when updating" {
 }
 
 test "handle updates with identical content (no change needed)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file1.txt", "original content"));
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
-    const originalRootHash = tree.merkle.?.hash;
+    var originalRootHash: [32]u8 = undefined;
+    @memcpy(&originalRootHash, tree.merkle.?.hash);
 
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file1.txt", "original content"));
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
-    try std.testing.expectEqualSlices(u8, originalRootHash, tree.merkle.?.hash);
+    try std.testing.expectEqualSlices(u8, &originalRootHash, tree.merkle.?.hash);
 }
 
 test "handles multiple add/update operations on files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file1.txt", "content 1"));
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file2.txt", "content 2"));
     try std.testing.expectEqual(@as(u32, 2), tree.sort.?.leafCount);
@@ -178,7 +192,13 @@ test "handles multiple add/update operations on files" {
     tree = try merkle_tree.upsertItem(allocator, &tree, try createHashedItem(allocator, "file3.txt", "updated content 3"));
 
     try std.testing.expectEqual(@as(u32, 3), tree.sort.?.leafCount);
-    try std.testing.expectEqualSlices(u8, try merkle_verify.sha256(allocator, "updated content 1"), (merkle_tree.findItemInTree(tree.sort, "file1.txt")).?.contentHash.?);
-    try std.testing.expectEqualSlices(u8, try merkle_verify.sha256(allocator, "updated content 2"), (merkle_tree.findItemInTree(tree.sort, "file2.txt")).?.contentHash.?);
-    try std.testing.expectEqualSlices(u8, try merkle_verify.sha256(allocator, "updated content 3"), (merkle_tree.findItemInTree(tree.sort, "file3.txt")).?.contentHash.?);
+    const expectedHash1 = try merkle_verify.sha256(allocator, "updated content 1");
+    defer allocator.free(expectedHash1);
+    const expectedHash2 = try merkle_verify.sha256(allocator, "updated content 2");
+    defer allocator.free(expectedHash2);
+    const expectedHash3 = try merkle_verify.sha256(allocator, "updated content 3");
+    defer allocator.free(expectedHash3);
+    try std.testing.expectEqualSlices(u8, expectedHash1, (merkle_tree.findItemInTree(tree.sort, "file1.txt")).?.contentHash.?);
+    try std.testing.expectEqualSlices(u8, expectedHash2, (merkle_tree.findItemInTree(tree.sort, "file2.txt")).?.contentHash.?);
+    try std.testing.expectEqualSlices(u8, expectedHash3, (merkle_tree.findItemInTree(tree.sort, "file3.txt")).?.contentHash.?);
 }

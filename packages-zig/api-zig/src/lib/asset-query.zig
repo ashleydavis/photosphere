@@ -21,7 +21,8 @@ pub const IAsset = BsonDocument;
 //
 pub const IListAssetsResult = struct {
     //
-    // Page of assets.
+    // Page of assets. The caller frees this slice and each asset's field list (deinitFields) with the database's
+    // allocator.
     //
     assets: []const IAsset,
 
@@ -52,7 +53,23 @@ pub fn listAssetPage(io: std.Io, log: ILog, bsonDatabase: *IBsonDatabase, limit:
     const metadataCollection = try bsonDatabase.collection("metadata");
     const sortIndex = try metadataCollection.sortIndex("photoDate", .desc);
     const page = try sortIndex.getPage(io, log, pageId);
-    const assets = page.records[0..@min(limit, page.records.len)];
+    const pageLength = @min(limit, page.records.len);
+    // The page's records are one allocation, and a caller cannot free a prefix of it, so the returned page is an
+    // exact allocation of its own. The records beyond it are released here.
+    const assets = sortIndex.allocator.alloc(IAsset, pageLength) catch |err| {
+        for (page.records) |record| {
+            var leftover = record;
+            leftover.deinitFields(sortIndex.allocator);
+        }
+        sortIndex.allocator.free(page.records);
+        return err;
+    };
+    @memcpy(assets, page.records[0..pageLength]);
+    for (page.records[pageLength..]) |record| {
+        var leftover = record;
+        leftover.deinitFields(sortIndex.allocator);
+    }
+    sortIndex.allocator.free(page.records);
     return .{
         .assets = assets,
         .nextPageId = page.nextPageId,
@@ -64,6 +81,8 @@ pub fn listAssetPage(io: std.Io, log: ILog, bsonDatabase: *IBsonDatabase, limit:
 // Matches case-insensitive substring on origFileName and location, prefix on contentType,
 // and a date range on photoDate.
 // The strings are lowercased with ASCII rules, so other letters are not lowercased.
+// The returned slice is allocated with allocator; each record's field list is allocated with the collection's
+// allocator, so the caller frees the field lists with deinitFields and the collection's allocator.
 //
 pub fn searchAssets(
     allocator: std.mem.Allocator,
@@ -80,22 +99,73 @@ pub fn searchAssets(
 
     // TODO: lowercases ASCII letters only, so names that differ in the case of a non-ASCII letter do not match.
     const queryLower = try std.ascii.allocLowerString(allocator, query);
+    defer allocator.free(queryLower);
     const contentTypePrefix: ?[]const u8 = if (isTruthy(contentType)) try std.ascii.allocLowerString(allocator, contentType.?) else null;
+    defer if (contentTypePrefix) |prefix| {
+        allocator.free(prefix);
+    };
     const dateFromMs: ?f64 = if (isTruthy(dateFrom)) parseDate(dateFrom.?) else null;
     const dateToMs: ?f64 = if (isTruthy(dateTo)) parseDate(dateTo.?) else null;
 
     var matches: std.ArrayList(IAsset) = .empty;
+    errdefer {
+        for (matches.items) |asset| {
+            var mutable = asset;
+            mutable.deinitFields(metadataCollection.allocator);
+        }
+        matches.deinit(allocator);
+    }
 
     var nextToken: ?[]const u8 = null;
     while (true) {
-        const pageResult = try metadataCollection.getAll(io, log, nextToken);
-        for (pageResult.records) |asset| {
-            if (!try matchesAsset(allocator, asset, queryLower, contentTypePrefix, dateFromMs, dateToMs)) {
+        const pageResult = metadataCollection.getAll(io, log, nextToken) catch |err| {
+            if (nextToken) |token| {
+                metadataCollection.allocator.free(token);
+            }
+            return err;
+        };
+        // The records and the token are owned by the collection. A matched record's field list is handed to the
+        // caller in matches, which frees it with the collection's allocator; the other field lists are freed here.
+        defer metadataCollection.allocator.free(pageResult.records);
+        if (nextToken) |token| {
+            metadataCollection.allocator.free(token);
+            nextToken = null;
+        }
+        for (pageResult.records, 0..) |asset, recordIndex| {
+            const matched = matchesAsset(allocator, asset, queryLower, contentTypePrefix, dateFromMs, dateToMs) catch |err| {
+                for (pageResult.records[recordIndex..]) |remaining| {
+                    var leftover = remaining;
+                    leftover.deinitFields(metadataCollection.allocator);
+                }
+                if (pageResult.next) |token| {
+                    metadataCollection.allocator.free(token);
+                }
+                return err;
+            };
+            if (!matched) {
+                var unmatched = asset;
+                unmatched.deinitFields(metadataCollection.allocator);
                 continue;
             }
-            try matches.append(allocator, asset);
+            matches.append(allocator, asset) catch |err| {
+                for (pageResult.records[recordIndex..]) |remaining| {
+                    var leftover = remaining;
+                    leftover.deinitFields(metadataCollection.allocator);
+                }
+                if (pageResult.next) |token| {
+                    metadataCollection.allocator.free(token);
+                }
+                return err;
+            };
             if (matches.items.len >= limit) {
-                return matches.items;
+                for (pageResult.records[recordIndex + 1 ..]) |remaining| {
+                    var leftover = remaining;
+                    leftover.deinitFields(metadataCollection.allocator);
+                }
+                if (pageResult.next) |token| {
+                    metadataCollection.allocator.free(token);
+                }
+                return try matches.toOwnedSlice(allocator);
             }
         }
         nextToken = pageResult.next;
@@ -103,8 +173,11 @@ pub fn searchAssets(
             break;
         }
     }
+    if (nextToken) |token| {
+        metadataCollection.allocator.free(token);
+    }
 
-    return matches.items;
+    return try matches.toOwnedSlice(allocator);
 }
 
 //
@@ -178,13 +251,16 @@ fn matchesAsset(
 ) !bool {
     if (queryLower.len > 0) {
         const origFileName = try std.ascii.allocLowerString(allocator, try stringField(asset, "origFileName"));
+        defer allocator.free(origFileName);
         const location = try std.ascii.allocLowerString(allocator, try stringField(asset, "location"));
+        defer allocator.free(location);
         if (std.mem.indexOf(u8, origFileName, queryLower) == null and std.mem.indexOf(u8, location, queryLower) == null) {
             return false;
         }
     }
     if (contentTypePrefix) |prefix| {
         const assetContentType = try std.ascii.allocLowerString(allocator, try stringField(asset, "contentType"));
+        defer allocator.free(assetContentType);
         if (!std.mem.startsWith(u8, assetContentType, prefix)) {
             return false;
         }
@@ -228,6 +304,7 @@ pub fn streamAssetToFile(
     @"type": []const u8,
 ) !u64 {
     const storageKey = try mapAssetTypeToStorageKey(allocator, @"type", assetId);
+    defer allocator.free(storageKey);
     try std.Io.Dir.cwd().createDirPath(io, node_path.dirname(outputPath));
 
     // The output file is created before the read stream is opened, so a missing asset fails with the output file
@@ -236,7 +313,7 @@ pub fn streamAssetToFile(
     defer outputFile.close(io);
 
     const readStream = try assetStorage.readStream(allocator, io, log, storageKey);
-    defer readStream.destroy(io);
+    defer readStream.destroy(allocator, io);
     var writeBuffer: [64 * 1024]u8 = undefined;
     var fileWriter = outputFile.writerStreaming(io, &writeBuffer);
     const bytesWritten = try readStream.reader().streamRemaining(&fileWriter.interface);

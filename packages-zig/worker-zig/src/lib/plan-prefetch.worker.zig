@@ -78,10 +78,11 @@ pub const IPrefetchPlanResult = struct {
 //
 // Gets `config?.origin` when it is a non-empty string (null otherwise).
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse {
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse {
         return null;
     };
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => {
@@ -104,7 +105,10 @@ fn toJsonValue(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
     const text = try std.json.Stringify.valueAlloc(allocator, value, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    // Numbers are kept as their text, which the caller frees with the rest of the value; reading them would drop the text they are
+    // parsed from.
+    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{ .parse_numbers = false });
 }
 
 //
@@ -139,6 +143,7 @@ pub fn planPrefetchHandler(
     host: INetworkStatusHost,
 ) anyerror!std.json.Value {
     const read = try readConfig(allocator, io, log, context.configPath);
+    defer read.config.deinit(allocator);
     const config = read.config;
     const syncConfig = config.sync;
     const settings = syncConfig.settings;
@@ -177,8 +182,22 @@ pub fn planPrefetchHandler(
     }
 
     // A database with no origin has nothing to fetch from.
-    const opened = try openStorage(allocator, io, log, try node_api.database_base_dir.taskDatabaseBaseDir(allocator, data), databasePath.?, null, null, context.nativeCaller);
+    const base_dir = try node_api.database_base_dir.taskDatabaseBaseDir(allocator, data);
+    defer allocator.free(base_dir);
+
+    var opened = try openStorage(allocator, io, log, base_dir, databasePath.?, null, null, context.nativeCaller);
+    // The S3 client behind an S3 path owns threads and sockets the allocator does not free, and the created
+    // storage result owns the storage objects and keys; release both when the task ends.
+    defer {
+        node_api.open_storage.closeStorage(opened);
+        opened.created.deinit(allocator);
+    }
     const databaseConfig = try loadDatabaseConfig(allocator, io, log, opened.rawStorage);
+    defer {
+        if (databaseConfig) |parsed| {
+            parsed.deinit();
+        }
+    }
     if (configOrigin(databaseConfig) == null) {
         return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to fill in from", .{databasePath.?}), settings, pauseBetweenRunsMs));
     }
@@ -193,7 +212,7 @@ pub fn planPrefetchHandler(
     // loop threw and the prefetch never ran at all. Measured on a Pixel 6 against an encrypted S3
     // origin, every pass reported "Checksum mismatch: expected <the last 32 bytes of the encrypted
     // file> got <a hash of the rest of it>". `load-assets` passes them at the same call.
-    if (!try isDatabasePartial(allocator, io, log, try node_api.database_base_dir.taskDatabaseBaseDir(allocator, data), databasePath.?, opened.s3Config, opened.storageOptions)) {
+    if (!try isDatabasePartial(allocator, io, log, base_dir, databasePath.?, opened.s3Config, opened.storageOptions)) {
         return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" is not a partial replica, so there is nothing to fill in", .{databasePath.?}), settings, pauseBetweenRunsMs));
     }
 

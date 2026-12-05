@@ -26,7 +26,13 @@ fn resetAppStorage(services: TaskServices, timers: Timers, io: std.Io, allocator
     _ = data;
     const device_data_dir: ?[]const u8 = if (builtin.os.tag == .ios or builtin.abi.isAndroid()) context.data_dir else null;
     const result = try node_api.reset_app_storage_worker.resetAppStorage(allocator, io, device_data_dir, .{ .configPath = context.config_path, .statePath = context.state_path });
-    return try json.stringify(allocator, result);
+    defer {
+        for (result.directoriesCleared) |directoryPath| {
+            allocator.free(directoryPath);
+        }
+        allocator.free(result.directoriesCleared);
+    }
+    return try std.json.Stringify.valueAlloc(allocator, result, .{ .emit_null_optional_fields = false });
 }
 
 //

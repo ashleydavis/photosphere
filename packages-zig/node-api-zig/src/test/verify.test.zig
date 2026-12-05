@@ -29,26 +29,38 @@ fn recordProgress(context: ?*anyopaque, _: std.Io, _: ILog, message: ?[]const u8
 //
 fn runVerify(allocator: std.mem.Allocator, io: std.Io, log: ILog, databaseDir: []const u8, options: ?verify.IVerifyOptions, recorder: ?*progress_recorder.ProgressRecorder) !verify.IVerifyResult {
     var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer allocator.free(uuidGenerator.counterFilePath);
+    defer allocator.free(uuidGenerator.lockFilePath);
     var timestampProvider: node_utils.test_timestamp_provider.TestTimestampProvider = .{};
-    const opened = try node_api.open_storage.openStorage(allocator, io, log, "", databaseDir, null, null, null);
-    const database = try node_api.media_file_database.createMediaFileDatabase(allocator, opened.storage, uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    var opened = try node_api.open_storage.openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    // The S3 client and the created storage result are released when this run ends.
+    defer {
+        node_api.open_storage.closeStorage(opened);
+        opened.created.deinit(allocator);
+    }
+    var database = try node_api.media_file_database.createMediaFileDatabase(allocator, opened.storage, uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    defer database.deinit();
     const progressCallback: ?node_api.media_file_database.ProgressCallback = if (recorder) |progressRecorder| .{ .context = progressRecorder, .function = recordProgress } else null;
     return verify.verify(allocator, io, log, test_timers.timers(), .{ .databasePath = databaseDir }, opened.storage, uuidGenerator.uuidGenerator(), database.metadataCollection, options, progressCallback);
 }
 
 test "verify reports every file of an intact database as unmodified" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
     var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
 
     const result = try runVerify(allocator, io, log, databaseDir, null, &recorder);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 1), result.totalImports);
     try std.testing.expectEqual(@as(u64, 4), result.totalFiles);
@@ -67,18 +79,25 @@ test "verify reports every file of an intact database as unmodified" {
 
 test "verify detects removed and modified files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    try std.Io.Dir.cwd().deleteFile(io, try std.fs.path.join(allocator, &.{ databaseDir, "display", ASSET_ID }));
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ databaseDir, "thumb", ASSET_ID }), "modified");
+    const displayPath = try std.fs.path.join(allocator, &.{ databaseDir, "display", ASSET_ID });
+    defer allocator.free(displayPath);
+    try std.Io.Dir.cwd().deleteFile(io, displayPath);
+    const thumbPath = try std.fs.path.join(allocator, &.{ databaseDir, "thumb", ASSET_ID });
+    defer allocator.free(thumbPath);
+    try test_files.writeFile(io, thumbPath, "modified");
 
     const result = try runVerify(allocator, io, log, databaseDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 2), result.numUnmodified);
     try std.testing.expectEqual(@as(usize, 1), result.removed.len);
@@ -95,21 +114,25 @@ test "verify detects removed and modified files" {
 //
 test "verify with full finds a change that kept the size and timestamp, which a quick verify misses" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
     const thumbName = "thumb/" ++ ASSET_ID;
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     const thumbNode = merkle_tree_zig.merkle_tree.findItemInTree(filesTree.sort, thumbName).?;
     const thumbPath = try std.fs.path.join(allocator, &.{ databaseDir, thumbName });
+    defer allocator.free(thumbPath);
     const thumb = try test_files.readFile(allocator, io, thumbPath);
+    defer allocator.free(thumb);
     @memset(thumb[0..16], 0);
     try test_files.writeFile(io, thumbPath, thumb);
     const thumbFile = try std.Io.Dir.cwd().openFile(io, thumbPath, .{ .mode = .read_write });
@@ -117,9 +140,17 @@ test "verify with full finds a change that kept the size and timestamp, which a 
     thumbFile.close(io);
 
     const quick = try runVerify(allocator, io, log, databaseDir, null, null);
+    defer {
+        var ownedQuick = quick;
+        ownedQuick.deinit(allocator);
+    }
     try std.testing.expectEqual(@as(usize, 0), quick.modified.len);
 
     const full = try runVerify(allocator, io, log, databaseDir, .{ .full = true }, null);
+    defer {
+        var ownedFull = full;
+        ownedFull.deinit(allocator);
+    }
     try std.testing.expectEqual(@as(usize, 1), full.modified.len);
     try std.testing.expectEqualStrings(thumbName, full.modified[0]);
     try std.testing.expectEqual(@as(u64, 4), full.filesProcessed);
@@ -127,17 +158,21 @@ test "verify with full finds a change that kept the size and timestamp, which a 
 
 test "verify with a path filter only verifies the matching files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
     var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
 
     const result = try runVerify(allocator, io, log, databaseDir, .{ .pathFilter = "thumb" }, &recorder);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 1), result.filesProcessed);
     try std.testing.expectEqual(@as(u64, 7), result.nodesProcessed);
@@ -146,18 +181,22 @@ test "verify with a path filter only verifies the matching files" {
 
 test "verify reports a long path filter in full" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
     var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
     const longFilter = "thumb/" ++ "x" ** 2000;
 
     const result = try runVerify(allocator, io, log, databaseDir, .{ .pathFilter = longFilter }, &recorder);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 0), result.filesProcessed);
     try std.testing.expectEqualStrings("Verifying files matching: " ++ longFilter, recorder.messages.items[0]);
@@ -165,17 +204,22 @@ test "verify reports a long path filter in full" {
 
 test "verify reports a missing database record as a record mismatch" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    try std.Io.Dir.cwd().deleteFile(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "collections", "metadata", "shards", "96" }));
+    const missingShardPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "collections", "metadata", "shards", "96" });
+    defer allocator.free(missingShardPath);
+    try std.Io.Dir.cwd().deleteFile(io, missingShardPath);
 
     const result = try runVerify(allocator, io, log, databaseDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(usize, 1), result.recordMismatches.?.len);
     try std.testing.expectEqualStrings("asset/" ++ ASSET_ID, result.recordMismatches.?[0]);
@@ -183,20 +227,26 @@ test "verify reports a missing database record as a record mismatch" {
 
 test "verify ignores missing files and records of a partial database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironmentWith(io, allocator);
     defer test_env.deinitWith(log, allocator);
     const sourceDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(sourceDir);
     const root = std.fs.path.dirname(sourceDir).?;
     defer temp_dirs.removeTempDir(io, root);
     const partialDir = try std.fs.path.join(allocator, &.{ root, "partial" });
+    defer allocator.free(partialDir);
     var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer allocator.free(uuidGenerator.counterFilePath);
+    defer allocator.free(uuidGenerator.lockFilePath);
     _ = try node_api.replicate_database.replicateDatabase(allocator, io, log, test_timers.timers(), uuidGenerator.uuidGenerator(), .{ .sourcePath = sourceDir, .destPath = partialDir, .partial = true, .force = false }, null);
 
     const result = try runVerify(allocator, io, log, partialDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 4), result.numUnmodified);
     try std.testing.expectEqual(@as(usize, 0), result.removed.len);
@@ -205,18 +255,24 @@ test "verify ignores missing files and records of a partial database" {
 
 test "verifyDatabaseFiles verifies the trees, shards and sort indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
     var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
 
     const result = try verify.verifyDatabaseFiles(allocator, io, log, storage, .{ .context = &recorder, .function = recordProgress });
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 8), result.totalFiles);
     try std.testing.expectEqual(@as(u64, 8), result.validFiles);
@@ -228,21 +284,28 @@ test "verifyDatabaseFiles verifies the trees, shards and sort indexes" {
 
 test "verifyDatabaseFiles reports a corrupted shard" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
     const shardPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "collections", "metadata", "shards", "96" });
+    defer allocator.free(shardPath);
     const shard = try test_files.readFile(allocator, io, shardPath);
+    defer allocator.free(shard);
     shard[shard.len / 2] ^= 0xff;
     try test_files.writeFile(io, shardPath, shard);
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const result = try verify.verifyDatabaseFiles(allocator, io, log, storage, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 7), result.validFiles);
     try std.testing.expectEqual(@as(usize, 1), result.invalidFiles.len);
@@ -252,13 +315,12 @@ test "verifyDatabaseFiles reports a corrupted shard" {
 
 test "verifyDatabaseFiles reports every kind of database file that is corrupted, and skips build checkpoints" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
 
     // The database tree, a shard's tree and a sort index's tree have a byte flipped; the collection tree is too short
@@ -266,15 +328,27 @@ test "verifyDatabaseFiles reports every kind of database file that is corrupted,
     const flipped = [_][]const u8{ ".db/files.dat", ".db/bson/collections/metadata/shards/96.dat", ".db/bson/indexes/metadata/hash_asc/tree.dat" };
     for (flipped) |relativePath| {
         const filePath = try std.fs.path.join(allocator, &.{ databaseDir, relativePath });
+        defer allocator.free(filePath);
         const contents = try test_files.readFile(allocator, io, filePath);
+        defer allocator.free(contents);
         contents[contents.len / 2] ^= 0xff;
         try test_files.writeFile(io, filePath, contents);
     }
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "collections", "metadata", "collection.dat" }), "short");
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "hash_asc", "build.checkpoint" }), "not a serialized file");
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
+    const collectionDatPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "collections", "metadata", "collection.dat" });
+    defer allocator.free(collectionDatPath);
+    try test_files.writeFile(io, collectionDatPath, "short");
+    const checkpointPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "hash_asc", "build.checkpoint" });
+    defer allocator.free(checkpointPath);
+    try test_files.writeFile(io, checkpointPath, "not a serialized file");
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const result = try verify.verifyDatabaseFiles(allocator, io, log, storage, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(u64, 4), result.validFiles);
     try std.testing.expectEqual(@as(usize, 4), result.invalidFiles.len);
@@ -293,24 +367,36 @@ test "verifyDatabaseFiles reports every kind of database file that is corrupted,
 
 test "verify reports a database record whose hash is wrong as a record mismatch" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
     const test_env = try test_environment.setupEnvironmentWith(io, allocator);
     defer test_env.deinitWith(log, allocator);
     var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer allocator.free(uuidGenerator.counterFilePath);
+    defer allocator.free(uuidGenerator.lockFilePath);
     var timestampProvider: node_utils.test_timestamp_provider.TestTimestampProvider = .{};
-    const opened = try node_api.open_storage.openStorage(allocator, io, log, "", databaseDir, null, null, null);
-    const database = try node_api.media_file_database.createMediaFileDatabase(allocator, opened.storage, uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    var opened = try node_api.open_storage.openStorage(allocator, io, log, "", databaseDir, null, null, null);
+    // The S3 client and the created storage result are released when this test ends.
+    defer {
+        node_api.open_storage.closeStorage(opened);
+        opened.created.deinit(allocator);
+    }
+    var database = try node_api.media_file_database.createMediaFileDatabase(allocator, opened.storage, uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    defer database.deinit();
     var updates: @import("serialization-zig").bson.BsonDocument = .empty;
+    defer updates.deinitFields(allocator);
     try updates.put(allocator, "hash", .{ .string = "0000" });
     try std.testing.expect(try database.metadataCollection.updateOne(io, log, ASSET_ID, updates, .{}));
     try database.bsonDatabase.commit(io, log);
 
     const result = try runVerify(allocator, io, log, databaseDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
 
     try std.testing.expectEqual(@as(usize, 1), result.recordMismatches.?.len);
     try std.testing.expectEqualStrings("asset/" ++ ASSET_ID, result.recordMismatches.?[0]);
@@ -318,13 +404,12 @@ test "verify reports a database record whose hash is wrong as a record mismatch"
 
 test "verify fails for a directory that holds no database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
     defer test_env.deinitWith(log, allocator);
     const io = std.testing.io;
     const emptyDir = try temp_dirs.makeTempDir(allocator, io, "verify-no-database");
+    defer allocator.free(emptyDir);
     defer temp_dirs.removeTempDir(io, emptyDir);
 
     try std.testing.expectError(error.Thrown, runVerify(allocator, io, log, emptyDir, null, null));

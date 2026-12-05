@@ -34,10 +34,14 @@ fn closeDatabase(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io,
     _ = io;
     _ = arguments;
     const toolContext: *IMcpToolContext = @ptrCast(@alignCast(context.?));
-    const database = toolContext.getDatabase() orelse {
+    var database = toolContext.getDatabase() orelse {
         return textResult(allocator, "No database is currently open.");
     };
     const previousPath = database.databasePath;
+    database.initResult.deinit(toolContext.allocator);
     toolContext.clearDatabase();
-    return textResult(allocator, try std.fmt.allocPrint(allocator, "Closed database at {s}", .{previousPath}));
+    const message = try std.fmt.allocPrint(allocator, "Closed database at {s}", .{previousPath});
+    defer allocator.free(message);
+    toolContext.allocator.free(previousPath);
+    return textResult(allocator, message);
 }

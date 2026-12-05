@@ -171,12 +171,20 @@ const RepairState = struct {
     // The hash of each database record by id.
     recordIdToHash: std.StringHashMapUnmanaged([]const u8) = .empty,
 
+    // Strings written into records that the database holds until it is committed, freed after the commit.
+    ownedStrings: std.ArrayList([]const u8) = .empty,
+
+    // Value arrays written into records that the database holds until it is committed, freed after the commit.
+    ownedValueArrays: std.ArrayList([]BsonValue) = .empty,
+
     //
     // Repairs a single file.
     //
     fn repairFile(self: *RepairState, log: ILog, fileName: []const u8, expectedHash: []const u8) !bool {
         return self.tryRepairFile(log, fileName, expectedHash) catch |err| {
-            log.err(try std.fmt.allocPrint(self.allocator, "Error repairing file {s}: {s}", .{ fileName, errors.errorMessage(err) }));
+            const message = try std.fmt.allocPrint(self.allocator, "Error repairing file {s}: {s}", .{ fileName, errors.errorMessage(err) });
+            defer self.allocator.free(message);
+            log.err(message);
             return false;
         };
     }
@@ -190,28 +198,34 @@ const RepairState = struct {
 
         // Check if file exists in source
         if (!try self.sourceAssetStorage.fileExists(allocator, io, fileName)) {
-            log.warn(try std.fmt.allocPrint(allocator, "Source file not found for repair: {s}", .{fileName}));
+            const message = try std.fmt.allocPrint(allocator, "Source file not found for repair: {s}", .{fileName});
+            defer allocator.free(message);
+            log.warn(message);
             return false;
         }
 
         // Get source file info
         const sourceFileInfo = try self.sourceAssetStorage.info(allocator, io, fileName) orelse {
-            log.warn(try std.fmt.allocPrint(allocator, "Source file info not available: {s}", .{fileName}));
+            const message = try std.fmt.allocPrint(allocator, "Source file info not available: {s}", .{fileName});
+            defer allocator.free(message);
+            log.warn(message);
             return false;
         };
 
         // Verify source file hash matches expected
         const hashStream = try self.sourceAssetStorage.readStream(allocator, io, log, fileName);
         const sourceHash = computeHash(hashStream.reader());
-        hashStream.destroy(io);
+        hashStream.destroy(allocator, io);
         if (!std.mem.eql(u8, &(try sourceHash), expectedHash)) {
-            log.warn(try std.fmt.allocPrint(allocator, "Source file hash mismatch for: {s}", .{fileName}));
+            const message = try std.fmt.allocPrint(allocator, "Source file hash mismatch for: {s}", .{fileName});
+            defer allocator.free(message);
+            log.warn(message);
             return false;
         }
 
         // Copy file from source to target
         const readStream = try self.sourceAssetStorage.readStream(allocator, io, log, fileName);
-        defer readStream.destroy(io);
+        defer readStream.destroy(allocator, io);
 
         //
         // A write lock isn't needed here unless we think multiple repairs might try to operate on the tree at the same time.
@@ -221,19 +235,24 @@ const RepairState = struct {
 
         // Verify copied file
         const copiedFileInfo = try self.assetStorage.info(allocator, io, fileName) orelse {
-            log.warn(try std.fmt.allocPrint(allocator, "Failed to get info for repaired file: {s}", .{fileName}));
+            const message = try std.fmt.allocPrint(allocator, "Failed to get info for repaired file: {s}", .{fileName});
+            defer allocator.free(message);
+            log.warn(message);
             return false;
         };
 
         const copiedStream = try self.assetStorage.readStream(allocator, io, log, fileName);
-        defer copiedStream.destroy(io);
+        defer copiedStream.destroy(allocator, io);
         const copiedHash = try computeAssetHash(allocator, copiedStream.reader(), .{
             .contentType = copiedFileInfo.contentType,
             .length = copiedFileInfo.length,
             .lastModified = copiedFileInfo.lastModified,
         });
+        defer allocator.free(copiedHash.hash);
         if (!std.mem.eql(u8, copiedHash.hash, expectedHash)) {
-            log.warn(try std.fmt.allocPrint(allocator, "Repaired file hash mismatch: {s}", .{fileName}));
+            const message = try std.fmt.allocPrint(allocator, "Repaired file hash mismatch: {s}", .{fileName});
+            defer allocator.free(message);
+            log.warn(message);
             return false;
         }
 
@@ -258,11 +277,11 @@ const RepairState = struct {
 
             const repaired = try self.repairFile(log, fileName, node.contentHash.?);
             if (repaired) {
-                try self.repaired.append(allocator, fileName);
+                try self.repaired.append(allocator, try allocator.dupe(u8, fileName));
             }
             else {
-                try self.removed.append(allocator, fileName);
-                try self.unrepaired.append(allocator, fileName);
+                try self.removed.append(allocator, try allocator.dupe(u8, fileName));
+                try self.unrepaired.append(allocator, try allocator.dupe(u8, fileName));
             }
             return;
         };
@@ -277,18 +296,19 @@ const RepairState = struct {
                 .length = fileInfo.length,
                 .lastModified = fileInfo.lastModified,
             });
-            stream.destroy(io);
+            defer if (freshHash) |hashed| allocator.free(hashed.hash) else |_| {};
+            stream.destroy(allocator, io);
             if (!std.mem.eql(u8, (try freshHash).hash, node.contentHash.?)) {
                 // File is corrupted - try to repair.
                 reportProgress(self.io, log, self.progressCallback, "Repairing corrupted file: {s}", .{fileName});
 
                 const repaired = try self.repairFile(log, fileName, node.contentHash.?);
                 if (repaired) {
-                    try self.repaired.append(allocator, fileName);
+                    try self.repaired.append(allocator, try allocator.dupe(u8, fileName));
                 }
                 else {
-                    try self.modified.append(allocator, fileName);
-                    try self.unrepaired.append(allocator, fileName);
+                    try self.modified.append(allocator, try allocator.dupe(u8, fileName));
+                    try self.unrepaired.append(allocator, try allocator.dupe(u8, fileName));
                 }
             }
             else {
@@ -317,6 +337,8 @@ const RepairState = struct {
             if (std.mem.startsWith(u8, nodeName, "asset/") and node.contentHash != null) {
                 const assetId = nodeName["asset/".len..];
                 const expectedHashHex = try std.fmt.allocPrint(allocator, "{x}", .{node.contentHash.?});
+                // A record the database holds keeps this slice until the commit at the end, so it is freed after that.
+                try self.ownedStrings.append(allocator, expectedHashHex);
                 const dbHash = self.recordIdToHash.get(assetId);
                 if (dbHash == null) {
                     //
@@ -324,10 +346,13 @@ const RepairState = struct {
                     //
                     reportProgress(self.io, log, self.progressCallback, "Repairing missing database record: {s}", .{nodeName});
                     var now: std.Io.Writer.Allocating = .init(allocator);
+                    defer now.deinit();
                     try js_date.writeIsoString(&now.writer, std.Io.Clock.real.now(io).toMilliseconds());
                     const color = try allocator.alloc(BsonValue, 3);
+                    try self.ownedValueArrays.append(allocator, color);
                     @memset(color, .{ .number = 0 });
                     var minimalRecord: BsonDocument = .empty;
+                    defer minimalRecord.deinitFields(allocator);
                     try minimalRecord.put(allocator, "_id", .{ .string = assetId });
                     try minimalRecord.put(allocator, "origFileName", .{ .string = assetId });
                     try minimalRecord.put(allocator, "contentType", .{ .string = "application/octet-stream" });
@@ -339,8 +364,8 @@ const RepairState = struct {
                     try minimalRecord.put(allocator, "micro", .{ .string = "" });
                     try minimalRecord.put(allocator, "color", .{ .array = color });
                     var insertOperation: InsertOneOperation = .{ .metadataCollection = self.metadataCollection, .record = &minimalRecord };
-                    try retry(io, log, &insertOperation, 3, 1_000, 2, 30_000, null);
-                    try self.recordsRepaired.append(allocator, nodeName);
+                    try retry(allocator, io, log, &insertOperation, 3, 1_000, 2, 30_000, null);
+                    try self.recordsRepaired.append(allocator, try allocator.dupe(u8, nodeName));
                     try self.recordIdToHash.put(allocator, assetId, expectedHashHex);
                 }
                 else if (!std.mem.eql(u8, dbHash.?, expectedHashHex)) {
@@ -349,11 +374,12 @@ const RepairState = struct {
                     //
                     reportProgress(self.io, log, self.progressCallback, "Repairing database record hash: {s}", .{nodeName});
                     var updates: BsonDocument = .empty;
+                    defer updates.deinitFields(allocator);
                     try updates.put(allocator, "hash", .{ .string = expectedHashHex });
                     var updateOperation: UpdateOneOperation = .{ .metadataCollection = self.metadataCollection, .id = assetId, .updates = updates };
-                    const updated = try retry(io, log, &updateOperation, 3, 1_000, 2, 30_000, null);
+                    const updated = try retry(allocator, io, log, &updateOperation, 3, 1_000, 2, 30_000, null);
                     if (updated) {
-                        try self.recordsRepaired.append(allocator, nodeName);
+                        try self.recordsRepaired.append(allocator, try allocator.dupe(u8, nodeName));
                         try self.recordIdToHash.put(allocator, assetId, expectedHashHex);
                     }
                 }
@@ -380,7 +406,7 @@ const InsertOneOperation = struct {
     //
     // Inserts the record.
     //
-    pub fn run(self: *InsertOneOperation, io: std.Io, log: ILog) !void {
+    pub fn run(self: *InsertOneOperation, _: std.mem.Allocator, io: std.Io, log: ILog) !void {
         return self.metadataCollection.insertOne(io, log, self.record, null);
     }
 };
@@ -404,7 +430,7 @@ const UpdateOneOperation = struct {
     //
     // Updates the record.
     //
-    pub fn run(self: *UpdateOneOperation, io: std.Io, log: ILog) !bool {
+    pub fn run(self: *UpdateOneOperation, _: std.mem.Allocator, io: std.Io, log: ILog) !bool {
         return self.metadataCollection.updateOne(io, log, self.id, self.updates, .{});
     }
 };
@@ -428,6 +454,7 @@ pub fn repair(
     progressCallback: ?ProgressCallback,
 ) !IRepairResult {
     const summary = try getDatabaseSummary(allocator, io, log, assetStorage);
+    defer media_file_database.deinitDatabaseSummary(allocator, &summary);
     var state: RepairState = .{
         .allocator = allocator,
         .io = io,
@@ -455,10 +482,12 @@ pub fn repair(
 
     reportProgress(io, log, progressCallback, "Checking for missing or corrupt files in merkle tree...", .{});
 
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{ .allocator = allocator, .storage = assetStorage };
-    const merkleTree: IMerkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{ .storage = assetStorage };
+    var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load merkle tree", .{});
     };
+    defer merkleTree.deinit(allocator);
+    defer state.recordIdToHash.deinit(allocator);
 
     //
     // Build id->hash map from the database for asset record check and repair.
@@ -467,6 +496,7 @@ pub fn repair(
     while (try records.next(io, log)) |record| {
         if (record.fields.get("hash")) |recordHash| {
             if (recordHash == .string) {
+                // The value is borrowed from the shard's record, which outlives this traversal.
                 try state.recordIdToHash.put(allocator, record._id, recordHash.string);
             }
         }
@@ -475,19 +505,34 @@ pub fn repair(
     try traverseTreeAsync(SortNode, merkleTree.sort, log, &state, RepairState.visitNode);
 
     try bsonDatabase.commit(io, log);
+    // The records the database held keep the slices written into them until it is committed.
+    for (state.ownedStrings.items) |text| {
+        allocator.free(text);
+    }
+    state.ownedStrings.deinit(allocator);
+    for (state.ownedValueArrays.items) |values| {
+        allocator.free(values);
+    }
+    state.ownedValueArrays.deinit(allocator);
 
     if (state.recordsRepaired.items.len > 0 or state.repaired.items.len > 0) {
         var now: std.Io.Writer.Allocating = .init(allocator);
+        defer now.deinit();
         try js_date.writeIsoString(&now.writer, std.Io.Clock.real.now(io).toMilliseconds());
         // The session id is "repair".
         try tree.stampDatabaseStateLocked(allocator, io, log, assetStorage, rawStorage, "repair", .{ .lastModifiedAt = now.written() });
     }
 
+    // The lists are handed over as exactly sized slices, so the caller frees each one once.
     var result = state.result;
-    result.modified = state.modified.items;
-    result.removed = state.removed.items;
-    result.repaired = state.repaired.items;
-    result.unrepaired = state.unrepaired.items;
-    result.recordsRepaired = state.recordsRepaired.items;
+    result.modified = try state.modified.toOwnedSlice(allocator);
+    errdefer allocator.free(result.modified);
+    result.removed = try state.removed.toOwnedSlice(allocator);
+    errdefer allocator.free(result.removed);
+    result.repaired = try state.repaired.toOwnedSlice(allocator);
+    errdefer allocator.free(result.repaired);
+    result.unrepaired = try state.unrepaired.toOwnedSlice(allocator);
+    errdefer allocator.free(result.unrepaired);
+    result.recordsRepaired = try state.recordsRepaired.toOwnedSlice(allocator);
     return result;
 }

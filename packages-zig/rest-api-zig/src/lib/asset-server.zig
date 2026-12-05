@@ -111,10 +111,9 @@ pub fn createAssetServer(allocator: std.mem.Allocator, io: std.Io, log: ILog, op
 //
 fn createConnectionCore(config: []const u8, native_callbacks: ?*const ziggy.core.NativeCallbacks, allocator: std.mem.Allocator, _: std.Io) anyerror!*anyopaque {
     _ = native_callbacks;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const parsed = try std.json.parseFromSliceLeaky(IConnectionConfig, arena_state.allocator(), config, .{});
-    return try node_api.asset_server_core.createOwnAssetServerCore(allocator, parsed.baseDir, parsed.sessionId, null);
+    var parsed = try std.json.parseFromSlice(IConnectionConfig, allocator, config, .{});
+    defer parsed.deinit();
+    return try node_api.asset_server_core.createOwnAssetServerCore(allocator, parsed.value.baseDir, parsed.value.sessionId, null);
 }
 
 //

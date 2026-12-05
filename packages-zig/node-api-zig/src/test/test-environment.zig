@@ -1,5 +1,6 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const utils = @import("utils-zig");
 const test_timers = @import("test-timers.zig");
 const node_utils = @import("node-utils-zig");
 const ziggy = @import("ziggy");
@@ -22,32 +23,118 @@ const lan_share_network = @import("lan-share-network-zig");
 threadlocal var environment_allocator: ziggy.utils.thread_allocator.ThreadAllocator = .init;
 
 //
-// The tools of the test environment's pool: none, so a task that runs ImageMagick or FFmpeg is given no runner (see
-// production-queue-backend.zig for a pool whose tasks are given one).
+// Registers the media source builders the tests serve on the calling thread: folders. A test that builds a device source does so
+// through its builder directly.
 //
-pub const NoTools = struct {
-    pub fn init() NoTools {
-        return .{};
-    }
-
-    pub fn runner(self: *NoTools) ?node_utils.in_process_tools.InProcessRunner {
-        _ = self;
-        return null;
-    }
-};
-
-//
-// Registers the media source builders on a task's thread before the task runs.
-//
-pub fn registerMediaSources(context: task_queue_zig.types.ITaskContext) anyerror!void {
-    _ = context;
-    try node_api.task_handlers.registerMediaSourceBuilders();
+fn registerMediaSources(_: ziggy.task_runner.TaskServices) anyerror!void {
+    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
 }
 
 //
-// The task types of the test environment's pool: every task handler of node-api.
+// The task types of the test environment: every task handler of node-api.
 //
-const task_entries = node_api.task_handlers.taskEntries(NoTools, registerMediaSources);
+pub const task_entries = [_]ziggy.task_runner.TaskHandlerEntry{
+    // Does nothing but take a while, so the job manager can be driven from the developer section of the sidebar without staging a
+    // database first.
+    .{ .name = "verify-file", .handler = node_api.verify_worker.verifyFileHandler },
+    .{ .name = "load-assets", .handler = node_api.load_assets_worker.loadAssetsHandler },
+    .{ .name = "prefetch-database", .handler = node_api.prefetch_database_worker.prefetchDatabaseHandler },
+    .{ .name = "sync-database", .handler = node_api.sync_database_worker.syncDatabaseHandler },
+    .{ .name = "replicate-database", .handler = node_api.replicate_database_worker.replicateDatabaseHandler },
+    .{ .name = "save-asset", .handler = node_api.save_asset_worker.saveAssetHandler },
+    .{ .name = "save-assets-batch", .handler = node_api.save_assets_batch_worker.saveAssetsBatchHandler },
+    .{ .name = "create-database", .handler = node_api.create_database_worker.createDatabaseHandler },
+    .{ .name = "create-default-database", .handler = node_api.create_default_database_worker.createDefaultDatabaseHandler },
+    .{ .name = "import-assets", .handler = node_api.import_assets_worker.importAssetsHandler },
+    .{ .name = "get-database-summary", .handler = node_api.get_database_summary_worker.getDatabaseSummaryHandler },
+    .{ .name = "get-import-record", .handler = node_api.get_import_record_worker.getImportRecordHandler },
+    .{ .name = "set-database-origin", .handler = node_api.set_database_origin_worker.setDatabaseOriginHandler },
+    .{ .name = "move-assets", .handler = node_api.move_assets_worker.moveAssetsHandler },
+    .{ .name = "receive-share", .handler = node_api.lan_share_worker.receiveShareHandler },
+    .{ .name = "find-receiver", .handler = node_api.lan_share_worker.findReceiverHandler },
+    .{ .name = "send-payload", .handler = node_api.lan_share_worker.sendPayloadHandler },
+    .{ .name = "check-database-exists", .handler = node_api.check_database_exists_worker.checkDatabaseExistsHandler },
+    .{ .name = "evict-originals", .handler = node_api.evict_originals_worker.evictOriginalsHandler },
+    .{ .name = "cleanup-sources", .handler = node_api.cleanup_sources_worker.cleanupSourcesHandler },
+    .{ .name = "consolidate-database", .handler = node_api.consolidate_database_worker.consolidateDatabaseHandler },
+    .{ .name = "reset-app-storage", .handler = node_api.reset_app_storage_worker.resetAppStorageHandler },
+    .{ .name = "check-file", .handler = node_api.check_worker.checkFileHandler },
+    .{ .name = "upload-asset", .handler = node_api.upload_asset_worker.uploadAssetHandler },
+    .{ .name = "hash-file", .handler = node_api.hash_file_worker.hashFileHandler },
+};
+
+//
+// The same list as the pool runs it: each handler registers the media source builders on its thread before it runs, which the
+// handlers themselves are not wrapped to do so the list above still names them exactly.
+//
+const pool_task_entries = blk: {
+    var wrapped: [task_entries.len]ziggy.task_runner.TaskHandlerEntry = undefined;
+    for (task_entries, 0..) |entry, index| {
+        wrapped[index] = .{
+            .name = entry.name,
+            .handler = node_api.media_source_registry.withMediaSources(registerMediaSources, entry.handler),
+            .kind = entry.kind,
+        };
+    }
+    break :blk wrapped;
+};
+
+//
+// The task services a handler test runs with: no running task, whose place the handler does not use, and the test's log.
+//
+pub fn testServices(log: ILog) ziggy.task_runner.TaskServices {
+    return .{
+        .task = undefined,
+        .log = log,
+    };
+}
+
+//
+// The task context a handler test runs with: no task or paths, which the handlers these tests run do not use.
+//
+pub fn testTaskContext() ziggy.task_runner.TaskContext {
+    return .{
+        .task_id = "",
+        .task_type = "",
+        .source = "",
+        .max_concurrent_child_tasks = 1,
+        .data_dir = "",
+        .config_path = "",
+        .state_path = "",
+    };
+}
+
+//
+// Frees the arrays and objects of a JSON value a test built from string literals. The keys and string values
+// belong to the test's source, so they are left alone.
+//
+pub fn freeBuiltContainers(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeBuiltContainers(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*item| {
+                freeBuiltContainers(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
+
+//
+// Parses the JSON text a handler returned into a value the test can read by field, allocated with the given arena.
+//
+pub fn parseResult(allocator: std.mem.Allocator, result: ?[]const u8) !std.json.Parsed(std.json.Value) {
+    const text = result orelse {
+        return utils.errors.throwError("The handler returned no result.", .{});
+    };
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+}
 
 //
 // The environment of the test running on this thread, which setEnv changes, or null when none is set up.
@@ -146,9 +233,10 @@ pub fn setupEnvironmentWith(io: std.Io, allocator: std.mem.Allocator) !*TestEnvi
     _ = map.orderedRemove("AWS_ENDPOINT_URL");
     node_utils.process_env.setEnvironMap(map);
 
-    // The test's thread registers the media source builders for itself, and each task on its own thread.
-    try node_api.task_handlers.registerMediaSourceBuilders();
-    const pool = try createPool(allocator, 4, &task_entries);
+    // The folder media source builder is per thread, and a test that calls a handler directly runs it on this one.
+    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
+
+    const pool = try createPool(allocator, 4, &pool_task_entries);
     task_queue_zig.queue_backend.setQueueBackend(pool.queueBackend());
 
     const environment = try allocator.create(TestEnvironment);
@@ -170,12 +258,20 @@ pub fn createPool(allocator: std.mem.Allocator, workers: u32, tasks: []const zig
     return try WorkerPool.create(allocator, .{
         .max_workers = workers,
         .tasks = tasks,
+        .on_worker_end = freeWorkerThreadState,
         .worker_options = .{
             .workerId = 0,
             .sessionId = "test-session",
             .maxConcurrentChildTasks = 2,
         },
     });
+}
+
+//
+// Frees what a handler kept in thread-local state on the worker that is ending, before its allocator reports what is left.
+//
+fn freeWorkerThreadState(allocator: std.mem.Allocator) void {
+    node_api.hash_cache.forgetSharedHashCaches(allocator);
 }
 
 //

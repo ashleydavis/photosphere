@@ -16,45 +16,42 @@ test "the app id is the one the Photosphere App's desktop native apps are given"
 }
 
 test "on Linux the data directory is the app id in XDG_DATA_HOME when it is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const dataDir = try desktopDataDirFor(arena.allocator(), .linux, .{
+    const dataDir = try desktopDataDirFor(std.testing.allocator, .linux, .{
         .xdgDataHome = "/home/someone/data",
         .home = "/home/someone",
         .cfFixedUserHome = null,
         .localAppData = null,
     }, APP_ID);
+    defer std.testing.allocator.free(dataDir);
 
     try std.testing.expectEqualStrings("/home/someone/data/au.com.codecapers.photosphere", dataDir);
 }
 
 test "on Linux the data directory is the app id in .local/share of the home directory when XDG_DATA_HOME is not set or empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const unset = try desktopDataDirFor(arena.allocator(), .linux, .{
+    const unset = try desktopDataDirFor(std.testing.allocator, .linux, .{
         .xdgDataHome = null,
         .home = "/home/someone",
         .cfFixedUserHome = null,
         .localAppData = null,
     }, APP_ID);
-    const empty = try desktopDataDirFor(arena.allocator(), .linux, .{
+    const empty = try desktopDataDirFor(std.testing.allocator, .linux, .{
         .xdgDataHome = "",
         .home = "/home/someone",
         .cfFixedUserHome = null,
         .localAppData = null,
     }, APP_ID);
+    defer std.testing.allocator.free(unset);
+    defer std.testing.allocator.free(empty);
 
     try std.testing.expectEqualStrings("/home/someone/.local/share/au.com.codecapers.photosphere", unset);
     try std.testing.expectEqualStrings("/home/someone/.local/share/au.com.codecapers.photosphere", empty);
 }
 
 test "on Linux with neither XDG_DATA_HOME nor HOME there is no data directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    try std.testing.expectError(error.Thrown, desktopDataDirFor(arena.allocator(), .linux, .{
+    try std.testing.expectError(error.Thrown, desktopDataDirFor(std.testing.allocator, .linux, .{
         .xdgDataHome = null,
         .home = null,
         .cfFixedUserHome = null,
@@ -63,52 +60,47 @@ test "on Linux with neither XDG_DATA_HOME nor HOME there is no data directory" {
 }
 
 test "on MacOS the data directory is the bundle identifier in Application Support of the home directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const dataDir = try desktopDataDirFor(arena.allocator(), .macos, .{
+    const dataDir = try desktopDataDirFor(std.testing.allocator, .macos, .{
         .xdgDataHome = "/ignored",
         .home = "/Users/someone",
         .cfFixedUserHome = null,
         .localAppData = null,
     }, APP_ID);
+    defer std.testing.allocator.free(dataDir);
 
     try std.testing.expectEqualStrings("/Users/someone/Library/Application Support/au.com.codecapers.photosphere", dataDir);
 }
 
 test "on MacOS CFFIXED_USER_HOME replaces the home directory, as it does for Foundation" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const dataDir = try desktopDataDirFor(arena.allocator(), .macos, .{
+    const dataDir = try desktopDataDirFor(std.testing.allocator, .macos, .{
         .xdgDataHome = null,
         .home = "/Users/someone",
         .cfFixedUserHome = "/scenario/home",
         .localAppData = null,
     }, APP_ID);
+    defer std.testing.allocator.free(dataDir);
 
     try std.testing.expectEqualStrings("/scenario/home/Library/Application Support/au.com.codecapers.photosphere", dataDir);
 }
 
 test "on Windows the data directory is the app id in LOCALAPPDATA, joined with a backslash" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const dataDir = try desktopDataDirFor(arena.allocator(), .windows, .{
+    const dataDir = try desktopDataDirFor(std.testing.allocator, .windows, .{
         .xdgDataHome = null,
         .home = "C:\\Users\\someone",
         .cfFixedUserHome = null,
         .localAppData = "C:\\Users\\someone\\AppData\\Local",
     }, APP_ID);
+    defer std.testing.allocator.free(dataDir);
 
     try std.testing.expectEqualStrings("C:\\Users\\someone\\AppData\\Local\\au.com.codecapers.photosphere", dataDir);
 }
 
 test "on Windows without LOCALAPPDATA there is no data directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    try std.testing.expectError(error.Thrown, desktopDataDirFor(arena.allocator(), .windows, .{
+    try std.testing.expectError(error.Thrown, desktopDataDirFor(std.testing.allocator, .windows, .{
         .xdgDataHome = null,
         .home = "C:\\Users\\someone",
         .cfFixedUserHome = null,
@@ -117,21 +109,21 @@ test "on Windows without LOCALAPPDATA there is no data directory" {
 }
 
 test "the CLI's data directory is the one PHOTOSPHERE_DATA_DIR names when it is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environment = std.process.Environ.Map.init(arena.allocator());
+    var environment = std.process.Environ.Map.init(std.testing.allocator);
+    defer environment.deinit();
     try environment.put("PHOTOSPHERE_DATA_DIR", "/tmp/cli-test-7/data");
     const previous = node_utils.process_env.getEnvironMap();
     node_utils.process_env.setEnvironMap(&environment);
     defer node_utils.process_env.setEnvironMap(previous);
 
-    try std.testing.expectEqualStrings("/tmp/cli-test-7/data", try desktop_data_dir.commandLineDataDir(arena.allocator()));
+    // PHOTOSPHERE_DATA_DIR is set, so the value is the environment map's own slice, not an allocation.
+    const dataDir = try desktop_data_dir.commandLineDataDir(std.testing.allocator);
+    try std.testing.expectEqualStrings("/tmp/cli-test-7/data", dataDir);
 }
 
 test "the CLI's data directory is the desktop app's when PHOTOSPHERE_DATA_DIR is not set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environment = std.process.Environ.Map.init(arena.allocator());
+    var environment = std.process.Environ.Map.init(std.testing.allocator);
+    defer environment.deinit();
     try environment.put("XDG_DATA_HOME", "/home/someone/data");
     try environment.put("HOME", "/home/someone");
     try environment.put("LOCALAPPDATA", "C:\\Users\\someone\\AppData\\Local");
@@ -139,5 +131,9 @@ test "the CLI's data directory is the desktop app's when PHOTOSPHERE_DATA_DIR is
     node_utils.process_env.setEnvironMap(&environment);
     defer node_utils.process_env.setEnvironMap(previous);
 
-    try std.testing.expectEqualStrings(try desktop_data_dir.desktopDataDir(arena.allocator()), try desktop_data_dir.commandLineDataDir(arena.allocator()));
+    const fromDesktop = try desktop_data_dir.desktopDataDir(std.testing.allocator);
+    defer std.testing.allocator.free(fromDesktop);
+    const fromCommandLine = try desktop_data_dir.commandLineDataDir(std.testing.allocator);
+    defer std.testing.allocator.free(fromCommandLine);
+    try std.testing.expectEqualStrings(fromDesktop, fromCommandLine);
 }

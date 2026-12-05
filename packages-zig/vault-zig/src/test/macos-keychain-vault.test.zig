@@ -62,7 +62,11 @@ fn fakeSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []const u8,
     const subcommand = args[1];
 
     if (std.mem.eql(u8, subcommand, "version")) {
-        return .{ .code = 0, .stdout = "security-2375 (SecureTransport-59754.140.13)", .stderr = "" };
+        return .{
+            .code = 0,
+            .stdout = try allocator.dupe(u8, "security-2375 (SecureTransport-59754.140.13)"),
+            .stderr = try allocator.dupe(u8, ""),
+        };
     }
 
     if (std.mem.eql(u8, subcommand, "add-generic-password")) {
@@ -70,23 +74,39 @@ fn fakeSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []const u8,
         const keychainName = argAfter(args, "-a");
         const json = argAfter(args, "-w");
         try store.put(store_allocator, try store_allocator.dupe(u8, keychainName), try store_allocator.dupe(u8, json));
-        return .{ .code = 0, .stdout = "", .stderr = "" };
+        return .{
+            .code = 0,
+            .stdout = try allocator.dupe(u8, ""),
+            .stderr = try allocator.dupe(u8, ""),
+        };
     }
 
     if (std.mem.eql(u8, subcommand, "find-generic-password")) {
         // args: security find-generic-password -s photosphere -a <name> -w
         const keychainName = argAfter(args, "-a");
         if (store.get(keychainName)) |raw| {
-            return .{ .code = 0, .stdout = raw, .stderr = "" };
+            return .{
+                .code = 0,
+                .stdout = try allocator.dupe(u8, raw),
+                .stderr = try allocator.dupe(u8, ""),
+            };
         }
-        return .{ .code = 44, .stdout = "", .stderr = "SecKeychainSearchCopyNext: The specified item could not be found in the keychain." };
+        return .{
+            .code = 44,
+            .stdout = try allocator.dupe(u8, ""),
+            .stderr = try allocator.dupe(u8, "SecKeychainSearchCopyNext: The specified item could not be found in the keychain."),
+        };
     }
 
     if (std.mem.eql(u8, subcommand, "delete-generic-password")) {
         // args: security delete-generic-password -s photosphere -a <name>
         const keychainName = argAfter(args, "-a");
         _ = store.orderedRemove(keychainName);
-        return .{ .code = 0, .stdout = "", .stderr = "" };
+        return .{
+            .code = 0,
+            .stdout = try allocator.dupe(u8, ""),
+            .stderr = try allocator.dupe(u8, ""),
+        };
     }
 
     if (std.mem.eql(u8, subcommand, "dump-keychain")) {
@@ -103,7 +123,11 @@ fn fakeSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []const u8,
                 "    \"acct\"<blob>=\"{s}\"\n" ++
                 "    \"svce\"<blob>=\"photosphere\"\n", .{keychainName});
         }
-        return .{ .code = 0, .stdout = output.items, .stderr = "" };
+        return .{
+            .code = 0,
+            .stdout = try output.toOwnedSlice(allocator),
+            .stderr = try allocator.dupe(u8, ""),
+        };
     }
 
     return errors.throwError("Unexpected security subcommand: {s}", .{subcommand});
@@ -118,6 +142,25 @@ fn secretNameLessThan(context: void, left: ISecret, right: ISecret) bool {
 }
 
 //
+// Frees the strings of a secret the vault returned.
+//
+fn freeSecret(allocator: std.mem.Allocator, secret: ISecret) void {
+    allocator.free(secret.name);
+    allocator.free(secret.type);
+    allocator.free(secret.value);
+}
+
+//
+// Frees a secret list and the strings of every secret in it.
+//
+fn freeSecrets(allocator: std.mem.Allocator, secrets: []ISecret) void {
+    for (secrets) |secret| {
+        freeSecret(allocator, secret);
+    }
+    allocator.free(secrets);
+}
+
+//
 // Asserts that two secrets are equal.
 //
 fn expectSecretEqual(expected: ISecret, actual: ?ISecret) !void {
@@ -128,19 +171,15 @@ fn expectSecretEqual(expected: ISecret, actual: ?ISecret) !void {
 }
 
 test "returns undefined for a missing secret" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    try std.testing.expect((try vault.get(arena.allocator(), std.testing.io, "missing")) == null);
+    try std.testing.expect((try vault.get(std.testing.allocator, std.testing.io, "missing")) == null);
 }
 
 test "returns the secret after set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -148,13 +187,13 @@ test "returns the secret after set" {
 
     const secret: ISecret = .{ .name = "my-key", .type = "api-key", .value = "abc123" };
     try vault.set(allocator, io, secret);
-    try expectSecretEqual(secret, try vault.get(allocator, io, "my-key"));
+    const result = try vault.get(allocator, io, "my-key");
+    defer if (result) |found| freeSecret(allocator, found);
+    try expectSecretEqual(secret, result);
 }
 
 test "stores name, type, and value correctly" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -162,15 +201,14 @@ test "stores name, type, and value correctly" {
 
     try vault.set(allocator, io, .{ .name = "s3key", .type = "s3-credentials", .value = "creds" });
     const result = (try vault.get(allocator, io, "s3key")).?;
+    defer freeSecret(allocator, result);
     try std.testing.expectEqualStrings("s3key", result.name);
     try std.testing.expectEqualStrings("s3-credentials", result.type);
     try std.testing.expectEqualStrings("creds", result.value);
 }
 
 test "does not duplicate entry on overwrite" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -179,6 +217,7 @@ test "does not duplicate entry on overwrite" {
     try vault.set(allocator, io, .{ .name = "dup", .type = "plain", .value = "v1" });
     try vault.set(allocator, io, .{ .name = "dup", .type = "plain", .value = "v2" });
     const secrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, secrets);
     var dup_count: usize = 0;
     for (secrets) |secret| {
         if (std.mem.eql(u8, secret.name, "dup")) {
@@ -189,24 +228,22 @@ test "does not duplicate entry on overwrite" {
 }
 
 test "stores the payload as compact JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    try vault.set(arena.allocator(), std.testing.io, .{ .name = "k", .type = "plain", .value = "a \"quoted\"\nline" });
+    try vault.set(std.testing.allocator, std.testing.io, .{ .name = "k", .type = "plain", .value = "a \"quoted\"\nline" });
     try std.testing.expectEqualStrings("{\"type\":\"plain\",\"value\":\"a \\\"quoted\\\"\\nline\"}", store.get("psi-k").?);
 }
 
 test "returns empty array when no secrets exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    try std.testing.expectEqual(@as(usize, 0), (try vault.list(arena.allocator(), std.testing.io)).len);
+    const secrets = try vault.list(std.testing.allocator, std.testing.io);
+    defer freeSecrets(std.testing.allocator, secrets);
+    try std.testing.expectEqual(@as(usize, 0), secrets.len);
 }
 
 //
@@ -216,8 +253,8 @@ fn failingDumpSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []co
     if (args.len > 1 and std.mem.eql(u8, args[1], "dump-keychain")) {
         return .{
             .code = 1,
-            .stdout = "",
-            .stderr = "security: SecKeychainCopyDefault: The specified keychain could not be found.",
+            .stdout = try allocator.dupe(u8, ""),
+            .stderr = try allocator.dupe(u8, "security: SecKeychainCopyDefault: The specified keychain could not be found."),
         };
     }
     return fakeSpawn(allocator, io, args, stdinData);
@@ -227,25 +264,23 @@ fn failingDumpSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []co
 // The keychain cannot be listed, so there are no secrets to list (`catch { return []; }` of MacOSKeychainVault.list).
 //
 test "list returns an empty array when the keychain cannot be dumped" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
-    try vault.set(arena.allocator(), std.testing.io, .{
+    try vault.set(std.testing.allocator, std.testing.io, .{
         .name = "stored",
         .type = "plain",
         .value = "v",
     });
     keychain_types.setSpawnFunction(failingDumpSpawn);
 
-    try std.testing.expectEqual(@as(usize, 0), (try vault.list(arena.allocator(), std.testing.io)).len);
+    const secrets = try vault.list(std.testing.allocator, std.testing.io);
+    defer freeSecrets(std.testing.allocator, secrets);
+    try std.testing.expectEqual(@as(usize, 0), secrets.len);
 }
 
 test "returns all stored secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -254,6 +289,7 @@ test "returns all stored secrets" {
     try vault.set(allocator, io, .{ .name = "a", .type = "plain", .value = "1" });
     try vault.set(allocator, io, .{ .name = "b", .type = "plain", .value = "2" });
     const result = try vault.list(allocator, io);
+    defer freeSecrets(allocator, result);
     std.mem.sort(ISecret, result, {}, secretNameLessThan);
     try std.testing.expectEqual(@as(usize, 2), result.len);
     try std.testing.expectEqualStrings("a", result[0].name);
@@ -261,8 +297,6 @@ test "returns all stored secrets" {
 }
 
 test "excludes entries from other services" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
@@ -270,13 +304,13 @@ test "excludes entries from other services" {
     // Inject a non-photosphere entry directly into the raw store so dump-keychain would
     // surface it; list() must ignore it.
     try store.put(store_arena.allocator(), "other-service-key", "{\"type\":\"plain\",\"value\":\"x\"}");
-    try std.testing.expectEqual(@as(usize, 0), (try vault.list(arena.allocator(), std.testing.io)).len);
+    const secrets = try vault.list(std.testing.allocator, std.testing.io);
+    defer freeSecrets(std.testing.allocator, secrets);
+    try std.testing.expectEqual(@as(usize, 0), secrets.len);
 }
 
 test "removes the secret (subsequent get returns undefined)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -289,9 +323,7 @@ test "removes the secret (subsequent get returns undefined)" {
 }
 
 test "no longer appears in list after delete" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -300,23 +332,20 @@ test "no longer appears in list after delete" {
     try vault.set(allocator, io, .{ .name = "gone", .type = "plain", .value = "v" });
     try vault.delete(allocator, io, "gone");
     const secrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, secrets);
     try std.testing.expectEqual(@as(usize, 0), secrets.len);
 }
 
 test "does nothing when the secret does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    try vault.delete(arena.allocator(), std.testing.io, "nonexistent");
+    try vault.delete(std.testing.allocator, std.testing.io, "nonexistent");
 }
 
 test "adds psi- prefix on write and strips it on read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -325,13 +354,12 @@ test "adds psi- prefix on write and strips it on read" {
     try vault.set(allocator, io, .{ .name = "mykey", .type = "plain", .value = "v" });
     try std.testing.expect(store.contains("psi-mykey"));
     const result = (try vault.get(allocator, io, "mykey")).?;
+    defer freeSecret(allocator, result);
     try std.testing.expectEqualStrings("mykey", result.name);
 }
 
 test "handles names with colons" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -339,13 +367,13 @@ test "handles names with colons" {
 
     const secret: ISecret = .{ .name = "my:s3test01", .type = "s3-credentials", .value = "data" };
     try vault.set(allocator, io, secret);
-    try expectSecretEqual(secret, try vault.get(allocator, io, "my:s3test01"));
+    const result = try vault.get(allocator, io, "my:s3test01");
+    defer if (result) |found| freeSecret(allocator, found);
+    try expectSecretEqual(secret, result);
 }
 
 test "handles names with slashes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     resetStore();
     defer restoreSpawn();
@@ -353,28 +381,26 @@ test "handles names with slashes" {
 
     const secret: ISecret = .{ .name = "cli/key/one", .type = "plain", .value = "x" };
     try vault.set(allocator, io, secret);
-    try expectSecretEqual(secret, try vault.get(allocator, io, "cli/key/one"));
+    const result = try vault.get(allocator, io, "cli/key/one");
+    defer if (result) |found| freeSecret(allocator, found);
+    try expectSecretEqual(secret, result);
 }
 
 test "checkPrereqs reports a missing security tool" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     keychain_types.setSpawnFunction(missingToolSpawn);
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    const result = vault.checkPrereqs(arena.allocator(), std.testing.io);
+    const result = vault.checkPrereqs(std.testing.allocator, std.testing.io);
     try std.testing.expect(!result.ok);
     try std.testing.expectEqualStrings("macOS Keychain tool not found at /usr/bin/security. This tool is bundled with macOS and should always be present.", result.message.?);
 
     // get() throws the prerequisite message on first use.
-    try std.testing.expectError(error.Thrown, vault.get(arena.allocator(), std.testing.io, "any"));
+    try std.testing.expectError(error.Thrown, vault.get(std.testing.allocator, std.testing.io, "any"));
     try std.testing.expectEqualStrings(result.message.?, errors.lastErrorMessage());
 }
 
 test "parseKeychainDump matches the service and psi- account of each block" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const output =
         \\keychain: "/login.keychain-db"
         \\attributes:
@@ -393,7 +419,8 @@ test "parseKeychainDump matches the service and psi- account of each block" {
         \\    "acct"<blob>="not-psi"
         \\    "svce"<blob>="photosphere"
     ;
-    const names = try macos_keychain_vault.parseKeychainDump(arena.allocator(), output);
+    const names = try macos_keychain_vault.parseKeychainDump(std.testing.allocator, output);
+    defer std.testing.allocator.free(names);
     try std.testing.expectEqual(@as(usize, 2), names.len);
     try std.testing.expectEqualStrings("psi-one", names[0]);
     try std.testing.expectEqualStrings("psi-three", names[1]);
@@ -410,9 +437,7 @@ fn missingToolSpawn(allocator: std.mem.Allocator, io: std.Io, args: []const []co
 }
 
 test "the IVault interface reaches every operation" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     resetStore();
     defer restoreSpawn();
     var macosVault = MacOSKeychainVault.init();
@@ -420,22 +445,25 @@ test "the IVault interface reaches every operation" {
 
     try std.testing.expect((try vault.checkPrereqs(allocator, std.testing.io)).ok);
     try vault.set(allocator, std.testing.io, .{ .name = "k", .type = "api-key", .value = "v" });
-    try expectSecretEqual(.{ .name = "k", .type = "api-key", .value = "v" }, try vault.get(allocator, std.testing.io, "k"));
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, std.testing.io)).len);
+    const getResult = try vault.get(allocator, std.testing.io, "k");
+    defer if (getResult) |found| freeSecret(allocator, found);
+    try expectSecretEqual(.{ .name = "k", .type = "api-key", .value = "v" }, getResult);
+    const listed = try vault.list(allocator, std.testing.io);
+    defer freeSecrets(allocator, listed);
+    try std.testing.expectEqual(@as(usize, 1), listed.len);
     try vault.delete(allocator, std.testing.io, "k");
     try std.testing.expect((try vault.get(allocator, std.testing.io, "k")) == null);
 }
 
 test "a payload with a repeated key is read with its last value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     resetStore();
     defer restoreSpawn();
     try store.put(store_arena.allocator(), "psi-repeated", "{\"type\":\"plain\",\"value\":\"first\",\"value\":\"second\"}");
     var vault = MacOSKeychainVault.init();
 
     const secret = try vault.get(allocator, std.testing.io, "repeated");
+    defer if (secret) |found| freeSecret(allocator, found);
     try std.testing.expectEqualStrings("second", secret.?.value);
 }
 
@@ -444,9 +472,7 @@ test "a payload with a repeated key is read with its last value" {
 // rejects rather than returning a secret with nothing in it.
 //
 test "a payload that is not JSON fails with the decoder error" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     resetStore();
     defer restoreSpawn();
     try store.put(store_arena.allocator(), "psi-broken", "this is not json");
@@ -460,13 +486,11 @@ test "a payload that is not JSON fails with the decoder error" {
 // checkPrereqs runs the security tool and reports ok when it answers.
 //
 test "checkPrereqs is true when the security tool answers with its version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    const result = vault.checkPrereqs(arena.allocator(), std.testing.io);
+    const result = vault.checkPrereqs(std.testing.allocator, std.testing.io);
     try std.testing.expect(result.ok);
     try std.testing.expect(result.message == null);
 }
@@ -477,13 +501,11 @@ test "checkPrereqs is true when the security tool answers with its version" {
 // wanted.
 //
 test "says nothing when the secret is not there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     resetStore();
     defer restoreSpawn();
     var vault = MacOSKeychainVault.init();
 
-    try vault.delete(arena.allocator(), std.testing.io, "never-existed");
+    try vault.delete(std.testing.allocator, std.testing.io, "never-existed");
 }
 
 //
@@ -491,8 +513,6 @@ test "says nothing when the secret is not there" {
 // line is part of that line's block and its attributes are read from there.
 //
 test "parseKeychainDump only splits on a keychain: that starts a line" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
     // The service attribute sits after a "keychain:" in the middle of a line. Splitting there would make
     // the block holding it start after the account, and the account would then be left in a block of its
@@ -505,7 +525,8 @@ test "parseKeychainDump only splits on a keychain: that starts a line" {
         \\    "acct"<blob>="psi-other"
         \\    "svce"<blob>="photosphere"
     ;
-    const names = try macos_keychain_vault.parseKeychainDump(arena.allocator(), output);
+    const names = try macos_keychain_vault.parseKeychainDump(std.testing.allocator, output);
+    defer std.testing.allocator.free(names);
     try std.testing.expectEqual(@as(usize, 1), names.len);
     try std.testing.expectEqualStrings("psi-split", names[0]);
 }
@@ -515,15 +536,14 @@ test "parseKeychainDump only splits on a keychain: that starts a line" {
 // first, which is what String.prototype.match does.
 //
 test "parseKeychainDump takes the first account and the first service of a block" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const output =
         \\keychain: "/login.keychain-db"
         \\    "acct"<blob>="psi-first"
         \\    "acct"<blob>="psi-second"
         \\    "svce"<blob>="photosphere"
     ;
-    const names = try macos_keychain_vault.parseKeychainDump(arena.allocator(), output);
+    const names = try macos_keychain_vault.parseKeychainDump(std.testing.allocator, output);
+    defer std.testing.allocator.free(names);
     try std.testing.expectEqual(@as(usize, 1), names.len);
     try std.testing.expectEqualStrings("psi-first", names[0]);
 }

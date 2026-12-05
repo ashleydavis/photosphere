@@ -165,9 +165,17 @@ fn objectEntries(allocator: std.mem.Allocator, value: BsonValue) ![]const bson.B
 //
 fn indentLines(allocator: std.mem.Allocator, text: []const u8, indent: []const u8) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (lines.items) |line| {
+            allocator.free(line);
+        }
+        lines.deinit(allocator);
+    }
     var iterator = std.mem.splitScalar(u8, text, '\n');
     while (iterator.next()) |line| {
-        try lines.append(allocator, try std.mem.concat(allocator, u8, &.{ indent, line }));
+        const indented = try std.mem.concat(allocator, u8, &.{ indent, line });
+        errdefer allocator.free(indented);
+        try lines.append(allocator, indented);
     }
     return std.mem.join(allocator, "\n", lines.items);
 }
@@ -193,26 +201,42 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
     const bsonDatabase = loaded.bsonDatabase;
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F333} Merkle Trees Visualization")));
+    const message_196_1 = try pc.blue(allocator, "\u{1F333} Merkle Trees Visualization");
+    defer allocator.free(message_196_1);
+    const message_196_2 = try pc.bold(allocator, message_196_1);
+    defer allocator.free(message_196_2);
+    log.info(message_196_2);
     log.info("");
 
     // Get and display the aggregate root hash
     const summary = try getDatabaseSummary(allocator, io, log, assetStorage);
-    log.info(try pc.cyan(allocator, "Aggregate Root Hash:"));
-    log.info(try repeat(allocator, '=', 60));
-    log.info(try pc.white(allocator, summary.fullHash));
+    const message_201_1 = try pc.cyan(allocator, "Aggregate Root Hash:");
+    defer allocator.free(message_201_1);
+    log.info(message_201_1);
+    const message_202_1 = try repeat(allocator, '=', 60);
+    defer allocator.free(message_202_1);
+    log.info(message_202_1);
+    const message_203_1 = try pc.white(allocator, summary.fullHash);
+    defer allocator.free(message_203_1);
+    log.info(message_203_1);
     log.info("");
 
     // Show files merkle tree
-    log.info(try pc.cyan(allocator, "Files Merkle Tree (.db/files.dat):"));
-    log.info(try repeat(allocator, '=', 60));
+    const message_207_1 = try pc.cyan(allocator, "Files Merkle Tree (.db/files.dat):");
+    defer allocator.free(message_207_1);
+    log.info(message_207_1);
+    const message_208_1 = try repeat(allocator, '=', 60);
+    defer allocator.free(message_208_1);
+    log.info(message_208_1);
     const filesTree = try loadMerkleTree(allocator, io, log, assetStorage);
     if (filesTree) |tree| {
         const filesVisualization = try visualizeTree(allocator, &tree);
         log.info(filesVisualization);
     }
     else {
-        log.info(try pc.yellow(allocator, "No files merkle tree found."));
+        const message_215_1 = try pc.yellow(allocator, "No files merkle tree found.");
+        defer allocator.free(message_215_1);
+        log.info(message_215_1);
     }
 
     // Show BSON database merkle tree if it exists (v6: .db/bson)
@@ -220,47 +244,89 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
 
     if (databaseTree) |tree| {
         log.info("");
-        log.info(try pc.cyan(allocator, "BSON Database Merkle Tree (.db/bson/db.dat):"));
-        log.info(try repeat(allocator, '=', 60));
+        const message_223_1 = try pc.cyan(allocator, "BSON Database Merkle Tree (.db/bson/db.dat):");
+        defer allocator.free(message_223_1);
+        log.info(message_223_1);
+        const message_224_1 = try repeat(allocator, '=', 60);
+        defer allocator.free(message_224_1);
+        log.info(message_224_1);
         const databaseVisualization = try visualizeTree(allocator, &tree);
         log.info(databaseVisualization);
 
         // Show all collection trees
         log.info("");
-        log.info(try pc.cyan(allocator, "Collection Merkle Trees:"));
-        log.info(try repeat(allocator, '=', 60));
+        const message_230_1 = try pc.cyan(allocator, "Collection Merkle Trees:");
+        defer allocator.free(message_230_1);
+        log.info(message_230_1);
+        const message_231_1 = try repeat(allocator, '=', 60);
+        defer allocator.free(message_231_1);
+        log.info(message_231_1);
 
         const collections = try bsonDatabase.collections(io);
+        defer {
+            for (collections) |collectionName| {
+                allocator.free(collectionName);
+            }
+            allocator.free(collections);
+        }
 
         if (collections.len == 0) {
-            log.info(try pc.yellow(allocator, "No collections found in database."));
+            const message_236_1 = try pc.yellow(allocator, "No collections found in database.");
+            defer allocator.free(message_236_1);
+            log.info(message_236_1);
         }
         else {
             for (collections) |collectionName| {
                 const collectionTree = try loadCollectionMerkleTree(allocator, io, log, assetStorage, ".db/bson", collectionName);
                 if (collectionTree) |loadedCollectionTree| {
                     log.info("");
-                    log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "Collection: {s}", .{collectionName})));
-                    log.info(try repeat(allocator, '-', 60));
+                    const message_243_1 = try std.fmt.allocPrint(allocator, "Collection: {s}", .{collectionName});
+                    defer allocator.free(message_243_1);
+                    const message_243_2 = try pc.cyan(allocator, message_243_1);
+                    defer allocator.free(message_243_2);
+                    log.info(message_243_2);
+                    const message_244_1 = try repeat(allocator, '-', 60);
+                    defer allocator.free(message_244_1);
+                    log.info(message_244_1);
                     const collectionVisualization = try visualizeTree(allocator, &loadedCollectionTree);
                     log.info(collectionVisualization);
                 }
                 else {
                     log.info("");
-                    log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "Collection: {s}", .{collectionName})));
-                    log.info(try pc.yellow(allocator, "  (no merkle tree found)"));
+                    const message_250_1 = try std.fmt.allocPrint(allocator, "Collection: {s}", .{collectionName});
+                    defer allocator.free(message_250_1);
+                    const message_250_2 = try pc.cyan(allocator, message_250_1);
+                    defer allocator.free(message_250_2);
+                    log.info(message_250_2);
+                    const message_251_1 = try pc.yellow(allocator, "  (no merkle tree found)");
+                    defer allocator.free(message_251_1);
+                    log.info(message_251_1);
                 }
 
                 const collection = try bsonDatabase.collection(collectionName);
 
                 // Show all shard trees for this collection
                 const shardIds = try listShards(allocator, io, assetStorage, ".db/bson", collectionName);
+                defer {
+                    for (shardIds) |shardId| {
+                        allocator.free(shardId);
+                    }
+                    allocator.free(shardIds);
+                }
                 for (shardIds) |shardId| {
                     const shardTree = try loadShardMerkleTree(allocator, io, log, assetStorage, ".db/bson", collectionName, shardId);
                     if (shardTree) |loadedShardTree| {
                         log.info("");
-                        log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "  Shard: {s}", .{shardId})));
-                        log.info(try std.mem.concat(allocator, u8, &.{ "  ", try repeat(allocator, '-', 58) }));
+                        const message_262_1 = try std.fmt.allocPrint(allocator, "  Shard: {s}", .{shardId});
+                        defer allocator.free(message_262_1);
+                        const message_262_2 = try pc.cyan(allocator, message_262_1);
+                        defer allocator.free(message_262_2);
+                        log.info(message_262_2);
+                        const message_263_1 = try repeat(allocator, '-', 58);
+                        defer allocator.free(message_263_1);
+                        const message_263_2 = try std.mem.concat(allocator, u8, &.{ "  ", message_263_1 });
+                        defer allocator.free(message_263_2);
+                        log.info(message_263_2);
                         const shardVisualization = try visualizeTree(allocator, &loadedShardTree);
                         // Indent shard visualization
                         const indentedVisualization = try indentLines(allocator, shardVisualization, "  ");
@@ -268,7 +334,11 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
                     }
                     else {
                         log.info("");
-                        log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "    No shard tree found for shard {s}", .{shardId})));
+                        const message_271_1 = try std.fmt.allocPrint(allocator, "    No shard tree found for shard {s}", .{shardId});
+                        defer allocator.free(message_271_1);
+                        const message_271_2 = try pc.yellow(allocator, message_271_1);
+                        defer allocator.free(message_271_2);
+                        log.info(message_271_2);
                     }
 
                     // Show records if --records flag is set (even if no shard tree)
@@ -278,14 +348,24 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
                         const shardRecords = try shard.records(io, log);
                         if (shardRecords.count() > 0) {
                             log.info("");
-                            log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "    Records in shard {s}:", .{shardId})));
+                            const message_281_1 = try std.fmt.allocPrint(allocator, "    Records in shard {s}:", .{shardId});
+                            defer allocator.free(message_281_1);
+                            const message_281_2 = try pc.cyan(allocator, message_281_1);
+                            defer allocator.free(message_281_2);
+                            log.info(message_281_2);
                             for (shardRecords.keys(), shardRecords.values()) |recordId, record| {
                                 // Compute hash for the record
                                 const hashedItem = try hashRecord(allocator, io, record._id, record.fields);
                                 const hashHex = try std.fmt.allocPrint(allocator, "{x}", .{hashedItem.hash});
 
-                                log.info(try pc.white(allocator, try std.fmt.allocPrint(allocator, "      {s}:", .{recordId})));
-                                log.info(try std.fmt.allocPrint(allocator, "        Hash: {s}", .{hashHex}));
+                                const message_287_1 = try std.fmt.allocPrint(allocator, "      {s}:", .{recordId});
+                                defer allocator.free(message_287_1);
+                                const message_287_2 = try pc.white(allocator, message_287_1);
+                                defer allocator.free(message_287_2);
+                                log.info(message_287_2);
+                                const message_288_1 = try std.fmt.allocPrint(allocator, "        Hash: {s}", .{hashHex});
+                                defer allocator.free(message_288_1);
+                                log.info(message_288_1);
                                 // Truncate long strings unless --all is used
                                 const recordValue: BsonValue = .{
                                     .document = try BsonDocument.fromFields(allocator, &.{
@@ -318,7 +398,11 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
                         }
                         else {
                             log.info("");
-                            log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "    No records in shard {s}", .{shardId})));
+                            const message_321_1 = try std.fmt.allocPrint(allocator, "    No records in shard {s}", .{shardId});
+                            defer allocator.free(message_321_1);
+                            const message_321_2 = try pc.yellow(allocator, message_321_1);
+                            defer allocator.free(message_321_2);
+                            log.info(message_321_2);
                         }
                     }
                 }
@@ -327,12 +411,14 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
     }
     else {
         log.info("");
-        log.info(try pc.yellow(allocator, "No BSON database merkle tree found (database may not have BSON collections yet)."));
+        const message_330_1 = try pc.yellow(allocator, "No BSON database merkle tree found (database may not have BSON collections yet).");
+        defer allocator.free(message_330_1);
+        log.info(message_330_1);
     }
 
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -512,7 +598,11 @@ pub fn debugFindCollisionsCommand(allocator: std.mem.Allocator, io: std.Io, log:
 
     log.info("");
     log.info("Finding hash collisions in database:");
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, dbDirResolved)}));
+    const message_515_1 = try pc.cyan(allocator, dbDirResolved);
+    defer allocator.free(message_515_1);
+    const message_515_2 = try std.fmt.allocPrint(allocator, "  Database: {s}", .{message_515_1});
+    defer allocator.free(message_515_2);
+    log.info(message_515_2);
     log.info("");
 
     // Load merkle tree from the database
@@ -520,8 +610,10 @@ pub fn debugFindCollisionsCommand(allocator: std.mem.Allocator, io: std.Io, log:
     const merkleTree = try loadMerkleTree(allocator, io, log, assetStorage);
     if (merkleTree == null or merkleTree.?.merkle == null) {
         clearProgressMessage(log);
-        log.info(try pc.red(allocator, "Error: Failed to load database merkle tree"));
-        exit(io, log, 1);
+        const message_523_1 = try pc.red(allocator, "Error: Failed to load database merkle tree");
+        defer allocator.free(message_523_1);
+        log.info(message_523_1);
+        exit(io, allocator, log, 1);
     }
 
     // Collect all leaf nodes from asset subdirectory and group by hash
@@ -644,13 +736,33 @@ pub fn debugFindCollisionsCommand(allocator: std.mem.Allocator, io: std.Io, log:
     }
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CA} Summary")));
-    log.info(try std.fmt.allocPrint(allocator, "Total collisions: {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "{d}", .{collisions.items.len}))}));
-    log.info(try std.fmt.allocPrint(allocator, "Total asset IDs in collisions: {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "{d}", .{totalAssetIds}))}));
-    log.info(try std.fmt.allocPrint(allocator, "Output file: {s}", .{try pc.cyan(allocator, outputPath)}));
+    const message_647_1 = try pc.blue(allocator, "\u{1F4CA} Summary");
+    defer allocator.free(message_647_1);
+    const message_647_2 = try pc.bold(allocator, message_647_1);
+    defer allocator.free(message_647_2);
+    log.info(message_647_2);
+    const message_648_1 = try std.fmt.allocPrint(allocator, "{d}", .{collisions.items.len});
+    defer allocator.free(message_648_1);
+    const message_648_2 = try pc.cyan(allocator, message_648_1);
+    defer allocator.free(message_648_2);
+    const message_648_3 = try std.fmt.allocPrint(allocator, "Total collisions: {s}", .{message_648_2});
+    defer allocator.free(message_648_3);
+    log.info(message_648_3);
+    const message_649_1 = try std.fmt.allocPrint(allocator, "{d}", .{totalAssetIds});
+    defer allocator.free(message_649_1);
+    const message_649_2 = try pc.cyan(allocator, message_649_1);
+    defer allocator.free(message_649_2);
+    const message_649_3 = try std.fmt.allocPrint(allocator, "Total asset IDs in collisions: {s}", .{message_649_2});
+    defer allocator.free(message_649_3);
+    log.info(message_649_3);
+    const message_650_1 = try pc.cyan(allocator, outputPath);
+    defer allocator.free(message_650_1);
+    const message_650_2 = try std.fmt.allocPrint(allocator, "Output file: {s}", .{message_650_1});
+    defer allocator.free(message_650_2);
+    log.info(message_650_2);
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -684,15 +796,27 @@ pub fn debugFindDuplicatesCommand(allocator: std.mem.Allocator, io: std.Io, log:
     const collisionsData = switch (try readInputFile(allocator, io, inputPath)) {
         .parsed => |parsed| parsed,
         .failure => |message| {
-            log.info(try pc.red(allocator, try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: {s}", .{ inputPath, message })));
-            exit(io, log, 1);
+            const message_687_1 = try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: {s}", .{ inputPath, message });
+            defer allocator.free(message_687_1);
+            const message_687_2 = try pc.red(allocator, message_687_1);
+            defer allocator.free(message_687_2);
+            log.info(message_687_2);
+            exit(io, allocator, log, 1);
         },
     };
 
     log.info("");
     log.info("Finding duplicate assets by comparing file sizes:");
-    log.info(try std.fmt.allocPrint(allocator, "  Input file: {s}", .{try pc.cyan(allocator, inputPath)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, dbDirResolved)}));
+    const message_694_1 = try pc.cyan(allocator, inputPath);
+    defer allocator.free(message_694_1);
+    const message_694_2 = try std.fmt.allocPrint(allocator, "  Input file: {s}", .{message_694_1});
+    defer allocator.free(message_694_2);
+    log.info(message_694_2);
+    const message_695_1 = try pc.cyan(allocator, dbDirResolved);
+    defer allocator.free(message_695_1);
+    const message_695_2 = try std.fmt.allocPrint(allocator, "  Database: {s}", .{message_695_1});
+    defer allocator.free(message_695_2);
+    log.info(message_695_2);
     log.info("");
 
     // Group asset IDs by file size (files with same hash and same size are duplicates)
@@ -774,15 +898,42 @@ pub fn debugFindDuplicatesCommand(allocator: std.mem.Allocator, io: std.Io, log:
     }
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CA} Summary")));
-    log.info(try std.fmt.allocPrint(allocator, "Total collisions: {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "{d}", .{totalCollisions}))}));
-    log.info(try std.fmt.allocPrint(allocator, "True duplicates (same content): {s}", .{try pc.green(allocator, try std.fmt.allocPrint(allocator, "{d}", .{trueDuplicates}))}));
-    const hashCollisionsText = if (hashCollisions > 0) try pc.red(allocator, try std.fmt.allocPrint(allocator, "{d}", .{hashCollisions})) else try pc.green(allocator, "0");
-    log.info(try std.fmt.allocPrint(allocator, "Hash collisions (different content): {s}", .{hashCollisionsText}));
-    log.info(try std.fmt.allocPrint(allocator, "Output file: {s}", .{try pc.cyan(allocator, outputPath)}));
+    const message_777_1 = try pc.blue(allocator, "\u{1F4CA} Summary");
+    defer allocator.free(message_777_1);
+    const message_777_2 = try pc.bold(allocator, message_777_1);
+    defer allocator.free(message_777_2);
+    log.info(message_777_2);
+    const message_778_1 = try std.fmt.allocPrint(allocator, "{d}", .{totalCollisions});
+    defer allocator.free(message_778_1);
+    const message_778_2 = try pc.cyan(allocator, message_778_1);
+    defer allocator.free(message_778_2);
+    const message_778_3 = try std.fmt.allocPrint(allocator, "Total collisions: {s}", .{message_778_2});
+    defer allocator.free(message_778_3);
+    log.info(message_778_3);
+    const message_779_1 = try std.fmt.allocPrint(allocator, "{d}", .{trueDuplicates});
+    defer allocator.free(message_779_1);
+    const message_779_2 = try pc.green(allocator, message_779_1);
+    defer allocator.free(message_779_2);
+    const message_779_3 = try std.fmt.allocPrint(allocator, "True duplicates (same content): {s}", .{message_779_2});
+    defer allocator.free(message_779_3);
+    log.info(message_779_3);
+    const hashCollisionsText = if (hashCollisions > 0) blk: {
+        const countText = try std.fmt.allocPrint(allocator, "{d}", .{hashCollisions});
+        defer allocator.free(countText);
+        break :blk try pc.red(allocator, countText);
+    } else try pc.green(allocator, "0");
+    defer allocator.free(hashCollisionsText);
+    const message_781_1 = try std.fmt.allocPrint(allocator, "Hash collisions (different content): {s}", .{hashCollisionsText});
+    defer allocator.free(message_781_1);
+    log.info(message_781_1);
+    const message_782_1 = try pc.cyan(allocator, outputPath);
+    defer allocator.free(message_782_1);
+    const message_782_2 = try std.fmt.allocPrint(allocator, "Output file: {s}", .{message_782_1});
+    defer allocator.free(message_782_2);
+    log.info(message_782_2);
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -806,15 +957,27 @@ pub fn debugRemoveDuplicatesCommand(allocator: std.mem.Allocator, io: std.Io, lo
     const duplicatesData = switch (try readInputFile(allocator, io, inputPath)) {
         .parsed => |parsed| parsed,
         .failure => |message| {
-            log.info(try pc.red(allocator, try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: {s}", .{ inputPath, message })));
-            exit(io, log, 1);
+            const message_809_1 = try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: {s}", .{ inputPath, message });
+            defer allocator.free(message_809_1);
+            const message_809_2 = try pc.red(allocator, message_809_1);
+            defer allocator.free(message_809_2);
+            log.info(message_809_2);
+            exit(io, allocator, log, 1);
         },
     };
 
     log.info("");
     log.info("Removing duplicate assets:");
-    log.info(try std.fmt.allocPrint(allocator, "  Input file: {s}", .{try pc.cyan(allocator, inputPath)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, dbDirResolved)}));
+    const message_816_1 = try pc.cyan(allocator, inputPath);
+    defer allocator.free(message_816_1);
+    const message_816_2 = try std.fmt.allocPrint(allocator, "  Input file: {s}", .{message_816_1});
+    defer allocator.free(message_816_2);
+    log.info(message_816_2);
+    const message_817_1 = try pc.cyan(allocator, dbDirResolved);
+    defer allocator.free(message_817_1);
+    const message_817_2 = try std.fmt.allocPrint(allocator, "  Database: {s}", .{message_817_1});
+    defer allocator.free(message_817_2);
+    log.info(message_817_2);
     log.info("");
 
     // Collect all asset IDs to remove (keep first in each content group, remove the rest)
@@ -840,13 +1003,19 @@ pub fn debugRemoveDuplicatesCommand(allocator: std.mem.Allocator, io: std.Io, lo
     clearProgressMessage(log);
 
     if (assetIdsToRemove.items.len == 0) {
-        log.info(try pc.green(allocator, "No duplicate assets to remove."));
+        const message_843_1 = try pc.green(allocator, "No duplicate assets to remove.");
+        defer allocator.free(message_843_1);
+        log.info(message_843_1);
         log.info("");
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const plural = if (assetIdsToRemove.items.len == 1) "" else "s";
-    log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "Found {d} duplicate asset{s} to remove", .{ assetIdsToRemove.items.len, plural })));
+    const message_849_1 = try std.fmt.allocPrint(allocator, "Found {d} duplicate asset{s} to remove", .{ assetIdsToRemove.items.len, plural });
+    defer allocator.free(message_849_1);
+    const message_849_2 = try pc.yellow(allocator, message_849_1);
+    defer allocator.free(message_849_2);
+    log.info(message_849_2);
     log.info("");
 
     // Remove each duplicate asset
@@ -863,20 +1032,38 @@ pub fn debugRemoveDuplicatesCommand(allocator: std.mem.Allocator, io: std.Io, lo
         }
         else |err| {
             errorCount += 1;
-            log.verbose(try std.fmt.allocPrint(allocator, "Failed to remove asset {s}: {s}", .{ assetId, errorMessage(err) }));
+            const message_866_1 = try std.fmt.allocPrint(allocator, "Failed to remove asset {s}: {s}", .{ assetId, errorMessage(err) });
+            defer allocator.free(message_866_1);
+            log.verbose(message_866_1);
         }
     }
     clearProgressMessage(log);
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CA} Summary")));
-    log.info(try std.fmt.allocPrint(allocator, "Assets removed: {s}", .{try pc.green(allocator, try std.fmt.allocPrint(allocator, "{d}", .{removed}))}));
+    const message_872_1 = try pc.blue(allocator, "\u{1F4CA} Summary");
+    defer allocator.free(message_872_1);
+    const message_872_2 = try pc.bold(allocator, message_872_1);
+    defer allocator.free(message_872_2);
+    log.info(message_872_2);
+    const message_873_1 = try std.fmt.allocPrint(allocator, "{d}", .{removed});
+    defer allocator.free(message_873_1);
+    const message_873_2 = try pc.green(allocator, message_873_1);
+    defer allocator.free(message_873_2);
+    const message_873_3 = try std.fmt.allocPrint(allocator, "Assets removed: {s}", .{message_873_2});
+    defer allocator.free(message_873_3);
+    log.info(message_873_3);
     if (errorCount > 0) {
-        log.info(try std.fmt.allocPrint(allocator, "Errors: {s}", .{try pc.red(allocator, try std.fmt.allocPrint(allocator, "{d}", .{errorCount}))}));
+        const message_875_1 = try std.fmt.allocPrint(allocator, "{d}", .{errorCount});
+        defer allocator.free(message_875_1);
+        const message_875_2 = try pc.red(allocator, message_875_1);
+        defer allocator.free(message_875_2);
+        const message_875_3 = try std.fmt.allocPrint(allocator, "Errors: {s}", .{message_875_2});
+        defer allocator.free(message_875_3);
+        log.info(message_875_3);
     }
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -891,20 +1078,42 @@ pub fn debugBuildSortIndexCommand(allocator: std.mem.Allocator, io: std.Io, log:
     const databaseDir = loaded.databaseDir;
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F528} Rebuilding Sort Indexes")));
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, databaseDir)}));
+    const message_894_1 = try pc.blue(allocator, "\u{1F528} Rebuilding Sort Indexes");
+    defer allocator.free(message_894_1);
+    const message_894_2 = try pc.bold(allocator, message_894_1);
+    defer allocator.free(message_894_2);
+    log.info(message_894_2);
+    const message_895_1 = try pc.cyan(allocator, databaseDir);
+    defer allocator.free(message_895_1);
+    const message_895_2 = try std.fmt.allocPrint(allocator, "  Database: {s}", .{message_895_1});
+    defer allocator.free(message_895_2);
+    log.info(message_895_2);
     log.info("");
 
     // List all existing sort indexes
     writeProgress(log, "Listing existing sort indexes...");
-    const existingIndexes = try metadataCollection.sortIndexes(io);
+    var existingIndexes = try metadataCollection.sortIndexes(io);
+    defer {
+        for (existingIndexes) |index| {
+            if (index.ownsFieldName) {
+                allocator.free(index.fieldName);
+            }
+        }
+        allocator.free(existingIndexes);
+    }
     clearProgressMessage(log);
 
     if (existingIndexes.len > 0) {
         const existingPlural = if (existingIndexes.len == 1) "" else "es";
-        log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "Found {d} existing sort index{s}:", .{ existingIndexes.len, existingPlural })));
+        const message_905_1 = try std.fmt.allocPrint(allocator, "Found {d} existing sort index{s}:", .{ existingIndexes.len, existingPlural });
+        defer allocator.free(message_905_1);
+        const message_905_2 = try pc.yellow(allocator, message_905_1);
+        defer allocator.free(message_905_2);
+        log.info(message_905_2);
         for (existingIndexes) |index| {
-            log.info(try std.fmt.allocPrint(allocator, "  - {s} ({s})", .{ index.fieldName, @tagName(index.direction) }));
+            const message_907_1 = try std.fmt.allocPrint(allocator, "  - {s} ({s})", .{ index.fieldName, @tagName(index.direction) });
+            defer allocator.free(message_907_1);
+            log.info(message_907_1);
         }
         log.info("");
 
@@ -921,30 +1130,52 @@ pub fn debugBuildSortIndexCommand(allocator: std.mem.Allocator, io: std.Io, log:
         clearProgressMessage(log);
 
         const deletedPlural = if (deletedCount == 1) "" else "es";
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Deleted {d} sort index{s}.", .{ deletedCount, deletedPlural })));
+        const message_924_1 = try std.fmt.allocPrint(allocator, "Deleted {d} sort index{s}.", .{ deletedCount, deletedPlural });
+        defer allocator.free(message_924_1);
+        const message_924_2 = try pc.green(allocator, message_924_1);
+        defer allocator.free(message_924_2);
+        log.info(message_924_2);
         log.info("");
     }
     else {
-        log.info(try pc.yellow(allocator, "No existing sort indexes found."));
+        const message_928_1 = try pc.yellow(allocator, "No existing sort indexes found.");
+        defer allocator.free(message_928_1);
+        log.info(message_928_1);
         log.info("");
     }
 
+    // The command exits through `exit`, which does not run defers, so the indexes are freed here and the defer above
+    // then frees nothing on an error return.
+    for (existingIndexes) |index| {
+        if (index.ownsFieldName) {
+            allocator.free(index.fieldName);
+        }
+    }
+    allocator.free(existingIndexes);
+    existingIndexes = &.{};
+
     // Rebuild the expected sort indexes
-    log.info(try pc.cyan(allocator, "Rebuilding sort indexes..."));
+    const message_933_1 = try pc.cyan(allocator, "Rebuilding sort indexes...");
+    defer allocator.free(message_933_1);
+    log.info(message_933_1);
     log.info("");
 
     writeProgress(log, "Rebuilding hash index (asc)...");
-    try ensureSortIndex(io, log, metadataCollection);
+    try ensureSortIndex(allocator, io, log, metadataCollection);
     clearProgressMessage(log);
 
-    log.info(try pc.green(allocator, "\u{2705} Sort indexes rebuilt successfully."));
+    const message_940_1 = try pc.green(allocator, "\u{2705} Sort indexes rebuilt successfully.");
+    defer allocator.free(message_940_1);
+    log.info(message_940_1);
     log.info("");
-    log.info(try pc.bold(allocator, "Rebuilt indexes:"));
+    const message_942_1 = try pc.bold(allocator, "Rebuilt indexes:");
+    defer allocator.free(message_942_1);
+    log.info(message_942_1);
     log.info("  - hash (asc, string)");
     log.info("  - photoDate (desc, date)");
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -975,8 +1206,16 @@ pub fn debugBuildFilesTreeCommand(allocator: std.mem.Allocator, io: std.Io, log:
     const dbDirResolved = loaded.databaseDir;
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "Rebuilding files merkle tree from storage")));
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, dbDirResolved)}));
+    const message_978_1 = try pc.blue(allocator, "Rebuilding files merkle tree from storage");
+    defer allocator.free(message_978_1);
+    const message_978_2 = try pc.bold(allocator, message_978_1);
+    defer allocator.free(message_978_2);
+    log.info(message_978_2);
+    const message_979_1 = try pc.cyan(allocator, dbDirResolved);
+    defer allocator.free(message_979_1);
+    const message_979_2 = try std.fmt.allocPrint(allocator, "  Database: {s}", .{message_979_1});
+    defer allocator.free(message_979_2);
+    log.info(message_979_2);
     log.info("");
 
     const result = try buildFilesTree(allocator, io, log, loaded.assetStorage, .{
@@ -985,9 +1224,13 @@ pub fn debugBuildFilesTreeCommand(allocator: std.mem.Allocator, io: std.Io, log:
     }, uuidGenerator);
     clearProgressMessage(log);
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Rebuilt files merkle tree: {d} files.", .{result.fileCount})));
+    const message_988_1 = try std.fmt.allocPrint(allocator, "Rebuilt files merkle tree: {d} files.", .{result.fileCount});
+    defer allocator.free(message_988_1);
+    const message_988_2 = try pc.green(allocator, message_988_1);
+    defer allocator.free(message_988_2);
+    log.info(message_988_2);
     log.info("");
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -1009,13 +1252,21 @@ pub const IDebugRecordCommandOptions = struct {
 pub fn debugRecordCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: ICommandContext, recordId: []const u8, options: *IDebugRecordCommandOptions) !void {
     const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, context.uuidGenerator, context.timestampProvider, context.sessionId, false);
 
-    log.info(try pc.green(allocator, "Collection: metadata"));
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Record ID: {s}", .{recordId})));
+    const message_1012_1 = try pc.green(allocator, "Collection: metadata");
+    defer allocator.free(message_1012_1);
+    log.info(message_1012_1);
+    const message_1013_1 = try std.fmt.allocPrint(allocator, "Record ID: {s}", .{recordId});
+    defer allocator.free(message_1013_1);
+    const message_1013_2 = try pc.green(allocator, message_1013_1);
+    defer allocator.free(message_1013_2);
+    log.info(message_1013_2);
 
     const record = try loaded.metadataCollection.getOne(io, log, recordId) orelse {
         log.info("");
-        log.info(try pc.yellow(allocator, "Record not found."));
-        exit(io, log, 0);
+        const message_1017_1 = try pc.yellow(allocator, "Record not found.");
+        defer allocator.free(message_1017_1);
+        log.info(message_1017_1);
+        exit(io, allocator, log, 0);
     };
 
     const recordValue: BsonValue = .{
@@ -1023,10 +1274,22 @@ pub fn debugRecordCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
     };
     const recordToDisplay = if (options.all orelse false) recordValue else try truncateLongStrings(allocator, recordValue, 100, 5, false);
     log.info("");
-    log.info(try pc.cyan(allocator, "Record data:"));
-    log.info(try pc.white(allocator, try js_value.jsonStringifyIndented(allocator, recordToDisplay)));
+    const message_1026_1 = try pc.cyan(allocator, "Record data:");
+    defer allocator.free(message_1026_1);
+    log.info(message_1026_1);
+    const message_1027_1 = try js_value.jsonStringifyIndented(allocator, recordToDisplay);
+    // jsonStringifyIndented returns the borrowed text "undefined" for an undefined value and an
+    // allocation for every other value, so only the allocation is freed.
+    defer {
+        if (recordToDisplay != .undefined) {
+            allocator.free(message_1027_1);
+        }
+    }
+    const message_1027_2 = try pc.white(allocator, message_1027_1);
+    defer allocator.free(message_1027_2);
+    log.info(message_1027_2);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -1062,24 +1325,38 @@ pub fn debugSetFieldCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog,
     const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, context.uuidGenerator, context.timestampProvider, context.sessionId, false);
 
     const parsedValue = parseFieldValue(allocator, value, options.json orelse false) catch {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Invalid JSON value: {s}", .{value})));
-        exit(io, log, 1);
+        const message_1065_1 = try std.fmt.allocPrint(allocator, "\u{2717} Invalid JSON value: {s}", .{value});
+        defer allocator.free(message_1065_1);
+        const message_1065_2 = try pc.red(allocator, message_1065_1);
+        defer allocator.free(message_1065_2);
+        log.err(message_1065_2);
+        exit(io, allocator, log, 1);
     };
 
     if (!try acquireWriteLock(allocator, io, log, loaded.rawAssetStorage, loaded.sessionId, 3)) {
-        log.err(try pc.red(allocator, "\u{2717} Failed to acquire the database write lock."));
-        exit(io, log, 1);
+        const message_1070_1 = try pc.red(allocator, "\u{2717} Failed to acquire the database write lock.");
+        defer allocator.free(message_1070_1);
+        log.err(message_1070_1);
+        exit(io, allocator, log, 1);
     }
     const updated = setFieldUnderLock(allocator, io, log, loaded, recordId, fieldName, parsedValue);
     try releaseWriteLock(allocator, io, log, loaded.rawAssetStorage);
 
     if (!try updated) {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Record '{s}' not found in the metadata collection.", .{recordId})));
-        exit(io, log, 1);
+        const message_1077_1 = try std.fmt.allocPrint(allocator, "\u{2717} Record '{s}' not found in the metadata collection.", .{recordId});
+        defer allocator.free(message_1077_1);
+        const message_1077_2 = try pc.red(allocator, message_1077_1);
+        defer allocator.free(message_1077_2);
+        log.err(message_1077_2);
+        exit(io, allocator, log, 1);
     }
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Successfully updated field '{s}' in record '{s}'", .{ fieldName, recordId })));
-    exit(io, log, 0);
+    const message_1081_1 = try std.fmt.allocPrint(allocator, "\u{2713} Successfully updated field '{s}' in record '{s}'", .{ fieldName, recordId });
+    defer allocator.free(message_1081_1);
+    const message_1081_2 = try pc.green(allocator, message_1081_1);
+    defer allocator.free(message_1081_2);
+    log.info(message_1081_2);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -1134,30 +1411,48 @@ pub fn debugCheckMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log
     const loaded = try loadDatabase(allocator, io, log, options.db, options, context.uuidGenerator, context.timestampProvider, context.sessionId, false);
 
     const filesTree = try loadMerkleTree(allocator, io, log, loaded.assetStorage) orelse {
-        log.err(try pc.red(allocator, "\u{2717} Failed to load the files merkle tree"));
-        exit(io, log, 1);
+        const message_1137_1 = try pc.red(allocator, "\u{2717} Failed to load the files merkle tree");
+        defer allocator.free(message_1137_1);
+        log.err(message_1137_1);
+        exit(io, allocator, log, 1);
     };
     const sortRoot = filesTree.sort orelse {
-        log.err(try pc.red(allocator, "\u{2717} The files merkle tree has no sort tree"));
-        exit(io, log, 1);
+        const message_1141_1 = try pc.red(allocator, "\u{2717} The files merkle tree has no sort tree");
+        defer allocator.free(message_1141_1);
+        log.err(message_1141_1);
+        exit(io, allocator, log, 1);
     };
     const merkleRoot = filesTree.merkle orelse {
-        log.err(try pc.red(allocator, "\u{2717} The files merkle tree has no merkle tree"));
-        exit(io, log, 1);
+        const message_1145_1 = try pc.red(allocator, "\u{2717} The files merkle tree has no merkle tree");
+        defer allocator.free(message_1145_1);
+        log.err(message_1145_1);
+        exit(io, allocator, log, 1);
     };
 
     const sortNames = try leafNames(SortNode, allocator, sortRoot);
     if (findUnsortedName(sortNames)) |index| {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Sort tree leaf nodes are not in sorted order: {s} comes after {s}", .{ sortNames[index], sortNames[index - 1] })));
-        exit(io, log, 1);
+        const message_1151_1 = try std.fmt.allocPrint(allocator, "\u{2717} Sort tree leaf nodes are not in sorted order: {s} comes after {s}", .{ sortNames[index], sortNames[index - 1] });
+        defer allocator.free(message_1151_1);
+        const message_1151_2 = try pc.red(allocator, message_1151_1);
+        defer allocator.free(message_1151_2);
+        log.err(message_1151_2);
+        exit(io, allocator, log, 1);
     }
 
     const merkleNames = try leafNames(MerkleNode, allocator, merkleRoot);
     if (findUnsortedName(merkleNames)) |index| {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Merkle tree leaf nodes are not in sorted order: {s} comes after {s}", .{ merkleNames[index], merkleNames[index - 1] })));
-        exit(io, log, 1);
+        const message_1157_1 = try std.fmt.allocPrint(allocator, "\u{2717} Merkle tree leaf nodes are not in sorted order: {s} comes after {s}", .{ merkleNames[index], merkleNames[index - 1] });
+        defer allocator.free(message_1157_1);
+        const message_1157_2 = try pc.red(allocator, message_1157_1);
+        defer allocator.free(message_1157_2);
+        log.err(message_1157_2);
+        exit(io, allocator, log, 1);
     }
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Leaf nodes are in sorted order (sort tree: {d}, merkle tree: {d} nodes)", .{ sortNames.len, merkleNames.len })));
-    exit(io, log, 0);
+    const message_1161_1 = try std.fmt.allocPrint(allocator, "\u{2713} Leaf nodes are in sorted order (sort tree: {d}, merkle tree: {d} nodes)", .{ sortNames.len, merkleNames.len });
+    defer allocator.free(message_1161_1);
+    const message_1161_2 = try pc.green(allocator, message_1161_1);
+    defer allocator.free(message_1161_2);
+    log.info(message_1161_2);
+    exit(io, allocator, log, 0);
 }

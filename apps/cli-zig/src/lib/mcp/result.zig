@@ -18,13 +18,15 @@ const IMcpToolContext = types.IMcpToolContext;
 pub const NO_DATABASE_MESSAGE = "No database is currently open. Use list_databases / open_database first.";
 
 //
-// Wraps plain text as an MCP CallToolResult with a single text content block.
+// Wraps plain text as an MCP CallToolResult with a single text content block. The text is copied, so the result
+// owns it and the caller keeps ownership of the text it passed (a literal is not freed).
 //
 pub fn textResult(allocator: std.mem.Allocator, text: []const u8) !CallToolResult {
     const content = try allocator.alloc(ITextContent, 1);
+    errdefer allocator.free(content);
     content[0] = .{
         .type = "text",
-        .text = text,
+        .text = try allocator.dupe(u8, text),
     };
     return .{
         .content = content,

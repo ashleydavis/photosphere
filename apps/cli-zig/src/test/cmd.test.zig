@@ -103,10 +103,9 @@ test "the add options default to undefined" {
 }
 
 test "watchSettings watches the named folders, recursing into them" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const settings = try cli.add.watchSettings(allocator, std.testing.io, &.{ "/photos", "/more" });
+    defer cli.add.deinitWatchSettings(allocator, settings);
     try std.testing.expect(settings.enabled);
     try std.testing.expectEqual(@as(usize, 2), settings.sources.len);
     try std.testing.expectEqualStrings("/photos", settings.sources[0].folder.path);
@@ -116,11 +115,16 @@ test "watchSettings watches the named folders, recursing into them" {
 }
 
 test "watchSettings watches this operating system's photo folders when no folder is named" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const expected = try node_utils.photo_folders.getDefaultPhotoFolders(allocator, std.testing.io);
+    defer {
+        for (expected) |folderPath| {
+            allocator.free(folderPath);
+        }
+        allocator.free(expected);
+    }
     const settings = try cli.add.watchSettings(allocator, std.testing.io, &.{});
+    defer cli.add.deinitWatchSettings(allocator, settings);
     try std.testing.expect(settings.enabled);
     try std.testing.expectEqual(expected.len, settings.sources.len);
     for (expected, settings.sources) |folderPath, source| {
@@ -130,9 +134,7 @@ test "watchSettings watches this operating system's photo folders when no folder
 }
 
 test "the add progress line pads the counts and shows only the counts that are not zero" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var options: cli.add.IAddCommandOptions = .{};
@@ -142,18 +144,26 @@ test "the add progress line pads the counts and shows only the counts that are n
     const added: node_api.media_file_database.IAddSummary = .{
         .filesAdded = 3,
     };
-    try std.testing.expectEqualStrings("Added:    3 | Abort with Ctrl-C. It is safe to abort and resume later.", try progress.buildProgressMessage(allocator, null, &added));
-    try std.testing.expectEqualStrings("Added:    3 | Abort with Ctrl-C. It is safe to abort and resume later.", try progress.buildProgressMessage(allocator, "", &added));
+    const firstMessage = try progress.buildProgressMessage(allocator, null, &added);
+    defer allocator.free(firstMessage);
+    try std.testing.expectEqualStrings("Added:    3 | Abort with Ctrl-C. It is safe to abort and resume later.", firstMessage);
+    const emptyScanningMessage = try progress.buildProgressMessage(allocator, "", &added);
+    defer allocator.free(emptyScanningMessage);
+    try std.testing.expectEqualStrings("Added:    3 | Abort with Ctrl-C. It is safe to abort and resume later.", emptyScanningMessage);
     const everything: node_api.media_file_database.IAddSummary = .{
         .filesAdded = 12345,
         .filesAlreadyAdded = 2,
         .filesIgnored = 3,
         .filesFailed = 4,
     };
+    const everythingMessage = try progress.buildProgressMessage(allocator, "/photos", &everything);
+    defer allocator.free(everythingMessage);
     try std.testing.expectEqualStrings(
         "Added: 12345 | Existing:    2 | Ignored:    3 | Failed:    4 | Scanning /photos | Abort with Ctrl-C. It is safe to abort and resume later.",
-        try progress.buildProgressMessage(allocator, "/photos", &everything),
+        everythingMessage,
     );
     options.dryRun = true;
-    try std.testing.expectEqualStrings("Would add:    3 | DRY RUN | Abort with Ctrl-C. It is safe to abort and resume later.", try progress.buildProgressMessage(allocator, null, &added));
+    const dryRunMessage = try progress.buildProgressMessage(allocator, null, &added);
+    defer allocator.free(dryRunMessage);
+    try std.testing.expectEqualStrings("Would add:    3 | DRY RUN | Abort with Ctrl-C. It is safe to abort and resume later.", dryRunMessage);
 }

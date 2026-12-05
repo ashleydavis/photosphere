@@ -5,38 +5,31 @@ const bsonValueToJson = node_api.bson_json.bsonValueToJson;
 const bsonDocumentToJsonObject = node_api.bson_json.bsonDocumentToJsonObject;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const BsonValue = serialization_zig.bson.BsonValue;
+const test_environment = @import("test-environment.zig");
 
 test "a whole number becomes a JSON integer" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const value = try bsonValueToJson(arena.allocator(), .{ .number = 640 });
+    const value = try bsonValueToJson(std.testing.allocator, .{ .number = 640 });
 
     try std.testing.expectEqual(@as(i64, 640), value.integer);
 }
 
 test "a number with a fraction becomes a JSON float" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const value = try bsonValueToJson(arena.allocator(), .{ .number = 1.5 });
+    const value = try bsonValueToJson(std.testing.allocator, .{ .number = 1.5 });
 
     try std.testing.expectEqual(@as(f64, 1.5), value.float);
 }
 
 test "a number that is not finite becomes null, as JSON.stringify writes it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const value = try bsonValueToJson(arena.allocator(), .{ .number = std.math.inf(f64) });
+    const value = try bsonValueToJson(std.testing.allocator, .{ .number = std.math.inf(f64) });
 
     try std.testing.expect(value == .null);
 }
 
 test "strings, booleans, null and undefined convert to their JSON counterparts" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expectEqualStrings("text", (try bsonValueToJson(allocator, .{ .string = "text" })).string);
     try std.testing.expect((try bsonValueToJson(allocator, .{ .boolean = true })).bool);
@@ -45,37 +38,34 @@ test "strings, booleans, null and undefined convert to their JSON counterparts" 
 }
 
 test "an int32 becomes a JSON integer and an int64 becomes the low, high and unsigned fields of its Long, as JSON.stringify writes them" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expectEqual(@as(i64, -7), (try bsonValueToJson(allocator, .{ .int32 = -7 })).integer);
-    const long = (try bsonValueToJson(allocator, .{ .int64 = 5000000000 })).object;
+    var long = (try bsonValueToJson(allocator, .{ .int64 = 5000000000 })).object;
+    defer long.deinit(allocator);
     try std.testing.expectEqual(@as(i64, 705032704), long.get("low").?.integer);
     try std.testing.expectEqual(@as(i64, 1), long.get("high").?.integer);
     try std.testing.expect(!long.get("unsigned").?.bool);
 }
 
 test "a date becomes its ISO string, as JSON.stringify writes it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const value = try bsonValueToJson(arena.allocator(), .{ .date = 1767225600000 });
+    const value = try bsonValueToJson(std.testing.allocator, .{ .date = 1767225600000 });
+    defer std.testing.allocator.free(value.string);
 
     try std.testing.expectEqualStrings("2026-01-01T00:00:00.000Z", value.string);
 }
 
 test "an array converts its elements, and an undefined element becomes null" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var elements = [_]BsonValue{
         .{ .string = "a" },
         .undefined,
         .{ .number = 2 },
     };
 
-    const value = try bsonValueToJson(allocator, .{ .array = &elements });
+    var value = try bsonValueToJson(allocator, .{ .array = &elements });
+    defer value.array.deinit();
 
     try std.testing.expectEqual(@as(usize, 3), value.array.items.len);
     try std.testing.expectEqualStrings("a", value.array.items[0].string);
@@ -84,16 +74,15 @@ test "an array converts its elements, and an undefined element becomes null" {
 }
 
 test "a document converts its fields in order and leaves out a field whose value is undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const inner = try BsonDocument.fromFields(allocator, &.{
+    const allocator = std.testing.allocator;
+    var inner = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "lat",
             .value = .{ .number = 1.5 },
         },
     });
-    const document = try BsonDocument.fromFields(allocator, &.{
+    defer inner.deinitFields(allocator);
+    var document = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "_id",
             .value = .{ .string = "asset-1" },
@@ -108,7 +97,10 @@ test "a document converts its fields in order and leaves out a field whose value
         },
     });
 
-    const object = try bsonDocumentToJsonObject(allocator, document);
+    defer document.deinitFields(allocator);
+    var value: std.json.Value = .{ .object = try bsonDocumentToJsonObject(allocator, document) };
+    defer test_environment.freeBuiltContainers(allocator, &value);
+    const object = value.object;
 
     try std.testing.expectEqual(@as(u32, 2), object.count());
     try std.testing.expectEqualStrings("asset-1", object.get("_id").?.string);

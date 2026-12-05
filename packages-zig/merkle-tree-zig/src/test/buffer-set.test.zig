@@ -35,24 +35,25 @@ fn containsBuffer(buffers: []const []const u8, buffer: []const u8) bool {
 //
 fn collectValues(allocator: std.mem.Allocator, bufferSet: *const BufferSet) ![]const []const u8 {
     var valueList: std.ArrayList([]const u8) = .empty;
+    errdefer valueList.deinit(allocator);
     var valueIterator = bufferSet.values();
     while (valueIterator.next()) |value| {
         try valueList.append(allocator, value);
     }
-    return valueList.items;
+    return valueList.toOwnedSlice(allocator);
 }
 
 test "should add and check existence of buffers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
     _ = try bufferSet.add(&hash1);
     _ = try bufferSet.add(&hash2);
     try std.testing.expect(try bufferSet.has(&hash1));
     try std.testing.expect(try bufferSet.has(&hash2));
-    const values = try collectValues(arena.allocator(), &bufferSet);
+    const values = try collectValues(std.testing.allocator, &bufferSet);
+    defer std.testing.allocator.free(values);
     try std.testing.expect(containsBuffer(values, &hash1));
     try std.testing.expect(containsBuffer(values, &hash2));
     try std.testing.expectEqual(@as(usize, 2), values.len);
@@ -60,65 +61,65 @@ test "should add and check existence of buffers" {
 }
 
 test "should delete buffers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash = sha256("test");
 
     _ = try bufferSet.add(&hash);
     try std.testing.expect(try bufferSet.has(&hash));
 
     const deleted = try bufferSet.delete(&hash);
-    try std.testing.expect(deleted);
+    try std.testing.expect(deleted != null);
     try std.testing.expect(!try bufferSet.has(&hash));
-    try std.testing.expectEqual(@as(usize, 0), (try collectValues(arena.allocator(), &bufferSet)).len);
+    const values = try collectValues(std.testing.allocator, &bufferSet);
+    defer std.testing.allocator.free(values);
+    try std.testing.expectEqual(@as(usize, 0), values.len);
     try std.testing.expectEqual(@as(usize, 0), bufferSet.size());
 }
 
 test "should return false when deleting non-existent buffer" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash = sha256("test");
     const deleted = try bufferSet.delete(&hash);
-    try std.testing.expect(!deleted);
+    try std.testing.expect(deleted == null);
 }
 
 test "should not add duplicate buffers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash = sha256("test");
     _ = try bufferSet.add(&hash);
     _ = try bufferSet.add(&hash);
-    try std.testing.expectEqual(@as(usize, 1), (try collectValues(arena.allocator(), &bufferSet)).len);
+    const values = try collectValues(std.testing.allocator, &bufferSet);
+    defer std.testing.allocator.free(values);
+    try std.testing.expectEqual(@as(usize, 1), values.len);
     try std.testing.expectEqual(@as(usize, 1), bufferSet.size());
 }
 
 test "should handle buffer content equality (not reference)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test");
     const hash2 = sha256("test");
     _ = try bufferSet.add(&hash1);
     _ = try bufferSet.add(&hash2); // Different reference, same content
     try std.testing.expect(try bufferSet.has(&hash2));
-    try std.testing.expectEqual(@as(usize, 1), (try collectValues(arena.allocator(), &bufferSet)).len);
+    const values = try collectValues(std.testing.allocator, &bufferSet);
+    defer std.testing.allocator.free(values);
+    try std.testing.expectEqual(@as(usize, 1), values.len);
 }
 
 test "should throw error for non-32-byte buffers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     try std.testing.expectError(error.Thrown, bufferSet.add("short"));
     try std.testing.expect(std.mem.startsWith(u8, errors.lastErrorMessage(), "BufferSet expects 32-byte hashes"));
 }
 
 test "should clear all buffers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
 
@@ -133,17 +134,17 @@ test "should clear all buffers" {
 }
 
 test "should iterate over values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
     _ = try bufferSet.add(&hash1);
     _ = try bufferSet.add(&hash2);
     var valueIterator = bufferSet.values();
     var valueList: std.ArrayList([]const u8) = .empty;
+    defer valueList.deinit(std.testing.allocator);
     while (valueIterator.next()) |value| {
-        try valueList.append(arena.allocator(), value);
+        try valueList.append(std.testing.allocator, value);
     }
     const values = valueList.items;
     try std.testing.expectEqual(@as(usize, 2), values.len);
@@ -170,9 +171,8 @@ fn collectBuffer(collector: *BufferCollector, buffer: []const u8) anyerror!void 
 }
 
 test "should support forEach" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
 
@@ -180,9 +180,10 @@ test "should support forEach" {
     _ = try bufferSet.add(&hash2);
 
     var collector: BufferCollector = .{
-        .allocator = arena.allocator(),
+        .allocator = std.testing.allocator,
         .buffers = .empty,
     };
+    defer collector.buffers.deinit(std.testing.allocator);
     try bufferSet.forEach(&collector, collectBuffer);
 
     try std.testing.expectEqual(@as(usize, 2), collector.buffers.items.len);
@@ -191,9 +192,8 @@ test "should support forEach" {
 }
 
 test "should support iteration with for...of" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
     _ = try bufferSet.add(&hash1);
@@ -209,16 +209,25 @@ test "should support iteration with for...of" {
 }
 
 test "should handle hash collisions correctly" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var bufferSet = BufferSet.init(allocator);
+    defer bufferSet.deinit();
     var buffers: [100][32]u8 = undefined;
+    var keyTexts: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (keyTexts.items) |keyText| {
+            allocator.free(keyText);
+        }
+        keyTexts.deinit(allocator);
+    }
     for (&buffers, 0..) |*buffer, index| {
-        buffer.* = sha256(try std.fmt.allocPrint(allocator, "test{d}", .{index}));
+        const keyText = try std.fmt.allocPrint(allocator, "test{d}", .{index});
+        try keyTexts.append(allocator, keyText);
+        buffer.* = sha256(keyText);
         _ = try bufferSet.add(buffer);
     }
     const values = try collectValues(allocator, &bufferSet);
+    defer allocator.free(values);
     try std.testing.expectEqual(@as(usize, 100), values.len);
     try std.testing.expectEqual(@as(usize, 100), bufferSet.size());
 
@@ -230,9 +239,8 @@ test "should handle hash collisions correctly" {
 }
 
 test "should handle entries iteration" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     const hash1 = sha256("test1");
     const hash2 = sha256("test2");
 
@@ -250,9 +258,8 @@ test "should handle entries iteration" {
 }
 
 test "should find hash 0034217e5269895c55acc694c6423f3ddb695ecbbb68635d950cee57542a4d14 after adding it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
 
     // Both have the same bucket value (0x6094cf5e) and would be in the same bucket
     var hashBuffer: [32]u8 = undefined;
@@ -265,7 +272,8 @@ test "should find hash 0034217e5269895c55acc694c6423f3ddb695ecbbb68635d950cee575
     _ = try bufferSet.add(&collisionBuffer);
 
     // Verify both were added
-    const values = try collectValues(arena.allocator(), &bufferSet);
+    const values = try collectValues(std.testing.allocator, &bufferSet);
+    defer std.testing.allocator.free(values);
     try std.testing.expectEqual(@as(usize, 2), values.len);
     try std.testing.expect(containsBuffer(values, &hashBuffer));
     try std.testing.expect(containsBuffer(values, &collisionBuffer));
@@ -291,15 +299,14 @@ test "should find hash 0034217e5269895c55acc694c6423f3ddb695ecbbb68635d950cee575
 // 4-byte chunks are equal both XOR to bucket 0, so the delete finds the bucket and must not find the buffer in it.
 //
 test "should return false when deleting a non-existent buffer that shares a bucket with one in the set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var bufferSet = BufferSet.init(arena.allocator());
+    var bufferSet = BufferSet.init(std.testing.allocator);
+    defer bufferSet.deinit();
     var present = [_]u8{0} ** 32;
     @memcpy(present[0..8], &[_]u8{ 1, 2, 3, 4, 1, 2, 3, 4 });
     const absent = [_]u8{0} ** 32;
     _ = try bufferSet.add(&present);
 
-    try std.testing.expect(!try bufferSet.delete(&absent));
+    try std.testing.expect(try bufferSet.delete(&absent) == null);
     try std.testing.expectEqual(@as(usize, 1), bufferSet.size());
     try std.testing.expect(try bufferSet.has(&present));
 }

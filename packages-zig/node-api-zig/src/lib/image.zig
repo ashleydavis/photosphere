@@ -120,8 +120,9 @@ pub fn parseExifDate(allocator: std.mem.Allocator, rawValue: ?BsonValue) !?[]con
 
     const time = js_date.daysFromCivil(year, month, day) * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000;
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try js_date.writeIsoString(&output.writer, time);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -159,6 +160,13 @@ pub fn getImageDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
 
     const metadataStartedAt = dateNow(io);
     const imageMetadata = try getImageMetadata(allocator, io, log, imagePath, contentType);
+    // The photo date is allocated by the EXIF parse and returned to the caller, which frees it.
+    var photoDateOwned = true;
+    defer if (photoDateOwned) {
+        if (imageMetadata.photoDate) |photoDateText| {
+            allocator.free(photoDateText);
+        }
+    };
     const metadataMs = dateNow(io) - metadataStartedAt;
     const tags: ?BsonDocument = if (imageMetadata.metadata) |metadata| metadata.document else null;
     var imageTransformation = try getImageTransformation(allocator, tags);
@@ -166,10 +174,17 @@ pub fn getImageDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     // ImageMagick cannot read a HEIC, so the pictures are made from a JPEG FFmpeg decodes it into, and the size is that JPEG's. FFmpeg
     // has already turned the picture as the HEIC's own rotation and mirroring say, which is what the HEIF format makes binding (the
     // EXIF Orientation of a HEIC is only informative), so the EXIF's turn is not applied on top of it.
+    // The decoded copy of a HEIC is a temporary file this function owns.
+    var decodedPath: ?[]const u8 = null;
+    defer if (decodedPath) |pathToFree| allocator.free(pathToFree);
     if (tools.heic.isHeicContentType(contentType)) {
-        const decodedPath = try std.fs.path.join(allocator, &.{ tempDir, try std.fmt.allocPrint(allocator, "temp_heic_{s}.jpg", .{try uuidGenerator.generate(allocator, io)}) });
-        try tools.heic.decodeHeic(allocator, io, log, toolRunner, imagePath, decodedPath);
-        imagePath = decodedPath;
+        const decodedUuid = try uuidGenerator.generate(allocator, io);
+        defer allocator.free(decodedUuid);
+        const decodedFileName = try std.fmt.allocPrint(allocator, "temp_heic_{s}.jpg", .{decodedUuid});
+        defer allocator.free(decodedFileName);
+        decodedPath = try std.fs.path.join(allocator, &.{ tempDir, decodedFileName });
+        try tools.heic.decodeHeic(allocator, io, log, toolRunner, imagePath, decodedPath.?);
+        imagePath = decodedPath.?;
         imageTransformation = null;
     }
 
@@ -218,17 +233,28 @@ pub fn getImageDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     const displayStartedAt = dateNow(io);
     const display = try resizePhoto(allocator, io, log, toolRunner, imagePath, tempDir, resolution, resolution, DISPLAY_MIN_SIZE, uuidGenerator, DISPLAY_QUALITY, imageTransformation);
     const displayPath = display.path;
+    var displayPathOwned = true;
+    defer if (displayPathOwned) allocator.free(displayPath);
     const displayMs = dateNow(io) - displayStartedAt;
 
     const thumbnailStartedAt = dateNow(io);
     const thumbnail = try resizePhoto(allocator, io, log, toolRunner, displayPath, tempDir, resolution, display.size, THUMBNAIL_MIN_SIZE, uuidGenerator, THUMBNAIL_QUALITY, null);
     const thumbnailPath = thumbnail.path;
+    var thumbnailPathOwned = true;
+    defer if (thumbnailPathOwned) allocator.free(thumbnailPath);
     const thumbnailMs = dateNow(io) - thumbnailStartedAt;
 
     const microStartedAt = dateNow(io);
     const microPath = (try resizePhoto(allocator, io, log, toolRunner, thumbnailPath, tempDir, resolution, thumbnail.size, MICRO_MIN_SIZE, uuidGenerator, MICRO_QUALITY, null)).path;
+    var microPathOwned = true;
+    defer if (microPathOwned) allocator.free(microPath);
     const microMs = dateNow(io) - microStartedAt;
 
+    // The three paths are returned to the caller, which frees them, so they are not freed here.
+    displayPathOwned = false;
+    thumbnailPathOwned = false;
+    microPathOwned = false;
+    photoDateOwned = false;
     return .{
         .resolution = resolution,
         .microPath = microPath,
@@ -323,13 +349,22 @@ fn readImageMetadata(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePa
     // head falls back to the whole file below, so nothing is lost when this guess is wrong; it is only
     // slower for that photo.
     var fileData = try readFileHead(allocator, io, filePath, EXIF_HEAD_BYTES);
+    defer allocator.free(fileData);
     var exif = try parseExif(allocator, fileData);
 
     if (exif.tags.fields.items.len == 0) {
+        // The head held nothing: free it and its parse, then read the whole file.
+        exif.tags.deinit(allocator);
+        allocator.free(fileData);
         fileData = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
         exif = try parseExif(allocator, fileData);
     }
-    return metadataFromExif(log, allocator, exif, filePath);
+    // The metadata document the result carries belongs to the caller from here, and is this call's to free when the
+    // tags cannot be turned into metadata.
+    return metadataFromExif(log, allocator, exif, filePath) catch |err| {
+        exif.tags.deinit(allocator);
+        return err;
+    };
 }
 
 //
@@ -338,10 +373,16 @@ fn readImageMetadata(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePa
 //
 fn readHeicMetadata(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !IImageMetadata {
     const fileData = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(fileData);
     const exifJpeg = try heic_exif.exifAsJpeg(allocator, fileData) orelse {
         return .{};
     };
-    return metadataFromExif(log, allocator, try parseExif(allocator, exifJpeg), filePath);
+    defer allocator.free(exifJpeg);
+    var exif = try parseExif(allocator, exifJpeg);
+    return metadataFromExif(log, allocator, exif, filePath) catch |err| {
+        exif.tags.deinit(allocator);
+        return err;
+    };
 }
 
 //
@@ -353,7 +394,9 @@ fn metadataFromExif(log: ILog, allocator: std.mem.Allocator, exif: exif_parser.E
     if (isTruthy(exif.tags.get("GPSLatitude")) and isTruthy(exif.tags.get("GPSLongitude"))) {
         coordinates = try convertExifCoordinates(exif.tags);
         if (!isLocationInRange(coordinates.?)) {
-            log.err(try std.fmt.allocPrint(allocator, "Ignoring out of range GPS coordinates: lat {d}, lng {d}, for asset {s}.", .{ coordinates.?.lat, coordinates.?.lng, filePath }));
+            const message = try std.fmt.allocPrint(allocator, "Ignoring out of range GPS coordinates: lat {d}, lng {d}, for asset {s}.", .{ coordinates.?.lat, coordinates.?.lng, filePath });
+            defer allocator.free(message);
+            log.err(message);
             coordinates = null;
         }
     }
@@ -374,14 +417,18 @@ fn metadataFromExif(log: ILog, allocator: std.mem.Allocator, exif: exif_parser.E
 pub fn getImageMetadata(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8, contentType: []const u8) !IImageMetadata {
     if (std.mem.eql(u8, contentType, "image/jpeg") or std.mem.eql(u8, contentType, "image/jpg")) {
         return readImageMetadata(allocator, io, log, filePath) catch |err| {
-            log.exception(try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{filePath}), err);
+            const message = try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{filePath});
+            defer allocator.free(message);
+            log.exception(message, err);
 
             return .{};
         };
     }
     else if (tools.heic.isHeicContentType(contentType)) {
         return readHeicMetadata(allocator, io, log, filePath) catch |err| {
-            log.exception(try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{filePath}), err);
+            const message = try std.fmt.allocPrint(allocator, "Failed to get exif data from {s}", .{filePath});
+            defer allocator.free(message);
+            log.exception(message, err);
 
             return .{};
         };

@@ -74,8 +74,10 @@ pub fn encryptCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, optio
         dbDir = try getDirectoryForCommand(allocator, io, log, .existing, nonInteractive, cwd orelse try std.process.currentPathAlloc(io, allocator));
     }
     if (dbDir == null or dbDir.?.len == 0) {
-        log.err(try pc.red(allocator, "\u{2717} Database directory is required (--db)."));
-        exit(io, log, 1);
+        const message_77_1 = try pc.red(allocator, "\u{2717} Database directory is required (--db).");
+        defer allocator.free(message_77_1);
+        log.err(message_77_1);
+        exit(io, allocator, log, 1);
     }
     const databaseDir = dbDir.?;
 
@@ -119,46 +121,74 @@ pub fn encryptCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, optio
 
     const keyPems = try resolveKeyPemsWithPrompt(allocator, io, options.base.key, nonInteractive, true);
     if (keyPems.len == 0) {
-        log.err(try pc.red(allocator, "\u{2717} Encryption requires --key."));
-        exit(io, log, 1);
+        const message_122_1 = try pc.red(allocator, "\u{2717} Encryption requires --key.");
+        defer allocator.free(message_122_1);
+        log.err(message_122_1);
+        exit(io, allocator, log, 1);
     }
 
     const loaded = try loadEncryptionKeysFromPem(allocator, keyPems);
     const writeStorageOptions = loaded.options;
     if (!loaded.isEncrypted) {
-        log.err(try pc.red(allocator, "\u{2717} Failed to load encryption key."));
-        exit(io, log, 1);
+        const message_129_1 = try pc.red(allocator, "\u{2717} Failed to load encryption key.");
+        defer allocator.free(message_129_1);
+        log.err(message_129_1);
+        exit(io, allocator, log, 1);
     }
 
-    const rawStorage = (try createStorageForPath(allocator, io, databaseDir, null)).storage;
+    var rawStorageCreated = try createStorageForPath(allocator, io, databaseDir, null);
+    defer rawStorageCreated.deinit(allocator);
+    const rawStorage = rawStorageCreated.storage;
     const hasTree = try merkleTreeExists(allocator, io, rawStorage);
     if (!hasTree) {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} No database found at: {s}", .{try pc.cyan(allocator, databaseDir)})));
-        exit(io, log, 1);
+        const message_136_1 = try pc.cyan(allocator, databaseDir);
+        defer allocator.free(message_136_1);
+        const message_136_2 = try std.fmt.allocPrint(allocator, "\u{2717} No database found at: {s}", .{message_136_1});
+        defer allocator.free(message_136_2);
+        const message_136_3 = try pc.red(allocator, message_136_2);
+        defer allocator.free(message_136_3);
+        log.err(message_136_3);
+        exit(io, allocator, log, 1);
     }
 
-    const readStorage = (try createStorageForPath(allocator, io, databaseDir, writeStorageOptions)).storage;
-    const writeStorage = (try createStorageForPath(allocator, io, databaseDir, writeStorageOptions)).storage;
+    var readStorageCreated = try createStorageForPath(allocator, io, databaseDir, writeStorageOptions);
+    defer readStorageCreated.deinit(allocator);
+    const readStorage = readStorageCreated.storage;
+    var writeStorageCreated = try createStorageForPath(allocator, io, databaseDir, writeStorageOptions);
+    defer writeStorageCreated.deinit(allocator);
+    const writeStorage = writeStorageCreated.storage;
 
     if (nonInteractive) {
         if (!(yes orelse false)) {
-            log.err(try pc.red(allocator, "\u{2717} Non interactive encryption requires --yes to proceed."));
-            exit(io, log, 1);
+            const message_145_1 = try pc.red(allocator, "\u{2717} Non interactive encryption requires --yes to proceed.");
+            defer allocator.free(message_145_1);
+            log.err(message_145_1);
+            exit(io, allocator, log, 1);
         }
     }
     else {
-        log.warn(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  This will encrypt the database in place at {s} using key: {s}.", .{
-            try pc.cyan(allocator, databaseDir),
-            try pc.cyan(allocator, options.base.key orelse ""),
-        })));
-        log.warn(try pc.yellow(allocator, "   All files will be rewritten in encrypted form. This cannot be undone without the key."));
+        const message_150_1 = try pc.cyan(allocator, databaseDir);
+        defer allocator.free(message_150_1);
+        const message_150_2 = try pc.cyan(allocator, options.base.key orelse "");
+        defer allocator.free(message_150_2);
+        const message_150_3 = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  This will encrypt the database in place at {s} using key: {s}.", .{
+            message_150_1,
+            message_150_2,
+        });
+        defer allocator.free(message_150_3);
+        const message_150_4 = try pc.yellow(allocator, message_150_3);
+        defer allocator.free(message_150_4);
+        log.warn(message_150_4);
+        const message_154_1 = try pc.yellow(allocator, "   All files will be rewritten in encrypted form. This cannot be undone without the key.");
+        defer allocator.free(message_154_1);
+        log.warn(message_154_1);
         const confirmed = try confirm(allocator, io, .{
             .message = "Proceed with encryption?",
             .initialValue = false,
         });
         if (isCancel(confirmed) or !confirmed.value) {
             log.info("Encryption cancelled.");
-            exit(io, log, 0);
+            exit(io, allocator, log, 0);
         }
     }
 
@@ -177,6 +207,10 @@ pub fn encryptCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, optio
     try rawStorage.write(allocator, io, ".db/encryption.pub", null, publicKeyPem);
 
     log.info("");
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2705} Encrypted {d} files, {d} were already encrypted.", .{ result.encrypted, result.skipped })));
-    exit(io, log, 0);
+    const message_180_1 = try std.fmt.allocPrint(allocator, "\u{2705} Encrypted {d} files, {d} were already encrypted.", .{ result.encrypted, result.skipped });
+    defer allocator.free(message_180_1);
+    const message_180_2 = try pc.green(allocator, message_180_1);
+    defer allocator.free(message_180_2);
+    log.info(message_180_2);
+    exit(io, allocator, log, 0);
 }

@@ -382,6 +382,13 @@ pub const BinarySerializer = struct {
     }
 
     //
+    // Frees the buffer the serializer grew.
+    //
+    pub fn deinit(self: *BinarySerializer) void {
+        self.allocator.free(self.buffer);
+    }
+
+    //
     // Grows the buffer so that bytesNeeded more bytes fit
     //
     fn ensureCapacity(self: *BinarySerializer, bytesNeeded: usize) std.mem.Allocator.Error!void {
@@ -505,6 +512,7 @@ pub const BinarySerializer = struct {
     //
     pub fn writeBSON(self: *BinarySerializer, obj: bson.BsonDocument) SerializerError!void {
         const bsonBuffer = try bson.serialize(self.allocator, obj);
+        defer self.allocator.free(bsonBuffer);
         try self.writeUInt32(@intCast(bsonBuffer.len));
         try self.writeBytes(bsonBuffer);
     }
@@ -658,6 +666,13 @@ pub const CompressedBinarySerializer = struct {
     }
 
     //
+    // Frees the uncompressed-data buffer.
+    //
+    pub fn deinit(self: *CompressedBinarySerializer) void {
+        self.serializer.deinit();
+    }
+
+    //
     // Gets the ISerializer interface of this serializer.
     //
     pub fn asSerializer(self: *CompressedBinarySerializer) ISerializer {
@@ -755,6 +770,7 @@ pub const CompressedBinarySerializer = struct {
     pub fn finish(self: *CompressedBinarySerializer) SerializerError!void {
         const buffer = self.serializer.getBuffer();
         const compressed = try gzipSync(self.serializer.allocator, buffer);
+        defer self.serializer.allocator.free(compressed);
         try self.mainSerializer.writeUInt32(@intCast(compressed.len));
         try self.mainSerializer.writeBytes(compressed);
     }
@@ -799,6 +815,7 @@ pub fn gzipSync(allocator: std.mem.Allocator, buffer: []const u8) SerializerErro
 
     // deflateBound is enough room for all the output, so a single call to deflate finishes the stream.
     const output = try allocator.alloc(u8, zlib.deflateBound(&stream, @intCast(buffer.len)));
+    errdefer allocator.free(output);
     stream.next_in = @constCast(buffer.ptr);
     stream.avail_in = @intCast(buffer.len);
     stream.next_out = output.ptr;
@@ -878,6 +895,13 @@ pub const CompressedBinaryDeserializer = struct {
         const decompressed = try gunzipSync(allocator, compressed);
         // Create deserializer from decompressed buffer
         return .{ .deserializer = BinaryDeserializer.init(allocator, decompressed) };
+    }
+
+    //
+    // Frees the decompressed buffer.
+    //
+    pub fn deinit(self: *CompressedBinaryDeserializer) void {
+        self.deserializer.allocator.free(self.deserializer.buffer);
     }
 
     //
@@ -1333,9 +1357,6 @@ fn sha256(data: []const u8) [Sha256.digest_length]u8 {
 //
 fn WriteOperation(comptime StorageT: type) type {
     return struct {
-        // The allocator for the storage operation.
-        allocator: std.mem.Allocator,
-
         // The storage to write to.
         storage: StorageT,
 
@@ -1351,8 +1372,8 @@ fn WriteOperation(comptime StorageT: type) type {
         //
         // Writes the file.
         //
-        pub fn run(self: *const @This(), io: std.Io, _: ILog) anyerror!void {
-            return self.storage.write(self.allocator, io, self.filePath, null, self.data);
+        pub fn run(self: *const @This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) anyerror!void {
+            return self.storage.write(allocator, io, self.filePath, null, self.data);
         }
     };
 }
@@ -1365,9 +1386,6 @@ fn ReadOperation(comptime StorageT: type) type {
         // The storage to read from.
         storage: StorageT,
 
-        // Allocates the file data.
-        allocator: std.mem.Allocator,
-
         // The path of the file to read.
         filePath: []const u8,
 
@@ -1377,8 +1395,8 @@ fn ReadOperation(comptime StorageT: type) type {
         //
         // Reads the file (null when it does not exist).
         //
-        pub fn run(self: *const @This(), io: std.Io, log: ILog) anyerror!?[]u8 {
-            return self.storage.read(self.allocator, io, log, self.filePath);
+        pub fn run(self: *const @This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) anyerror!?[]u8 {
+            return self.storage.read(allocator, io, log, self.filePath);
         }
     };
 }
@@ -1391,7 +1409,8 @@ fn ReadOperation(comptime StorageT: type) type {
 //       The whole file (allocated with allocator) or null when it does not exist.
 //   write(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, data: []const u8) !void
 //   readStream(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !Stream
-//       Where Stream (a value or pointer) has `reader() *std.Io.Reader` and `destroy(io: std.Io) void`
+//       Where Stream (a value or pointer) has `reader() *std.Io.Reader` and
+//       `destroy(allocator: std.mem.Allocator, io: std.Io) void`
 //       Errors opening or reading the stream count as a failed stream.
 //
 
@@ -1411,6 +1430,7 @@ pub fn save(
     serializer: SerializerFunction(@TypeOf(data)),
 ) anyerror!void {
     var binarySerializer = try BinarySerializer.init(allocator, 1024);
+    defer binarySerializer.deinit();
 
     try binarySerializer.writeUInt32(version);
     const typeCodeBytes = try typeCodeToBuffer(typeCode);
@@ -1420,9 +1440,12 @@ pub fn save(
     const serializedData = binarySerializer.getBuffer();
     const checksum = sha256(serializedData);
     const finalBuffer = try std.mem.concat(allocator, u8, &.{ serializedData, &checksum });
+    defer allocator.free(finalBuffer);
 
-    const operation: WriteOperation(@TypeOf(storage)) = .{ .allocator = allocator, .storage = storage, .filePath = filePath, .data = finalBuffer };
-    try retry(io, log, &operation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, try std.fmt.allocPrint(allocator, "Failed to write {s}", .{filePath}));
+    const operation: WriteOperation(@TypeOf(storage)) = .{ .storage = storage, .filePath = filePath, .data = finalBuffer };
+    const errorContext = try std.fmt.allocPrint(allocator, "Failed to write {s}", .{filePath});
+    defer allocator.free(errorContext);
+    try retry(allocator, io, log, &operation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, errorContext);
 }
 
 //
@@ -1438,10 +1461,25 @@ fn findDeserializer(comptime T: type, comptime ContextT: type, deserializers: []
 }
 
 //
+// What loadWithBuffer returns: the deserialized data and the file buffer it may point into.
+//
+pub fn LoadResult(comptime T: type) type {
+    return struct {
+        // The deserialized data (null when the file does not exist).
+        data: ?T,
+
+        // The file buffer the data may point into, allocated with the caller's allocator. Free it once the data is no
+        // longer used (null when the file does not exist).
+        buffer: ?[]u8,
+    };
+}
+
+//
 // Loads data from storage. Prefers v6 layout [version][type][payload][checksum]; falls back to legacy [version][payload][checksum] for pre-v6 databases.
 // (`context` is passed to every deserializer.)
+// Returns the file buffer too, so a caller can free it once the deserialized data that points into it is no longer used.
 //
-pub fn load(
+pub fn loadWithBuffer(
     comptime T: type,
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -1451,19 +1489,25 @@ pub fn load(
     expectedTypeCode: []const u8,
     context: anytype,
     deserializers: []const DeserializerEntry(T, @TypeOf(context)),
-) anyerror!?T {
+) anyerror!LoadResult(T) {
     const ContextT = @TypeOf(context);
 
-    const readOperation: ReadOperation(@TypeOf(storage)) = .{ .storage = storage, .allocator = allocator, .filePath = filePath };
-    const buffer = try retry(io, log, &readOperation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, try std.fmt.allocPrint(allocator, "Failed to read {s}", .{filePath})) orelse {
-        return null;
+    const readOperation: ReadOperation(@TypeOf(storage)) = .{ .storage = storage, .filePath = filePath };
+    const errorContext = try std.fmt.allocPrint(allocator, "Failed to read {s}", .{filePath});
+    defer allocator.free(errorContext);
+    const buffer = try retry(allocator, io, log, &readOperation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, errorContext) orelse {
+        return .{ .data = null, .buffer = null };
     };
+    // A successfully deserialized value holds slices into the buffer, so it stays alive until that value is freed;
+    // an error, or a buffer that is not a valid file, frees it here.
+    errdefer allocator.free(buffer);
 
     if (buffer.len < 4) {
         return errors.throwError("File '{s}' is too small. File has {d} bytes, minimum 4.", .{ filePath, buffer.len });
     }
 
     const availableVersions = try allocator.alloc(u32, deserializers.len);
+    defer allocator.free(availableVersions);
     for (deserializers, 0..) |entry, index| {
         availableVersions[index] = entry.version;
     }
@@ -1487,7 +1531,7 @@ pub fn load(
                 };
                 var binaryDeserializer = BinaryDeserializer.init(allocator, payload);
                 const data = try deserializerFunction(allocator, context, binaryDeserializer.asDeserializer());
-                return data;
+                return .{ .data = data, .buffer = buffer };
             }
         }
     }
@@ -1508,7 +1552,7 @@ pub fn load(
             if (findDeserializer(T, ContextT, deserializers, legacyVersion)) |legacyDeserializer| {
                 var binaryDeserializer = BinaryDeserializer.init(allocator, legacyPayload);
                 if (legacyDeserializer(allocator, context, binaryDeserializer.asDeserializer())) |data| {
-                    return data;
+                    return .{ .data = data, .buffer = buffer };
                 }
                 else |_| {
                     // Deserialization failed; treat as corrupted legacy-with-checksum and throw
@@ -1529,7 +1573,38 @@ pub fn load(
     var binaryDeserializer = BinaryDeserializer.init(allocator, payload);
     const data = try deserializerFunction(allocator, context, binaryDeserializer.asDeserializer());
 
-    return data;
+    return .{ .data = data, .buffer = buffer };
+}
+
+//
+// Loads data from storage without handing back the file buffer the returned data may point into (see loadWithBuffer
+// for that). A type with a `fileBuffer: ?[]u8` field takes the buffer, so the slices it kept into it stay valid and
+// its deinit frees it. A type without the field leaves the buffer allocated, so its caller must use loadWithBuffer
+// and free the buffer itself.
+//
+pub fn load(
+    comptime T: type,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    log: ILog,
+    storage: anytype,
+    filePath: []const u8,
+    expectedTypeCode: []const u8,
+    context: anytype,
+    deserializers: []const DeserializerEntry(T, @TypeOf(context)),
+) anyerror!?T {
+    const result = try loadWithBuffer(T, allocator, io, log, storage, filePath, expectedTypeCode, context, deserializers);
+    if (result.data) |data| {
+        if (comptime @typeInfo(T) == .@"struct") {
+            if (comptime @hasField(T, "fileBuffer")) {
+                var owned = data;
+                owned.fileBuffer = result.buffer;
+                return owned;
+            }
+        }
+        return data;
+    }
+    return null;
 }
 
 //
@@ -1554,7 +1629,7 @@ pub fn loadVersion(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage:
     const stream = storage.readStream(allocator, io, log, filePath) catch {
         return null;
     };
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
 
     var versionBuffer: [4]u8 = undefined;
     stream.reader().readSliceAll(&versionBuffer) catch {
@@ -1589,10 +1664,13 @@ pub fn verify(
     storage: anytype,
     filePath: []const u8,
 ) anyerror!IVerifyResult {
-    const readOperation: ReadOperation(@TypeOf(storage)) = .{ .storage = storage, .allocator = allocator, .filePath = filePath };
-    const buffer = try retry(io, log, &readOperation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, try std.fmt.allocPrint(allocator, "Failed to read {s}", .{filePath})) orelse {
+    const readOperation: ReadOperation(@TypeOf(storage)) = .{ .storage = storage, .filePath = filePath };
+    const errorContext = try std.fmt.allocPrint(allocator, "Failed to read {s}", .{filePath});
+    defer allocator.free(errorContext);
+    const buffer = try retry(allocator, io, log, &readOperation, 3, 1_000, 2, SERIALIZED_FILE_TIMEOUT_MS, errorContext) orelse {
         return .{ .valid = false, .size = 0, .@"error" = "File not found or empty" };
     };
+    defer allocator.free(buffer);
 
     const minLength = 4 + TYPE_CODE_LENGTH + 32;
     if (buffer.len < minLength) {

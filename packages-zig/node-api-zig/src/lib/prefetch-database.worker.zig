@@ -1,5 +1,6 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const storage_zig = @import("storage-zig");
@@ -17,9 +18,7 @@ const IStorage = storage_zig.storage.IStorage;
 const walk_directory = storage_zig.walk_directory;
 const walkDirectory = walk_directory.walkDirectory;
 const DirectoryWalker = walk_directory.DirectoryWalker;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const IJobTag = task_queue_zig.types.IJobTag;
-const sendJobProgress = task_queue_zig.job_progress.sendJobProgress;
 const openStorage = open_storage.openStorage;
 const loadMerkleTree = tree.loadMerkleTree;
 const loadDatabaseConfig = api.database_config.loadDatabaseConfig;
@@ -72,10 +71,11 @@ pub const IPrefetchDatabaseResult = struct {
 //
 // Gets the config's origin when it is a non-empty string, and null otherwise.
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse {
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse {
         return null;
     };
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => {
@@ -119,6 +119,16 @@ const MissingFilesIterator = struct {
     walker: ?DirectoryWalker = null,
 
     //
+    // Frees the walk of the directory in progress, if there is one. Safe to call when the iterator is finished.
+    //
+    pub fn deinit(self: *MissingFilesIterator) void {
+        if (self.walker) |*walker| {
+            walker.deinit();
+        }
+        self.walker = null;
+    }
+
+    //
     // Returns the next missing file, or null when every directory has been walked.
     //
     pub fn next(self: *MissingFilesIterator, log: ILog) !?[]const u8 {
@@ -131,12 +141,15 @@ const MissingFilesIterator = struct {
                 self.dirIndex += 1;
             }
             const file = try self.walker.?.next(log) orelse {
-                self.walker = null;
+                // The walk is finished, so the walker's own allocations are freed now rather than at the end of the pass.
+                self.deinit();
                 continue;
             };
             if (!try self.localStorage.fileExists(self.allocator, self.io, file.fileName)) {
                 return file.fileName;
             }
+            // The file the replica already has is skipped, and the path the walk gave for it is this iterator's to free.
+            self.allocator.free(file.fileName);
         }
     }
 };
@@ -164,6 +177,9 @@ const FetchFileTask = struct {
     // Fetches the file, recording the error when it fails.
     //
     fn run(self: *FetchFileTask, io: std.Io, log: ILog) void {
+        // One fetched file's work lives here, including the copy's temporary data, and is freed when the task ends.
+        // TODO: On an S3 origin this also frees the request call that readStream leaves unfreed. It cannot be removed
+        // until that ownership is fixed. See docs/s3-call-ownership-problem.md.
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         self.fetch(arena.allocator(), io, log) catch |err| {
@@ -188,13 +204,12 @@ const FetchFileTask = struct {
         // sync.zig carries a comment about having been bitten by it on a mobile. This is the same
         // mistake in a third place.
         var copyOperation: retry_operations.CopyStreamOperation("async () => {\n        const stream = await originStorage.readStream(filePath);\n        await localStorage.writeStream(filePath, undefined, stream);\n      }") = .{
-            .allocator = allocator,
             .sourceStorage = self.originStorage,
             .destStorage = self.localStorage,
             .fileName = self.filePath,
             .contentType = null,
         };
-        try retry(io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, try std.fmt.allocPrint(allocator, "Failed to prefetch {s}", .{self.filePath}));
+        try retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, try std.fmt.allocPrint(allocator, "Failed to prefetch {s}", .{self.filePath}));
     }
 };
 
@@ -203,6 +218,7 @@ const FetchFileTask = struct {
 //
 fn fetchBatch(allocator: std.mem.Allocator, io: std.Io, log: ILog, originStorage: IStorage, localStorage: IStorage, batch: []const []const u8) !void {
     const tasks = try allocator.alloc(FetchFileTask, batch.len);
+    defer allocator.free(tasks);
     for (batch, tasks) |filePath, *task| {
         task.* = .{
             .originStorage = originStorage,
@@ -227,9 +243,8 @@ fn fetchBatch(allocator: std.mem.Allocator, io: std.Io, log: ILog, originStorage
 //
 // Converts the prefetch result to the JSON value returned as the task output.
 //
-fn prefetchResultToJson(allocator: std.mem.Allocator, result: IPrefetchDatabaseResult) !std.json.Value {
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+fn prefetchResultToJson(allocator: std.mem.Allocator, result: IPrefetchDatabaseResult) ![]const u8 {
+    return std.json.Stringify.valueAlloc(allocator, result, .{});
 }
 
 //
@@ -242,14 +257,20 @@ fn prefetchResultToJson(allocator: std.mem.Allocator, result: IPrefetchDatabaseR
 // The task data and output are JSON values holding IPrefetchDatabaseData and IPrefetchDatabaseResult.
 //
 pub fn prefetchDatabaseHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    const data = try std.json.parseFromValueLeaky(IPrefetchDatabaseData, allocator, taskData, .{ .ignore_unknown_fields = true });
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = try std.json.parseFromValue(IPrefetchDatabaseData, allocator, taskData, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
@@ -259,7 +280,9 @@ pub fn prefetchDatabaseHandler(
     // Each stage before the first progress message is logged. In the Release iOS app smoke job scenario 58's prefetch logged
     // "Filling in" and then nothing for three minutes, never reaching that message, which left no way to tell a task that never
     // started from one stuck opening the replica or the origin.
-    log.verbose(try std.fmt.allocPrint(allocator, "Prefetch started for \"{s}\"", .{data.databasePath}));
+    const startedMessage = try std.fmt.allocPrint(allocator, "Prefetch started for \"{s}\"", .{data.databasePath});
+    defer allocator.free(startedMessage);
+    log.verbose(startedMessage);
 
     //
     // Nothing to fetch is a result, not a failure, and both of the ways of having nothing to fetch
@@ -274,26 +297,47 @@ pub fn prefetchDatabaseHandler(
     //
     // Check whether this is a partial database. Skip immediately for full databases.
     //
-    const local = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, null, null, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    var local = try openStorage(allocator, io, log, base_dir, data.databasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer local.deinit(allocator);
     const localStorage = local.storage;
     const rawStorage = local.rawStorage;
-    log.verbose(try std.fmt.allocPrint(allocator, "Prefetch opened the replica \"{s}\"", .{data.databasePath}));
-    const merkleTree = try loadMerkleTree(allocator, io, log, localStorage);
+    const replicaMessage = try std.fmt.allocPrint(allocator, "Prefetch opened the replica \"{s}\"", .{data.databasePath});
+    defer allocator.free(replicaMessage);
+    log.verbose(replicaMessage);
+    var merkleTree = try loadMerkleTree(allocator, io, log, localStorage);
+    // The tree and every node and string it was deserialized into belong to this handler.
+    defer if (merkleTree) |*loadedTree| loadedTree.deinit(allocator);
     if (merkleTree == null or !media_file_database.isPartialDatabase(merkleTree.?.databaseMetadata)) {
-        return prefetchResultToJson(allocator, nothingToFetch);
+        return try prefetchResultToJson(allocator, nothingToFetch);
     }
 
     //
     // Load the database config to find the origin URL.
     //
     const config = try loadDatabaseConfig(allocator, io, log, rawStorage);
+    defer {
+        if (config) |configParsed| {
+            configParsed.deinit();
+        }
+    }
     const origin = configOrigin(config) orelse {
-        return prefetchResultToJson(allocator, nothingToFetch);
+        return try prefetchResultToJson(allocator, nothingToFetch);
     };
 
-    log.verbose(try std.fmt.allocPrint(allocator, "Prefetch opening the origin {s}", .{origin}));
-    const originStorage = (try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), origin, null, null, context.nativeCaller)).storage;
-    log.verbose(try std.fmt.allocPrint(allocator, "Prefetch opened the origin {s}", .{origin}));
+    const openingOriginMessage = try std.fmt.allocPrint(allocator, "Prefetch opening the origin {s}", .{origin});
+    defer allocator.free(openingOriginMessage);
+    log.verbose(openingOriginMessage);
+    var originOpened = try openStorage(allocator, io, log, base_dir, origin, null, null, native_caller);
+    // The origin's result owns its storage objects, keys and S3 client, released like the replica's.
+    defer originOpened.deinit(allocator);
+    const originStorage = originOpened.storage;
+    const openedOriginMessage = try std.fmt.allocPrint(allocator, "Prefetch opened the origin {s}", .{origin});
+    defer allocator.free(openedOriginMessage);
+    log.verbose(openedOriginMessage);
 
     var missingFiles: MissingFilesIterator = .{
         .allocator = allocator,
@@ -301,6 +345,8 @@ pub fn prefetchDatabaseHandler(
         .originStorage = originStorage,
         .localStorage = localStorage,
     };
+    // The walk in progress owns the paths it has not yielded yet, so it is finished with on every way out of the pass.
+    defer missingFiles.deinit();
 
     var filesFetched: u64 = 0;
     var filesStillMissing: u64 = 0;
@@ -308,14 +354,33 @@ pub fn prefetchDatabaseHandler(
     // The job the interface lists. Sent before the walk starts, because walking the origin is itself
     // minutes of work on a mobile and a job that appears only once bytes move looks like nothing is
     // happening.
-    try sendJobProgress(allocator, io, log, context, data.job, runStartedAt, null);
+    if (data.job) |job_tag| {
+        try services.sendEvent(io, allocator, .{
+            .type = "job-progress",
+            .job = .{
+                .id = job_tag.id,
+                .name = job_tag.name,
+                .cancelSource = job_tag.cancelSource,
+            },
+            .startedAt = runStartedAt,
+            .progressMessage = @as(?[]const u8, null),
+        });
+    }
 
     //
     // Fetch missing files PREFETCH_CONCURRENCY at a time without accumulating them in memory.
     //
     var batches = batchGenerator([]const u8, allocator, &missingFiles, PREFETCH_CONCURRENCY);
     while (try batches.next(log)) |batch| {
-        if (context.isCancelled(io, allocator)) {
+        // The batch and every path in it were allocated for this pass. The paths are the walk's and were handed over to the
+        // batch, so they are freed once the batch has been fetched (or is left behind by a cancellation).
+        defer {
+            for (batch) |filePath| {
+                allocator.free(filePath);
+            }
+            allocator.free(batch);
+        }
+        if (services.isCancelled(io, allocator)) {
             // The batch was drawn from the walk and is not going to be fetched, so it is left behind.
             // Reporting it is what stops the loop reading a cancelled pass as a finished one.
             filesStillMissing += batch.len;
@@ -324,10 +389,23 @@ pub fn prefetchDatabaseHandler(
         try fetchBatch(allocator, io, log, originStorage, localStorage, batch);
         filesFetched += batch.len;
 
-        try sendJobProgress(allocator, io, log, context, data.job, runStartedAt, try std.fmt.allocPrint(allocator, "{d} files fetched", .{filesFetched}));
+        if (data.job) |job_tag| {
+            const progressMessage = try std.fmt.allocPrint(allocator, "{d} files fetched", .{filesFetched});
+            defer allocator.free(progressMessage);
+            try services.sendEvent(io, allocator, .{
+                .type = "job-progress",
+                .job = .{
+                    .id = job_tag.id,
+                    .name = job_tag.name,
+                    .cancelSource = job_tag.cancelSource,
+                },
+                .startedAt = runStartedAt,
+                .progressMessage = progressMessage,
+            });
+        }
     }
 
-    return prefetchResultToJson(allocator, .{
+    return try prefetchResultToJson(allocator, .{
         .filesFetched = filesFetched,
         .filesStillMissing = filesStillMissing,
     });

@@ -33,6 +33,15 @@ pub const IBuiltInToolVersions = struct {
 
     // The ffprobe version.
     ffprobe: []const u8,
+
+    //
+    // Frees the three version strings.
+    //
+    pub fn deinit(self: IBuiltInToolVersions, allocator: std.mem.Allocator) void {
+        allocator.free(self.magick);
+        allocator.free(self.ffmpeg);
+        allocator.free(self.ffprobe);
+    }
 };
 
 //
@@ -60,9 +69,11 @@ fn text(allocator: std.mem.Allocator, comptime fmt: []const u8, args: anytype) !
 // The version a check of a tool built into the program read from it. The tools are compiled into the program, so they
 // cannot be missing: a tool that did not run throws with the error of its check.
 //
-fn builtInVersion(status: anytype) ![]const u8 {
+fn builtInVersion(allocator: std.mem.Allocator, status: anytype) ![]const u8 {
     if (!status.available) {
-        return utils.errors.throwError("{s}", .{status.@"error".?});
+        const errorText = status.@"error".?;
+        defer allocator.free(errorText);
+        return utils.errors.throwError("{s}", .{errorText});
     }
     return status.version.?;
 }
@@ -73,9 +84,9 @@ fn builtInVersion(status: anytype) ![]const u8 {
 //
 pub fn getBuiltInToolVersions(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner) !IBuiltInToolVersions {
     return .{
-        .magick = try builtInVersion(try Image.verifyImageMagick(allocator, io, log, toolRunner)),
-        .ffmpeg = try builtInVersion(try Video.verifyFfmpeg(allocator, io, log, toolRunner)),
-        .ffprobe = try builtInVersion(try Video.verifyFfprobe(allocator, io, log, toolRunner)),
+        .magick = try builtInVersion(allocator, try Image.verifyImageMagick(allocator, io, log, toolRunner)),
+        .ffmpeg = try builtInVersion(allocator, try Video.verifyFfmpeg(allocator, io, log, toolRunner)),
+        .ffprobe = try builtInVersion(allocator, try Video.verifyFfprobe(allocator, io, log, toolRunner)),
     };
 }
 
@@ -94,9 +105,12 @@ pub fn toolsCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRun
 //
 fn listTools(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner) !void {
     log.info("");
-    log.info(try pc.bold(allocator, "📦 Media Processing Tools\n"));
+    const message_108_1 = try pc.bold(allocator, "📦 Media Processing Tools\n");
+    defer allocator.free(message_108_1);
+    log.info(message_108_1);
 
     const versions = try getBuiltInToolVersions(allocator, io, log, toolRunner);
+    defer versions.deinit(allocator);
 
     const toolEntries = [_]IToolEntry{
         .{
@@ -116,14 +130,26 @@ fn listTools(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: In
         },
     };
 
-    log.info(try pc.bold(allocator, "Built into psi:"));
+    const message_131_1 = try pc.bold(allocator, "Built into psi:");
+    defer allocator.free(message_131_1);
+    log.info(message_131_1);
     log.info("");
 
     for (toolEntries) |tool| {
-        log.info(try text(allocator, "{s}: {s}", .{ try pc.bold(allocator, tool.name), try pc.green(allocator, try text(allocator, "v{s}", .{tool.version})) }));
-        log.info(try text(allocator, "   {s}", .{tool.description}));
+        const message_135_1 = try pc.bold(allocator, tool.name);
+        defer allocator.free(message_135_1);
+        const message_135_2 = try text(allocator, "v{s}", .{tool.version});
+        defer allocator.free(message_135_2);
+        const message_135_3 = try pc.green(allocator, message_135_2);
+        defer allocator.free(message_135_3);
+        const message_135_4 = try text(allocator, "{s}: {s}", .{ message_135_1, message_135_3 });
+        defer allocator.free(message_135_4);
+        log.info(message_135_4);
+        const message_136_1 = try text(allocator, "   {s}", .{tool.description});
+        defer allocator.free(message_136_1);
+        log.info(message_136_1);
         log.info("");
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

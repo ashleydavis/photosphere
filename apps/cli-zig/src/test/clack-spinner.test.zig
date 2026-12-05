@@ -1,5 +1,6 @@
 const std = @import("std");
 const cli = @import("cli-zig");
+const helpers = @import("test-helpers.zig");
 
 const prompts = cli.prompts;
 
@@ -8,13 +9,13 @@ const prompts = cli.prompts;
 //
 
 test "the spinner hides the cursor, animates its frames and ends with the submit symbol" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var output = std.Io.Writer.Allocating.init(allocator);
-    const input = try @import("test-helpers.zig").chunkedInput(allocator, &.{});
+    defer output.deinit();
+    const input = try helpers.chunkedInput(allocator, &.{});
+    defer helpers.freeChunkedInput(allocator, input);
 
     const spin = try prompts.spinner(allocator, std.testing.io, .{
         .common = .{
@@ -24,6 +25,7 @@ test "the spinner hides the cursor, animates its frames and ends with the submit
         .frames = &.{ "A", "B" },
         .delay = 10,
     });
+    defer prompts.spinner_module.deinitSpinner(allocator, spin);
     try spin.start("Waiting...");
     while (std.mem.indexOf(u8, output.written(), "B  Waiting") == null) {
         try std.testing.io.sleep(.fromMilliseconds(5), .awake);
@@ -38,20 +40,21 @@ test "the spinner hides the cursor, animates its frames and ends with the submit
     try std.testing.expect(std.mem.indexOf(u8, written, "A  Waiting\x1b[999D\x1b[JB  Waiting") != null);
     // stop: the submit symbol and the message, then the cursor is shown again (unblock).
     const ending = try std.fmt.allocPrint(allocator, "{s}  Done\n\x1b[?25h", .{prompts.common.S_STEP_SUBMIT()});
+    defer allocator.free(ending);
     try std.testing.expect(std.mem.endsWith(u8, written, ending));
     try std.testing.expect(!spin.isCancelled());
 }
 
 test "the spinner stops with the cancel symbol for code 1 and the error symbol otherwise" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
-    const input = try @import("test-helpers.zig").chunkedInput(allocator, &.{});
+    const input = try helpers.chunkedInput(allocator, &.{});
+    defer helpers.freeChunkedInput(allocator, input);
 
     for ([_]u8{ 1, 2 }) |code| {
         var output = std.Io.Writer.Allocating.init(allocator);
+        defer output.deinit();
         const spin = try prompts.spinner(allocator, std.testing.io, .{
             .common = .{
                 .input = input,
@@ -59,9 +62,12 @@ test "the spinner stops with the cancel symbol for code 1 and the error symbol o
             },
             .delay = 1000,
         });
+        defer prompts.spinner_module.deinitSpinner(allocator, spin);
         try spin.start("Working");
         try spin.stop("Stopped", code);
         const symbol = if (code == 1) prompts.common.S_STEP_CANCEL() else prompts.common.S_STEP_ERROR();
-        try std.testing.expect(std.mem.endsWith(u8, output.written(), try std.fmt.allocPrint(allocator, "{s}  Stopped\n\x1b[?25h", .{symbol})));
+        const expected = try std.fmt.allocPrint(allocator, "{s}  Stopped\n\x1b[?25h", .{symbol});
+        defer allocator.free(expected);
+        try std.testing.expect(std.mem.endsWith(u8, output.written(), expected));
     }
 }

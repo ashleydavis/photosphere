@@ -46,11 +46,22 @@ pub const IFileToStore = struct {
 // contents, recording the given asset ids as deleted (none when empty). The tree is saved to `.db/files.dat`.//
 pub fn fillDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, databaseId: []const u8, files: []const IFileToStore, deletedAssetIds: []const []const u8) !void {
     var tree = merkle_tree.createTree(databaseId);
+    defer tree.deinit(allocator);
+    // The hashes the tree borrows from, which its deinit does not free.
+    var hashes: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (hashes.items) |hash| {
+            allocator.free(hash);
+        }
+        hashes.deinit(allocator);
+    }
     for (files) |file| {
         try storage.write(allocator, io, file.name, "image/jpeg", file.contents);
+        const hash = try hashOf(allocator, file.contents);
+        try hashes.append(allocator, hash);
         tree = try merkle_tree.addItem(allocator, &tree, .{
             .name = file.name,
-            .hash = try hashOf(allocator, file.contents),
+            .hash = hash,
             .length = file.contents.len,
             .lastModified = 1767225600000, // 2026-01-01T00:00:00.000Z
         });
@@ -60,7 +71,7 @@ pub fn fillDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage
     if (deletedAssetIds.len > 0) {
         const deleted = try allocator.alloc(BsonValue, deletedAssetIds.len);
         for (deletedAssetIds, 0..) |assetId, index| {
-            deleted[index] = .{ .string = assetId };
+            deleted[index] = .{ .string = try allocator.dupe(u8, assetId) };
         }
         try databaseMetadata.put(allocator, "deletedAssetIds", .{ .array = deleted });
     }
@@ -85,14 +96,46 @@ pub fn filesNamed(allocator: std.mem.Allocator, fileNames: []const []const u8) !
 }
 
 //
-// A bson database for a push to flush, commit and remove deleted assets' records from: a real BsonDatabase over its own empty store, as pushFiles takes a BsonDatabase.
+// A bson database for a push to flush, commit and remove deleted assets' records from: a real BsonDatabase over its own empty
+// store, as pushFiles takes a BsonDatabase, and the generators it reads ids and time from.
 //
-pub fn makeBsonDatabase(allocator: std.mem.Allocator, storage: IStorage) !*BsonDatabase {
+pub const BsonDatabaseFixture = struct {
+    // The database pushFiles takes.
+    database: *BsonDatabase,
+
+    // Deterministic uuids, which the database reads through the interface it kept.
+    uuidGenerator: *node_utils.test_uuid_generator.TestUuidGenerator,
+
+    // Deterministic time, which the database reads through the interface it kept.
+    timestampProvider: *node_utils.test_timestamp_provider.TestTimestampProvider,
+
+    //
+    // Frees the database's caches and the generators it read from.
+    //
+    pub fn deinit(self: *BsonDatabaseFixture, allocator: std.mem.Allocator) void {
+        self.database.deinit();
+        self.uuidGenerator.deinit(allocator);
+        allocator.destroy(self.uuidGenerator);
+        allocator.destroy(self.timestampProvider);
+    }
+};
+
+//
+// Makes a bson database fixture over the given storage.
+//
+pub fn makeBsonDatabase(allocator: std.mem.Allocator, storage: IStorage) !BsonDatabaseFixture {
     const uuidGenerator = try allocator.create(node_utils.test_uuid_generator.TestUuidGenerator);
+    errdefer allocator.destroy(uuidGenerator);
     uuidGenerator.* = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    errdefer uuidGenerator.deinit(allocator);
     const timestampProvider = try allocator.create(node_utils.test_timestamp_provider.TestTimestampProvider);
+    errdefer allocator.destroy(timestampProvider);
     timestampProvider.* = .{};
-    return BsonDatabase.init(allocator, storage, ".db/bson", uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    return .{
+        .database = try BsonDatabase.init(allocator, storage, ".db/bson", uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider()),
+        .uuidGenerator = uuidGenerator,
+        .timestampProvider = timestampProvider,
+    };
 }
 
 //
@@ -123,6 +166,15 @@ pub const Capture = struct {
     }
 
     //
+    // Stops capturing the console and frees what it captured.
+    //
+    pub fn deinit(self: *Capture) void {
+        self.stop();
+        self.stdout.deinit();
+        self.stderr.deinit();
+    }
+
+    //
     // The lines written to stdout that start with the prefix.
     //
     pub fn linesStartingWith(self: *Capture, allocator: std.mem.Allocator, prefix: []const u8) ![]const []const u8 {
@@ -133,7 +185,7 @@ pub const Capture = struct {
                 try lines.append(allocator, line);
             }
         }
-        return lines.items;
+        return lines.toOwnedSlice(allocator);
     }
 };
 
@@ -464,6 +516,36 @@ pub const SpyStorage = struct {
     }
 
     //
+    // Frees every path, hash and call it recorded.
+    //
+    pub fn deinit(self: *SpyStorage, allocator: std.mem.Allocator) void {
+        for (self.declaredLengths.keys()) |key| {
+            allocator.free(key);
+        }
+        self.declaredLengths.deinit(allocator);
+        for (self.hashesWrittenWith.keys(), self.hashesWrittenWith.values()) |key, hash| {
+            allocator.free(key);
+            allocator.free(hash);
+        }
+        self.hashesWrittenWith.deinit(allocator);
+        for (self.readStreamPaths.items) |path| {
+            allocator.free(path);
+        }
+        self.readStreamPaths.deinit(allocator);
+        for (self.askedAbout.items) |path| {
+            allocator.free(path);
+        }
+        self.askedAbout.deinit(allocator);
+        for (self.writeStreamCalls.items) |call| {
+            allocator.free(call.filePath);
+            if (call.contentType) |contentType| {
+                allocator.free(contentType);
+            }
+        }
+        self.writeStreamCalls.deinit(allocator);
+    }
+
+    //
     // Passes isEmpty through.
     //
     pub fn isEmpty(self: *SpyStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
@@ -512,9 +594,19 @@ pub const SpyStorage = struct {
     // Records the declared length and the hash, then passes the write through.
     //
     pub fn writeStreamHashed(self: *SpyStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64, sha256: []const u8) !bool {
-        const ownedPath = try self.allocator.dupe(u8, filePath);
-        try self.declaredLengths.put(self.allocator, ownedPath, contentLength);
-        try self.hashesWrittenWith.put(self.allocator, ownedPath, try self.allocator.dupe(u8, sha256));
+        if (self.declaredLengths.getPtr(filePath)) |existing| {
+            existing.* = contentLength;
+        }
+        else {
+            try self.declaredLengths.put(self.allocator, try self.allocator.dupe(u8, filePath), contentLength);
+        }
+        if (self.hashesWrittenWith.getPtr(filePath)) |existing| {
+            self.allocator.free(existing.*);
+            existing.* = try self.allocator.dupe(u8, sha256);
+        }
+        else {
+            try self.hashesWrittenWith.put(self.allocator, try self.allocator.dupe(u8, filePath), try self.allocator.dupe(u8, sha256));
+        }
         const verified = try self.inner.writeStreamHashed(allocator, io, filePath, contentType, inputStream, contentLength, sha256);
         return self.verifiesWhatItWrites orelse verified;
     }
@@ -713,10 +805,30 @@ pub const SettableTimestampProvider = struct {
 };
 
 //
+// A test uuid generator and the block that owns it, so a caller that only needs the interface can free the generator.
+//
+pub const UuidGeneratorOwner = struct {
+    // The generator the interface points at.
+    generator: *node_utils.test_uuid_generator.TestUuidGenerator,
+
+    // The interface to hand to the code under test.
+    interface: utils.uuid_generator.IUuidGenerator,
+
+    //
+    // Frees the generator and the paths it holds.
+    //
+    pub fn deinit(self: *UuidGeneratorOwner, allocator: std.mem.Allocator) void {
+        self.generator.deinit(allocator);
+        allocator.destroy(self.generator);
+    }
+};
+
+//
 // A uuid generator for a test.
 //
-pub fn testUuidGenerator(allocator: std.mem.Allocator) !utils.uuid_generator.IUuidGenerator {
+pub fn testUuidGenerator(allocator: std.mem.Allocator) !UuidGeneratorOwner {
     const uuidGenerator = try allocator.create(node_utils.test_uuid_generator.TestUuidGenerator);
+    errdefer allocator.destroy(uuidGenerator);
     uuidGenerator.* = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
-    return uuidGenerator.uuidGenerator();
+    return .{ .generator = uuidGenerator, .interface = uuidGenerator.uuidGenerator() };
 }

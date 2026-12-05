@@ -20,7 +20,9 @@ pub fn getFileInfo(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: I
     // ImageMagick cannot read a HEIC, so its size comes from ffprobe. Every HEIC in an iPhone's library failed validation without this.
     if (heic.isHeicContentType(contentType)) {
         return heic.getHeicInfo(allocator, io, log, tools, filePath) catch |err| {
-            return errors.throwError("Failed to get image info for {s}: {s}\n{s}", .{ filePath, try utils.errors.errorToString(allocator, err), @errorName(err) });
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to get image info for {s}: {s}\n{s}", .{ filePath, reason, @errorName(err) });
         };
     }
     if (std.mem.startsWith(u8, contentType, "image/")) {
@@ -28,13 +30,17 @@ pub fn getFileInfo(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: I
         return image.getInfo(allocator, io, log, tools) catch |err| {
             // The stack goes in because the message alone does not say where the failure came from.
             // (Zig: the error name stands in for the stack.)
-            return errors.throwError("Failed to get image info for {s}: {s}\n{s}", .{ filePath, try utils.errors.errorToString(allocator, err), @errorName(err) });
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to get image info for {s}: {s}\n{s}", .{ filePath, reason, @errorName(err) });
         };
     }
     else if (std.mem.startsWith(u8, contentType, "video/")) {
         var video = Video.init(filePath);
         return video.getInfo(allocator, io, log, tools) catch |err| {
-            return errors.throwError("Failed to get video info for {s}: {s}\n{s}", .{ filePath, try utils.errors.errorToString(allocator, err), @errorName(err) });
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to get video info for {s}: {s}\n{s}", .{ filePath, reason, @errorName(err) });
         };
     }
 

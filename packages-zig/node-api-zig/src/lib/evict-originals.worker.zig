@@ -1,10 +1,10 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const storage_zig = @import("storage-zig");
 const merkle_tree_zig = @import("merkle-tree-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const open_storage = @import("open-storage.zig");
 const database_base_dir = @import("database-base-dir.zig");
@@ -15,13 +15,13 @@ const IStorage = storage_zig.storage.IStorage;
 const IMerkleTree = merkle_tree_zig.merkle_tree.IMerkleTree;
 const SortNode = merkle_tree_zig.merkle_tree.SortNode;
 const iterateLeaves = merkle_tree_zig.merkle_tree.iterateLeaves;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const IEvictionCandidate = api.retention_policy.IEvictionCandidate;
 const IRetentionContext = api.retention_policy.IRetentionContext;
 const RetentionPolicy = api.retention_policy.RetentionPolicy;
 const ACTIVE_RETENTION_POLICY = api.retention_policy.ACTIVE_RETENTION_POLICY;
 const loadDatabaseConfig = api.database_config.loadDatabaseConfig;
 const openStorage = open_storage.openStorage;
+const closeStorage = open_storage.closeStorage;
 const loadMerkleTree = tree.loadMerkleTree;
 const saveMerkleTree = tree.saveMerkleTree;
 
@@ -93,6 +93,13 @@ pub const LocalFileMap = std.StringArrayHashMapUnmanaged(ILocalFile);
 //
 fn indexTreeFiles(allocator: std.mem.Allocator, merkleTree: ?IMerkleTree, prefixes: []const []const u8) !LocalFileMap {
     var files: LocalFileMap = .empty;
+    errdefer {
+        var iterator = files.iterator();
+        while (iterator.next()) |entry| {
+            allocator.free(entry.value_ptr.contentHash);
+        }
+        files.deinit(allocator);
+    }
     const foundTree = merkleTree orelse {
         return files;
     };
@@ -117,8 +124,10 @@ fn indexTreeFiles(allocator: std.mem.Allocator, merkleTree: ?IMerkleTree, prefix
         if (!hasPrefix) {
             continue;
         }
+        const contentHash = try utils.hex.toHex(allocator, leafContentHash);
+        errdefer allocator.free(contentHash);
         try files.put(allocator, leafName, .{
-            .contentHash = try utils.hex.toHex(allocator, leafContentHash),
+            .contentHash = contentHash,
             .sizeBytes = @floatFromInt(leaf.size),
             .lastModifiedMs = if (leaf.lastModified) |lastModified| @floatFromInt(lastModified) else 0,
         });
@@ -142,7 +151,9 @@ pub fn getDeviceFreeBytes(allocator: std.mem.Allocator, io: std.Io, databasePath
 
     // A database directory that does not exist yet still sits on a filesystem, and that filesystem
     // is the one that can run out of space, so the nearest existing ancestor is what to measure.
-    var candidatePath = try node_utils.path.resolve(allocator, io, localPath);
+    const resolvedPath = try node_utils.path.resolve(allocator, io, localPath);
+    defer allocator.free(resolvedPath);
+    var candidatePath = resolvedPath;
     while (true) {
         if (node_utils.node_fs.statfsPath(allocator, candidatePath)) |stats| {
             return @as(f64, @floatFromInt(stats.bavail)) * @as(f64, @floatFromInt(stats.bsize));
@@ -170,7 +181,7 @@ pub fn buildEvictionCandidates(
     originFiles: LocalFileMap,
 ) ![]IEvictionCandidate {
     var candidates: std.ArrayList(IEvictionCandidate) = .empty;
-
+    errdefer candidates.deinit(allocator);
     for (localFiles.keys(), localFiles.values()) |name, localFile| {
         if (!std.mem.startsWith(u8, name, "asset/")) {
             continue;
@@ -189,7 +200,7 @@ pub fn buildEvictionCandidates(
         });
     }
 
-    return candidates.items;
+    return try candidates.toOwnedSlice(allocator);
 }
 
 //
@@ -207,10 +218,11 @@ fn deleteIfPresent(allocator: std.mem.Allocator, io: std.Io, storage: IStorage, 
 //
 // Gets `config?.origin` when it is a non-empty string (null otherwise).
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse {
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse {
         return null;
     };
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => {
@@ -229,11 +241,10 @@ fn configOrigin(config: ?std.json.Value) ?[]const u8 {
 //
 // Converts the eviction result to the JSON value returned as the task output.
 //
-fn evictResultToJson(allocator: std.mem.Allocator, result: IEvictOriginalsResult) !std.json.Value {
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{
+fn evictResultToJson(allocator: std.mem.Allocator, result: IEvictOriginalsResult) ![]const u8 {
+    return std.json.Stringify.valueAlloc(allocator, result, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
 }
 
 //
@@ -241,30 +252,46 @@ fn evictResultToJson(allocator: std.mem.Allocator, result: IEvictOriginalsResult
 // (Zig: the task data and output are JSON values holding IEvictOriginalsData and IEvictOriginalsResult.)
 //
 pub fn evictOriginalsHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    const data = std.json.parseFromValueLeaky(IEvictOriginalsData, allocator, taskData, .{
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = std.json.parseFromValue(IEvictOriginalsData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The evict-originals task data is not valid: databasePath and sessionId must be strings, and localOriginalBudgetBytes must be a number", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
 
-    const local = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, null, null, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    var local = try openStorage(allocator, io, log, base_dir, data.databasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer local.deinit(allocator);
     const localStorage = local.storage;
     const localRawStorage = local.rawStorage;
 
     const config = try loadDatabaseConfig(allocator, io, log, localRawStorage);
+    defer {
+        if (config) |configParsed| {
+            configParsed.deinit();
+        }
+    }
     const origin = configOrigin(config) orelse {
         // With nowhere to fetch an evicted original back from, dropping it would lose it.
-        return evictResultToJson(allocator, .{
+        return try evictResultToJson(allocator, .{
             .evictedAssetIds = &.{},
             .freedBytes = 0,
             .skippedReason = "no origin configured",
@@ -272,26 +299,48 @@ pub fn evictOriginalsHandler(
     };
 
     var localMerkleTree = try loadMerkleTree(allocator, io, log, localStorage) orelse {
-        return evictResultToJson(allocator, .{
+        return try evictResultToJson(allocator, .{
             .evictedAssetIds = &.{},
             .freedBytes = 0,
             .skippedReason = "no local merkle tree",
         });
     };
+    defer localMerkleTree.deinit(allocator);
 
-    const originStorage = (try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), origin, null, null, context.nativeCaller)).storage;
-    const originMerkleTree = try loadMerkleTree(allocator, io, log, originStorage) orelse {
-        return evictResultToJson(allocator, .{
+    var originOpened = try openStorage(allocator, io, log, base_dir, origin, null, null, native_caller);
+    // The origin's result owns its storage objects, keys and S3 client, released like the local one's.
+    defer originOpened.deinit(allocator);
+    const originStorage = originOpened.storage;
+    var originMerkleTree = try loadMerkleTree(allocator, io, log, originStorage) orelse {
+        const reason = try std.fmt.allocPrint(allocator, "origin not accessible ({s})", .{origin});
+        defer allocator.free(reason);
+        return try evictResultToJson(allocator, .{
             .evictedAssetIds = &.{},
             .freedBytes = 0,
-            .skippedReason = try std.fmt.allocPrint(allocator, "origin not accessible ({s})", .{origin}),
+            .skippedReason = reason,
         });
     };
+    defer originMerkleTree.deinit(allocator);
 
-    const localFiles = try indexTreeFiles(allocator, localMerkleTree, &.{ "asset/", "display/" });
-    const originFiles = try indexTreeFiles(allocator, originMerkleTree, &.{ "asset/", "display/" });
+    var localFiles = try indexTreeFiles(allocator, localMerkleTree, &.{ "asset/", "display/" });
+    defer {
+        var iterator = localFiles.iterator();
+        while (iterator.next()) |entry| {
+            allocator.free(entry.value_ptr.contentHash);
+        }
+        localFiles.deinit(allocator);
+    }
+    var originFiles = try indexTreeFiles(allocator, originMerkleTree, &.{ "asset/", "display/" });
+    defer {
+        var iterator = originFiles.iterator();
+        while (iterator.next()) |entry| {
+            allocator.free(entry.value_ptr.contentHash);
+        }
+        originFiles.deinit(allocator);
+    }
 
     const candidates = try buildEvictionCandidates(allocator, localFiles, originFiles);
+    defer allocator.free(candidates);
 
     var totalLocalOriginalBytes: f64 = 0;
     for (candidates) |candidate| {
@@ -311,7 +360,9 @@ pub fn evictOriginalsHandler(
     } else ACTIVE_RETENTION_POLICY;
 
     const selectedAssetIds = try policy.selectForEviction(allocator, candidates, retentionContext);
+    defer allocator.free(selectedAssetIds);
     var confirmedAssetIds: std.StringHashMapUnmanaged(void) = .empty;
+    defer confirmedAssetIds.deinit(allocator);
     for (candidates) |candidate| {
         if (candidate.confirmedOnOrigin) {
             try confirmedAssetIds.put(allocator, candidate.assetId, {});
@@ -319,10 +370,11 @@ pub fn evictOriginalsHandler(
     }
 
     var evictedAssetIds: std.ArrayList([]const u8) = .empty;
+    defer evictedAssetIds.deinit(allocator);
     var freedBytes: f64 = 0;
 
     for (selectedAssetIds) |assetId| {
-        if (context.isCancelled(io, allocator)) {
+        if (services.isCancelled(io, allocator)) {
             break;
         }
 
@@ -330,16 +382,20 @@ pub fn evictOriginalsHandler(
         // selected an unconfirmed asset would delete the user's only copy, so it is checked here as
         // well as inside every policy.
         if (!confirmedAssetIds.contains(assetId)) {
-            log.err(try std.fmt.allocPrint(allocator, "Retention policy selected asset {s} for eviction, but the origin does not hold a matching original. Keeping it.", .{assetId}));
+            const message = try std.fmt.allocPrint(allocator, "Retention policy selected asset {s} for eviction, but the origin does not hold a matching original. Keeping it.", .{assetId});
+            defer allocator.free(message);
+            log.err(message);
             continue;
         }
 
         const originalName = try std.fmt.allocPrint(allocator, "asset/{s}", .{assetId});
+        defer allocator.free(originalName);
         freedBytes += try deleteIfPresent(allocator, io, localStorage, originalName, if (localFiles.get(originalName)) |localFile| localFile.sizeBytes else 0);
 
         // The display copy goes only if the origin holds a matching one of its own. Thumbnails and
         // micro thumbnails are never touched: they are what keeps the gallery usable offline.
         const displayName = try std.fmt.allocPrint(allocator, "display/{s}", .{assetId});
+        defer allocator.free(displayName);
         const localDisplay = localFiles.get(displayName);
         const originDisplay = originFiles.get(displayName);
         if (localDisplay != null and originDisplay != null and std.mem.eql(u8, localDisplay.?.contentHash, originDisplay.?.contentHash)) {
@@ -353,18 +409,17 @@ pub fn evictOriginalsHandler(
         // Originals are now missing locally and are fetched from the origin on demand, which is
         // exactly what partial means. Recording it is what makes reads lazy and stops verify
         // treating the absent files as damage.
-        var databaseMetadata = if (localMerkleTree.databaseMetadata) |existing|
-            try media_file_database.copyDatabaseMetadata(allocator, existing)
-        else
-            try media_file_database.emptyDatabaseMetadata(allocator);
+        if (localMerkleTree.databaseMetadata == null) {
+            localMerkleTree.databaseMetadata = try media_file_database.emptyDatabaseMetadata(allocator);
+        }
+        var databaseMetadata = &localMerkleTree.databaseMetadata.?;
         try databaseMetadata.put(allocator, "isPartial", .{
             .boolean = true,
         });
-        localMerkleTree.databaseMetadata = databaseMetadata;
         try saveMerkleTree(allocator, io, log, &localMerkleTree, localStorage);
     }
 
-    return evictResultToJson(allocator, .{
+    return try evictResultToJson(allocator, .{
         .evictedAssetIds = evictedAssetIds.items,
         .freedBytes = freedBytes,
         .skippedReason = null,

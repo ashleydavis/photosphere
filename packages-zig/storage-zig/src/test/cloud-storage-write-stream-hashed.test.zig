@@ -31,16 +31,45 @@ const FakeClient = struct {
     // The input of each command the storage sent, in the same order.
     inputs: std.ArrayList(S3Command),
 
+    // Copies of the checksums the storage allocated and freed, kept with the recorded commands.
+    ownedStrings: std.ArrayList([]const u8),
+
     // Answers each command.
     handler: Handler,
+
+    //
+    // Frees the recorded commands and the copies of their checksums.
+    //
+    fn deinit(client: *FakeClient) void {
+        for (client.ownedStrings.items) |text| {
+            client.allocator.free(text);
+        }
+        client.ownedStrings.deinit(client.allocator);
+        client.sent.deinit(client.allocator);
+        client.inputs.deinit(client.allocator);
+    }
 
     //
     // Records the command and answers it with the handler.
     //
     fn send(context: *anyopaque, command: S3Command) anyerror!S3CommandOutput {
         const client: *FakeClient = @ptrCast(@alignCast(context));
+        var recorded = command;
+        switch (command) {
+            .PutObjectCommand => |input| {
+                const body = try client.allocator.dupe(u8, input.Body);
+                try client.ownedStrings.append(client.allocator, body);
+                recorded.PutObjectCommand.Body = body;
+                if (input.ChecksumSHA256) |checksum| {
+                    const copy = try client.allocator.dupe(u8, checksum);
+                    try client.ownedStrings.append(client.allocator, copy);
+                    recorded.PutObjectCommand.ChecksumSHA256 = copy;
+                }
+            },
+            else => {},
+        }
         try client.sent.append(client.allocator, @tagName(command));
-        try client.inputs.append(client.allocator, command);
+        try client.inputs.append(client.allocator, recorded);
         return client.handler(@tagName(command));
     }
 };
@@ -53,6 +82,7 @@ fn createStorage(allocator: std.mem.Allocator, client: *FakeClient, handler: Han
         .allocator = allocator,
         .sent = .empty,
         .inputs = .empty,
+        .ownedStrings = .empty,
         .handler = handler,
     };
     var storage = CloudStorage.init("s3:", null);
@@ -106,11 +136,10 @@ fn hashBase64(allocator: std.mem.Allocator) ![]const u8 {
 // again to read in, while whole files under the old ceiling went up in under a second each.
 //
 test "a video sized body goes up as one request carrying the whole object hash" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, emptyResponse);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     var body = aBody();
@@ -118,7 +147,9 @@ test "a video sized body goes up as one request carrying the whole object hash" 
 
     try std.testing.expectEqual(@as(usize, 1), client.sent.items.len);
     try std.testing.expectEqualStrings("PutObjectCommand", client.sent.items[0]);
-    try std.testing.expectEqualStrings(try hashBase64(allocator), client.inputs.items[0].PutObjectCommand.ChecksumSHA256.?);
+    const expectedChecksum = try hashBase64(allocator);
+    defer allocator.free(expectedChecksum);
+    try std.testing.expectEqualStrings(expectedChecksum, client.inputs.items[0].PutObjectCommand.ChecksumSHA256.?);
     try std.testing.expectEqual(@as(?u64, 79 * 1024 * 1024), client.inputs.items[0].PutObjectCommand.ContentLength);
 
     // The server checked the body against that hash, so the caller has nothing left to ask.
@@ -126,11 +157,10 @@ test "a video sized body goes up as one request carrying the whole object hash" 
 }
 
 test "a photo sized body goes up as one request too" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, emptyResponse);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     var body = aBody();
@@ -144,11 +174,10 @@ test "a photo sized body goes up as one request too" {
 // gigabytes.
 //
 test "a body larger than one request allows goes up in parts" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, emptyResponse);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     // False says the store did not check the bytes against the hash, which is what the multipart
@@ -171,11 +200,10 @@ test "a body larger than one request allows goes up in parts" {
 // more than it sent, and S3 sat waiting thirty seconds for the rest before refusing the write.
 //
 test "a body of unknown length is sent without one declared" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, emptyResponse);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     // False, because nothing compared what landed against the hash: the uploader reads the stream
@@ -192,11 +220,10 @@ test "a body of unknown length is sent without one declared" {
 // A failed write must say so rather than report a copy that never happened.
 //
 test "a refused write is reported, naming the file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, accessDenied);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     var body = aBody();
@@ -242,36 +269,34 @@ fn notFound(commandName: []const u8) anyerror!S3CommandOutput {
 // What storedHash answers for an S3 object is pinned here.
 //
 test "storedHash asks for the checksum and decodes the one S3 kept" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, headWithChecksum);
+    defer client.deinit();
     defer storage.s3.deinit();
 
-    const stored = try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one");
-    try std.testing.expectEqualSlices(u8, &hash, stored.?);
+    const stored = (try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one")).?;
+    defer allocator.free(stored);
+    try std.testing.expectEqualSlices(u8, &hash, stored);
     try std.testing.expectEqualStrings("ENABLED", client.inputs.items[0].HeadObjectCommand.ChecksumMode.?);
     try std.testing.expectEqualStrings("db/asset/one", client.inputs.items[0].HeadObjectCommand.Key);
 }
 
 test "storedHash is undefined for the composite checksum of a multipart upload" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, headWithCompositeChecksum);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     try std.testing.expect((try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one")) == null);
 }
 
 test "storedHash is undefined for an object that is not there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, notFound);
+    defer client.deinit();
     defer storage.s3.deinit();
 
     try std.testing.expect((try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one")) == null);
@@ -294,40 +319,52 @@ fn headWithUntidyChecksum(commandName: []const u8) anyerror!S3CommandOutput {
 // The checksum is decoded leniently: what is not base64 is skipped rather than failing.
 //
 test "storedHash decodes a checksum, skipping characters that are not base64" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var client: FakeClient = undefined;
     var storage = createStorage(allocator, &client, headWithUntidyChecksum);
+    defer client.deinit();
     defer storage.s3.deinit();
 
-    const stored = try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one");
-    try std.testing.expectEqualSlices(u8, "ABC", stored.?);
+    const stored = (try storage.storedHash(allocator, std.testing.io, "bucket/db/asset/one")).?;
+    defer allocator.free(stored);
+    try std.testing.expectEqualSlices(u8, "ABC", stored);
 }
 
 //
 // The expected bytes are what Bun's `Buffer.from(text, "base64")` returns for each text.
 //
 test "bufferFromBase64 decodes like Buffer.from" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const bufferFromBase64 = storage_zig.cloud_storage.bufferFromBase64;
-    try std.testing.expectEqualSlices(u8, "ABC", try bufferFromBase64(allocator, "QUJD"));
-    try std.testing.expectEqualSlices(u8, "ABC", try bufferFromBase64(allocator, "QU!JD"));
-    try std.testing.expectEqualSlices(u8, "A", try bufferFromBase64(allocator, "QU=JD"));
-    try std.testing.expectEqualSlices(u8, "AB", try bufferFromBase64(allocator, "QUJ"));
-    try std.testing.expectEqualSlices(u8, "", try bufferFromBase64(allocator, "Q"));
-    try std.testing.expectEqualSlices(u8, "ABC", try bufferFromBase64(allocator, "QU JD"));
-    try std.testing.expectEqualSlices(u8, &.{ 0x41, 0x4f, 0xbf }, try bufferFromBase64(allocator, "QU-_"));
+    const plain = try bufferFromBase64(allocator, "QUJD");
+    defer allocator.free(plain);
+    try std.testing.expectEqualSlices(u8, "ABC", plain);
+    const skipped = try bufferFromBase64(allocator, "QU!JD");
+    defer allocator.free(skipped);
+    try std.testing.expectEqualSlices(u8, "ABC", skipped);
+    const oneByte = try bufferFromBase64(allocator, "QU=JD");
+    defer allocator.free(oneByte);
+    try std.testing.expectEqualSlices(u8, "A", oneByte);
+    const twoBytes = try bufferFromBase64(allocator, "QUJ");
+    defer allocator.free(twoBytes);
+    try std.testing.expectEqualSlices(u8, "AB", twoBytes);
+    const lone = try bufferFromBase64(allocator, "Q");
+    defer allocator.free(lone);
+    try std.testing.expectEqualSlices(u8, "", lone);
+    const spaced = try bufferFromBase64(allocator, "QU JD");
+    defer allocator.free(spaced);
+    try std.testing.expectEqualSlices(u8, "ABC", spaced);
+    const urlSafe = try bufferFromBase64(allocator, "QU-_");
+    defer allocator.free(urlSafe);
+    try std.testing.expectEqualSlices(u8, &.{ 0x41, 0x4f, 0xbf }, urlSafe);
 }
 
 //
 // The digits of the base64 alphabet stand for 52 to 61: "YTE5" ends in one and is "a19".
 //
 test "bufferFromBase64 decodes the digits of the alphabet" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualSlices(u8, "a19", try storage_zig.cloud_storage.bufferFromBase64(allocator, "YTE5"));
+    const allocator = std.testing.allocator;
+    const decoded = try storage_zig.cloud_storage.bufferFromBase64(allocator, "YTE5");
+    defer allocator.free(decoded);
+    try std.testing.expectEqualSlices(u8, "a19", decoded);
 }

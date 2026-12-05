@@ -28,6 +28,8 @@ const getDatabases = node_api.databases_config.getDatabases;
 const getRecentDatabaseNames = node_api.databases_config.getRecentDatabaseNames;
 const getLastDatabase = node_api.databases_config.getLastDatabase;
 const IDatabaseEntry = node_api.databases_config.IDatabaseEntry;
+const IDatabasesConfig = node_api.databases_config.IDatabasesConfig;
+const deinitDatabasesConfig = node_api.databases_config.deinitDatabasesConfig;
 const defaultConfigFile = node_api.config_format.defaultConfigFile;
 const checkDatabaseExists = node_api.media_file_database.checkDatabaseExists;
 const addDatabaseEntry = node_api.databases_config.addDatabaseEntry;
@@ -45,7 +47,6 @@ const Sandbox = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Allocates everything the test makes.
-    arena: std.heap.ArenaAllocator,
 
     // The temporary directory.
     tempDir: []const u8,
@@ -63,8 +64,7 @@ const Sandbox = struct {
     // Makes the temporary directory.
     //
     fn init(self: *Sandbox) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "create-default-database");
@@ -79,15 +79,18 @@ const Sandbox = struct {
     //
     fn deinit(self: *Sandbox, log: utils.log.ILog) void {
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.databasePath);
+        std.testing.allocator.free(self.configPath);
+        self.context.deinit();
         self.test_env.deinit(log);
     }
 
     //
     // Runs the task for the sandbox's paths.
     //
-    fn run(self: *Sandbox, log: utils.log.ILog, open: bool) !std.json.Value {
-        const allocator = self.arena.allocator();
+    fn run(self: *Sandbox, log: utils.log.ILog, open: bool) !?std.json.Parsed(std.json.Value) {
+        const allocator = std.testing.allocator;
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "databasePath", .{
             .string = self.databasePath,
@@ -98,38 +101,48 @@ const Sandbox = struct {
         try object.put(allocator, "open", .{
             .bool = open,
         });
-        return createDefaultDatabaseHandler(allocator, std.testing.io, test_timers.timers(), log, .{
-            .object = object,
-        }, self.context.taskContext());
+        var data: std.json.Value = .{ .object = object };
+        defer test_environment.freeBuiltContainers(allocator, &data);
+        const result = try createDefaultDatabaseHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), data);
+        if (result == null) {
+            return null;
+        }
+        defer allocator.free(result.?);
+        return try test_environment.parseResult(allocator, result);
     }
 
     //
     // Reads the settings back through the read-config task.
     //
-    fn readSettings(self: *Sandbox, log: utils.log.ILog) !std.json.ObjectMap {
-        const allocator = self.arena.allocator();
+    fn readSettings(self: *Sandbox, log: utils.log.ILog) !std.json.Parsed(std.json.Value) {
+        const allocator = std.testing.allocator;
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "configPath", .{
             .string = self.configPath,
         });
-        return (try readConfigHandler(allocator, std.testing.io, test_timers.timers(), log, .{
-            .object = object,
-        }, self.context.taskContext())).object;
+        var data: std.json.Value = .{ .object = object };
+        defer test_environment.freeBuiltContainers(allocator, &data);
+        const resultJson = try readConfigHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), data);
+        defer if (resultJson) |text| allocator.free(text);
+        return test_environment.parseResult(allocator, resultJson);
     }
 
     //
     // Reads the database list back from databases.toml.
     //
-    fn readDatabases(self: *Sandbox) ![]const IDatabaseEntry {
-        return getDatabases(self.arena.allocator(), std.testing.io);
+    fn readDatabases(_: *Sandbox) ![]const IDatabaseEntry {
+        return getDatabases(std.testing.allocator, std.testing.io);
     }
 
     //
     // Writes a config.toml holding the given automatic import and syncing settings.
     //
     fn writeConfig(self: *Sandbox, albumId: []const u8, autoImportPauseMs: i64, syncEnabled: bool, syncOnlyOnWifi: bool, syncDatabasePath: ?[]const u8, syncPauseMs: i64) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         var config = try defaultConfigFile(allocator);
+        // defaultConfigFile allocates the empty sources list, which the settings below replace with a literal one.
+        const defaultSources = config.autoImport.settings.sources;
+        defer allocator.free(defaultSources);
         config.autoImport = .{
             .settings = .{
                 .enabled = true,
@@ -163,10 +176,11 @@ const Sandbox = struct {
 //
 fn entryPaths(allocator: std.mem.Allocator, databases: []const IDatabaseEntry) ![]const []const u8 {
     var paths: std.ArrayList([]const u8) = .empty;
+    errdefer paths.deinit(allocator);
     for (databases) |entry| {
         try paths.append(allocator, entry.path);
     }
-    return paths.items;
+    return try paths.toOwnedSlice(allocator);
 }
 
 test "creates a real database at the path" {
@@ -176,9 +190,10 @@ test "creates a real database at the path" {
     defer sandbox.deinit(log);
 
     const output = try sandbox.run(log, true);
+    defer if (output) |parsed| parsed.deinit();
 
-    try std.testing.expect(output == .null);
-    try std.testing.expect(try checkDatabaseExists(sandbox.arena.allocator(), std.testing.io, log, "", sandbox.databasePath, null));
+    try std.testing.expect(output == null);
+    try std.testing.expect(try checkDatabaseExists(std.testing.allocator, std.testing.io, log, "", sandbox.databasePath, null));
 }
 
 test "records the database as the default and adds it to the database list" {
@@ -188,12 +203,21 @@ test "records the database as the default and adds it to the database list" {
     defer sandbox.deinit(log);
     try sandbox.writeConfig("all", 5000, false, true, null, 300000);
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const settings = try sandbox.readSettings(log);
+    const settings_parsed = try sandbox.readSettings(log);
+    defer settings_parsed.deinit();
+    const settings = settings_parsed.value.object;
     try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
 
     const entries = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = entries };
+        deinitDatabasesConfig(std.testing.allocator, &databases_config);
+    }
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     try std.testing.expectEqualStrings(DEFAULT_DATABASE_DISPLAY_NAME, entries[0].name);
     try std.testing.expectEqualStrings("", entries[0].description);
@@ -206,11 +230,21 @@ test "records the database when there is no settings file and no database list y
     try sandbox.init();
     defer sandbox.deinit(log);
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const settings = try sandbox.readSettings(log);
+    const settings_parsed = try sandbox.readSettings(log);
+    defer settings_parsed.deinit();
+    const settings = settings_parsed.value.object;
     try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
-    try std.testing.expectEqual(@as(usize, 1), (try sandbox.readDatabases()).len);
+    const entries = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = entries };
+        deinitDatabasesConfig(std.testing.allocator, &databases_config);
+    }
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
 }
 
 test "leaves the rest of the settings exactly as it found them" {
@@ -223,9 +257,14 @@ test "leaves the rest of the settings exactly as it found them" {
     // this write must not undo what they chose.
     try sandbox.writeConfig("holiday-album", 1500, true, false, "a-database-the-user-opened", 90000);
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const settings = try sandbox.readSettings(log);
+    const settings_parsed = try sandbox.readSettings(log);
+    defer settings_parsed.deinit();
+    const settings = settings_parsed.value.object;
     const autoImport = settings.get("autoImport").?.object;
     try std.testing.expectEqual(true, autoImport.get("settings").?.object.get("enabled").?.bool);
     const sources = autoImport.get("settings").?.object.get("sources").?.array.items;
@@ -247,22 +286,41 @@ test "keeps the databases the user already has" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
-    const allocator = sandbox.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try addDatabaseEntry(allocator, io, .{
         .name = "Holiday",
         .description = "Trip photos",
         .path = "holiday",
     });
-    try markDatabaseOpened(allocator, io, try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" }), "Holiday");
+    const openedStatePath = try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" });
+    defer allocator.free(openedStatePath);
+    try markDatabaseOpened(allocator, io, openedStatePath, "Holiday");
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const paths = try entryPaths(allocator, try sandbox.readDatabases());
+    const databases = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = databases };
+        deinitDatabasesConfig(allocator, &databases_config);
+    }
+    const paths = try entryPaths(allocator, databases);
+    defer allocator.free(paths);
     try std.testing.expectEqual(@as(usize, 2), paths.len);
     try std.testing.expectEqualStrings("holiday", paths[0]);
     try std.testing.expectEqualStrings(sandbox.databasePath, paths[1]);
-    const recentNames = try getRecentDatabaseNames(allocator, io, try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" }));
+    const recentStatePath = try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" });
+    defer allocator.free(recentStatePath);
+    const recentNames = try getRecentDatabaseNames(allocator, io, recentStatePath);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 1), recentNames.len);
     try std.testing.expectEqualStrings("Holiday", recentNames[0]);
 }
@@ -272,7 +330,7 @@ test "refuses to list the default database under a name another database already
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
-    const allocator = sandbox.arena.allocator();
+    const allocator = std.testing.allocator;
     try addDatabaseEntry(allocator, std.testing.io, .{
         .name = DEFAULT_DATABASE_DISPLAY_NAME,
         .description = "",
@@ -281,8 +339,16 @@ test "refuses to list the default database under a name another database already
 
     try std.testing.expectError(error.Thrown, sandbox.run(log, true));
 
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "A database named \"{s}\" already exists at elsewhere, so the default database at {s} cannot be listed under that name.", .{ DEFAULT_DATABASE_DISPLAY_NAME, sandbox.databasePath }), errors.lastErrorMessage());
-    const paths = try entryPaths(allocator, try sandbox.readDatabases());
+    const expectedMessage = try std.fmt.allocPrint(allocator, "A database named \"{s}\" already exists at elsewhere, so the default database at {s} cannot be listed under that name.", .{ DEFAULT_DATABASE_DISPLAY_NAME, sandbox.databasePath });
+    defer allocator.free(expectedMessage);
+    try std.testing.expectEqualStrings(expectedMessage, errors.lastErrorMessage());
+    const databases = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = databases };
+        deinitDatabasesConfig(allocator, &databases_config);
+    }
+    const paths = try entryPaths(allocator, databases);
+    defer allocator.free(paths);
     try std.testing.expectEqual(@as(usize, 1), paths.len);
     try std.testing.expectEqualStrings("elsewhere", paths[0]);
 }
@@ -292,18 +358,27 @@ test "keeps the database the user had open" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
-    const allocator = sandbox.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try addDatabaseEntry(allocator, io, .{
         .name = "Holiday",
         .description = "Trip photos",
         .path = "holiday",
     });
-    try setLastDatabase(allocator, io, try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" }), "holiday");
+    const openedStatePath = try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" });
+    defer allocator.free(openedStatePath);
+    try setLastDatabase(allocator, io, openedStatePath, "holiday");
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    try std.testing.expectEqualStrings("holiday", (try getLastDatabase(allocator, io, try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" }))).?);
+    const lastStatePath = try std.fs.path.join(allocator, &.{ sandbox.tempDir, "state.json" });
+    defer allocator.free(lastStatePath);
+    const lastDatabase = try getLastDatabase(allocator, io, lastStatePath);
+    defer if (lastDatabase) |databasePath| allocator.free(databasePath);
+    try std.testing.expectEqualStrings("holiday", lastDatabase.?);
 }
 
 test "recording the same database twice does not list it twice" {
@@ -314,10 +389,22 @@ test "recording the same database twice does not list it twice" {
 
     // A pass can be interrupted after the database is recorded and before the import finishes, so
     // the next pass may record it again.
-    _ = try sandbox.run(log, true);
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const paths = try entryPaths(sandbox.arena.allocator(), try sandbox.readDatabases());
+    const databases = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = databases };
+        deinitDatabasesConfig(std.testing.allocator, &databases_config);
+    }
+    const paths = try entryPaths(std.testing.allocator, databases);
+    defer std.testing.allocator.free(paths);
     try std.testing.expectEqual(@as(usize, 1), paths.len);
     try std.testing.expectEqualStrings(sandbox.databasePath, paths[0]);
 }
@@ -327,19 +414,32 @@ test "does not create the database again when one is already there" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
-    const allocator = sandbox.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A pass that was killed between making the database and recording it leaves one behind.
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "1-asset");
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+    // The sandbox frees the database path it is given, so the one init made is freed here as it is replaced.
+    allocator.free(sandbox.databasePath);
     sandbox.databasePath = databaseDir;
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    const settings = try sandbox.readSettings(log);
+    const settings_parsed = try sandbox.readSettings(log);
+    defer settings_parsed.deinit();
+    const settings = settings_parsed.value.object;
     try std.testing.expectEqualStrings(databaseDir, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
-    const paths = try entryPaths(allocator, try sandbox.readDatabases());
+    const databases = try sandbox.readDatabases();
+    defer {
+        var databases_config: IDatabasesConfig = .{ .databases = databases };
+        deinitDatabasesConfig(allocator, &databases_config);
+    }
+    const paths = try entryPaths(allocator, databases);
+    defer allocator.free(paths);
     try std.testing.expectEqual(@as(usize, 1), paths.len);
     try std.testing.expectEqualStrings(databaseDir, paths[0]);
 }
@@ -352,10 +452,13 @@ test "tells the interface to open the database it made" {
 
     // The one way the task reaches the interface on every platform: the main process
     // forwards a task message to the renderer.
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 1), sandbox.context.messages.items.len);
-    const message = sandbox.context.messages.items[0].object;
+    try std.testing.expectEqual(@as(usize, 1), sandbox.context.events().len);
+    const message = sandbox.context.events()[0].object;
     try std.testing.expectEqual(@as(u32, 2), message.count());
     try std.testing.expectEqualStrings("database-opened", message.get("type").?.string);
     try std.testing.expectEqualStrings(sandbox.databasePath, message.get("databasePath").?.string);
@@ -368,10 +471,15 @@ test "says nothing when the database was not asked for on screen" {
     defer sandbox.deinit(log);
 
     // Made on disk and recorded, but the user is not taken to it.
-    _ = try sandbox.run(log, false);
+    {
+        const ignored = try sandbox.run(log, false);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 0), sandbox.context.messages.items.len);
-    const settings = try sandbox.readSettings(log);
+    try std.testing.expectEqual(@as(usize, 0), sandbox.context.events().len);
+    const settings_parsed = try sandbox.readSettings(log);
+    defer settings_parsed.deinit();
+    const settings = settings_parsed.value.object;
     try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
 }
 
@@ -383,13 +491,19 @@ test "still says so for a database that was already listed" {
 
     // The second pass over a database that exists and is recorded still has to open it: the
     // interface asking for it is a separate thing from the database being new.
-    _ = try sandbox.run(log, true);
-    sandbox.context.messages.clearRetainingCapacity();
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
+    sandbox.context.clearEvents();
 
-    _ = try sandbox.run(log, true);
+    {
+        const ignored = try sandbox.run(log, true);
+        defer if (ignored) |parsed| parsed.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 1), sandbox.context.messages.items.len);
-    const message = sandbox.context.messages.items[0].object;
+    try std.testing.expectEqual(@as(usize, 1), sandbox.context.events().len);
+    const message = sandbox.context.events()[0].object;
     try std.testing.expectEqualStrings("database-opened", message.get("type").?.string);
     try std.testing.expectEqualStrings(sandbox.databasePath, message.get("databasePath").?.string);
 }
@@ -399,6 +513,7 @@ test "a missing database path is refused rather than recorded as nothing" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
+    std.testing.allocator.free(sandbox.databasePath);
     sandbox.databasePath = "";
 
     try std.testing.expectError(error.Thrown, sandbox.run(log, true));
@@ -410,11 +525,12 @@ test "a missing config path is refused" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
+    std.testing.allocator.free(sandbox.configPath);
     sandbox.configPath = "";
 
     try std.testing.expectError(error.Thrown, sandbox.run(log, true));
     try std.testing.expectEqualStrings("configPath is required", errors.lastErrorMessage());
-    try std.testing.expect(!try checkDatabaseExists(sandbox.arena.allocator(), std.testing.io, log, "", sandbox.databasePath, null));
+    try std.testing.expect(!try checkDatabaseExists(std.testing.allocator, std.testing.io, log, "", sandbox.databasePath, null));
 }
 
 test "throws a descriptive error when the task data is not valid" {
@@ -423,14 +539,14 @@ test "throws a descriptive error when the task data is not valid" {
     var sandbox: Sandbox = undefined;
     try sandbox.init();
     defer sandbox.deinit(log);
-    const allocator = sandbox.arena.allocator();
+    const allocator = std.testing.allocator;
     var object: std.json.ObjectMap = .empty;
     try object.put(allocator, "databasePath", .{
         .integer = 5,
     });
+    var data: std.json.Value = .{ .object = object };
+    defer test_environment.freeBuiltContainers(allocator, &data);
 
-    try std.testing.expectError(error.Thrown, createDefaultDatabaseHandler(allocator, std.testing.io, test_timers.timers(), console_log, .{
-        .object = object,
-    }, sandbox.context.taskContext()));
+    try std.testing.expectError(error.Thrown, createDefaultDatabaseHandler(sandbox.context.services(console_log), test_timers.timers(), std.testing.io, allocator, sandbox.context.context(), data));
     try std.testing.expectEqualStrings("The create-default-database task data is not valid: databasePath and configPath must be strings and open must be a boolean", errors.lastErrorMessage());
 }

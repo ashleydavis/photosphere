@@ -49,9 +49,17 @@ fn resolveFromChoices(context: ?*anyopaque, allocator: std.mem.Allocator, secret
             .action = .replace,
         };
     };
-    return try std.json.parseFromValueLeaky(lan_share.IConflictResolution, allocator, chosen, .{
-        .ignore_unknown_fields = true,
-    });
+    _ = allocator;
+    const action_text = json.getString(chosen, "action") orelse {
+        return utils.errors.throwError("A conflict resolution needs an action.", .{});
+    };
+    const action = std.meta.stringToEnum(@FieldType(lan_share.IConflictResolution, "action"), action_text) orelse {
+        return utils.errors.throwError("A conflict resolution has an action that is not replace, reuse or rename: \"{s}\".", .{action_text});
+    };
+    return .{
+        .action = action,
+        .newName = json.getString(chosen, "newName"),
+    };
 }
 
 //
@@ -75,9 +83,11 @@ fn importSharePayload(services: TaskServices, timers: Timers, io: std.Io, alloca
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
     const native_caller = services.nativeCaller(&requester_storage);
     if (std.mem.eql(u8, payload_type, "database")) {
-        const database_payload = try std.json.parseFromValueLeaky(lan_share.IDatabaseSharePayload, arena, payload_value, .{
+        const database_payload_parsed = try std.json.parseFromValue(lan_share.IDatabaseSharePayload, arena, payload_value, .{
             .ignore_unknown_fields = true,
         });
+        defer database_payload_parsed.deinit();
+        const database_payload = database_payload_parsed.value;
         var choices: IConflictChoices = .{
             .resolutions = data.object.get("conflictResolutions") orelse .null,
         };
@@ -98,9 +108,11 @@ fn importSharePayload(services: TaskServices, timers: Timers, io: std.Io, alloca
         return try arena.dupe(u8, "null");
     }
     if (std.mem.eql(u8, payload_type, "secret")) {
-        const secret_payload = try std.json.parseFromValueLeaky(lan_share.ISecretSharePayload, arena, payload_value, .{
+        const secret_payload_parsed = try std.json.parseFromValue(lan_share.ISecretSharePayload, arena, payload_value, .{
             .ignore_unknown_fields = true,
         });
+        defer secret_payload_parsed.deinit();
+        const secret_payload = secret_payload_parsed.value;
         const save_name = json.getString(payload_value, "saveName") orelse {
             return utils.errors.throwError("The shared secret needs a name to be saved under.", .{});
         };
@@ -128,14 +140,28 @@ pub const ImportSharePayloadRequest = struct {
 //
 // import-share-payload: answered by the import-share-payload task. The response is null.
 //
-pub fn importSharePayloadMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: ImportSharePayloadRequest) !ziggy.core.Response(void) {
+pub fn importSharePayloadMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(ImportSharePayloadRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "import-share-payload",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "import-share-payload",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

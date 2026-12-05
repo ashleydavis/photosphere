@@ -51,6 +51,7 @@ pub fn createSha256HashedItem(allocator: std.mem.Allocator, name: []const u8, co
         .hash = try sha256(allocator, content),
         .length = length,
         .lastModified = TEST_TIMESTAMP,
+        .ownsHash = true,
     };
 }
 
@@ -66,6 +67,39 @@ pub fn buildTree(allocator: std.mem.Allocator, fileNames: []const []const u8) !I
     }
 
     return merkleTree;
+}
+
+//
+// Frees a sort tree built by leaf and node in these tests. Their names and hashes are borrowed, so only the nodes are
+// freed.
+//
+pub fn freeSortTree(allocator: std.mem.Allocator, sortNode: ?*SortNode) void {
+    const nodeToFree = sortNode orelse {
+        return;
+    };
+    freeSortTree(allocator, nodeToFree.left);
+    freeSortTree(allocator, nodeToFree.right);
+    allocator.destroy(nodeToFree);
+}
+
+//
+// Frees a merkle tree built by buildMerkleTree, without touching a sort tree. Uses a temporary tree so the library's
+// deinit frees exactly the nodes and hashes the merkle tree owns.
+//
+pub fn freeMerkleTree(allocator: std.mem.Allocator, merkleNode: ?*MerkleNode) void {
+    var holder = merkle_tree.createTree("");
+    holder.merkle = merkleNode;
+    holder.deinit(allocator);
+}
+
+//
+// Frees every permutation generatePermutations returned, and the list that holds them.
+//
+pub fn freePermutations(allocator: std.mem.Allocator, permutations: []const []const []const u8) void {
+    for (permutations) |permutation| {
+        allocator.free(permutation);
+    }
+    allocator.free(permutations);
 }
 
 //
@@ -127,8 +161,9 @@ pub fn sortTreeShape(allocator: std.mem.Allocator, sortNode: ?*const SortNode) !
         return "";
     };
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try writeShape(&output.writer, root);
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
@@ -158,7 +193,9 @@ fn expectNodeInvariants(sortNode: *const SortNode) !void {
 //
 pub fn expectNode(allocator: std.mem.Allocator, sortNode: *const SortNode, expectedShape: []const u8) !void {
     try expectNodeInvariants(sortNode);
-    try std.testing.expectEqualStrings(expectedShape, try sortTreeShape(allocator, sortNode));
+    const shape = try sortTreeShape(allocator, sortNode);
+    defer allocator.free(shape);
+    try std.testing.expectEqualStrings(expectedShape, shape);
 }
 
 //
@@ -217,18 +254,33 @@ fn lessThanName(context: void, left: []const u8, right: []const u8) bool {
 pub fn generatePermutations(allocator: std.mem.Allocator, names: []const []const u8) ![]const []const []const u8 {
     if (names.len <= 1) {
         const single = try allocator.alloc([]const []const u8, 1);
-        single[0] = names;
+        errdefer allocator.free(single);
+        single[0] = try allocator.dupe([]const u8, names);
         return single;
     }
 
     var result: std.ArrayList([]const []const u8) = .empty;
+    errdefer {
+        for (result.items) |permutation| {
+            allocator.free(permutation);
+        }
+        result.deinit(allocator);
+    }
     for (names, 0..) |current, index| {
         const remaining = try std.mem.concat(allocator, []const u8, &.{ names[0..index], names[index + 1 ..] });
+        defer allocator.free(remaining);
         const permutations = try generatePermutations(allocator, remaining);
+        defer {
+            for (permutations) |permutation| {
+                allocator.free(permutation);
+            }
+            allocator.free(permutations);
+        }
         for (permutations) |permutation| {
             const combined = try std.mem.concat(allocator, []const u8, &.{ &.{current}, permutation });
+            errdefer allocator.free(combined);
             try result.append(allocator, combined);
         }
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }

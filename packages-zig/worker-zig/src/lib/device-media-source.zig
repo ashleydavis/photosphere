@@ -70,7 +70,8 @@ const IDeleteReply = struct {
 // A media source over the device photo library.
 //
 pub const DeviceMediaSource = struct {
-    // The albums to take items from. Empty means the whole library.
+    // The albums to take items from. Empty means the whole library. The list is allocated with the caller's allocator and
+    // freed by deinit; the album id strings themselves belong to the settings the source was built from.
     albumIds: []const []const u8,
 
     // Asks the mobile's native app for the library.
@@ -80,8 +81,11 @@ pub const DeviceMediaSource = struct {
     // Makes the source for the configured device sources. The reserved "everything" id is not an album to filter by: a list that
     // includes it covers the whole library, which is what a user gets before they choose albums.
     //
+    // The caller owns the returned source's albumIds list and frees it by calling deinit with the same allocator.
+    //
     pub fn init(allocator: std.mem.Allocator, sources: []const IAutoImportSource, nativeCaller: INativeCaller) !DeviceMediaSource {
         var wantedAlbumIds: std.ArrayList([]const u8) = .empty;
+        defer wantedAlbumIds.deinit(allocator);
         for (sources) |source| {
             const albumId = source.@"device-album".albumId;
             if (std.mem.eql(u8, albumId, api.auto_import_settings.ALL_DEVICE_MEDIA_ALBUM_ID)) {
@@ -95,9 +99,16 @@ pub const DeviceMediaSource = struct {
             }
         }
         return .{
-            .albumIds = wantedAlbumIds.items,
+            .albumIds = try wantedAlbumIds.toOwnedSlice(allocator),
             .nativeCaller = nativeCaller,
         };
+    }
+
+    //
+    // Frees the album id list. Call it when the source is finished with.
+    //
+    pub fn deinit(self: *DeviceMediaSource, allocator: std.mem.Allocator) void {
+        allocator.free(self.albumIds);
     }
 
     //
@@ -118,6 +129,7 @@ pub const DeviceMediaSource = struct {
         .openItem = openItemErased,
         .closeItem = closeItemErased,
         .deleteItems = deleteItemsErased,
+        .deinit = deinitErased,
     };
 
     //
@@ -139,37 +151,72 @@ pub const DeviceMediaSource = struct {
     // Returns one page of the library. A page that the album filter empties still yields its cursor, so the walk carries on to the
     // next page rather than stopping at the first page that happened to hold nothing wanted.
     //
+    // The caller owns the returned items and cursor and frees them with the allocator it passed in.
+    //
     pub fn listPage(self: *DeviceMediaSource, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) !IMediaSourceListPage {
         _ = log;
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .cursor = cursor orelse "",
             .pageSize = pageSize,
         }, .{});
+        defer allocator.free(request);
         const reply = try self.nativeCaller.call(io, allocator, "mediaLibraryList", request);
-        const page = std.json.parseFromSliceLeaky(IListedPage, allocator, reply, .{
+        defer allocator.free(reply);
+        var parsed = std.json.parseFromSlice(IListedPage, allocator, reply, .{
             .ignore_unknown_fields = true,
         }) catch {
             return errors.throwError("The mobile's answer to mediaLibraryList could not be read.", .{});
         };
+        defer parsed.deinit();
+        const page = parsed.value;
         var items: std.ArrayList(IMediaItem) = .empty;
+        errdefer {
+            for (items.items) |item| {
+                allocator.free(item.sourceId);
+                allocator.free(item.displayName);
+                allocator.free(item.contentType);
+            }
+            items.deinit(allocator);
+        }
+        // Reserve first, so appending an item cannot fail once its strings are allocated and it has to be cleaned up on its own.
+        try items.ensureTotalCapacity(allocator, page.items.len);
         for (page.items) |item| {
             if (!self.isWanted(item.albumId)) {
                 continue;
             }
-            try items.append(allocator, .{
-                .sourceId = item.id,
+            const sourceId = try allocator.dupe(u8, item.id);
+            const displayName = allocator.dupe(u8, item.displayName) catch |err| {
+                allocator.free(sourceId);
+                return err;
+            };
+            const contentType = allocator.dupe(u8, item.mimeType) catch |err| {
+                allocator.free(sourceId);
+                allocator.free(displayName);
+                return err;
+            };
+            items.appendAssumeCapacity(.{
+                .sourceId = sourceId,
                 // The path is only known once the item has been opened, which the task does just before handing the item to the
                 // import. Until then there is nothing to read.
                 .filePath = "",
-                .displayName = item.displayName,
-                .contentType = item.mimeType,
+                .displayName = displayName,
+                .contentType = contentType,
                 .size = item.size,
                 .createdAt = item.createdAtMs,
             });
         }
+        var nextCursor: ?[]const u8 = null;
+        errdefer {
+            if (nextCursor) |next| {
+                allocator.free(next);
+            }
+        }
+        if (page.nextCursor) |next| {
+            nextCursor = try allocator.dupe(u8, next);
+        }
         return .{
-            .items = items.items,
-            .nextCursor = page.nextCursor,
+            .items = try items.toOwnedSlice(allocator),
+            .nextCursor = nextCursor,
         };
     }
 
@@ -177,15 +224,20 @@ pub const DeviceMediaSource = struct {
     // Copies the item out of the photo library into the app's storage and returns the path the import can read it from. A library
     // item is not a file the import can open, which is why this exists.
     //
+    // The caller owns the returned path and frees it with the allocator it passed in.
+    //
     pub fn openItem(self: *DeviceMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) ![]const u8 {
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .itemId = item.sourceId,
         }, .{});
+        defer allocator.free(request);
         const reply = try self.nativeCaller.call(io, allocator, "mediaLibraryOpen", request);
-        const parsed = std.json.parseFromSliceLeaky([]const u8, allocator, reply, .{}) catch {
+        defer allocator.free(reply);
+        var parsed = std.json.parseFromSlice([]const u8, allocator, reply, .{}) catch {
             return errors.throwError("The mobile's answer to mediaLibraryOpen could not be read.", .{});
         };
-        return parsed;
+        defer parsed.deinit();
+        return try allocator.dupe(u8, parsed.value);
     }
 
     //
@@ -196,7 +248,9 @@ pub const DeviceMediaSource = struct {
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .itemId = item.sourceId,
         }, .{});
-        _ = try self.nativeCaller.call(io, allocator, "mediaLibraryClose", request);
+        defer allocator.free(request);
+        const reply = try self.nativeCaller.call(io, allocator, "mediaLibraryClose", request);
+        defer allocator.free(reply);
     }
 
     //
@@ -209,14 +263,17 @@ pub const DeviceMediaSource = struct {
         const request = try std.json.Stringify.valueAlloc(allocator, .{
             .itemIds = sourceIds,
         }, .{});
+        defer allocator.free(request);
         const replyText = try self.nativeCaller.call(io, allocator, "mediaLibraryDelete", request);
-        const reply = std.json.parseFromSliceLeaky(IDeleteReply, allocator, replyText, .{
+        defer allocator.free(replyText);
+        var reply = std.json.parseFromSlice(IDeleteReply, allocator, replyText, .{
             .ignore_unknown_fields = true,
         }) catch {
             return errors.throwError("The mobile's answer to mediaLibraryDelete could not be read.", .{});
         };
-        if (reply.failedIds.len > 0) {
-            return MediaSourceDeleteError.throw(reply.failedIds, "The photo library did not delete {d} item(s).", .{reply.failedIds.len});
+        defer reply.deinit();
+        if (reply.value.failedIds.len > 0) {
+            return MediaSourceDeleteError.throw(reply.value.failedIds, "The photo library did not delete {d} item(s).", .{reply.value.failedIds.len});
         }
     }
 
@@ -251,17 +308,29 @@ pub const DeviceMediaSource = struct {
         const self: *DeviceMediaSource = @ptrCast(@alignCast(ptr));
         return self.deleteItems(allocator, io, sourceIds);
     }
+
+    //
+    // The IMediaSource deinit of this source, called through the interface.
+    //
+    fn deinitErased(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        const self: *DeviceMediaSource = @ptrCast(@alignCast(ptr));
+        self.deinit(allocator);
+        allocator.destroy(self);
+    }
 };
 
 //
 // Builds the media source covering every configured device source. It needs the native caller of the task, and a program without
 // one (every desktop) has no photo library to read, which is an error naming that.
 //
+// The built source is one the caller frees through its IMediaSource interface.
+//
 pub fn buildDeviceMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
     const nativeCaller = options.nativeCaller orelse {
         return errors.throwError("The device photo library can only be read in the Photosphere app on a mobile.", .{});
     };
     const source = try allocator.create(DeviceMediaSource);
+    errdefer allocator.destroy(source);
     source.* = try DeviceMediaSource.init(allocator, sources, nativeCaller);
     return source.mediaSource();
 }

@@ -32,6 +32,33 @@ const MemoryStorage = struct {
     }
 
     //
+    // Frees the stored files and the map that holds them.
+    //
+    fn deinit(self: *MemoryStorage) void {
+        for (self.files.keys(), self.files.values()) |filePath, data| {
+            self.allocator.free(filePath);
+            self.allocator.free(data);
+        }
+        self.files.deinit(self.allocator);
+    }
+
+    //
+    // Stores a copy of the file, freeing the copy it replaces.
+    //
+    fn putFile(self: *MemoryStorage, filePath: []const u8, data: []const u8) !void {
+        if (self.files.getEntry(filePath)) |entry| {
+            self.allocator.free(entry.value_ptr.*);
+            entry.value_ptr.* = try self.allocator.dupe(u8, data);
+            return;
+        }
+        const ownedPath = try self.allocator.dupe(u8, filePath);
+        errdefer self.allocator.free(ownedPath);
+        const ownedData = try self.allocator.dupe(u8, data);
+        errdefer self.allocator.free(ownedData);
+        try self.files.put(self.allocator, ownedPath, ownedData);
+    }
+
+    //
     // Gets the IStorage interface for this storage.
     //
     fn storage(self: *MemoryStorage) IStorage {
@@ -185,7 +212,7 @@ const MemoryStorage = struct {
         _ = io;
         const self: *MemoryStorage = @ptrCast(@alignCast(ptr));
         try std.testing.expectEqualStrings("application/json", contentType.?);
-        try self.files.put(self.allocator, try self.allocator.dupe(u8, filePath), try self.allocator.dupe(u8, data));
+        try self.putFile(filePath, data);
         self.writeCount += 1;
     }
 
@@ -321,19 +348,21 @@ const IScenario = struct {
 
 test "saveDatabaseConfig and updateDatabaseConfig write the bytes recorded in the scenarios" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     const json = try std.Io.Dir.cwd().readFileAlloc(io, "api-zig/src/test/fixtures/database-config.json", allocator, .unlimited);
-    const scenarios = try std.json.parseFromSliceLeaky([]IScenario, allocator, json, .{});
+    defer allocator.free(json);
+    var parsed = try std.json.parseFromSlice([]IScenario, allocator, json, .{});
+    defer parsed.deinit();
+    const scenarios = parsed.value;
     try std.testing.expect(scenarios.len >= 7);
 
     for (scenarios) |scenario| {
         var memory_storage = MemoryStorage.init(allocator);
+        defer memory_storage.deinit();
         if (scenario.initial) |initial| {
-            try memory_storage.files.put(allocator, ".db/config.json", initial);
+            try memory_storage.putFile(".db/config.json", initial);
         }
         if (std.mem.eql(u8, scenario.operation, "save")) {
             try database_config.saveDatabaseConfig(allocator, io, log, memory_storage.storage(), scenario.config);
@@ -350,20 +379,18 @@ test "saveDatabaseConfig and updateDatabaseConfig write the bytes recorded in th
 
 test "loadDatabaseConfig returns null if the file does not exist" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var memory_storage = MemoryStorage.init(arena.allocator());
-    const config = try database_config.loadDatabaseConfig(arena.allocator(), std.testing.io, log, memory_storage.storage());
+    var memory_storage = MemoryStorage.init(std.testing.allocator);
+    defer memory_storage.deinit();
+    const config = try database_config.loadDatabaseConfig(std.testing.allocator, std.testing.io, log, memory_storage.storage());
     try std.testing.expect(config == null);
 }
 
 test "loadDatabaseConfig reads every field" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json",
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json",
         \\{
         \\  "lastModifiedAt": "m",
         \\  "origin": "o",
@@ -372,7 +399,9 @@ test "loadDatabaseConfig reads every field" {
         \\  "unknown": 5
         \\}
     );
-    const config = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?.object;
+    const parsed = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?;
+    defer parsed.deinit();
+    const config = parsed.value.object;
     try std.testing.expectEqualStrings("o", config.get("origin").?.string);
     try std.testing.expectEqualStrings("r", config.get("lastReplicatedAt").?.string);
     try std.testing.expectEqualStrings("s", config.get("lastSyncedAt").?.string);
@@ -382,43 +411,45 @@ test "loadDatabaseConfig reads every field" {
 
 test "loadDatabaseConfig keeps the last value of a repeated key" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "{\"origin\": \"first\", \"origin\": \"second\"}");
-    const config = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?.object;
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "{\"origin\": \"first\", \"origin\": \"second\"}");
+    const parsed = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?;
+    defer parsed.deinit();
+    const config = parsed.value.object;
     try std.testing.expectEqualStrings("second", config.get("origin").?.string);
 }
 
 test "loadDatabaseConfig returns an empty object for an empty config" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "{}");
-    const config = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?.object;
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "{}");
+    const parsed = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?;
+    defer parsed.deinit();
+    const config = parsed.value.object;
     try std.testing.expectEqual(@as(usize, 0), config.count());
 }
 
 test "loadDatabaseConfig returns the JSON null of a null file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "null");
-    try std.testing.expect((try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).? == .null);
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "null");
+    const parsed = (try database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage())).?;
+    defer parsed.deinit();
+    try std.testing.expect(parsed.value == .null);
 }
 
 test "loadDatabaseConfig throws a WrappedError for invalid JSON" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "{ not json");
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "{ not json");
     try std.testing.expectError(error.Thrown, database_config.loadDatabaseConfig(allocator, std.testing.io, log, memory_storage.storage()));
     try std.testing.expect(std.mem.startsWith(u8, errors.lastErrorMessage(), "Failed to parse database config at .db/config.json: "));
     try std.testing.expectEqualStrings("WrappedError", errors.lastErrorName());
@@ -427,38 +458,37 @@ test "loadDatabaseConfig throws a WrappedError for invalid JSON" {
 
 test "saveDatabaseConfig then loadDatabaseConfig round-trips" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var memory_storage = MemoryStorage.init(allocator);
+    defer memory_storage.deinit();
     try database_config.saveDatabaseConfig(allocator, io, log, memory_storage.storage(), IDatabaseConfig{ .origin = "fs:/a" });
     try std.testing.expectEqual(@as(u32, 1), memory_storage.writeCount);
-    const config = (try database_config.loadDatabaseConfig(allocator, io, log, memory_storage.storage())).?.object;
+    const parsed = (try database_config.loadDatabaseConfig(allocator, io, log, memory_storage.storage())).?;
+    defer parsed.deinit();
+    const config = parsed.value.object;
     try std.testing.expectEqualStrings("fs:/a", config.get("origin").?.string);
     try std.testing.expectEqual(@as(usize, 1), config.count());
 }
 
 test "updateDatabaseConfig overwrites existing values in place" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "{\n  \"origin\": \"first\",\n  \"lastModifiedAt\": \"m\"\n}");
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "{\n  \"origin\": \"first\",\n  \"lastModifiedAt\": \"m\"\n}");
     try database_config.updateDatabaseConfig(allocator, io, log, memory_storage.storage(), .{ .origin = "second" });
     try std.testing.expectEqualStrings("{\n  \"origin\": \"second\",\n  \"lastModifiedAt\": \"m\"\n}", memory_storage.files.get(".db/config.json").?);
 }
 
 test "updateDatabaseConfig with no origin removes the existing origin and keeps the other keys" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var memory_storage = MemoryStorage.init(allocator);
-    try memory_storage.files.put(allocator, ".db/config.json", "{\n  \"origin\": \"first\",\n  \"lastModifiedAt\": \"m\"\n}");
+    defer memory_storage.deinit();
+    try memory_storage.putFile(".db/config.json", "{\n  \"origin\": \"first\",\n  \"lastModifiedAt\": \"m\"\n}");
     try database_config.updateDatabaseConfig(allocator, io, log, memory_storage.storage(), .{ .origin = null });
     try std.testing.expectEqualStrings("{\n  \"lastModifiedAt\": \"m\"\n}", memory_storage.files.get(".db/config.json").?);
 }

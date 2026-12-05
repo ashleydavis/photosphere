@@ -20,17 +20,16 @@
 
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const storage_zig = @import("storage-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const config_format = @import("config-format.zig");
 const app_config_format = @import("app-config-format.zig");
 const errors = utils.errors;
 const FileStorage = storage_zig.file_storage.FileStorage;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
 const normaliseAutoImportSettings = api.auto_import_settings.normaliseAutoImportSettings;
 const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
@@ -51,6 +50,28 @@ const setAppConfigValue = app_config_format.setAppConfigValue;
 const config_file = @import("config-file.zig");
 const app_config = @import("app-config.zig");
 const config_state = @import("ziggy").config_state;
+
+//
+// Frees the maps and arrays of a JSON value this handler built. The keys and strings it holds are literals or borrow
+// from the configuration it read, so they are left alone.
+//
+fn freeJsonContainers(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
 
 //
 // Input for the read-config task.
@@ -205,6 +226,7 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
         .array => |array| {
             if (std.mem.eql(u8, key, "autoImportSources")) {
                 var sources: std.ArrayList(IAutoImportSource) = .empty;
+                errdefer sources.deinit(allocator);
                 for (array.items) |item| {
                     const source = normaliseAutoImportSource(item) orelse {
                         return errors.throwError("The config setting \"{s}\" was given a place to watch that is not a folder or a device album.", .{key});
@@ -212,10 +234,11 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
                     try sources.append(allocator, source);
                 }
                 return .{
-                    .sources = sources.items,
+                    .sources = try sources.toOwnedSlice(allocator),
                 };
             }
             var strings: std.ArrayList([]const u8) = .empty;
+            errdefer strings.deinit(allocator);
             for (array.items) |item| {
                 if (item != .string) {
                     return errors.throwError("The config setting \"{s}\" was given a list that holds something other than text.", .{key});
@@ -223,7 +246,7 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
                 try strings.append(allocator, item.string);
             }
             return .{
-                .strings = strings.items,
+                .strings = try strings.toOwnedSlice(allocator),
             };
         },
         else => return errors.throwError("The config setting \"{s}\" cannot hold that kind of value.", .{key}),
@@ -280,29 +303,37 @@ fn syncFileToJson(allocator: std.mem.Allocator, sync: ISyncFile) !std.json.Value
 // data's path is used otherwise, which is what a test does.)
 //
 pub fn readConfigHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
     // (Zig: reading the task data into the typed struct fails when configPath is not a string.
     // The failure is reported as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(IReadConfigData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(IReadConfigData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The read-config task data is not valid: configPath must be a string", .{});
     };
-    const config_path = if (context.configPath.len > 0) context.configPath else data.configPath;
+    defer parsed.deinit();
+    const data = parsed.value;
+    const config_path = if (context.config_path.len > 0) context.config_path else data.configPath;
     if (config_path.len == 0) {
         return errors.throwError("configPath is required", .{});
     }
 
     const contents = try readConfig(allocator, io, log, config_path);
+    defer contents.config.deinit(allocator);
 
+    const appConfig = try app_config.loadAppConfig(allocator, io, log, config_path);
+    defer appConfig.deinit(allocator);
+    var settings = try appConfigSettings(allocator, appConfig);
+    defer settings.deinit(allocator);
     var settingsObject: std.json.ObjectMap = .empty;
-    var settings = try appConfigSettings(allocator, try app_config.loadAppConfig(allocator, io, log, config_path));
     var settingsIterator = settings.iterator();
     while (settingsIterator.next()) |entry| {
         try settingsObject.put(allocator, entry.key_ptr.*, try configValueToJson(allocator, entry.value_ptr.*));
@@ -320,9 +351,9 @@ pub fn readConfigHandler(
     try result.put(allocator, "settings", .{
         .object = settingsObject,
     });
-    return .{
-        .object = result,
-    };
+    var resultValue: std.json.Value = .{ .object = result };
+    defer freeJsonContainers(allocator, &resultValue);
+    return try std.json.Stringify.valueAlloc(allocator, resultValue, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -335,21 +366,25 @@ pub fn readConfigHandler(
 // task data is a JSON value holding IWriteConfigData, and the handler returns null.)
 //
 pub fn writeConfigHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
+) anyerror!?[]const u8 {
+    _ = timers;
+    _ = services;
     // (Zig: reading the task data into the typed struct fails when a field has the wrong type.
     // The failure is reported as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(IWriteConfigData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(IWriteConfigData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The write-config task data is not valid: configPath must be a string, and autoImport, sync and entries must hold their parts", .{});
     };
-    const config_path = if (context.configPath.len > 0) context.configPath else data.configPath;
+    defer parsed.deinit();
+    const data = parsed.value;
+    const config_path = if (context.config_path.len > 0) context.config_path else data.configPath;
     if (config_path.len == 0) {
         return errors.throwError("configPath is required", .{});
     }
@@ -372,6 +407,7 @@ pub fn writeConfigHandler(
         };
         auto_import_pause = given.pauseBetweenRunsMs;
     }
+    defer if (auto_import) |file| allocator.free(file.settings.sources);
     var sync: ?ISyncFile = null;
     var sync_pause: ?std.json.Value = null;
     if (data.sync) |given| {
@@ -386,12 +422,21 @@ pub fn writeConfigHandler(
         sync_pause = given.pauseBetweenRunsMs;
     }
     if (data.entries) |entries| {
-        var checked = try app_config.loadAppConfig(allocator, io, log, config_path);
+        // The entries are checked against the type each setting holds, which the empty config declares. Nothing is read
+        // from the file: every entry is validated before anything is written.
+        var checked: IAppConfig = .{};
         for (entries) |entry| {
             if (entry.key.len == 0) {
                 return errors.throwError("write-config was given a setting with no key.", .{});
             }
             const value: ?IAppConfigValue = if (entry.value) |entryValue| (if (entryValue == .null) null else try configValueFromJson(allocator, entry.key, entryValue)) else null;
+            defer if (value) |present| {
+                switch (present) {
+                    .strings => |strings| allocator.free(strings),
+                    .sources => |sources| allocator.free(sources),
+                    else => {},
+                }
+            };
             try setAppConfigValue(&checked, entry.key, value);
         }
     }
@@ -404,7 +449,7 @@ pub fn writeConfigHandler(
         .entries = data.entries,
     };
     try config_state.config.update(allocator, io, config_path, change);
-    return .null;
+    return null;
 }
 
 //
@@ -425,21 +470,27 @@ const WriteConfigChange = struct {
     //
     // Writes every key, so a reader sees all of the change or none of it.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.config.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.config.Values) !void {
         if (self.autoImport) |auto_import| {
-            try values.set("auto_import.enabled", auto_import.settings.enabled);
-            try values.set("auto_import.sources", try config_format.autoImportSourcesToStored(arena, auto_import.settings.sources));
-            try values.set("auto_import.default_database_path", auto_import.defaultDatabasePath);
+            try values.set(allocator, "auto_import.enabled", auto_import.settings.enabled);
+            if (try config_format.autoImportSourcesToStored(allocator, auto_import.settings.sources)) |stored_sources| {
+                defer allocator.free(stored_sources);
+                try values.set(allocator, "auto_import.sources", stored_sources);
+            }
+            else {
+                try values.set(allocator, "auto_import.sources", &[_]config_format.IStoredAutoImportSource{});
+            }
+            try values.set(allocator, "auto_import.default_database_path", auto_import.defaultDatabasePath);
             if (self.autoImportPause) |pause| {
-                try config_format.setPause(values, "auto_import.pause_between_runs_ms", pause);
+                try config_format.setPause(allocator, values, "auto_import.pause_between_runs_ms", pause);
             }
         }
         if (self.sync) |sync| {
-            try values.set("sync.enabled", sync.settings.enabled);
-            try values.set("sync.only_on_wifi", sync.settings.onlyOnWifi);
-            try values.set("sync.database_path", sync.databasePath);
+            try values.set(allocator, "sync.enabled", sync.settings.enabled);
+            try values.set(allocator, "sync.only_on_wifi", sync.settings.onlyOnWifi);
+            try values.set(allocator, "sync.database_path", sync.databasePath);
             if (self.syncPause) |pause| {
-                try config_format.setPause(values, "sync.pause_between_runs_ms", pause);
+                try config_format.setPause(allocator, values, "sync.pause_between_runs_ms", pause);
             }
         }
         if (self.entries) |entries| {
@@ -448,11 +499,18 @@ const WriteConfigChange = struct {
                     return errors.throwError("write-config was given a setting with no key.", .{});
                 }
                 var one: IAppConfig = .{};
-                const value: ?IAppConfigValue = if (entry.value) |entryValue| (if (entryValue == .null) null else try configValueFromJson(arena, entry.key, entryValue)) else null;
+                const value: ?IAppConfigValue = if (entry.value) |entryValue| (if (entryValue == .null) null else try configValueFromJson(allocator, entry.key, entryValue)) else null;
+                defer if (value) |present| {
+                    switch (present) {
+                        .strings => |strings| allocator.free(strings),
+                        .sources => |sources| allocator.free(sources),
+                        else => {},
+                    }
+                };
                 try setAppConfigValue(&one, entry.key, value);
                 inline for (std.meta.fields(IAppConfig)) |field| {
                     if (std.mem.eql(u8, field.name, entry.key)) {
-                        try app_config.setAppConfigIn(field.name, values, @field(one, field.name));
+                        try app_config.setAppConfigIn(field.name, allocator, values, @field(one, field.name));
                     }
                 }
             }

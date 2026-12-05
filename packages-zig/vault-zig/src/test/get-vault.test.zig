@@ -12,20 +12,20 @@ const process_env = node_utils.process_env;
 const isolated_vault = @import("isolated-vault.zig");
 
 test "getVault: returns a PlaintextVault for type \"plaintext\"" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const previous = process_env.getEnvironMap();
-    process_env.setEnvironMap(try isolated_vault.environmentWithIsolatedVault(arena.allocator(), std.testing.io));
+    var isolated = try isolated_vault.environmentWithIsolatedVault(std.testing.allocator, std.testing.io);
+    defer isolated.deinit(std.testing.allocator);
+    process_env.setEnvironMap(isolated.map);
     defer process_env.setEnvironMap(previous);
     const vault = try getVault("plaintext");
     try std.testing.expect(vault.vtable == &PlaintextVault.vtable);
 }
 
 test "getVault: returns the same instance on repeated calls for the same type" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const previous = process_env.getEnvironMap();
-    process_env.setEnvironMap(try isolated_vault.environmentWithIsolatedVault(arena.allocator(), std.testing.io));
+    var isolated = try isolated_vault.environmentWithIsolatedVault(std.testing.allocator, std.testing.io);
+    defer isolated.deinit(std.testing.allocator);
+    process_env.setEnvironMap(isolated.map);
     defer process_env.setEnvironMap(previous);
     const first = try getVault("plaintext");
     const second = try getVault("plaintext");
@@ -43,12 +43,11 @@ test "getVault: error message includes the unrecognised type name" {
 }
 
 test "instantiateVault: plaintext uses PHOTOSPHERE_VAULT_DIR" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try environ_map.put("PHOTOSPHERE_VAULT_DIR", "vault-zig/src/test/fixtures/ts-vault");
     process_env.setEnvironMap(&environ_map);
     defer process_env.setEnvironMap(null);
@@ -56,13 +55,17 @@ test "instantiateVault: plaintext uses PHOTOSPHERE_VAULT_DIR" {
     const vault = try get_vault.instantiateVault("plaintext");
     try std.testing.expect(vault.vtable == &PlaintextVault.vtable);
     const secret = (try vault.get(allocator, io, "my secret")).?;
+    defer {
+        allocator.free(secret.name);
+        allocator.free(secret.type);
+        allocator.free(secret.value);
+    }
     try std.testing.expectEqualStrings("spaced", secret.value);
 }
 
 test "getDefaultVaultType: returns \"keychain\" when env var is not set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     process_env.setEnvironMap(&environ_map);
     defer process_env.setEnvironMap(null);
 
@@ -70,9 +73,8 @@ test "getDefaultVaultType: returns \"keychain\" when env var is not set" {
 }
 
 test "getDefaultVaultType: returns \"plaintext\" when env var is set to plaintext" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     try environ_map.put("PHOTOSPHERE_VAULT_TYPE", "plaintext");
     process_env.setEnvironMap(&environ_map);
     defer process_env.setEnvironMap(null);
@@ -81,9 +83,8 @@ test "getDefaultVaultType: returns \"plaintext\" when env var is set to plaintex
 }
 
 test "getDefaultVaultType: returns the env var value verbatim" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     try environ_map.put("PHOTOSPHERE_VAULT_TYPE", "custom-type");
     process_env.setEnvironMap(&environ_map);
     defer process_env.setEnvironMap(null);
@@ -112,10 +113,10 @@ test "getVault(\"keychain\"): returns the correct platform vault instance" {
 // gives each of them.
 //
 test "getVault: a keychain vault and a plaintext vault are separate instances" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const previous = process_env.getEnvironMap();
-    process_env.setEnvironMap(try isolated_vault.environmentWithIsolatedVault(arena.allocator(), std.testing.io));
+    var isolated = try isolated_vault.environmentWithIsolatedVault(std.testing.allocator, std.testing.io);
+    defer isolated.deinit(std.testing.allocator);
+    process_env.setEnvironMap(isolated.map);
     defer process_env.setEnvironMap(previous);
 
     const plaintext = try getVault("plaintext");
@@ -129,9 +130,8 @@ test "getVault: a keychain vault and a plaintext vault are separate instances" {
 // `??` only replaces undefined.
 //
 test "getDefaultVaultType: returns an empty variable verbatim" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     try environ_map.put("PHOTOSPHERE_VAULT_TYPE", "");
     process_env.setEnvironMap(&environ_map);
     defer process_env.setEnvironMap(null);

@@ -101,19 +101,35 @@ pub const Parser = struct {
     //
     // The tag iterator of the APP1 section.
     //
+    //
+    // Frees a tag value the callback does not store: its array or string was allocated by the tag reader.
+    //
+    fn releaseTagValue(state: *IParseState, value: ITagValue) void {
+        switch (value) {
+            .value => |jsValue| {
+                var ownedValue = jsValue;
+                ownedValue.deinit(state.allocator);
+            },
+            .buffer => {},
+        }
+    }
+
     fn onTag(state: *IParseState, ifdSection: u8, tagType: u16, value: ITagValue, format: u16) anyerror!void {
         //ignore binary fields if disabled
         if (!state.flags.readBinaryTags and format == 7) {
+            releaseTagValue(state, value);
             return;
         }
 
         if (tagType == 0x0201 or tagType == 0x0202 or tagType == 0x0103) {
             if (state.flags.hidePointers) {
+                releaseTagValue(state, value);
                 return;
             }
         }
         //if flag is set to not store tags, return here after storing pointers
         if (!state.flags.returnTags) {
+            releaseTagValue(state, value);
             return;
         }
 
@@ -129,7 +145,11 @@ pub const Parser = struct {
                 .value => |jsValue| jsValue,
                 .buffer => |bytes| .{ .binary = .{ .subType = 0, .data = bytes } },
             };
+            errdefer releaseTagValue(state, value);
             try state.tags.put(state.allocator, key, tagValue);
+        }
+        else {
+            releaseTagValue(state, value);
         }
     }
 
@@ -162,6 +182,7 @@ pub const Parser = struct {
             .flags = self.flags,
             .tags = .{},
         };
+        errdefer state.tags.deinit(allocator);
 
         try jpeg.parseSections(&stream, &state, onSection);
 

@@ -4,9 +4,8 @@ const utils = @import("utils-zig");
 const api = @import("api-zig");
 const bdb = @import("bdb-zig");
 const storage_zig = @import("storage-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const ziggy = @import("ziggy");
 const auto_import_scanner = @import("auto-import-scanner.zig");
-const folder_media_source = @import("folder-media-source.zig");
 const hash_cache = @import("hash-cache.zig");
 const media_source = @import("media-source.zig");
 const media_source_registry = @import("media-source-registry.zig");
@@ -19,16 +18,13 @@ const normaliseAutoImportSettings = api.auto_import_settings.normaliseAutoImport
 const AutoImportQueue = api.auto_import_queue.AutoImportQueue;
 const IBsonCollection = bdb.collection.IBsonCollection;
 const IStorage = storage_zig.storage.IStorage;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const AutoImportScanner = auto_import_scanner.AutoImportScanner;
 const IAutoImportScannerProgress = auto_import_scanner.IAutoImportScannerProgress;
 const OnAutoImportProgressFn = auto_import_scanner.OnAutoImportProgressFn;
-const FolderMediaSource = folder_media_source.FolderMediaSource;
 const HashCache = hash_cache.HashCache;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
 const buildMediaSource = media_source_registry.buildMediaSource;
-const registerMediaSourceBuilder = media_source_registry.registerMediaSourceBuilder;
 const IMediaSourceBuildOptions = media_source_registry.IMediaSourceBuildOptions;
 
 //
@@ -43,29 +39,6 @@ const IMediaSourceBuildOptions = media_source_registry.IMediaSourceBuildOptions;
 // scanner replaced both, which is what stopped the scan, the write lock and the hash cache being
 // paid for per handful.
 //
-
-//
-// Builds a FolderMediaSource over the folder sources.
-//
-pub fn buildFolderMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    const folders = try allocator.alloc(IFolderAutoImportSource, sources.len);
-    for (sources, 0..) |source, index| {
-        folders[index] = source.folder;
-    }
-    const folderMediaSource = try allocator.create(FolderMediaSource);
-    folderMediaSource.* = FolderMediaSource.init(allocator, folders, options.sessionTempDir, options.uuidGenerator);
-    return folderMediaSource.mediaSource();
-}
-
-//
-// Folders are the source kind node-api can serve, so it registers the builder for them. The mobile
-// worker registers its own builder for the device photo library, and the scanner knows about
-// neither.
-// Called from registerMediaSourceBuilders.
-//
-pub fn registerFolderMediaSourceBuilder() !void {
-    try registerMediaSourceBuilder("folder", buildFolderMediaSource);
-}
 
 //
 // Everything the factory needs to build a scanner.
@@ -89,8 +62,11 @@ pub const ICreateAutoImportScannerOptions = struct {
     // Where the media source materialises its temporary copies.
     sessionTempDir: []const u8,
 
-    // The task this scanner runs inside, for cancellation and the clock.
-    context: ITaskContext,
+    // The task services, for cancellation.
+    services: ziggy.task_runner.TaskServices,
+
+    // The native caller of the task, for the media sources it builds.
+    nativeCaller: ?utils.native_caller.INativeCaller,
 
     // Reports what the scanner is doing, so the user interface can show it.
     onProgress: OnAutoImportProgressFn,
@@ -126,9 +102,10 @@ const AutoImportScannerCallbacks = struct {
     fn alreadyImportedContentHash(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, item: IMediaItem) anyerror!?[]const u8 {
         const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
         const options = self.options;
-        const cacheEntry = try options.localHashCache.getHash(allocator, item.sourceId) orelse {
+        var cacheEntry = try options.localHashCache.getHash(allocator, item.sourceId) orelse {
             return null;
         };
+        defer cacheEntry.deinit(allocator);
 
         if (cacheEntry.length != item.size or cacheEntry.lastModified != item.createdAt) {
             return null;
@@ -143,20 +120,24 @@ const AutoImportScannerCallbacks = struct {
         const existingRecords = try hashIndex.findByValue(io, log, .{
             .string = contentHash,
         }, null);
+        defer {
+            for (@constCast(existingRecords)) |*record| {
+                record.deinitFields(hashIndex.allocator);
+            }
+            hashIndex.allocator.free(existingRecords);
+        }
         if (existingRecords.len == 0) {
+            allocator.free(contentHash);
             return null;
         }
 
         const existingId = existingRecords[0].get("_id") orelse {
             return errors.throwError("Sort index record has no _id", .{});
         };
-        _ = try options.localHashCache.setAssetId(item.sourceId, existingId.string);
+        _ = try options.localHashCache.setAssetId(allocator, item.sourceId, existingId.string);
         self.cacheEntriesRecorded += 1;
         if (self.cacheEntriesRecorded % 100 == 0) {
-            var saveOperation: SaveHashCacheOperation = .{
-                .cache = options.localHashCache,
-            };
-            _ = swallowError(io, log, &saveOperation);
+            saveHashCacheSwallowed(allocator, options.localHashCache, io, log);
         }
 
         return contentHash;
@@ -172,13 +153,12 @@ const AutoImportScannerCallbacks = struct {
     //
     fn onLibraryWalked(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, liveSourceIds: []const []const u8) anyerror!void {
         const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
-        const removed = try self.options.localHashCache.removeSourceEntriesNotIn(liveSourceIds);
+        const removed = try self.options.localHashCache.removeSourceEntriesNotIn(allocator, liveSourceIds);
         if (removed > 0) {
-            log.info(try std.fmt.allocPrint(allocator, "Automatic import dropped {d} hash cache entry/entries for items no longer in the source.", .{removed}));
-            var saveOperation: SaveHashCacheOperation = .{
-                .cache = self.options.localHashCache,
-            };
-            _ = swallowError(io, log, &saveOperation);
+            const message = try std.fmt.allocPrint(allocator, "Automatic import dropped {d} hash cache entry/entries for items no longer in the source.", .{removed});
+            defer allocator.free(message);
+            log.info(message);
+            saveHashCacheSwallowed(allocator, self.options.localHashCache, io, log);
         }
     }
 
@@ -187,7 +167,7 @@ const AutoImportScannerCallbacks = struct {
     //
     fn isCancelled(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
         const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
-        return self.options.context.isCancelled(io, allocator);
+        return self.options.services.isCancelled(io, allocator);
     }
 
     //
@@ -200,19 +180,34 @@ const AutoImportScannerCallbacks = struct {
 };
 
 //
-// Saves the hash cache. The operation passed to swallowError.
+// Saves the hash cache, swallowing any failure, for a save that must not fail the work that made the changes.
 //
-pub const SaveHashCacheOperation = struct {
-    // The cache to save.
-    cache: *HashCache,
+pub fn saveHashCacheSwallowed(allocator: std.mem.Allocator, cache: *HashCache, io: std.Io, log: ILog) void {
+    cache.save(allocator, io, log) catch {};
+}
 
-    //
-    // Saves the cache.
-    //
-    pub fn run(self: *SaveHashCacheOperation, io: std.Io, log: ILog) !void {
-        try self.cache.save(io, log);
+//
+// Saves the hash cache, retrying a failing save three times with the backoff retryOrLog uses, and logging the
+// failure instead of throwing it.
+//
+pub fn saveHashCacheWithRetry(allocator: std.mem.Allocator, cache: *HashCache, io: std.Io, log: ILog, errorMessage: []const u8) void {
+    var attempts_left: u32 = 3;
+    var wait_time: u64 = 1000;
+    while (attempts_left > 0) {
+        attempts_left -= 1;
+        cache.save(allocator, io, log) catch |err| {
+            if (attempts_left >= 1) {
+                log.exception("Operation failed, will retry.", err);
+                sleep(io, wait_time) catch {};
+                wait_time *= 2;
+                continue;
+            }
+            log.exception(errorMessage, err);
+            return;
+        };
+        return;
     }
-};
+}
 
 //
 // Builds the scanner for one automatic import.
@@ -220,6 +215,7 @@ pub const SaveHashCacheOperation = struct {
 //
 pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAutoImportScannerOptions) !*AutoImportScanner {
     const settings = try normaliseAutoImportSettings(allocator, options.importOptions);
+    defer allocator.free(settings.sources);
     if (settings.sources.len == 0) {
         return errors.throwError("Automatic import was started with no sources configured. Nothing would be imported.", .{});
     }
@@ -231,8 +227,8 @@ pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAut
 
     const source = try buildMediaSource(allocator, settings.sources, .{
         .sessionTempDir = options.sessionTempDir,
-        .uuidGenerator = options.context.uuidGenerator,
-        .nativeCaller = options.context.nativeCaller,
+        .uuidGenerator = options.services.task.worker.uuid_generator,
+        .nativeCaller = options.nativeCaller,
     });
 
     const callbacks = try allocator.create(AutoImportScannerCallbacks);
@@ -254,7 +250,7 @@ pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAut
             .function = AutoImportScannerCallbacks.sleepFor,
         },
         .sessionTempDir = options.sessionTempDir,
-        .uuidGenerator = options.context.uuidGenerator,
+        .uuidGenerator = options.services.task.worker.uuid_generator,
         .alreadyImportedContentHash = .{
             .context = callbacks,
             .function = AutoImportScannerCallbacks.alreadyImportedContentHash,
@@ -265,5 +261,17 @@ pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAut
         },
         .onProgress = options.onProgress,
     });
+    scanner.ownedQueue = queue;
+    scanner.ownedSource = source;
+    scanner.ownedCallbacks = callbacks;
+    scanner.freeOwnedCallbacks = freeCallbacks;
     return scanner;
+}
+
+//
+// Frees the callbacks block the scanner was built with.
+//
+fn freeCallbacks(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+    const callbacks: *AutoImportScannerCallbacks = @ptrCast(@alignCast(ptr));
+    allocator.destroy(callbacks);
 }

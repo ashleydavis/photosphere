@@ -69,19 +69,17 @@ test "should be an instance of WrappedError" {
 }
 
 test "should format a single error" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     throwOriginal("something went wrong") catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expect(std.mem.indexOf(u8, result, "something went wrong") != null);
     };
 }
 
 test "should include cause in output" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     throwTwoLevels() catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expect(std.mem.indexOf(u8, result, "outer") != null);
         try std.testing.expect(std.mem.indexOf(u8, result, "root cause") != null);
         try std.testing.expect(std.mem.indexOf(u8, result, "Caused by:") != null);
@@ -89,31 +87,28 @@ test "should include cause in output" {
 }
 
 test "should traverse multiple levels of cause chain" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     throwThreeLevels() catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expectEqualStrings("Error: outer: middle: root\nCaused by:\nError: middle: root\nCaused by:\nError: root", result);
         try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, result, "Caused by:"));
     };
 }
 
 test "should not append Caused by: after the last error" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     throwTwoLevels() catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expect(!std.mem.endsWith(u8, std.mem.trimEnd(u8, result, " \n"), "Caused by:"));
     };
 }
 
 test "should use stack when available" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
     // Zig errors have no stack: the first line of the JavaScript stack is used.
     throwOriginal("with stack") catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expectEqualStrings("Error: with stack", result);
     };
 }
@@ -126,16 +121,16 @@ fn throwStackless(message: []const u8) errors.ThrownError!void {
 }
 
 test "should fall back to message when stack is absent" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
     // Runtime Zig errors have no recorded message: the error name is used.
-    const result = try wrapped_error.formatErrorChain(arena.allocator(), error.FileNotFound);
+    const result = try wrapped_error.formatErrorChain(std.testing.allocator, error.FileNotFound);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("Error: FileNotFound", result);
 
     // An error thrown without a stack shows its message alone.
     throwStackless("no stack here") catch |err| {
-        const stacklessResult = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const stacklessResult = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(stacklessResult);
         try std.testing.expectEqualStrings("no stack here", stacklessResult);
     };
 }
@@ -150,10 +145,9 @@ test "writeErrorChain writes the chain to a writer" {
 }
 
 test "should not duplicate the message when the stack already contains it (V8 stacks)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     throwOriginal("already here") catch |err| {
-        const result = try wrapped_error.formatErrorChain(arena.allocator(), err);
+        const result = try wrapped_error.formatErrorChain(std.testing.allocator, err);
+        defer std.testing.allocator.free(result);
         try std.testing.expectEqualStrings("Error: already here", result);
     };
 }

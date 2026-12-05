@@ -54,6 +54,7 @@ const deleteDatabaseMerkleTree = bdb.merkle_tree.deleteDatabaseMerkleTree;
 const saveDatabaseMerkleTree = bdb.merkle_tree.saveDatabaseMerkleTree;
 const IStorage = storage_zig.storage.IStorage;
 const IFileInfo = storage_zig.storage.IFileInfo;
+const IListResult = storage_zig.storage.IListResult;
 const pathJoin = storage_zig.storage_factory.pathJoin;
 const walkDirectory = storage_zig.walk_directory.walkDirectory;
 
@@ -80,9 +81,6 @@ fn LoadTreeOperation(comptime sourceText: []const u8) type {
         // The text describing the operation (read by retryOnce for its timeout message).
         pub const source = sourceText;
 
-        // Allocates the loaded tree.
-        allocator: std.mem.Allocator,
-
         // The path of the tree file.
         filePath: []const u8,
 
@@ -92,8 +90,8 @@ fn LoadTreeOperation(comptime sourceText: []const u8) type {
         //
         // Loads the tree.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !?IMerkleTree {
-            return loadTree(self.allocator, io, log, self.filePath, self.storage, "FTRE");
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !?IMerkleTree {
+            return loadTree(allocator, io, log, self.filePath, self.storage, "FTRE");
         }
     };
 }
@@ -105,9 +103,6 @@ const SaveTreeOperation = struct {
     // The text describing the operation (read by retryOnce for its timeout message).
     pub const source = "() => saveTree(\".db/files.dat\", merkleTree, assetStorage)";
 
-    // Allocates the serialized data.
-    allocator: std.mem.Allocator,
-
     // The tree to save.
     merkleTree: *const IMerkleTree,
 
@@ -117,8 +112,8 @@ const SaveTreeOperation = struct {
     //
     // Saves the tree.
     //
-    pub fn run(self: *SaveTreeOperation, io: std.Io, log: ILog) !void {
-        return saveTree(self.allocator, io, log, ".db/files.dat", self.merkleTree, self.storage, "FTRE");
+    pub fn run(self: *SaveTreeOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+        return saveTree(allocator, io, log, ".db/files.dat", self.merkleTree, self.storage, "FTRE");
     }
 };
 
@@ -157,7 +152,7 @@ fn fillLastModified(context: *const IFillLastModifiedContext, _: ILog, node: *So
 //
 fn computeStorageHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, fileName: []const u8) ![32]u8 {
     const stream = try storage.readStream(allocator, io, log, fileName);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     return computeHash(stream.reader());
 }
 
@@ -190,12 +185,13 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     var keyPems: []const IEncryptionKeyPem = try resolveKeyPemsWithPrompt(allocator, io, options.base.key, nonInteractive, false);
     if (options.base.key != null and options.base.key.?.len > 0 and keyPems.len == 0) {
         try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.\n  Use \"psi secrets list\" to see available keys.", .{options.base.key.?})), .{});
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
     var storageOptions = (try loadEncryptionKeysFromPem(allocator, keyPems)).options;
-    const created = try createStorageForPath(allocator, io, databaseDir, storageOptions);
+    var created = try createStorageForPath(allocator, io, databaseDir, storageOptions);
+    defer created.deinit(allocator);
     var assetStorage = created.storage;
-    const rawStorage = created.rawStorage;
+    var rawStorage = created.rawStorage;
 
     const hasFilesDat = try assetStorage.fileExists(allocator, io, ".db/files.dat");
     const hasTreeDat = try assetStorage.fileExists(allocator, io, ".db/tree.dat");
@@ -204,38 +200,42 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
             try pc.cyan(allocator, databaseDir),
             try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi init --db {s}", .{databaseDir})),
         })), .{});
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     if (try assetStorage.fileExists(allocator, io, ".db/encryption.pub")) {
         if (keyPems.len == 0) {
             if (nonInteractive) {
                 try outro(io, try pc.red(allocator, "\u{2717} This database is encrypted and requires a private key to access.\n  Please provide the private key using the --key option."), .{});
-                exit(io, log, 1);
+                exit(io, allocator, log, 1);
             }
-            log.info(try pc.yellow(allocator, "This database is encrypted and requires a private key to access."));
+            const message_216_1 = try pc.yellow(allocator, "This database is encrypted and requires a private key to access.");
+            defer allocator.free(message_216_1);
+            log.info(message_216_1);
             const selectedKey = try selectEncryptionKey(allocator, io, log, "Select the encryption key for this database:");
             options.base.key = selectedKey;
             keyPems = try resolveKeyPems(allocator, io, options.base.key);
             storageOptions = (try loadEncryptionKeysFromPem(allocator, keyPems)).options;
-            assetStorage = (try createStorageForPath(allocator, io, databaseDir, storageOptions)).storage;
+            const replacement = try createStorageForPath(allocator, io, databaseDir, storageOptions);
+            created.deinit(allocator);
+            created = replacement;
+            assetStorage = created.storage;
+            rawStorage = created.rawStorage;
         }
     }
 
     // Load from .db/files.dat (v6) or .db/tree.dat (legacy). Upgrade will write .db/files.dat and remove .db/tree.dat.
     var loadFilesOperation: LoadTreeOperation("() => loadTree(\".db/files.dat\", assetStorage)") = .{
-        .allocator = allocator,
         .filePath = ".db/files.dat",
         .storage = assetStorage,
     };
-    var loadedTree = try retry(io, log, &loadFilesOperation, 3, 1_000, 2, 30_000, null);
+    var loadedTree = try retry(allocator, io, log, &loadFilesOperation, 3, 1_000, 2, 30_000, null);
     if (loadedTree == null) {
         var loadLegacyOperation: LoadTreeOperation("() => loadTree(\".db/tree.dat\", assetStorage)") = .{
-            .allocator = allocator,
             .filePath = ".db/tree.dat",
             .storage = assetStorage,
         };
-        loadedTree = try retry(io, log, &loadLegacyOperation, 3, 1_000, 2, 30_000, null);
+        loadedTree = try retry(allocator, io, log, &loadLegacyOperation, 3, 1_000, 2, 30_000, null);
     }
     var merkleTree = loadedTree orelse {
         return throwError("Failed to load merkle tree (no .db/files.dat or .db/tree.dat found)", .{});
@@ -243,27 +243,47 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
 
     const currentVersion = merkleTree.version;
 
-    log.info(try std.fmt.allocPrint(allocator, "\u{2713} Found database version {d}", .{currentVersion}));
+    const message_246_1 = try std.fmt.allocPrint(allocator, "\u{2713} Found database version {d}", .{currentVersion});
+    defer allocator.free(message_246_1);
+    log.info(message_246_1);
 
     if (currentVersion == CURRENT_DATABASE_VERSION) {
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Database is already at the latest version ({d})", .{CURRENT_DATABASE_VERSION})));
-        exit(io, log, 0);
+        const message_249_1 = try std.fmt.allocPrint(allocator, "\u{2713} Database is already at the latest version ({d})", .{CURRENT_DATABASE_VERSION});
+        defer allocator.free(message_249_1);
+        const message_249_2 = try pc.green(allocator, message_249_1);
+        defer allocator.free(message_249_2);
+        log.info(message_249_2);
+        exit(io, allocator, log, 0);
     }
     else if (currentVersion >= CURRENT_DATABASE_VERSION) {
         try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Database version {d} is newer than the current supported version {d}.\n  Please update your Photosphere CLI tool.", .{ currentVersion, CURRENT_DATABASE_VERSION })), .{});
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
-    log.warn(try pc.yellow(allocator, "\u{26A0}\u{FE0F}  IMPORTANT: Database upgrade will modify your database files."));
-    log.warn(try pc.yellow(allocator, "    It is strongly recommended to backup your database before proceeding."));
-    log.warn(try pc.yellow(allocator, "    You can backup your database by copying the entire directory:"));
+    const message_257_1 = try pc.yellow(allocator, "\u{26A0}\u{FE0F}  IMPORTANT: Database upgrade will modify your database files.");
+    defer allocator.free(message_257_1);
+    log.warn(message_257_1);
+    const message_258_1 = try pc.yellow(allocator, "    It is strongly recommended to backup your database before proceeding.");
+    defer allocator.free(message_258_1);
+    log.warn(message_258_1);
+    const message_259_1 = try pc.yellow(allocator, "    You can backup your database by copying the entire directory:");
+    defer allocator.free(message_259_1);
+    log.warn(message_259_1);
 
     // Provide platform-specific backup commands
     if (builtin.os.tag == .windows) {
-        log.warn(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "    xcopy \"{s}\" \"{s}-backup\" /E /I", .{ databaseDir, databaseDir })));
+        const message_263_1 = try std.fmt.allocPrint(allocator, "    xcopy \"{s}\" \"{s}-backup\" /E /I", .{ databaseDir, databaseDir });
+        defer allocator.free(message_263_1);
+        const message_263_2 = try pc.yellow(allocator, message_263_1);
+        defer allocator.free(message_263_2);
+        log.warn(message_263_2);
     }
     else {
-        log.warn(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "    cp -r \"{s}\" \"{s}-backup\"", .{ databaseDir, databaseDir })));
+        const message_266_1 = try std.fmt.allocPrint(allocator, "    cp -r \"{s}\" \"{s}-backup\"", .{ databaseDir, databaseDir });
+        defer allocator.free(message_266_1);
+        const message_266_2 = try pc.yellow(allocator, message_266_1);
+        defer allocator.free(message_266_2);
+        log.warn(message_266_2);
     }
     log.info("");
 
@@ -271,7 +291,9 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
 
     if (options.base.yes orelse false) {
         // Non-interactive mode: proceed automatically
-        log.info(try pc.blue(allocator, "\u{2713} Non-interactive mode: proceeding with database upgrade"));
+        const message_274_1 = try pc.blue(allocator, "\u{2713} Non-interactive mode: proceeding with database upgrade");
+        defer allocator.free(message_274_1);
+        log.info(message_274_1);
         shouldProceed = true;
     }
     else {
@@ -285,10 +307,12 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
 
     if (!shouldProceed) {
         try outro(io, "Database upgrade cancelled.", .{});
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
-    log.info(try std.fmt.allocPrint(allocator, "Upgrading database from version {d} to version {d}...", .{ currentVersion, CURRENT_DATABASE_VERSION }));
+    const message_291_1 = try std.fmt.allocPrint(allocator, "Upgrading database from version {d} to version {d}...", .{ currentVersion, CURRENT_DATABASE_VERSION });
+    defer allocator.free(message_291_1);
+    log.info(message_291_1);
 
     // Acquire write lock before making changes
     if (!try acquireWriteLock(allocator, io, log, assetStorage, sessionId, 3)) {
@@ -301,7 +325,7 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     };
     try releaseWriteLock(allocator, io, log, assetStorage);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -339,9 +363,17 @@ fn upgradeLocked(
         //
         var next: ?[]const u8 = null;
         var filesMoved: usize = 0;
+        var listResults: std.ArrayList(IListResult) = .empty;
+        defer {
+            for (listResults.items) |listResult| {
+                listResult.deinit(allocator);
+            }
+            listResults.deinit(allocator);
+        }
 
         while (true) {
             const assetsFiles = try assetStorage.listFiles(allocator, io, "assets", 1000, next);
+            try listResults.append(allocator, assetsFiles);
 
             for (assetsFiles.names) |fileName| {
                 const sourceFile = try pathJoin(allocator, &.{ "assets", fileName });
@@ -354,7 +386,7 @@ fn upgradeLocked(
 
                     // Copy file from assets/ to asset/
                     const readStream = try assetStorage.readStream(allocator, io, log, sourceFile);
-                    defer readStream.destroy(io);
+                    defer readStream.destroy(allocator, io);
                     try assetStorage.writeStream(allocator, io, destFile, info.contentType, readStream.reader(), null);
 
                     // Verify the copied file has the same hash
@@ -388,16 +420,17 @@ fn upgradeLocked(
             }
         }
 
-        log.info(try std.fmt.allocPrint(allocator, "\u{2713} Moved {d} files from 'assets' to 'asset' directory", .{filesMoved}));
+        const message_391_1 = try std.fmt.allocPrint(allocator, "\u{2713} Moved {d} files from 'assets' to 'asset' directory", .{filesMoved});
+        defer allocator.free(message_391_1);
+        log.info(message_391_1);
     }
 
     // Create README.md if it doesn't exist
     var readmeInfoOperation: node_api.retry_operations.InfoOperation("() => assetStorage.info('README.md')") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = "README.md",
     };
-    const existingReadme = try retry(io, log, &readmeInfoOperation, 3, 1_000, 2, 30_000, null);
+    const existingReadme = try retry(allocator, io, log, &readmeInfoOperation, 3, 1_000, 2, 30_000, null);
     if (existingReadme == null) {
         merkleTree = try createReadme(allocator, io, log, rawStorage, merkleTree);
     }
@@ -408,10 +441,16 @@ fn upgradeLocked(
         if (!try assetStorage.fileExists(allocator, io, ".db/encryption.pub")) {
             // Write public key PEM from key pair
             if (rawStorage.write(allocator, io, ".db/encryption.pub", "text/plain", keyPems[0].publicKeyPem)) {
-                log.info(try pc.green(allocator, "\u{2713} Wrote public key to database directory"));
+                const message_411_1 = try pc.green(allocator, "\u{2713} Wrote public key to database directory");
+                defer allocator.free(message_411_1);
+                log.info(message_411_1);
             }
             else |err| {
-                log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "Warning: Could not write public key to database directory: {s}", .{errorMessage(err)})));
+                const message_414_1 = try std.fmt.allocPrint(allocator, "Warning: Could not write public key to database directory: {s}", .{errorMessage(err)});
+                defer allocator.free(message_414_1);
+                const message_414_2 = try pc.red(allocator, message_414_1);
+                defer allocator.free(message_414_2);
+                log.err(message_414_2);
             }
         }
 
@@ -433,14 +472,29 @@ fn upgradeLocked(
     }
 
     // Rebuild the merkle tree in sorted order with no metadata/
-    merkleTree = try rebuildTree(allocator, &merkleTree, &.{ "metadata/", "assets/" });
+    var previousTree = merkleTree;
+    merkleTree = try rebuildTree(allocator, &previousTree, &.{ "metadata/", "assets/" });
+    // The rebuilt tree borrows the old tree's id and shares its metadata, and owns copies of every
+    // name and hash, so hand it the id and clear the shared metadata before freeing the old tree.
+    merkleTree.ownsId = true;
+    previousTree.ownsId = false;
+    previousTree.databaseMetadata = null;
+    previousTree.deinit(allocator);
 
     // Count files in the asset directory to get the actual number of imported files
     var filesImported: usize = 0;
     var next: ?[]const u8 = null;
+    var listResults: std.ArrayList(IListResult) = .empty;
+    defer {
+        for (listResults.items) |listResult| {
+            listResult.deinit(allocator);
+        }
+        listResults.deinit(allocator);
+    }
 
     while (true) {
         const assetFiles = try assetStorage.listFiles(allocator, io, "asset", 1000, next);
+        try listResults.append(allocator, assetFiles);
         filesImported += assetFiles.names.len;
         next = assetFiles.next;
         // `while (next)`: an empty token ends the loop too.
@@ -456,11 +510,10 @@ fn upgradeLocked(
 
     // Save the rebuilt tree to .db/files.dat (v6 path; encrypted when DB is encrypted).
     var saveOperation: SaveTreeOperation = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     if (try assetStorage.fileExists(allocator, io, ".db/tree.dat")) {
         try assetStorage.deleteFile(allocator, io, ".db/tree.dat");
     }
@@ -468,12 +521,18 @@ fn upgradeLocked(
 
     // Migrate BSON from metadata/ to .db/bson/ when metadata/ exists (copy only; rest of upgrade still uses metadata/)
     if (try assetStorage.dirExists(allocator, io, "metadata")) {
-        log.info(try pc.blue(allocator, "Migrating BSON from metadata/ to .db/bson/."));
+        const message_471_1 = try pc.blue(allocator, "Migrating BSON from metadata/ to .db/bson/.");
+        defer allocator.free(message_471_1);
+        log.info(message_471_1);
         try migrateBsonV5ToV6(allocator, io, log, assetStorage, "metadata", ".db/bson");
-        log.info(try pc.green(allocator, "\u{2713} BSON migrated to .db/bson/"));
+        const message_473_1 = try pc.green(allocator, "\u{2713} BSON migrated to .db/bson/");
+        defer allocator.free(message_473_1);
+        log.info(message_473_1);
     }
 
-    log.info(try pc.blue(allocator, "Rebuilding BSON database merkle tree."));
+    const message_476_1 = try pc.blue(allocator, "Rebuilding BSON database merkle tree.");
+    defer allocator.free(message_476_1);
+    log.info(message_476_1);
 
     var bsonDatabaseTree = try buildDatabaseMerkleTree(
         allocator,
@@ -492,40 +551,75 @@ fn upgradeLocked(
     else {
         try saveDatabaseMerkleTree(allocator, io, log, assetStorage, ".db/bson", &bsonDatabaseTree);
     }
-    log.info(try pc.green(allocator, "\u{2713} BSON database merkle tree built successfully"));
+    const message_495_1 = try pc.green(allocator, "\u{2713} BSON database merkle tree built successfully");
+    defer allocator.free(message_495_1);
+    log.info(message_495_1);
 
     // Delete and rebuild sort indexes under .db/bson so they use v6 format (type code + checksum).
-    log.info(try pc.blue(allocator, "Rebuilding sort indexes."));
-    const bsonDb = try BsonDatabase.init(allocator, assetStorage, ".db/bson", uuidGenerator, timestampProvider);
+    const message_498_1 = try pc.blue(allocator, "Rebuilding sort indexes.");
+    defer allocator.free(message_498_1);
+    log.info(message_498_1);
+    var bsonDb = try BsonDatabase.init(allocator, assetStorage, ".db/bson", uuidGenerator, timestampProvider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer bsonDb.deinit();
     const v6MetadataCollection = try bsonDb.collection("metadata");
     const existingIndexes = try v6MetadataCollection.sortIndexes(io);
+    defer {
+        for (existingIndexes) |index| {
+            if (index.ownsFieldName) {
+                allocator.free(index.fieldName);
+            }
+        }
+        allocator.free(existingIndexes);
+    }
     for (existingIndexes) |index| {
         _ = try (try v6MetadataCollection.sortIndex(index.fieldName, index.direction)).drop(io);
     }
-    try ensureSortIndex(io, log, v6MetadataCollection);
-    log.info(try pc.green(allocator, "\u{2713} Sort indexes rebuilt successfully"));
+    try ensureSortIndex(allocator, io, log, v6MetadataCollection);
+    const message_508_1 = try pc.green(allocator, "\u{2713} Sort indexes rebuilt successfully");
+    defer allocator.free(message_508_1);
+    log.info(message_508_1);
 
     // Remove the old metadata/ directory now that everything is in .db/bson/
     if (try assetStorage.dirExists(allocator, io, "metadata")) {
         try assetStorage.deleteDir(allocator, io, "metadata");
-        log.info(try pc.green(allocator, "\u{2713} Removed metadata/ directory"));
+        const message_513_1 = try pc.green(allocator, "\u{2713} Removed metadata/ directory");
+        defer allocator.free(message_513_1);
+        log.info(message_513_1);
     }
 
     // Ensure .db/config.json exists (create empty if not present)
     const existingConfig = try loadDatabaseConfig(allocator, io, log, rawStorage);
+    defer {
+        if (existingConfig) |parsed| {
+            parsed.deinit();
+        }
+    }
     if (existingConfig == null) {
         try saveDatabaseConfig(allocator, io, log, rawStorage, .{});
-        log.info(try pc.green(allocator, "\u{2713} Created .db/config.json"));
+        const message_520_1 = try pc.green(allocator, "\u{2713} Created .db/config.json");
+        defer allocator.free(message_520_1);
+        log.info(message_520_1);
     }
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Database upgraded successfully to version {d}", .{CURRENT_DATABASE_VERSION})));
+    const message_523_1 = try std.fmt.allocPrint(allocator, "\u{2713} Database upgraded successfully to version {d}", .{CURRENT_DATABASE_VERSION});
+    defer allocator.free(message_523_1);
+    const message_523_2 = try pc.green(allocator, message_523_1);
+    defer allocator.free(message_523_2);
+    log.info(message_523_2);
     log.info("");
-    log.info(try pc.bold(allocator, "Next steps:"));
+    const message_525_1 = try pc.bold(allocator, "Next steps:");
+    defer allocator.free(message_525_1);
+    log.info(message_525_1);
     log.info("    # View database summary and tree hash");
-    log.info(try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{databaseDir}));
+    const message_527_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{databaseDir});
+    defer allocator.free(message_527_1);
+    log.info(message_527_1);
     log.info("");
     log.info("    # Verify the integrity of the upgraded database");
-    log.info(try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{databaseDir}));
+    const message_530_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{databaseDir});
+    defer allocator.free(message_530_1);
+    log.info(message_530_1);
 }
 
 //
@@ -557,8 +651,17 @@ fn migrateBsonV5ToV6(allocator: std.mem.Allocator, io: std.Io, log: ILog, storag
 
     var next: ?[]const u8 = null;
     var v5CollectionDirs: std.ArrayList([]const u8) = .empty;
+    defer v5CollectionDirs.deinit(allocator);
+    var dirListResults: std.ArrayList(IListResult) = .empty;
+    defer {
+        for (dirListResults.items) |listResult| {
+            listResult.deinit(allocator);
+        }
+        dirListResults.deinit(allocator);
+    }
     while (true) {
         const result = try storage.listDirs(allocator, io, srcPrefix, 1000, next);
+        try dirListResults.append(allocator, result);
         for (result.names) |name| {
             if (!std.mem.eql(u8, name, "sort_indexes") and !std.mem.eql(u8, name, "collections") and !std.mem.eql(u8, name, "indexes")) {
                 try v5CollectionDirs.append(allocator, name);
@@ -574,8 +677,16 @@ fn migrateBsonV5ToV6(allocator: std.mem.Allocator, io: std.Io, log: ILog, storag
     for (v5CollectionDirs.items) |collectionName| {
         const srcDir = try pathJoin(allocator, &.{ srcPrefix, collectionName });
         var fileNext: ?[]const u8 = null;
+        var fileListResults: std.ArrayList(IListResult) = .empty;
+        defer {
+            for (fileListResults.items) |listResult| {
+                listResult.deinit(allocator);
+            }
+            fileListResults.deinit(allocator);
+        }
         while (true) {
             const fileResult = try storage.listFiles(allocator, io, srcDir, 1000, fileNext);
+            try fileListResults.append(allocator, fileResult);
             for (fileResult.names) |fileName| {
                 const srcPath = try pathJoin(allocator, &.{ srcDir, fileName });
                 if (std.mem.eql(u8, fileName, "collection.dat")) {

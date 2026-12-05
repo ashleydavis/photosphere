@@ -22,7 +22,13 @@ pub fn updateMetadata(
     metadata: Metadata,
     timestamp: f64,
 ) !Metadata {
-    if (updates == .null or updates == .undefined or (try js_value.objectKeys(allocator, updates)).len == 0) {
+    if (updates == .null or updates == .undefined) {
+        // No updates to, return original metadata unchanged.
+        return metadata;
+    }
+    const updateKeys = try js_value.objectKeys(allocator, updates);
+    defer allocator.free(updateKeys);
+    if (updateKeys.len == 0) {
         // No updates to, return original metadata unchanged.
         return metadata;
     }
@@ -58,12 +64,20 @@ pub fn updateMetadata(
 
     // Start with all existing fields, then update/overwrite as needed.
     const existingFields = try metadataObject(metadata.get("fields") orelse .undefined);
-    var newFields: BsonDocument = .{ .fields = try existingFields.fields.clone(allocator) };
+    // The returned metadata owns its nested documents, so the record that stores it frees them with deinit. The field
+    // names stay borrowed.
+    var newFields: BsonDocument = try js_value.cloneDocument(allocator, existingFields);
+    errdefer newFields.deinit(allocator);
 
-    for (try js_value.objectKeys(allocator, updates)) |key| {
+    for (updateKeys) |key| {
         if (try js_value.getProperty(updates, key) == .undefined) {
             // Field is being deleted - track deletion timestamp.
-            try newFields.put(allocator, key, try timestampMetadata(allocator, writeTimestamp));
+            if (newFields.getPtr(key)) |replacedValue| {
+                replacedValue.deinit(allocator);
+            }
+            var leafMetadata = try timestampMetadata(allocator, writeTimestamp);
+            errdefer leafMetadata.deinit(allocator);
+            try newFields.put(allocator, key, leafMetadata);
             continue;
         }
 
@@ -87,16 +101,31 @@ pub fn updateMetadata(
             const hasTrackedFields = nestedFields.count() > 0;
             if (hasTrackedFields) {
                 // Something changed in the nested object and it has tracked fields.
-                try newFields.put(allocator, key, .{ .document = nestedResult });
+                if (newFields.getPtr(key)) |replacedValue| {
+                    replacedValue.deinit(allocator);
+                }
+                var nestedDocument = nestedResult;
+                errdefer nestedDocument.deinit(allocator);
+                try newFields.put(allocator, key, .{ .document = nestedDocument });
             }
             else {
-                // No tracked fields - remove from newFields.
+                // No tracked fields - remove from newFields. The replaced value and the unused result are freed here.
+                if (newFields.getPtr(key)) |replacedValue| {
+                    replacedValue.deinit(allocator);
+                }
                 _ = newFields.remove(key);
+                var unusedNestedDocument = nestedResult;
+                unusedNestedDocument.deinit(allocator);
             }
         }
         else {
             // Primivite value or converting to/from object.
-            try newFields.put(allocator, key, try timestampMetadata(allocator, writeTimestamp));
+            if (newFields.getPtr(key)) |replacedValue| {
+                replacedValue.deinit(allocator);
+            }
+            var leafMetadata = try timestampMetadata(allocator, writeTimestamp);
+            errdefer leafMetadata.deinit(allocator);
+            try newFields.put(allocator, key, leafMetadata);
         }
     }
 

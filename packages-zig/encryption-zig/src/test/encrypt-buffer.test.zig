@@ -27,17 +27,29 @@ const TestKeys = struct {
 
     // The hex hash of the public key.
     keyHashHex: []const u8,
+
+    //
+    // Frees the keys, the map and the hash string.
+    //
+    fn destroy(self: *TestKeys, allocator: std.mem.Allocator) void {
+        self.publicKey.destroy(allocator);
+        encryption.encryption_types.deinitPrivateKeyMap(allocator, &self.keyMap);
+    }
 };
 
 //
 // Loads the fixture key pair and builds the key map.
 //
 fn loadTestKeys(allocator: std.mem.Allocator) !TestKeys {
-    const privateKey = try crypto.createPrivateKey(allocator, try fixtures.readFixture(allocator, "ts-private.pem"));
-    const publicKey = try crypto.createPublicKey(allocator, try fixtures.readFixture(allocator, "ts-public.pem"));
+    const privateKeyPem = try fixtures.readFixture(allocator, "ts-private.pem");
+    defer allocator.free(privateKeyPem);
+    const publicKeyPem = try fixtures.readFixture(allocator, "ts-public.pem");
+    defer allocator.free(publicKeyPem);
+    const privateKey = try crypto.createPrivateKey(allocator, privateKeyPem);
+    const publicKey = try crypto.createPublicKey(allocator, publicKeyPem);
     const keyHashHex = try allocator.dupe(u8, &std.fmt.bytesToHex(try key_utils.hashPublicKey(allocator, publicKey), .lower));
     var keyMap: IPrivateKeyMap = .empty;
-    try keyMap.put(allocator, "default", privateKey);
+    try keyMap.put(allocator, try allocator.dupe(u8, "default"), privateKey);
     try keyMap.put(allocator, keyHashHex, privateKey);
     return TestKeys{ .publicKey = publicKey, .privateKey = privateKey, .keyMap = keyMap, .keyHashHex = keyHashHex };
 }
@@ -45,25 +57,26 @@ fn loadTestKeys(allocator: std.mem.Allocator) !TestKeys {
 test "encrypts and decrypts with key map" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = "hello world";
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, plain);
+    defer allocator.free(encrypted);
     try std.testing.expectEqualStrings(constants.ENCRYPTION_TAG, encrypted[0..4]);
     const decrypted = try encrypt_buffer.decryptBuffer(log, allocator, encrypted, &keys.keyMap);
+    defer allocator.free(decrypted);
     try std.testing.expectEqualStrings(plain, decrypted);
 }
 
 test "encryptBuffer writes the new-format header" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "0123456789abcdef");
+    defer allocator.free(encrypted);
     try std.testing.expectEqual(@as(usize, 44 + 512 + 16 + 32), encrypted.len);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, encrypted[4..8], .little));
     try std.testing.expectEqualStrings("A2CB", encrypted[8..12]);
@@ -73,45 +86,49 @@ test "encryptBuffer writes the new-format header" {
 test "decrypts legacy payload using default key" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = "legacy payload";
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, plain);
+    defer allocator.free(encrypted);
     const legacyPayload = encrypted[44..];
     const decrypted = try encrypt_buffer.decryptBuffer(log, allocator, legacyPayload, &keys.keyMap);
+    defer allocator.free(decrypted);
     try std.testing.expectEqualStrings(plain, decrypted);
 }
 
 test "decrypts new-format payload using hash key in map" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = "new format";
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, plain);
+    defer allocator.free(encrypted);
     var hashOnlyMap: IPrivateKeyMap = .empty;
+    defer hashOnlyMap.deinit(allocator);
     try hashOnlyMap.put(allocator, keys.keyHashHex, keys.privateKey);
     const decrypted = try encrypt_buffer.decryptBuffer(log, allocator, encrypted, &hashOnlyMap);
+    defer allocator.free(decrypted);
     try std.testing.expectEqualStrings(plain, decrypted);
 }
 
 test "is refused at the write rather than producing a file nothing can decrypt" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // 2048-bit RSA wraps the AES key into 256 bytes, and every reader slices it out of the file
     // at a fixed 512, which is an RSA-4096 block. So a file written with a smaller key can never
     // be decrypted by this codebase.
-    const smallPublicKey = try crypto.createPublicKey(allocator, try fixtures.readFixture(allocator, "ts-small-public.pem"));
+    const smallPublicKeyPem = try fixtures.readFixture(allocator, "ts-small-public.pem");
+    defer allocator.free(smallPublicKeyPem);
+    const smallPublicKey = try crypto.createPublicKey(allocator, smallPublicKeyPem);
+    defer smallPublicKey.destroy(allocator);
 
     // The write is where this has to fail. Encrypting with such a key used to succeed and say
     // nothing, and making the read loud does not get the data back: by the time the read
@@ -123,12 +140,11 @@ test "is refused at the write rather than producing a file nothing can decrypt" 
 test "throws when the data says it is encrypted and the key is not in the map" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
 
     // It used to hand the ciphertext back, on the reading that a failed decryption means the
     // data was never encrypted. For data carrying the encryption tag that reading is wrong,
@@ -137,33 +153,39 @@ test "throws when the data says it is encrypted and the key is not in the map" {
     // file read this way reports "Checksum mismatch", which names serialization and says
     // nothing about the key.
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "secret");
+    defer allocator.free(encrypted);
     const emptyMap: IPrivateKeyMap = .empty;
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptBuffer(log, allocator, encrypted, &emptyMap));
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "says it is encrypted") != null);
 
     // (Zig: the message and the cause are those of `new Error(message, { cause: err })`.)
     const expected = try std.fmt.allocPrint(allocator, "Could not decrypt data that says it is encrypted: No private key in map for key hash {s}", .{keys.keyHashHex});
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, utils.errors.lastErrorMessage());
     const expectedCause = try std.fmt.allocPrint(allocator, "No private key in map for key hash {s}", .{keys.keyHashHex});
+    defer allocator.free(expectedCause);
     try std.testing.expectEqualStrings(expectedCause, utils.errors.lastErrorCauseMessage());
 }
 
 test "throws when the data says it is encrypted and the wrong key is in the map" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
 
     // (The second fixture key pair stands in for a generated key pair.)
-    const otherPrivateKey = try crypto.createPrivateKey(allocator, try fixtures.readFixture(allocator, "ts2-private.pem"));
+    const otherPrivateKeyPem = try fixtures.readFixture(allocator, "ts2-private.pem");
+    defer allocator.free(otherPrivateKeyPem);
+    const otherPrivateKey = try crypto.createPrivateKey(allocator, otherPrivateKeyPem);
     const otherKeyHashHex = try fixtures.readFixture(allocator, "ts2-public-hash.hex");
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "secret");
+    defer allocator.free(encrypted);
     var wrongMap: IPrivateKeyMap = .empty;
-    try wrongMap.put(allocator, "default", otherPrivateKey);
+    defer encryption.encryption_types.deinitPrivateKeyMap(allocator, &wrongMap);
+    try wrongMap.put(allocator, try allocator.dupe(u8, "default"), otherPrivateKey);
     try wrongMap.put(allocator, otherKeyHashHex, otherPrivateKey);
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptBuffer(log, allocator, encrypted, &wrongMap));
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "says it is encrypted") != null);
@@ -172,12 +194,11 @@ test "throws when the data says it is encrypted and the wrong key is in the map"
 test "still hands back a plaintext buffer unchanged, which is how an unencrypted file reads" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
 
     // The case the fallback exists for, and the reason it cannot simply be removed: a
     // database can hold files that were never encrypted, read through the same storage.
@@ -190,15 +211,16 @@ test "still hands back a plaintext buffer unchanged, which is how an unencrypted
 test "returns data unchanged when legacy data and no default key" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "x");
+    defer allocator.free(encrypted);
     const legacyPayload = encrypted[44..];
     var noDefaultMap: IPrivateKeyMap = .empty;
+    defer noDefaultMap.deinit(allocator);
     try noDefaultMap.put(allocator, keys.keyHashHex, keys.privateKey);
     const result = try encrypt_buffer.decryptBuffer(log, allocator, legacyPayload, &noDefaultMap);
     try std.testing.expectEqualSlices(u8, legacyPayload, result);
@@ -208,12 +230,11 @@ test "returns data unchanged when legacy data and no default key" {
 test "returns data unchanged when shorter than 4 bytes" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const short = [_]u8{ 0, 0 };
     const result = try encrypt_buffer.decryptBuffer(log, allocator, &short, &keys.keyMap);
     try std.testing.expectEqualSlices(u8, &short, result);
@@ -222,23 +243,22 @@ test "returns data unchanged when shorter than 4 bytes" {
 test "returns plain data unchanged when the default key cannot decrypt it" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = try fixtures.makePlaintext(allocator, 1000);
+    defer allocator.free(plain);
     const result = try encrypt_buffer.decryptBuffer(log, allocator, plain, &keys.keyMap);
     try std.testing.expectEqualSlices(u8, plain, result);
     try std.testing.expectEqual(@as(u32, 2), mockLog.verboseCalls);
 }
 
 test "throws when data too short for header" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     var short = [_]u8{0} ** (constants.NEW_FORMAT_HEADER_LENGTH - 1);
     @memcpy(short[0..4], constants.ENCRYPTION_TAG);
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptNewFormat(allocator, &short, &keys.keyMap));
@@ -246,10 +266,9 @@ test "throws when data too short for header" {
 }
 
 test "throws when data does not start with encryption tag" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     var buffer = [_]u8{0} ** constants.NEW_FORMAT_HEADER_LENGTH;
     @memcpy(buffer[0..4], "XXXX");
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptNewFormat(allocator, &buffer, &keys.keyMap));
@@ -257,57 +276,58 @@ test "throws when data does not start with encryption tag" {
 }
 
 test "throws when key not in map" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "secret");
+    defer allocator.free(encrypted);
     const emptyMap: IPrivateKeyMap = .empty;
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptNewFormat(allocator, encrypted, &emptyMap));
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "No private key in map") != null);
 }
 
 test "throws for an unsupported version or type" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "secret");
+    defer allocator.free(encrypted);
     encrypted[4] = 2;
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptNewFormat(allocator, encrypted, &keys.keyMap));
     try std.testing.expectEqualStrings("Unsupported encryption format version=2 type=A2CB", utils.errors.lastErrorMessage());
 }
 
 test "decrypts valid new-format buffer when key in map" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = "new format payload";
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, plain);
+    defer allocator.free(encrypted);
     const decrypted = try encrypt_buffer.decryptNewFormat(allocator, encrypted, &keys.keyMap);
+    defer allocator.free(decrypted);
     try std.testing.expectEqualStrings(plain, decrypted);
 }
 
 test "throws when data too short for legacy header" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const short = [_]u8{0} ** (constants.LEGACY_HEADER_LENGTH - 1);
     try std.testing.expectError(error.Thrown, encrypt_buffer.decryptLegacy(allocator, &short, keys.privateKey));
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "too short") != null);
 }
 
 test "decrypts valid legacy payload" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const keys = try loadTestKeys(allocator);
+    const allocator = std.testing.allocator;
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const plain = "legacy content";
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, plain);
+    defer allocator.free(encrypted);
     const legacyPayload = encrypted[44..];
     const decrypted = try encrypt_buffer.decryptLegacy(allocator, legacyPayload, keys.privateKey);
+    defer allocator.free(decrypted);
     try std.testing.expectEqualStrings(plain, decrypted);
 }
 
@@ -329,10 +349,9 @@ test "includesString finds a string in an array like Array.includes" {
 fn expectOutOfMemoryAtEveryAllocation(log: ILog, data: []const u8, keyMap: *const IPrivateKeyMap, expected: []const u8) !void {
     var failIndex: usize = 0;
     while (true) : (failIndex += 1) {
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
-        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = failIndex });
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = failIndex });
         if (encrypt_buffer.decryptBuffer(log, failing.allocator(), data, keyMap)) |decrypted| {
+            defer failing.allocator().free(decrypted);
             try std.testing.expectEqualStrings(expected, decrypted);
             try std.testing.expect(failIndex > 0);
             return;
@@ -346,13 +365,13 @@ fn expectOutOfMemoryAtEveryAllocation(log: ILog, data: []const u8, keyMap: *cons
 test "decryptBuffer passes an allocation failure on for new-format and legacy data" {
     var mockLog: mock_log.MockLog = .{};
     const log = mockLog.ilog();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Mock log, so the fallback messages of decryptBuffer reach no stderr.
-    const keys = try loadTestKeys(allocator);
+    var keys = try loadTestKeys(allocator);
+    defer keys.destroy(allocator);
     const encrypted = try encrypt_buffer.encryptBuffer(allocator, std.testing.io, keys.publicKey, "allocation failures");
+    defer allocator.free(encrypted);
     try expectOutOfMemoryAtEveryAllocation(log, encrypted, &keys.keyMap, "allocation failures");
 
     // The legacy format is the new format without its 44 byte header.

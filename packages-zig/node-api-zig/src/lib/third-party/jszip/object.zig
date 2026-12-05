@@ -27,7 +27,6 @@ pub const IFileAddOptions = struct {
 
     // The DOS permissions, when the entry was made on DOS.
     dosPermissions: ?i64,
-
 };
 
 //
@@ -42,11 +41,16 @@ pub const Files = struct {
     objects: std.StringHashMapUnmanaged(ZipObject) = .empty,
 
     //
-    // Sets a file like a JS property assignment (`this.files[name] = object`): an existing name keeps its position.
+    // Sets a file like a JS property assignment (`this.files[name] = object`): an existing name keeps its position, and
+    // a later file with the same name replaces the earlier one, so the last file with a name is the one the zip holds.
     //
     pub fn put(self: *Files, allocator: std.mem.Allocator, name: []const u8, object: ZipObject) !void {
         if (self.objects.getPtr(name)) |existing| {
-            existing.* = object;
+            // The new object replaces the one stored under this name. The map keeps the name it was keyed with, so the
+            // object keeps that same name.
+            var stored = object;
+            stored.name = existing.name;
+            existing.* = stored;
             return;
         }
         try self.objects.put(allocator, name, object);

@@ -12,9 +12,13 @@ const config_format = node_api.config_format;
 //
 fn freshConfigPath(allocator: std.mem.Allocator, io: std.Io, name: []const u8) ![]const u8 {
     const dir = try temp_dirs.makeTempDir(allocator, io, name);
+    defer allocator.free(dir);
     const config_dir = try std.fs.path.join(allocator, &.{ dir, "config" });
+    defer allocator.free(config_dir);
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", config_dir);
-    try test_environment.setEnv("PHOTOSPHERE_STATE_DIR", try std.fs.path.join(allocator, &.{ dir, "state" }));
+    const state_dir = try std.fs.path.join(allocator, &.{ dir, "state" });
+    defer allocator.free(state_dir);
+    try test_environment.setEnv("PHOTOSPHERE_STATE_DIR", state_dir);
     try std.Io.Dir.cwd().createDirPath(io, config_dir);
     return std.fs.path.join(allocator, &.{ config_dir, "config.toml" });
 }
@@ -37,13 +41,13 @@ test "loadConfigFile returns the defaults when the config file does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const config_path = try freshConfigPath(allocator, io, "config-file-missing");
+    defer allocator.free(config_path);
 
     const config = try config_file.loadConfigFile(allocator, io, log, config_path);
+    defer config.deinit(allocator);
 
     try std.testing.expect(!config.autoImport.settings.enabled);
     try std.testing.expect(!config.sync.settings.enabled);
@@ -55,13 +59,13 @@ test "loadConfigFile returns the defaults for an empty config file" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const config_path = try freshConfigPath(allocator, std.testing.io, "config-file-empty");
+    defer allocator.free(config_path);
     try writeConfig(std.testing.io, config_path, "");
 
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
+    defer config.deinit(allocator);
     try std.testing.expect(!config.autoImport.settings.enabled);
 }
 
@@ -69,10 +73,9 @@ test "loadConfigFile reads every key of config.toml" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const config_path = try freshConfigPath(allocator, std.testing.io, "config-file-sections");
+    defer allocator.free(config_path);
     try writeConfig(std.testing.io, config_path,
         \\saved_searches = ["beach"]
         \\
@@ -95,6 +98,7 @@ test "loadConfigFile reads every key of config.toml" {
     );
 
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
+    defer config.deinit(allocator);
     try std.testing.expectEqualStrings("beach", config.savedSearches.?[0]);
     try std.testing.expect(config.autoImport.settings.enabled);
     try std.testing.expectEqualStrings("/photos", config.autoImport.defaultDatabasePath.?);
@@ -112,16 +116,16 @@ test "one wrong-typed key gives only its own setting its default, and the log na
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const config_path = try freshConfigPath(allocator, std.testing.io, "config-file-wrong-type");
+    defer allocator.free(config_path);
     try writeConfig(std.testing.io, config_path,
         \\developer_mode = "yes"
         \\show_fps_indicator = true
     );
 
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
+    defer config.deinit(allocator);
     try std.testing.expect(config.developerMode == null);
     try std.testing.expect(config.showFpsIndicator.?);
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "developer_mode") != null);
@@ -133,49 +137,52 @@ test "a config file with a bad line gives every setting its default and is left 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const config_path = try freshConfigPath(allocator, std.testing.io, "config-file-bad-line");
+    defer allocator.free(config_path);
     const bad = "developer_mode = true\noops = = 1\n";
     try writeConfig(std.testing.io, config_path, bad);
 
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
+    defer config.deinit(allocator);
     try std.testing.expect(config.developerMode == null);
-    try std.testing.expectEqualStrings(bad, try readConfig(allocator, std.testing.io, config_path));
+    const savedText = try readConfig(allocator, std.testing.io, config_path);
+    defer allocator.free(savedText);
+    try std.testing.expectEqualStrings(bad, savedText);
 }
 
 test "saveConfigFile round-trips the settings" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const config_path = try freshConfigPath(allocator, std.testing.io, "config-file-save-theme");
+    defer allocator.free(config_path);
 
     var config = try config_file.defaultConfigFile(allocator);
+    defer config.deinit(allocator);
     config.developerMode = true;
     config.sync.settings.enabled = true;
-    config.sync.databasePath = "/db";
+    config.sync.databasePath = try allocator.dupe(u8, "/db");
     try config_file.saveConfigFile(allocator, std.testing.io, config_path, config);
 
     const text = try readConfig(allocator, std.testing.io, config_path);
+    defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "developer_mode = true") != null);
     // A whole pause is written as an integer, not a float.
     try std.testing.expect(std.mem.indexOf(u8, text, "pause_between_runs_ms = 300000") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "300000.0") == null);
 
     const loaded = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
+    defer loaded.deinit(allocator);
     try std.testing.expect(loaded.developerMode.?);
     try std.testing.expect(loaded.sync.settings.enabled);
     try std.testing.expectEqualStrings("/db", loaded.sync.databasePath.?);
 }
 
 test "defaultConfigFile has syncing and automatic import switched off" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const config = try config_file.defaultConfigFile(arena.allocator());
+    const config = try config_file.defaultConfigFile(std.testing.allocator);
+    defer config.deinit(std.testing.allocator);
     try std.testing.expect(!config.autoImport.settings.enabled);
     try std.testing.expect(!config.sync.settings.enabled);
 }

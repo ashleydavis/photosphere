@@ -23,7 +23,6 @@ const RecordTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory the test's files live in.
     runRoot: []const u8,
@@ -35,12 +34,13 @@ const RecordTest = struct {
     // Points the cache directory at the test's own.
     //
     fn init(self: *RecordTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironmentWith(io, allocator);
         self.runRoot = try temp_dirs.makeTempDir(allocator, io, "get-import-record-test");
-        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ self.runRoot, "cache" }));
+        const cacheDir = try std.fs.path.join(allocator, &.{ self.runRoot, "cache" });
+        defer allocator.free(cacheDir);
+        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDir);
         try self.context.init(allocator, null, null);
     }
 
@@ -52,26 +52,33 @@ const RecordTest = struct {
             std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
         };
         temp_dirs.removeTempDir(std.testing.io, self.runRoot);
-        self.test_env.deinitWith(log, self.arena.allocator());
-        self.arena.deinit();
+        std.testing.allocator.free(self.runRoot);
+        self.context.deinit();
+        self.test_env.deinitWith(log, std.testing.allocator);
     }
 
     //
     // Writes the record this machine keeps for a database.
     //
-    fn writeRecord(self: *RecordTest, databasePath: []const u8, contents: []const u8) !void {
-        const allocator = self.arena.allocator();
-        try test_files.writeFile(std.testing.io, try getImportRecordPath(allocator, databasePath), contents);
+    fn writeRecord(_: *RecordTest, databasePath: []const u8, contents: []const u8) !void {
+        const allocator = std.testing.allocator;
+        const record_path = try getImportRecordPath(allocator, databasePath);
+        defer allocator.free(record_path);
+        try test_files.writeFile(std.testing.io, record_path, contents);
     }
 
     //
     // Runs the handler for a path.
     //
-    fn run(self: *RecordTest, log: ILog, databasePath: []const u8) !std.json.Value {
-        const allocator = self.arena.allocator();
+    fn run(self: *RecordTest, log: ILog, databasePath: []const u8) !std.json.Parsed(std.json.Value) {
+        const allocator = std.testing.allocator;
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "databasePath", .{ .string = databasePath });
-        return getImportRecordHandler(allocator, std.testing.io, test_timers.timers(), log, .{ .object = object }, self.context.taskContext());
+        var data: std.json.Value = .{ .object = object };
+        defer test_environment.freeBuiltContainers(allocator, &data);
+        const resultJson = try getImportRecordHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), data);
+        defer if (resultJson) |text| allocator.free(text);
+        return test_environment.parseResult(allocator, resultJson);
     }
 };
 
@@ -82,7 +89,9 @@ test "returns what this machine recorded" {
     defer recordTest.deinit(log);
     try recordTest.writeRecord("db", "{\"entries\":[{\"assetId\":\"a\",\"logicalPath\":\"one.png\",\"outcome\":\"imported\",\"importedAt\":\"\",\"source\":\"automatic\"}],\"truncated\":true}");
 
-    const record = try recordTest.run(log, "db");
+    const record_parsed = try recordTest.run(log, "db");
+    defer record_parsed.deinit();
+    const record = record_parsed.value;
 
     const entries = record.object.get("entries").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), entries.len);
@@ -100,7 +109,9 @@ test "a database that has imported nothing comes back empty rather than failing"
     try recordTest.init();
     defer recordTest.deinit(log);
 
-    const record = try recordTest.run(log, "db");
+    const record_parsed = try recordTest.run(log, "db");
+    defer record_parsed.deinit();
+    const record = record_parsed.value;
 
     try std.testing.expectEqual(@as(usize, 0), record.object.get("entries").?.array.items.len);
     try std.testing.expectEqual(false, record.object.get("truncated").?.bool);
@@ -123,7 +134,7 @@ test "throws when the task data has no database path" {
     try recordTest.init();
     defer recordTest.deinit(log);
 
-    try std.testing.expectError(error.Thrown, getImportRecordHandler(recordTest.arena.allocator(), std.testing.io, test_timers.timers(), log, .{ .object = .empty }, recordTest.context.taskContext()));
+    try std.testing.expectError(error.Thrown, getImportRecordHandler(recordTest.context.services(log), test_timers.timers(), std.testing.io, std.testing.allocator, recordTest.context.context(), .{ .object = .empty }));
     try std.testing.expectEqualStrings("databasePath is required", errors.lastErrorMessage());
 }
 
@@ -132,11 +143,13 @@ test "throws a descriptive error when the database path is not a string" {
     var recordTest: RecordTest = undefined;
     try recordTest.init();
     defer recordTest.deinit(log);
-    const allocator = recordTest.arena.allocator();
+    const allocator = std.testing.allocator;
     var object: std.json.ObjectMap = .empty;
     try object.put(allocator, "databasePath", .{ .integer = 5 });
+    var data: std.json.Value = .{ .object = object };
+    defer test_environment.freeBuiltContainers(allocator, &data);
 
-    try std.testing.expectError(error.Thrown, getImportRecordHandler(allocator, std.testing.io, test_timers.timers(), log, .{ .object = object }, recordTest.context.taskContext()));
+    try std.testing.expectError(error.Thrown, getImportRecordHandler(recordTest.context.services(log), test_timers.timers(), std.testing.io, allocator, recordTest.context.context(), data));
     try std.testing.expectEqualStrings("The get-import-record task data is not valid: databasePath must be a string", errors.lastErrorMessage());
 }
 
@@ -145,7 +158,7 @@ test "the record is read for the database path without opening the database" {
     var recordTest: RecordTest = undefined;
     try recordTest.init();
     defer recordTest.deinit(log);
-    const allocator = recordTest.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A database whose credentials are missing: it is listed with the name of an encryption key that the vault does not
@@ -153,6 +166,7 @@ test "the record is read for the database path without opening the database" {
     // database has to be reachable to read it: an S3 database with no credentials, or one whose remote is down, still
     // answers "what did I import?".
     const configDir = try temp_dirs.makeTempDir(allocator, io, "get-import-record-config");
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", configDir);
     try addDatabaseEntry(allocator, io, .{
@@ -164,7 +178,9 @@ test "the record is read for the database path without opening the database" {
     try std.testing.expectError(error.Thrown, openStorage(allocator, io, log, "", "s3:bucket:/photos", null, null, null));
     try recordTest.writeRecord("s3:bucket:/photos", "{\"entries\":[{\"assetId\":\"b\",\"logicalPath\":\"two.png\",\"outcome\":\"skipped\",\"importedAt\":\"\",\"source\":\"manual\"}],\"truncated\":false}");
 
-    const record = try recordTest.run(log, "s3:bucket:/photos");
+    const record_parsed = try recordTest.run(log, "s3:bucket:/photos");
+    defer record_parsed.deinit();
+    const record = record_parsed.value;
 
     const entries = record.object.get("entries").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), entries.len);

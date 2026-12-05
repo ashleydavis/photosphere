@@ -118,6 +118,15 @@ pub const IOpenedDatabaseStorage = struct {
     entry: ?IDatabaseEntry,
     // The storage of the database, with no encryption or other wrapper over it.
     rawStorage: storage_zig.storage.IStorage,
+    // The created storage whose wrappers rawStorage points into. The caller deinits it when it is done with the storage.
+    created: storage_zig.storage_factory.ICreateStorageResult,
+
+    //
+    // Frees the storage's wrappers, which rawStorage points into, so call it only when the storage is no longer used.
+    //
+    pub fn deinit(self: *IOpenedDatabaseStorage, allocator: std.mem.Allocator) void {
+        self.created.deinit(allocator);
+    }
 };
 
 //
@@ -138,6 +147,13 @@ pub fn openDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, base_dir: [
         if (found_entry.s3Key) |s3_key| {
             if (s3_key.len > 0) {
                 const s3_secret = try vault.get(allocator, io, s3_key);
+                defer {
+                    if (s3_secret) |secret| {
+                        allocator.free(secret.name);
+                        allocator.free(secret.type);
+                        allocator.free(secret.value);
+                    }
+                }
                 if (s3_secret) |secret| {
                     s3_credentials = try s3CredentialsFromSecret(allocator, secret.value);
                 }
@@ -148,6 +164,7 @@ pub fn openDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, base_dir: [
     return .{
         .entry = database_entry,
         .rawStorage = created.rawStorage,
+        .created = created,
     };
 }
 
@@ -172,7 +189,24 @@ fn findDatabase(services: TaskServices, timers: Timers, io: std.Io, allocator: s
     _ = context;
     const name = try databaseName(data);
     const found = try databases_config.findDatabase(allocator, io, name);
-    return try json.stringify(allocator, found);
+    defer if (found) |entry| {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    };
+    return try std.json.Stringify.valueAlloc(allocator, found, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -184,7 +218,11 @@ fn getDatabases(services: TaskServices, timers: Timers, io: std.Io, allocator: s
     _ = context;
     _ = data;
     const databases = try databases_config.getDatabases(allocator, io);
-    return try json.stringify(allocator, databases);
+    var databases_config_owned: databases_config.IDatabasesConfig = .{
+        .databases = databases,
+    };
+    defer databases_config.deinitDatabasesConfig(allocator, &databases_config_owned);
+    return try std.json.Stringify.valueAlloc(allocator, databases, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -200,7 +238,7 @@ fn addDatabase(services: TaskServices, timers: Timers, io: std.Io, allocator: st
     const entry = try entryFromJson(data);
     try databases_config.addDatabaseEntry(allocator, io, entry);
     log.event("Database entry added");
-    return try json.stringify(allocator, entry);
+    return try std.json.Stringify.valueAlloc(allocator, entry, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -237,10 +275,16 @@ fn writeDatabaseOrigin(io: std.Io, log: ILog, allocator: std.mem.Allocator, rawS
         return;
     }
     const existing = try api_zig.database_config.loadDatabaseConfig(allocator, io, log, rawStorage);
+    defer {
+        if (existing) |parsed| {
+            parsed.deinit();
+        }
+    }
     var config: std.json.ObjectMap = .empty;
-    if (existing) |existing_value| {
-        if (existing_value == .object) {
-            var iterator = existing_value.object.iterator();
+    defer config.deinit(allocator);
+    if (existing) |parsed| {
+        if (parsed.value == .object) {
+            var iterator = parsed.value.object.iterator();
             while (iterator.next()) |config_entry| {
                 if (!std.mem.eql(u8, config_entry.key_ptr.*, "origin")) {
                     try config.put(allocator, config_entry.key_ptr.*, config_entry.value_ptr.*);
@@ -265,8 +309,15 @@ fn setDatabaseOrigin(services: TaskServices, timers: Timers, io: std.Io, allocat
     };
     const origin = json.getString(data, "origin");
     const databases = try databases_config.getDatabases(allocator, io);
+    var databases_config_owned: databases_config.IDatabasesConfig = .{
+        .databases = databases,
+    };
+    defer databases_config.deinitDatabasesConfig(allocator, &databases_config_owned);
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
-    const opened = try openDatabaseStorage(allocator, io, try node_api.database_base_dir.databaseBaseDir(allocator, context.data_dir), databases, database_path, services.nativeCaller(&requester_storage));
+    const base_dir = try node_api.database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+    var opened = try openDatabaseStorage(allocator, io, base_dir, databases, database_path, services.nativeCaller(&requester_storage));
+    defer opened.deinit(allocator);
     try writeDatabaseOrigin(io, log, allocator, opened.rawStorage, origin);
     if (opened.entry) |found_entry| {
         if (!optionalStringsEqual(found_entry.origin, origin)) {
@@ -275,7 +326,9 @@ fn setDatabaseOrigin(services: TaskServices, timers: Timers, io: std.Io, allocat
             try databases_config.updateDatabaseEntry(allocator, io, context.state_path, found_entry.name, updated_entry);
         }
     }
-    log.event(try std.fmt.allocPrint(allocator, "Database origin updated for {s}", .{node_utils.path.basename(database_path)}));
+    const event_message = try std.fmt.allocPrint(allocator, "Database origin updated for {s}", .{node_utils.path.basename(database_path)});
+    defer allocator.free(event_message);
+    log.event(event_message);
     return try allocator.dupe(u8, "null");
 }
 
@@ -308,6 +361,13 @@ fn listS3Dirs(services: TaskServices, timers: Timers, io: std.Io, allocator: std
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
     const vault = try vault_zig.get_vault.getVaultWithHost(allocator, vault_zig.get_vault.getDefaultVaultType(), services.nativeCaller(&requester_storage));
     const secret = try vault.get(allocator, io, s3_key);
+    defer {
+        if (secret) |found| {
+            allocator.free(found.name);
+            allocator.free(found.type);
+            allocator.free(found.value);
+        }
+    }
     const found_secret = secret orelse {
         return try allocator.dupe(u8, "[]");
     };
@@ -315,7 +375,7 @@ fn listS3Dirs(services: TaskServices, timers: Timers, io: std.Io, allocator: std
     var storage = CloudStorage.init(bucket, credentials);
     const path = try storage_zig.storage_factory.pathJoin(allocator, &.{ bucket, prefix });
     const result = try storage.listDirs(allocator, io, path, 100, null);
-    return try json.stringify(allocator, result.names);
+    return try std.json.Stringify.valueAlloc(allocator, result.names, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -361,14 +421,28 @@ pub const NoRequest = struct {};
 //
 // remove-database-entry: the data is a database name, answered by the remove-database-entry task. The response is null.
 //
-pub fn removeDatabaseEntryMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, name: []const u8) !ziggy.core.Response(void) {
+pub fn removeDatabaseEntryMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "remove-database-entry",
-            .data = try json.stringify(allocator, name),
+        .result = .{
+            .task = .{
+                .task_type = "remove-database-entry",
+                .data = try std.json.Stringify.valueAlloc(allocator, name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -376,14 +450,28 @@ pub fn removeDatabaseEntryMessageHandler(services: HandlerServices, timers: Time
 //
 // find-database: the data is a database name, answered by the find-database task. The response is the entry, or null.
 //
-pub fn findDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, name: []const u8) !ziggy.core.Response(?IDatabaseEntry) {
+pub fn findDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "find-database",
-            .data = try json.stringify(allocator, name),
+        .result = .{
+            .task = .{
+                .task_type = "find-database",
+                .data = try std.json.Stringify.valueAlloc(allocator, name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -391,14 +479,28 @@ pub fn findDatabaseMessageHandler(services: HandlerServices, timers: Timers, io:
 //
 // get-databases: answered by the get-databases task. The response is every configured database entry.
 //
-pub fn getDatabasesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response([]const IDatabaseEntry) {
+pub fn getDatabasesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "get-databases",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "get-databases",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -426,14 +528,28 @@ pub const AddDatabaseRequest = struct {
 //
 // add-database: answered by the add-database task, which adds the entry. The response is the entry.
 //
-pub fn addDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: AddDatabaseRequest) !ziggy.core.Response(IDatabaseEntry) {
+pub fn addDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(AddDatabaseRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "add-database",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "add-database",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -451,14 +567,28 @@ pub const UpdateDatabaseRequest = struct {
 //
 // update-database: answered by the update-database task. The response is null.
 //
-pub fn updateDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: UpdateDatabaseRequest) !ziggy.core.Response(void) {
+pub fn updateDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(UpdateDatabaseRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "update-database",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "update-database",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -476,14 +606,28 @@ pub const SetDatabaseOriginRequest = struct {
 //
 // set-database-origin: answered by the set-database-origin task. The response is null.
 //
-pub fn setDatabaseOriginMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SetDatabaseOriginRequest) !ziggy.core.Response(void) {
+pub fn setDatabaseOriginMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SetDatabaseOriginRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "set-database-origin",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "set-database-origin",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -503,14 +647,28 @@ pub const ListS3DirsRequest = struct {
 //
 // list-s3-dirs: answered by the list-s3-dirs task. The response is the names of the directories under the prefix.
 //
-pub fn listS3DirsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: ListS3DirsRequest) !ziggy.core.Response([]const []const u8) {
+pub fn listS3DirsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(ListS3DirsRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "list-s3-dirs",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "list-s3-dirs",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

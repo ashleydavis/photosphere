@@ -54,7 +54,18 @@ pub const IDatabaseState = struct {
     lastSyncedAt: ?[]const u8 = null,
     // ISO date-time when the database was last replicated (replica side).
     lastReplicatedAt: ?[]const u8 = null,
+    // The file the strings above are read from. The loader attaches it, and deinitDatabaseState frees it with them.
+    fileBuffer: ?[]u8 = null,
 };
+
+//
+// Frees a loaded state: the file buffer its strings point into.
+//
+pub fn deinitDatabaseState(allocator: std.mem.Allocator, state: *const IDatabaseState) void {
+    if (state.fileBuffer) |buffer| {
+        allocator.free(buffer);
+    }
+}
 
 //
 // Serializes the database state into the binary payload.
@@ -154,7 +165,11 @@ pub fn saveDatabaseState(allocator: std.mem.Allocator, io: std.Io, log: ILog, ra
 // absent from the merge. A caller cannot blank a field with it. No caller does.
 //
 pub fn mergeDatabaseState(allocator: std.mem.Allocator, io: std.Io, log: ILog, rawStorage: IStorage, partial: IDatabaseState) !void {
-    const existing = try loadDatabaseState(allocator, io, log, rawStorage);
+    var existing = try loadDatabaseState(allocator, io, log, rawStorage);
+    // The merged state borrows the loaded one's strings, so it is freed after the state has been saved.
+    defer if (existing) |*existingState| {
+        deinitDatabaseState(allocator, existingState);
+    };
 
     // `{ ...existing ?? {}, ...partial }`: a field partial holds replaces the existing one.
     var merged: IDatabaseState = existing orelse .{};

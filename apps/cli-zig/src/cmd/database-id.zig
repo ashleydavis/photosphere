@@ -35,5 +35,5 @@ pub fn databaseIdCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, co
 
     log.info(merkleTree.id);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

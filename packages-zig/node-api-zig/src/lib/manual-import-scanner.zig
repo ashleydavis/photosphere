@@ -88,17 +88,31 @@ pub const ManualImportScanner = struct {
     }
 
     //
-    // Hands each scanned file on without a cache identity.
+    // Hands each scanned file on without a cache identity, and frees the paths the scan made for it.
     //
-    fn visitScannedFile(context: ?*anyopaque, log: ILog, result: FileScannedResult) anyerror!void {
-        const visitFile: *const VisitImportFile = @ptrCast(@alignCast(context.?));
-        try visitFile.call(log, IScannedImportFile.fromScanned(result, null));
-    }
+    const ForwardScan = struct {
+        // Frees the paths the scan hands this callback.
+        allocator: std.mem.Allocator,
+
+        // The import's per-file callback, which only borrows the paths.
+        visitFile: VisitImportFile,
+
+        //
+        // The file-scanner callback.
+        //
+        fn visit(context: ?*anyopaque, log: ILog, result: FileScannedResult) anyerror!void {
+            const self: *ForwardScan = @ptrCast(@alignCast(context.?));
+            defer self.allocator.free(result.filePath);
+            defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) self.allocator.free(result.logicalPath);
+            try self.visitFile.call(log, IScannedImportFile.fromScanned(result, null));
+        }
+    };
 
     //
     // Walks the paths once and returns, which is what ends the import.
     //
     pub fn scan(self: *ManualImportScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, visitFile: VisitImportFile, onProgress: ScanProgressCallback) !void {
+        var forward: ForwardScan = .{ .allocator = allocator, .visitFile = visitFile };
         try scanPaths(
             allocator,
             io,
@@ -107,8 +121,8 @@ pub const ManualImportScanner = struct {
             // No cache identity: a file the user picked is identified by its own path, exactly as it
             // always was. Only a photo library item needs anything else.
             .{
-                .context = @constCast(&visitFile),
-                .function = visitScannedFile,
+                .context = &forward,
+                .function = ForwardScan.visit,
             },
             onProgress,
             self.options,

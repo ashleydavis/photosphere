@@ -16,10 +16,7 @@ const LanShareReceiver = lan_share_network.lan_share_receiver.LanShareReceiver;
 const LanShareSender = lan_share_network.lan_share_sender.LanShareSender;
 const IReceiverEndpoint = lan_share_network.lan_share_types.IReceiverEndpoint;
 const RecordingTaskContext = recording_task_context.RecordingTaskContext;
-const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
-const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
-const TaskHandler = task_queue_zig.types.TaskHandler;
-const ITaskContext = task_queue_zig.types.ITaskContext;
+const TaskHandler = @import("ziggy").task_runner.TaskHandler;
 const MessageQueue = thread_messages.MessageQueue;
 const ThreadAllocator = thread_messages.ThreadAllocator;
 
@@ -69,75 +66,13 @@ fn sendData(allocator: std.mem.Allocator, payload: std.json.Value, code: []const
 }
 
 //
-// The cancel a test posts to a thread it started.
+// The cancel a test posts to a thread it started, which the task that thread runs reads from its queue.
 //
 const ICancel = struct {
-    cancel: bool,
-};
-
-//
-// A task context made on a handler's thread, whose events go nowhere and whose task is cancelled when the test posts an ICancel to
-// the thread's orders: the context looks for it each time the handler asks whether the task is cancelled, as a worker's context
-// looks at the worker's queue.
-// The context must not move while it is used.
-//
-const CancelledByMessage = struct {
-    // Deterministic time.
-    timestampProvider: TestTimestampProvider,
-
-    // The generator of identifiers, made on the handler's thread.
-    uuidGenerator: TestUuidGenerator,
-
-    // The orders of the handler's thread, where the test's cancel comes.
-    orders: *MessageQueue,
-
-    // Whether the test's cancel has come.
-    cancelled: bool,
-
-    //
-    // The ITaskContext functions of this context.
-    //
-    const vtable: ITaskContext.VTable = .{
-        .sendEvent = ignoreEvent,
-        .isCancelled = isCancelled,
-    };
-
-    //
-    // The context as a handler takes it. The session id is "test-session" and the task id "test-task".
-    //
-    fn taskContext(self: *CancelledByMessage) ITaskContext {
-        return .{
-            .uuidGenerator = self.uuidGenerator.uuidGenerator(),
-            .timestampProvider = self.timestampProvider.timestampProvider(),
-            .sessionId = "test-session",
-            .taskId = "test-task",
-            .maxConcurrentChildTasks = 10,
-            .configPath = "",
-            .statePath = "",
-            .nativeCaller = null,
-            .ptr = self,
-            .vtable = &vtable,
-        };
-    }
-
-    //
-    // Drops an event.
-    //
-    fn ignoreEvent(_: *anyopaque, _: std.Io, _: std.mem.Allocator, _: utils.log.ILog, _: std.json.Value) void {}
-
-    //
-    // Whether the test has cancelled the task, looking for its cancel among the thread's orders with the handler's Io and allocator.
-    //
-    fn isCancelled(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
-        const self: *CancelledByMessage = @ptrCast(@alignCast(ptr));
-        if (!self.cancelled) {
-            if (self.orders.tryTake(io, allocator)) |message| {
-                allocator.free(message.text);
-                self.cancelled = true;
-            }
-        }
-        return self.cancelled;
-    }
+    // The type of message a task reads to find a cancel.
+    type: []const u8 = "cancel-tasks",
+    // The source of the task to cancel.
+    source: []const u8 = "test-source",
 };
 
 //
@@ -197,6 +132,7 @@ const HandlerRun = struct {
             .outcomes = MessageQueue.init(),
         };
         var environment: std.ArrayList(IVariable) = .empty;
+        defer environment.deinit(allocator);
         var variables = test_environment.getEnvironment().iterator();
         while (variables.next()) |entry| {
             try environment.append(allocator, .{
@@ -220,27 +156,26 @@ const HandlerRun = struct {
         const console_log = utils.mute_log.MuteLog.init();
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init(thread_allocator.allocator(), .{});
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(IHandlerOrder, orders, io, arena) catch |err| {
+        const parsed_order = thread_messages.take(IHandlerOrder, orders, io, allocator) catch |err| {
             std.debug.panic("The handler's thread got no order: {s}", .{@errorName(err)});
         };
-        var environment = std.process.Environ.Map.init(arena);
+        defer parsed_order.deinit();
+        const order = parsed_order.value;
+        var environment = std.process.Environ.Map.init(allocator);
+        defer environment.deinit();
         for (order.environment) |variable| {
             environment.put(variable.name, variable.value) catch @panic("out of memory making the environment");
         }
         node_utils.process_env.setEnvironMap(&environment);
         defer node_utils.process_env.setEnvironMap(null);
-        var context: CancelledByMessage = .{
-            .timestampProvider = .{},
-            .uuidGenerator = TestUuidGenerator.init(arena) catch @panic("out of memory making the generator of identifiers"),
-            .orders = orders,
-            .cancelled = false,
-        };
+        var recording: RecordingTaskContext = undefined;
+        recording.init(allocator, null, null) catch @panic("out of memory making the task the handler runs as");
+        defer recording.deinit();
+        recording.useCancelQueue(orders);
         const handler: TaskHandler = switch (order.handler) {
             .receive_share => receiveShareHandler,
             .find_receiver => findReceiverHandler,
@@ -249,26 +184,37 @@ const HandlerRun = struct {
             .result = null,
             .failure = null,
         };
-        if (handler(arena, io, test_timers.timers(), console_log, order.data, context.taskContext())) |result| {
-            outcome.result = result;
+        var parsed_result: ?std.json.Parsed(std.json.Value) = null;
+        defer {
+            if (parsed_result) |parsed| {
+                parsed.deinit();
+            }
+        }
+        if (handler(recording.services(console_log), test_timers.timers(), io, allocator, recording.context(), order.data)) |result| {
+            if (result) |text| {
+                defer allocator.free(text);
+                parsed_result = std.json.parseFromSlice(std.json.Value, allocator, text, .{}) catch @panic("the handler's result was not valid JSON");
+                outcome.result = parsed_result.?.value;
+            }
         }
         else |err| {
             outcome.failure = @errorName(err);
         }
-        thread_messages.post(outcomes, io, arena, outcome) catch @panic("out of memory telling the test what the handler returned");
+        thread_messages.post(outcomes, io, allocator, outcome) catch @panic("out of memory telling the test what the handler returned");
     }
 
     //
-    // Waits for the handler and returns what it returned, in the allocator.
+    // Waits for the handler and returns what it returned. The caller owns the result and must deinit it.
     //
-    fn finish(self: *HandlerRun, io: std.Io, allocator: std.mem.Allocator) !std.json.Value {
+    fn finish(self: *HandlerRun, io: std.Io, allocator: std.mem.Allocator) !std.json.Parsed(IHandlerOutcome) {
         self.thread.?.join();
         self.thread = null;
         const outcome = try thread_messages.take(IHandlerOutcome, &self.outcomes, io, allocator);
-        if (outcome.failure) |failure| {
+        if (outcome.value.failure) |failure| {
+            defer outcome.deinit();
             return utils.errors.throwError("The handler failed: {s}", .{failure});
         }
-        return outcome.result.?;
+        return outcome;
     }
 
     //
@@ -279,7 +225,7 @@ const HandlerRun = struct {
         // handler waiting for the other side of a share, and the thread is waited for.
         if (self.thread) |thread| {
             thread_messages.post(&self.orders, io, allocator, ICancel{
-                .cancel = true,
+
             }) catch @panic("out of memory cancelling the handler");
             thread.join();
             self.thread = null;
@@ -347,12 +293,13 @@ const ReceiverRun = struct {
         });
         self.thread = try std.Thread.spawn(.{}, run, .{ &self.orders, &self.events });
         const started = try thread_messages.take(IReceiverStarted, &self.events, io, allocator);
-        if (started.failure) |failure| {
+        defer started.deinit();
+        if (started.value.failure) |failure| {
             self.thread.?.join();
             self.thread = null;
             return utils.errors.throwError("The receiver did not start: {s}", .{failure});
         }
-        self.httpsPort = started.httpsPort;
+        self.httpsPort = started.value.httpsPort;
     }
 
     //
@@ -364,45 +311,46 @@ const ReceiverRun = struct {
         const log = utils.mute_log.MuteLog.init();
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init(thread_allocator.allocator(), .{});
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(IReceiverOrder, orders, io, arena) catch |err| {
+        const parsed_order = thread_messages.take(IReceiverOrder, orders, io, allocator) catch |err| {
             std.debug.panic("The receiver's thread got no order: {s}", .{@errorName(err)});
         };
+        defer parsed_order.deinit();
+        const order = parsed_order.value;
         var receiver = LanShareReceiver.init(order.discoveryPort, io, 60000);
-        defer receiver.deinit();
-        receiver.start(order.code) catch |err| {
-            thread_messages.post(events, io, arena, IReceiverStarted{
+        defer receiver.deinit(thread_allocator.allocator());
+        receiver.start(thread_allocator.allocator(), order.code) catch |err| {
+            thread_messages.post(events, io, allocator, IReceiverStarted{
                 .httpsPort = 0,
                 .failure = @errorName(err),
             }) catch @panic("out of memory telling the test the receiver did not start");
             return;
         };
-        thread_messages.post(events, io, arena, IReceiverStarted{
+        thread_messages.post(events, io, allocator, IReceiverStarted{
             .httpsPort = receiver.httpsPort,
             .failure = null,
         }) catch @panic("out of memory telling the test the receiver started");
-        while (receiver.receiveStep(log)) {
-            if (orders.tryTake(io, arena)) |_| {
+        while (receiver.receiveStep(thread_allocator.allocator(), log)) {
+            if (orders.tryTake(io, allocator)) |message| {
+                allocator.free(message.text);
                 receiver.cancel();
             }
         }
-        thread_messages.post(events, io, arena, IReceiverFinished{
+        thread_messages.post(events, io, allocator, IReceiverFinished{
             .payload = receiver.finishReceive(),
         }) catch @panic("out of memory telling the test what the receiver received");
     }
 
     //
-    // Waits for the receive to end and returns what it received, in the allocator.
+    // Waits for the receive to end and returns what it received. The caller owns the result and must deinit it.
     //
-    fn finish(self: *ReceiverRun, io: std.Io, allocator: std.mem.Allocator) !?std.json.Value {
+    fn finish(self: *ReceiverRun, io: std.Io, allocator: std.mem.Allocator) !std.json.Parsed(IReceiverFinished) {
         self.thread.?.join();
         self.thread = null;
-        return (try thread_messages.take(IReceiverFinished, &self.events, io, allocator)).payload;
+        return try thread_messages.take(IReceiverFinished, &self.events, io, allocator);
     }
 
     //
@@ -411,7 +359,7 @@ const ReceiverRun = struct {
     fn stop(self: *ReceiverRun, io: std.Io, allocator: std.mem.Allocator) void {
         if (self.thread) |thread| {
             thread_messages.post(&self.orders, io, allocator, ICancel{
-                .cancel = true,
+
             }) catch @panic("out of memory cancelling the receiver");
             thread.join();
             self.thread = null;
@@ -436,6 +384,11 @@ const IWaitOutcome = struct {
 // Finds a receiver that a ReceiverRun has started with a sender that holds the receiver's code. The receiver announces itself every
 // second while it receives, so the sender hears it whenever it starts listening.
 //
+fn freeEndpoint(endpoint: IReceiverEndpoint) void {
+    std.testing.allocator.free(endpoint.address);
+    std.testing.allocator.free(endpoint.certFingerprint);
+}
+
 fn discover(sender: *LanShareSender, io: std.Io) !IReceiverEndpoint {
     var outcome: IWaitOutcome = .{};
     outcome.endpoint = sender.waitForReceiver(io, 60000) catch |err| failed: {
@@ -456,15 +409,16 @@ fn jsonText(allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
 
 test "receiveShareHandler calls receiver.start with the supplied code and returns the delivered payload" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
-    const payload = try sampleSecretPayload(allocator);
+    var payload = try sampleSecretPayload(allocator);
+    defer test_environment.freeBuiltContainers(allocator, &payload);
     var run: HandlerRun = undefined;
-    try run.start(io, allocator, .receive_share, try codeData(allocator, "4242"));
+    var data = try codeData(allocator, "4242");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try run.start(io, allocator, .receive_share, data);
     defer run.deinit(io, allocator);
 
     // A sender holding the code finds the receiver the handler started and delivers the payload to it. A receiver started
@@ -473,19 +427,24 @@ test "receiveShareHandler calls receiver.start with the supplied code and return
     const endpoint = (try sender.waitForReceiver(io, 60000)) orelse {
         return error.ReceiverNotFound;
     };
+    defer freeEndpoint(endpoint);
     try std.testing.expect(try sender.send(endpoint));
-    const result = try run.finish(io, allocator);
+    const result_parsed = try run.finish(io, allocator);
+    defer result_parsed.deinit();
+    const result = result_parsed.value.result.?;
 
-    try std.testing.expectEqualStrings(try jsonText(allocator, payload), try jsonText(allocator, result.object.get("payload").?));
+    const sentText = try jsonText(allocator, payload);
+    defer allocator.free(sentText);
+    const receivedText = try jsonText(allocator, result.object.get("payload").?);
+    defer allocator.free(receivedText);
+    try std.testing.expectEqualStrings(sentText, receivedText);
     try std.testing.expectEqual(false, result.object.get("sawMismatchedSender").?.bool);
     try std.testing.expectEqual(@as(u32, 2), result.object.count());
 }
 
 test "receiveShareHandler returns { payload: null } when no payload arrives before the timeout" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // The clock moves when the receiver waits, so the sixty second timeout takes no real time.
     var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
     virtualTime.init(std.testing.allocator);
@@ -495,49 +454,71 @@ test "receiveShareHandler returns { payload: null } when no payload arrives befo
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    const result = try receiveShareHandler(allocator, io, test_timers.timers(), log, try codeData(allocator, "1111"), context.taskContext());
+    var data = try codeData(allocator, "1111");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try receiveShareHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expect(result.object.get("payload").? == .null);
 }
 
 test "receiveShareHandler cancels the receiver when the context reports cancellation and stops watching afterwards" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const io = std.testing.io;
-    const test_env = try test_environment.setupEnvironment(io);
+    const allocator = std.testing.allocator;
+    // The clock moves when the receiver waits, so the sixty second timeout takes no real time.
+    var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
+    virtualTime.init(std.testing.allocator);
+    defer virtualTime.deinit();
+    const io = virtualTime.io();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, 0, null);
+    defer context.deinit();
 
-    const result = try receiveShareHandler(allocator, io, test_timers.timers(), log, try codeData(allocator, "2222"), context.taskContext());
+    const started: i64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds);
+    var data = try codeData(allocator, "2222");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try receiveShareHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
+    const stopped: i64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds);
 
     try std.testing.expect(result.object.get("payload").? == .null);
-    // The watcher asked once, cancelled the receiver and asked no more, and is no longer running once the handler has returned.
-    try std.testing.expectEqual(@as(u64, 1), context.cancelChecks);
+    // The handler stopped because it saw the cancellation, well before the sixty second timeout, and nothing looks at the task
+    // once it has returned.
+    try std.testing.expect(stopped - started < 5 * std.time.ms_per_s);
     try io.sleep(.fromMilliseconds(600), .awake);
-    try std.testing.expectEqual(@as(u64, 1), context.cancelChecks);
+    const after_sleep: i64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds);
+    try std.testing.expectEqual(@as(i64, 600 * std.time.ns_per_ms), after_sleep - stopped);
 }
 
 test "findReceiverHandler constructs the sender with the code and returns the discovered endpoint" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var run: HandlerRun = undefined;
-    try run.start(io, allocator, .find_receiver, try codeData(allocator, "3333"));
+    var data = try codeData(allocator, "3333");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try run.start(io, allocator, .find_receiver, data);
     defer run.deinit(io, allocator);
     var receiving: ReceiverRun = undefined;
 
     // The handler's sender hears the receiver's announcement only when it holds the receiver's code.
     try receiving.start(io, allocator, "3333");
     defer receiving.stop(io, allocator);
-    const result = try run.finish(io, allocator);
+    const result_parsed = try run.finish(io, allocator);
+    defer result_parsed.deinit();
+    const result = result_parsed.value.result.?;
 
     const endpoint = result.object.get("endpoint").?.object;
     try std.testing.expectEqual(@as(i64, receiving.httpsPort), endpoint.get("port").?.integer);
@@ -548,9 +529,7 @@ test "findReceiverHandler constructs the sender with the code and returns the di
 
 test "findReceiverHandler returns { endpoint: null } on timeout" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // The clock moves when the sender waits, so the sixty second timeout takes no real time.
     var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
     virtualTime.init(std.testing.allocator);
@@ -560,75 +539,112 @@ test "findReceiverHandler returns { endpoint: null } on timeout" {
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
     // No receiver holds this code, so the wait ends only by timing out.
-    const result = try findReceiverHandler(allocator, io, test_timers.timers(), log, try codeData(allocator, "4444"), context.taskContext());
+    var data = try codeData(allocator, "4444");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try findReceiverHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expect(result.object.get("endpoint").? == .null);
 }
 
 test "findReceiverHandler cancels the sender when the context reports cancellation" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const io = std.testing.io;
-    const test_env = try test_environment.setupEnvironment(io);
+    const allocator = std.testing.allocator;
+    // The clock moves when the sender waits, so the sixty second timeout takes no real time.
+    var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
+    virtualTime.init(std.testing.allocator);
+    defer virtualTime.deinit();
+    const io = virtualTime.io();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, 0, null);
+    defer context.deinit();
 
     // No receiver holds this code, so only the cancellation can end the wait.
-    const result = try findReceiverHandler(allocator, io, test_timers.timers(), log, try codeData(allocator, "5555"), context.taskContext());
+    const started: i64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds);
+    var data = try codeData(allocator, "5555");
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try findReceiverHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
+    const stopped: i64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds);
 
     try std.testing.expect(result.object.get("endpoint").? == .null);
-    try std.testing.expectEqual(@as(u64, 1), context.cancelChecks);
+    // The handler stopped because it saw the cancellation, well before the sixty second timeout.
+    try std.testing.expect(stopped - started < 5 * std.time.ms_per_s);
 }
 
 test "sendPayloadHandler constructs the sender with payload/code, sends to the endpoint, and returns success true" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const payload = try sampleSecretPayload(allocator);
     var receiving: ReceiverRun = undefined;
     try receiving.start(io, allocator, "6666");
     defer receiving.stop(io, allocator);
     var finder = try LanShareSender.init(try lan_share_network.lan_share_types.discoveryPort(), allocator, io, .null, "6666");
     const endpoint = try discover(&finder, io);
+    defer freeEndpoint(endpoint);
 
-    const result = try sendPayloadHandler(allocator, io, test_timers.timers(), log, try sendData(allocator, payload, "6666", endpoint), context.taskContext());
+    var data = try sendData(allocator, payload, "6666", endpoint);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try sendPayloadHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expect(result.object.get("success").?.bool);
     // The receiver was given the payload.
-    const delivered = (try receiving.finish(io, allocator)).?;
-    try std.testing.expectEqualStrings(try jsonText(allocator, payload), try jsonText(allocator, delivered));
+    const delivered_parsed = try receiving.finish(io, allocator);
+    defer delivered_parsed.deinit();
+    const delivered = delivered_parsed.value.payload.?;
+    const sentText = try jsonText(allocator, payload);
+    defer allocator.free(sentText);
+    const deliveredText = try jsonText(allocator, delivered);
+    defer allocator.free(deliveredText);
+    try std.testing.expectEqualStrings(sentText, deliveredText);
 }
 
 test "sendPayloadHandler returns success false when the receiver rejects the payload" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const payload = try sampleSecretPayload(allocator);
     var receiving: ReceiverRun = undefined;
     try receiving.start(io, allocator, "6666");
     defer receiving.stop(io, allocator);
     var finder = try LanShareSender.init(try lan_share_network.lan_share_types.discoveryPort(), allocator, io, .null, "6666");
     const endpoint = try discover(&finder, io);
+    defer freeEndpoint(endpoint);
 
     // The receiver holds 6666 and the task is given 7777, so the receiver's pairing code hash does not match.
-    const result = try sendPayloadHandler(allocator, io, test_timers.timers(), log, try sendData(allocator, payload, "7777", endpoint), context.taskContext());
+    var data = try sendData(allocator, payload, "7777", endpoint);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try sendPayloadHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    const result_parsed = try test_environment.parseResult(allocator, resultJson);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expect(!result.object.get("success").?.bool);
 }

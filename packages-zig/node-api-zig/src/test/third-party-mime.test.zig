@@ -8,9 +8,7 @@ const mime = node_api.mime.mime;
 //
 
 test "gets the type of a file from its extension" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const types = try mime();
 
     try std.testing.expectEqualStrings("image/jpeg", (try types.getType(allocator, "photo.jpg")).?);
@@ -23,27 +21,21 @@ test "gets the type of a file from its extension" {
 }
 
 test "ignores the case of the extension" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const types = try mime();
 
-    try std.testing.expectEqualStrings("image/jpeg", (try types.getType(arena.allocator(), "PHOTO.JPG")).?);
+    try std.testing.expectEqualStrings("image/jpeg", (try types.getType(std.testing.allocator, "PHOTO.JPG")).?);
 }
 
 test "answers a bare extension as well as a path" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const types = try mime();
 
-    try std.testing.expectEqualStrings("image/png", (try types.getType(arena.allocator(), "png")).?);
-    try std.testing.expectEqualStrings("image/png", (try types.getType(arena.allocator(), ".png")).?);
+    try std.testing.expectEqualStrings("image/png", (try types.getType(std.testing.allocator, "png")).?);
+    try std.testing.expectEqualStrings("image/png", (try types.getType(std.testing.allocator, ".png")).?);
 }
 
 test "has no type for an extension it does not know, or for no extension" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const types = try mime();
 
-    try std.testing.expect(try types.getType(arena.allocator(), "file.unknown") == null);
-    try std.testing.expect(try types.getType(arena.allocator(), "/photos/README") == null);
+    try std.testing.expect(try types.getType(std.testing.allocator, "file.unknown") == null);
+    try std.testing.expect(try types.getType(std.testing.allocator, "/photos/README") == null);
 }

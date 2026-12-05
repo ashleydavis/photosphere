@@ -38,7 +38,9 @@ fn makeDatabase(fixture: *DatabaseFixture, log: ILog, allocator: std.mem.Allocat
 // The target of a GET /asset request for the asset, in the database at the path.
 //
 fn assetTarget(allocator: std.mem.Allocator, databasePath: []const u8, assetId: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(allocator, "/asset?id={s}&type=thumb&db={s}", .{ assetId, try encodeComponent(allocator, databasePath) });
+    const encoded = try encodeComponent(allocator, databasePath);
+    defer allocator.free(encoded);
+    return std.fmt.allocPrint(allocator, "/asset?id={s}&type=thumb&db={s}", .{ assetId, encoded });
 }
 
 //
@@ -54,7 +56,7 @@ fn encodeComponent(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
             try encoded.print(allocator, "%{X:0>2}", .{character});
         }
     }
-    return encoded.items;
+    return encoded.toOwnedSlice(allocator);
 }
 
 //
@@ -71,14 +73,14 @@ fn startServer(log: ILog) !*AssetServer {
 
 test "the asset server serves GET /asset from a database on its port, and no longer once it is stopped" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var database: DatabaseFixture = undefined;
     try makeDatabase(&database, log, allocator, "asset-server-serve");
     defer database.deinit(io, log);
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer console_capture.endConsoleCapture();
 
@@ -86,17 +88,22 @@ test "the asset server serves GET /asset from a database on its port, and no lon
     const port = server.port;
     try std.testing.expect(port > 0);
 
-    const reply = try http_requests.send(allocator, io, .GET, port, try assetTarget(allocator, database.dir, "asset-1"), .{
+    const target = try assetTarget(allocator, database.dir, "asset-1");
+    defer allocator.free(target);
+    const reply = try http_requests.send(allocator, io, .GET, port, target, .{
         .contentType = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings(ASSET_BYTES, reply.body);
 
     server.stop(io, std.testing.allocator);
 
     // The server is closed, so a request to the (now released) port fails to connect.
-    try std.testing.expect(std.meta.isError(http_requests.send(allocator, io, .GET, port, try assetTarget(allocator, database.dir, "asset-1"), .{
+    const secondTarget = try assetTarget(allocator, database.dir, "asset-1");
+    defer allocator.free(secondTarget);
+    try std.testing.expect(std.meta.isError(http_requests.send(allocator, io, .GET, port, secondTarget, .{
         .contentType = null,
         .payload = null,
     })));
@@ -104,11 +111,11 @@ test "the asset server serves GET /asset from a database on its port, and no lon
 
 test "the asset server answers 400 when the id parameter is missing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer console_capture.endConsoleCapture();
 
@@ -119,6 +126,7 @@ test "the asset server answers 400 when the id parameter is missing" {
         .contentType = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
     try std.testing.expectEqual(@as(u16, 400), reply.status);
 }
 
@@ -129,25 +137,24 @@ test "the asset server logs the address it is listening on" {
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const server = try startServer(memory.log);
     const port = server.port;
     server.stop(io, std.testing.allocator);
 
     const listening = try std.fmt.allocPrint(allocator, "Asset server listening on http://127.0.0.1:{d}", .{port});
+    defer allocator.free(listening);
     try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), listening) != null);
 }
 
 test "the asset server listens on the port its socket was opened on" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer console_capture.endConsoleCapture();
     // A free port: bind one, note it, release it.
@@ -169,5 +176,6 @@ test "the asset server listens on the port its socket was opened on" {
         .contentType = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
     try std.testing.expectEqual(@as(u16, 400), reply.status);
 }

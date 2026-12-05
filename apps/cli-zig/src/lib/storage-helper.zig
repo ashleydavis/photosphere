@@ -8,6 +8,8 @@ const createStorage = storage_zig.storage_factory.createStorage;
 const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const IStorageOptions = encryption.encryption_types.IStorageOptions;
+const IDatabasesConfig = node_api.databases_config.IDatabasesConfig;
+const deinitDatabasesConfig = node_api.databases_config.deinitDatabasesConfig;
 const getDefaultS3Config = init_cmd.getDefaultS3Config;
 
 //
@@ -48,12 +50,15 @@ pub fn resolveDatabasePath(allocator: std.mem.Allocator, io: std.Io, databasePat
     if (try directory_picker.isMediaDatabase(allocator, io, name)) {
         return databasePath;
     }
-    const databasesDir = try node_api.database_base_dir.databaseBaseDir(allocator, try node_api.desktop_data_dir.commandLineDataDir(allocator));
+    const dataDir = try node_api.desktop_data_dir.commandLineDataDir(allocator);
+    const databasesDir = try node_api.database_base_dir.databaseBaseDir(allocator, dataDir);
+    defer allocator.free(databasesDir);
     if (databasesDir.len > 0) {
         const inDatabasesDir = try std.fs.path.join(allocator, &.{ databasesDir, name });
         if (try directory_picker.isMediaDatabase(allocator, io, inDatabasesDir)) {
             return inDatabasesDir;
         }
+        allocator.free(inDatabasesDir);
     }
     return databasePath;
 }
@@ -63,8 +68,9 @@ pub fn resolveDatabasePath(allocator: std.mem.Allocator, io: std.Io, databasePat
 // database record in databases.toml has as its path or its name is left as it is, so each command can still look the record up by it.
 //
 pub fn resolveDatabaseOption(allocator: std.mem.Allocator, io: std.Io, databaseOption: []const u8) ![]const u8 {
-    const databases = try node_api.databases_config.getDatabases(allocator, io);
-    for (databases) |databaseRecord| {
+    const databasesConfig: IDatabasesConfig = .{ .databases = try node_api.databases_config.getDatabases(allocator, io) };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
+    for (databasesConfig.databases) |databaseRecord| {
         if (std.mem.eql(u8, databaseRecord.path, databaseOption) or node_api.databases_config.namesMatch(databaseRecord.name, databaseOption)) {
             return databaseOption;
         }

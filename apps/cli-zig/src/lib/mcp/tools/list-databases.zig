@@ -33,18 +33,36 @@ pub fn registerListDatabasesTool(server: *McpServer, allocator: std.mem.Allocato
 fn listDatabases(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, arguments: BsonDocument) !CallToolResult {
     _ = context;
     _ = arguments;
-    const databases = try getDatabases(allocator, io);
+    const databasesConfig: node_api.databases_config.IDatabasesConfig = .{ .databases = try getDatabases(allocator, io) };
+    defer node_api.databases_config.deinitDatabasesConfig(allocator, &databasesConfig);
+    const databases = databasesConfig.databases;
     if (databases.len == 0) {
         return textResult(allocator, "No databases are configured. Use `psi dbs add <path>` to register one, or `psi init` to create a new one.");
     }
     var lines: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (lines.items) |line| {
+            allocator.free(line);
+        }
+        lines.deinit(allocator);
+    }
     for (databases) |entry| {
         var parts: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (parts.items) |part| {
+                allocator.free(part);
+            }
+            parts.deinit(allocator);
+        }
         try parts.append(allocator, try std.fmt.allocPrint(allocator, "- {s} ({s})", .{ entry.name, entry.path }));
         if (entry.description.len > 0) {
             try parts.append(allocator, try std.fmt.allocPrint(allocator, "  {s}", .{entry.description}));
         }
         try lines.append(allocator, try std.mem.join(allocator, "\n", parts.items));
     }
-    return textResult(allocator, try std.fmt.allocPrint(allocator, "Configured databases:\n{s}", .{try std.mem.join(allocator, "\n", lines.items)}));
+    const joinedLines = try std.mem.join(allocator, "\n", lines.items);
+    defer allocator.free(joinedLines);
+    const text = try std.fmt.allocPrint(allocator, "Configured databases:\n{s}", .{joinedLines});
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

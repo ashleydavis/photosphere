@@ -21,6 +21,7 @@ pub const IZipEntry = struct {
 //
 pub fn buildZip(allocator: std.mem.Allocator, entries: []const IZipEntry) ![]u8 {
     var allEntries: std.ArrayList(IZipEntry) = .empty;
+    defer allEntries.deinit(allocator);
     for (entries) |entry| {
         var slashIndex: usize = 0;
         while (std.mem.indexOfScalarPos(u8, entry.name, slashIndex, '/')) |found| {
@@ -41,6 +42,7 @@ pub fn buildZip(allocator: std.mem.Allocator, entries: []const IZipEntry) ![]u8 
 
     var output: std.ArrayList(u8) = .empty;
     var centralDirectory: std.ArrayList(u8) = .empty;
+    defer centralDirectory.deinit(allocator);
     // 2020-01-01 00:00:00 in DOS form.
     const dosTime: u16 = 0;
     const dosDate: u16 = ((2020 - 1980) << 9) | (1 << 5) | 1;
@@ -91,7 +93,7 @@ pub fn buildZip(allocator: std.mem.Allocator, entries: []const IZipEntry) ![]u8 
     try writeInt(allocator, &output, u32, @intCast(centralDirectory.items.len));
     try writeInt(allocator, &output, u32, centralDirectoryOffset);
     try writeInt(allocator, &output, u16, 0);
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //

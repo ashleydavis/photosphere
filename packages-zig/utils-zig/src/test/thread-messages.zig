@@ -24,11 +24,12 @@ pub fn post(queue: *MessageQueue, io: std.Io, allocator: std.mem.Allocator, valu
 }
 
 //
-// Takes the next message from the queue, waiting up to TAKE_SECONDS, and parses it as a T in the arena of the calling thread.
-// error.NoMessage when none came in time, or when the queue is closed and empty.
+// Takes the next message from the queue, waiting up to TAKE_SECONDS, and parses it as a T. The caller owns the returned value and
+// must call `deinit` on it, which frees everything the parse allocated. error.NoMessage when none came in time, or when the queue
+// is closed and empty.
 //
-pub fn take(comptime T: type, queue: *MessageQueue, io: std.Io, arena: std.mem.Allocator) !T {
-    const message = queue.take(io, arena, .{
+pub fn take(comptime T: type, queue: *MessageQueue, io: std.Io, allocator: std.mem.Allocator) !std.json.Parsed(T) {
+    const message = queue.take(io, allocator, .{
         .duration = .{
             .raw = .fromSeconds(TAKE_SECONDS),
             .clock = .awake,
@@ -36,25 +37,27 @@ pub fn take(comptime T: type, queue: *MessageQueue, io: std.Io, arena: std.mem.A
     }) orelse {
         return error.NoMessage;
     };
-    return parse(T, arena, message.text);
+    defer allocator.free(message.text);
+    return parse(T, allocator, message.text);
 }
 
 //
-// Takes the next message from the queue without waiting and parses it as a T in the arena of the calling thread, or returns null
-// when there is none.
+// Takes the next message from the queue without waiting and parses it as a T, or returns null when there is none. The caller owns
+// the returned value and must call `deinit` on it.
 //
-pub fn tryTake(comptime T: type, queue: *MessageQueue, io: std.Io, arena: std.mem.Allocator) !?T {
-    const message = queue.tryTake(io, arena) orelse {
+pub fn tryTake(comptime T: type, queue: *MessageQueue, io: std.Io, allocator: std.mem.Allocator) !?std.json.Parsed(T) {
+    const message = queue.tryTake(io, allocator) orelse {
         return null;
     };
-    return try parse(T, arena, message.text);
+    defer allocator.free(message.text);
+    return try parse(T, allocator, message.text);
 }
 
 //
-// Parses the text of a message as a T in the arena.
+// Parses the text of a message as a T. The result owns an arena holding everything the parse allocated, which `deinit` frees.
 //
-fn parse(comptime T: type, arena: std.mem.Allocator, text: []const u8) !T {
-    return std.json.parseFromSliceLeaky(T, arena, text, .{
+fn parse(comptime T: type, allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(T) {
+    return std.json.parseFromSlice(T, allocator, text, .{
         .allocate = .alloc_always,
     });
 }

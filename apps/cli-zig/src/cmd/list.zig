@@ -56,7 +56,11 @@ pub fn listCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     const metadataCollection = try metadataDatabase.collection("metadata");
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4C1} Database Files")));
+    const message_59_1 = try pc.blue(allocator, "\u{1F4C1} Database Files");
+    defer allocator.free(message_59_1);
+    const message_59_2 = try pc.bold(allocator, message_59_1);
+    defer allocator.free(message_59_2);
+    log.info(message_59_2);
     log.info("");
     log.info("Files are sorted by date (newest first).");
     log.info("");
@@ -74,15 +78,24 @@ pub fn listCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     var sortIndexPageShown: usize = 0;
 
     while (true) {
-        const result = sortIndexPage orelse try (try metadataCollection.sortIndex("photoDate", .desc)).getPage(io, log, nextPageId);
+        if (sortIndexPage == null) {
+            sortIndexPage = try (try metadataCollection.sortIndex("photoDate", .desc)).getPage(io, log, nextPageId);
+        }
+        const result = sortIndexPage.?;
         std.debug.assert(sortIndexPageShown <= result.records.len);
 
         if (result.records.len == 0) {
             if (totalDisplayed == 0) {
-                log.info(try pc.yellow(allocator, "No files found in the database."));
+                const message_82_1 = try pc.yellow(allocator, "No files found in the database.");
+                defer allocator.free(message_82_1);
+                log.info(message_82_1);
             }
             else {
-                log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\nEnd of results. Displayed {d} files total.", .{totalDisplayed})));
+                const message_85_1 = try std.fmt.allocPrint(allocator, "\nEnd of results. Displayed {d} files total.", .{totalDisplayed});
+                defer allocator.free(message_85_1);
+                const message_85_2 = try pc.green(allocator, message_85_1);
+                defer allocator.free(message_85_2);
+                log.info(message_85_2);
             }
             break;
         }
@@ -90,16 +103,46 @@ pub fn listCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
         const unshownRecords = result.records[sortIndexPageShown..];
         const pageRecords = unshownRecords[0..sliceEnd(unshownRecords.len, pageSize)];
 
-        // Read encryption headers for each record
-        const encryptionHeaders = try allocator.alloc(?[]const u8, pageRecords.len);
-        for (pageRecords, 0..) |record, recordIndex| {
-            const recordId = try js_value.toString(allocator, record.get("_id").?);
-            const hash = try readEncryptionHeader(allocator, io, log, rawAssetStorage, try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", recordId }));
-            encryptionHeaders[recordIndex] = hash;
-        }
+        //
+        // Read encryption headers for each record. Each record id and asset path is freed once its header has
+        // been read; the headers themselves are freed once the page has been displayed.
+        //
+        {
+            const encryptionHeaders = try allocator.alloc(?[]const u8, pageRecords.len);
+            for (encryptionHeaders) |*header| {
+                header.* = null;
+            }
+            errdefer {
+                for (encryptionHeaders) |header| {
+                    if (header) |hash| {
+                        allocator.free(hash);
+                    }
+                }
+                allocator.free(encryptionHeaders);
+            }
+            for (pageRecords, 0..) |record, recordIndex| {
+                const recordId = try js_value.toString(allocator, record.get("_id").?);
+                defer allocator.free(recordId);
+                const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", recordId });
+                defer allocator.free(assetPath);
+                const hash = try readEncryptionHeader(allocator, io, log, rawAssetStorage, assetPath);
+                encryptionHeaders[recordIndex] = hash;
+            }
 
-        // Display current page
-        try displayPage(log, allocator, pageRecords, pageNumber, pageSize, encryptionHeaders);
+            // Display current page
+            try displayPage(log, allocator, pageRecords, pageNumber, pageSize, encryptionHeaders);
+
+            //
+            // The page has been displayed, so free the headers and their array. This happens before the wait for
+            // input, whose end-of-input path exits the process without running any defers.
+            //
+            for (encryptionHeaders) |header| {
+                if (header) |hash| {
+                    allocator.free(hash);
+                }
+            }
+            allocator.free(encryptionHeaders);
+        }
         totalDisplayed += pageRecords.len;
 
         //
@@ -112,15 +155,25 @@ pub fn listCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
         const hasMorePages = hasMoreInSortIndexPage or (isSet(result.nextPageId) and @as(f64, @floatFromInt(pageRecords.len)) == pageSize);
 
         if (!hasMorePages) {
-            log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\nEnd of results. Displayed {d} files total.", .{totalDisplayed})));
+            const message_115_1 = try std.fmt.allocPrint(allocator, "\nEnd of results. Displayed {d} files total.", .{totalDisplayed});
+            defer allocator.free(message_115_1);
+            const message_115_2 = try pc.green(allocator, message_115_1);
+            defer allocator.free(message_115_2);
+            log.info(message_115_2);
             break;
         }
 
         // Wait for user input
-        log.info(try pc.dim(allocator, "Press Enter or any key for next page, Ctrl+C to exit..."));
+        const message_120_1 = try pc.dim(allocator, "Press Enter or any key for next page, Ctrl+C to exit...");
+        log.info(message_120_1);
+        allocator.free(message_120_1);
         const shouldContinue = try waitForUserInput(io);
         if (!shouldContinue) {
-            log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "\nDisplayed {d} files. Exiting.", .{totalDisplayed})));
+            const message_123_1 = try std.fmt.allocPrint(allocator, "\nDisplayed {d} files. Exiting.", .{totalDisplayed});
+            defer allocator.free(message_123_1);
+            const message_123_2 = try pc.cyan(allocator, message_123_1);
+            defer allocator.free(message_123_2);
+            log.info(message_123_2);
             break;
         }
 
@@ -129,14 +182,35 @@ pub fn listCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
             sortIndexPageShown += pageRecords.len;
         }
         else {
+            //
+            // The sort index page is finished: free its records and each record's field list,
+            // which the caller owns.
+            //
+            nextPageId = result.nextPageId;
+            for (result.records) |record| {
+                var mutableRecord = record;
+                mutableRecord.deinitFields(metadataCollection.allocator);
+            }
+            metadataCollection.allocator.free(result.records);
             sortIndexPage = null;
             sortIndexPageShown = 0;
-            nextPageId = result.nextPageId;
         }
         pageNumber += 1;
     }
 
-    exit(io, log, 0);
+    //
+    // The loop broke while a sort index page was still being shown: free its records and each
+    // record's field list.
+    //
+    if (sortIndexPage) |page| {
+        for (page.records) |record| {
+            var mutableRecord = record;
+            mutableRecord.deinitFields(metadataCollection.allocator);
+        }
+        metadataCollection.allocator.free(page.records);
+    }
+
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -189,7 +263,11 @@ fn dateTime(allocator: std.mem.Allocator, value: BsonValue) !f64 {
         .number, .double => |number| number,
         .int32 => |number| @floatFromInt(number),
         .int64 => |number| @floatFromInt(number),
-        else => js_date.parseDate(try js_value.toString(allocator, value)),
+        else => blk: {
+            const text = try js_value.toString(allocator, value);
+            defer allocator.free(text);
+            break :blk js_date.parseDate(text);
+        },
     };
 }
 
@@ -198,8 +276,10 @@ fn dateTime(allocator: std.mem.Allocator, value: BsonValue) !f64 {
 //
 fn toLocaleDateString(allocator: std.mem.Allocator, value: BsonValue) ![]const u8 {
     var writer: std.Io.Writer.Allocating = .init(allocator);
+    errdefer writer.deinit();
     try js_date.writeLocaleDateString(&writer.writer, try dateTime(allocator, value));
-    return writer.written();
+    // The caller frees the result, so it must be an allocation of exactly the written length.
+    return try writer.toOwnedSlice();
 }
 
 //
@@ -218,35 +298,105 @@ fn getProperties(record: IAsset) ?BsonDocument {
 //
 fn displayPage(log: ILog, allocator: std.mem.Allocator, records: []const IAsset, pageNumber: u32, pageSize: f64, encryptionHeaders: []const ?[]const u8) !void {
     _ = pageSize;
-    log.info(try pc.bold(allocator, try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "--- Page {d} ---", .{pageNumber}))));
+    const message_221_1 = try std.fmt.allocPrint(allocator, "--- Page {d} ---", .{pageNumber});
+    defer allocator.free(message_221_1);
+    const message_221_2 = try pc.cyan(allocator, message_221_1);
+    defer allocator.free(message_221_2);
+    const message_221_3 = try pc.bold(allocator, message_221_2);
+    defer allocator.free(message_221_3);
+    log.info(message_221_3);
 
     for (records, 0..) |record, recordIndex| {
         const photoDate = record.get("photoDate");
         const date = if (isTruthy(photoDate)) try toLocaleDateString(allocator, photoDate.?) else "Unknown";
+        defer {
+            if (isTruthy(photoDate)) {
+                allocator.free(date);
+            }
+        }
         const fileSize = if (getProperties(record)) |properties| properties.get("fileSize") else null;
         const size = if (isTruthy(fileSize)) try format.formatBytes(allocator, try js_value.toNumber(allocator, fileSize.?), format.defaultFormatBytesOptions) else "Unknown";
+        defer {
+            if (isTruthy(fileSize)) {
+                allocator.free(size);
+            }
+        }
         const width = record.get("width");
         const height = record.get("height");
-        const dimensions = if (isTruthy(width) and isTruthy(height)) try std.fmt.allocPrint(allocator, "{s}\u{00D7}{s}", .{ try js_value.toString(allocator, width.?), try js_value.toString(allocator, height.?) }) else "";
+        const hasDimensions = isTruthy(width) and isTruthy(height);
+        const widthText = if (hasDimensions) try js_value.toString(allocator, width.?) else "";
+        defer {
+            if (hasDimensions) {
+                allocator.free(widthText);
+            }
+        }
+        const heightText = if (hasDimensions) try js_value.toString(allocator, height.?) else "";
+        defer {
+            if (hasDimensions) {
+                allocator.free(heightText);
+            }
+        }
+        const dimensions = if (hasDimensions) try std.fmt.allocPrint(allocator, "{s}\u{00D7}{s}", .{ widthText, heightText }) else "";
+        defer {
+            if (hasDimensions) {
+                allocator.free(dimensions);
+            }
+        }
         const encHeader = encryptionHeaders[recordIndex];
         const encStatus = if (encHeader) |header|
             try std.fmt.allocPrint(allocator, "encrypted (key: {x})", .{header})
         else
             "unencrypted";
+        defer {
+            if (encHeader != null) {
+                allocator.free(encStatus);
+            }
+        }
 
         const origFileName = record.get("origFileName");
         const contentType = record.get("contentType");
         const fileName = if (isTruthy(origFileName)) try js_value.toString(allocator, origFileName.?) else "Unknown";
+        defer {
+            if (isTruthy(origFileName)) {
+                allocator.free(fileName);
+            }
+        }
         const typeName = if (isTruthy(contentType)) try js_value.toString(allocator, contentType.?) else "Unknown";
+        defer {
+            if (isTruthy(contentType)) {
+                allocator.free(typeName);
+            }
+        }
         const dimensionsText = if (dimensions.len > 0) try std.fmt.allocPrint(allocator, " | {s}", .{dimensions}) else "";
+        defer {
+            if (dimensions.len > 0) {
+                allocator.free(dimensionsText);
+            }
+        }
 
-        log.info(try std.fmt.allocPrint(allocator, "{s} {s}", .{ try pc.blue(allocator, try js_value.toString(allocator, record.get("_id").?)), try pc.green(allocator, fileName) }));
-        log.info(try std.fmt.allocPrint(allocator, "  Date: {s} | Size: {s} | Type: {s}{s}", .{ date, size, typeName, dimensionsText }));
-        log.info(try std.fmt.allocPrint(allocator, "  Encryption: {s}", .{encStatus}));
+        const message_243_1 = try js_value.toString(allocator, record.get("_id").?);
+        defer allocator.free(message_243_1);
+        const message_243_2 = try pc.blue(allocator, message_243_1);
+        defer allocator.free(message_243_2);
+        const message_243_3 = try pc.green(allocator, fileName);
+        defer allocator.free(message_243_3);
+        const message_243_4 = try std.fmt.allocPrint(allocator, "{s} {s}", .{ message_243_2, message_243_3 });
+        defer allocator.free(message_243_4);
+        log.info(message_243_4);
+        const message_244_1 = try std.fmt.allocPrint(allocator, "  Date: {s} | Size: {s} | Type: {s}{s}", .{ date, size, typeName, dimensionsText });
+        defer allocator.free(message_244_1);
+        log.info(message_244_1);
+        const message_245_1 = try std.fmt.allocPrint(allocator, "  Encryption: {s}", .{encStatus});
+        defer allocator.free(message_245_1);
+        log.info(message_245_1);
 
         const origPath = record.get("origPath");
         if (isTruthy(origPath)) {
-            log.info(try std.fmt.allocPrint(allocator, "  Path: {s}", .{try js_value.toString(allocator, origPath.?)}));
+            const message_249_1 = try js_value.toString(allocator, origPath.?);
+            defer allocator.free(message_249_1);
+            const message_249_2 = try std.fmt.allocPrint(allocator, "  Path: {s}", .{message_249_1});
+            defer allocator.free(message_249_2);
+            log.info(message_249_2);
         }
 
         const coordinates = record.get("coordinates");
@@ -255,14 +405,24 @@ fn displayPage(log: ILog, allocator: std.mem.Allocator, records: []const IAsset,
                 const latitude = coordinateValue.document.get("lat") orelse BsonValue.undefined;
                 const longitude = coordinateValue.document.get("lng") orelse BsonValue.undefined;
                 if (isTruthy(latitude) and isTruthy(longitude)) {
-                    log.info(try std.fmt.allocPrint(allocator, "  Coordinates: {s}, {s}", .{ try js_value.toString(allocator, longitude), try js_value.toString(allocator, latitude) }));
+                    const message_258_1 = try js_value.toString(allocator, longitude);
+                    defer allocator.free(message_258_1);
+                    const message_258_2 = try js_value.toString(allocator, latitude);
+                    defer allocator.free(message_258_2);
+                    const message_258_3 = try std.fmt.allocPrint(allocator, "  Coordinates: {s}, {s}", .{ message_258_1, message_258_2 });
+                    defer allocator.free(message_258_3);
+                    log.info(message_258_3);
                 }
             }
         }
 
         const location = record.get("location");
         if (isTruthy(location)) {
-            log.info(try std.fmt.allocPrint(allocator, "  Location: {s}", .{try js_value.toString(allocator, location.?)}));
+            const message_265_1 = try js_value.toString(allocator, location.?);
+            defer allocator.free(message_265_1);
+            const message_265_2 = try std.fmt.allocPrint(allocator, "  Location: {s}", .{message_265_1});
+            defer allocator.free(message_265_2);
+            log.info(message_265_2);
         }
 
         log.info("");

@@ -3,6 +3,30 @@ const utils = @import("utils-zig");
 const reverse_geocode = utils.reverse_geocode;
 
 //
+// Frees a value axiosResponseData built: its objects, arrays, keys and strings, which it always copies.
+//
+fn freeJsonValue(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .number_string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeJsonValue(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.keys(), object.values()) |key, *item| {
+                allocator.free(key);
+                freeJsonValue(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
+
+//
 // A stand-in for a JavaScript value (serialization-zig's BsonValue, which utils reads by duck typing).
 //
 const TestValue = union(enum) {
@@ -123,9 +147,7 @@ test "convert exif coordinates - with rationals as exif-parser reads them" {
 // Tests reverse Geocoding with bad arguments.
 //
 fn testBadReverseGeocode(lat: f64, lng: f64, expectedMsg: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, reverse_geocode.reverseGeocode(arena.allocator(), std.testing.io, .{ .lat = lat, .lng = lng }, "this doesn't matter in the test"));
+    try std.testing.expectError(error.Thrown, reverse_geocode.reverseGeocode(std.testing.allocator, std.testing.io, .{ .lat = lat, .lng = lng }, "this doesn't matter in the test"));
     try std.testing.expectEqualStrings(expectedMsg, utils.errors.lastErrorMessage());
 }
 
@@ -144,15 +166,13 @@ test "reverse geocoding throws with bad arguments" {
 }
 
 test "reverse geocoding does nothing without an API key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
     // The warning goes to a capture so that nothing reaches stderr.
     var captured = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer captured.deinit();
     utils.console.setCapture(null, &captured.writer);
     defer utils.console.setCapture(null, null);
-    try std.testing.expect((try reverse_geocode.reverseGeocode(arena.allocator(), std.testing.io, .{ .lat = 1, .lng = 2 }, null)) == null);
+    try std.testing.expect((try reverse_geocode.reverseGeocode(std.testing.allocator, std.testing.io, .{ .lat = 1, .lng = 2 }, null)) == null);
     try std.testing.expectEqualStrings("No Google API key set. Not doing reverse geocoding.\n", captured.written());
 }
 
@@ -163,10 +183,8 @@ test "isLocationInRange checks both coordinates" {
 }
 
 test "parseReverseGeocodeResult joins the address components and chooseBestResult prefers a street address" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const results = try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator,
         \\[
         \\  {"types":["locality"],"address_components":[{"types":["locality"],"long_name":"Town"}]},
         \\  {"types":["street_address"],"address_components":[
@@ -179,11 +197,16 @@ test "parseReverseGeocodeResult joins the address components and chooseBestResul
         \\  ]}
         \\]
     , .{});
+    defer parsed.deinit();
+    const results = parsed.value;
+
     const best = try reverse_geocode.chooseBestResult(allocator, results);
+    defer allocator.free(best.location);
     try std.testing.expectEqualStrings("street_address", best.type);
     try std.testing.expectEqualStrings("12 High St, Town, Land", best.location);
 
     const any = try reverse_geocode.chooseBestResult(allocator, .{ .array = .{ .items = results.array.items[0..1], .capacity = 1, .allocator = allocator } });
+    defer allocator.free(any.location);
     try std.testing.expectEqualStrings("any", any.type);
     try std.testing.expectEqualStrings("Town", any.location);
 }
@@ -245,10 +268,8 @@ test "convert exif coordinates - throws for values JavaScript cannot convert" {
 }
 
 test "chooseBestResult prefers a premise to any other result, and skips results that are not objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const results = try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator,
         \\[
         \\  "not an object",
         \\  {"types":"not an array"},
@@ -261,7 +282,11 @@ test "chooseBestResult prefers a premise to any other result, and skips results 
         \\  ]}
         \\]
     , .{});
+    defer parsed.deinit();
+    const results = parsed.value;
+
     const best = try reverse_geocode.chooseBestResult(allocator, results);
+    defer allocator.free(best.location);
     try std.testing.expectEqualStrings("premise", best.type);
     try std.testing.expectEqualStrings("Ward, Land", best.location);
 
@@ -276,18 +301,19 @@ test "a coordinate is written in the error message as a template string writes a
 }
 
 test "the response body is the parsed JSON, or the text itself when it is not JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The last value of a repeated key is kept.
-    const repeated = try reverse_geocode.axiosResponseData(allocator, "{\"status\":\"OK\",\"status\":\"REQUEST_DENIED\"}");
+    var repeated = try reverse_geocode.axiosResponseData(allocator, "{\"status\":\"OK\",\"status\":\"REQUEST_DENIED\"}");
+    defer freeJsonValue(allocator, &repeated);
     try std.testing.expectEqualStrings("REQUEST_DENIED", repeated.object.get("status").?.string);
 
     // A body that is not JSON is handed back as text, which has no status and no results.
-    const notJson = try reverse_geocode.axiosResponseData(allocator, "<html>Service unavailable</html>");
+    var notJson = try reverse_geocode.axiosResponseData(allocator, "<html>Service unavailable</html>");
+    defer freeJsonValue(allocator, &notJson);
     try std.testing.expectEqualStrings("<html>Service unavailable</html>", notJson.string);
-    const empty = try reverse_geocode.axiosResponseData(allocator, "");
+    var empty = try reverse_geocode.axiosResponseData(allocator, "");
+    defer freeJsonValue(allocator, &empty);
     try std.testing.expectEqualStrings("", empty.string);
 
     try std.testing.expect((try reverse_geocode.axiosResponseData(allocator, "null")) == .null);

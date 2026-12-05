@@ -43,6 +43,38 @@ pub const IInternalRecord = struct {
     // (Zig: the Metadata object is kept as the BSON document it is stored as.)
     //
     metadata: bson.BsonDocument,
+
+    //
+    // True when the id and the documents came from a deserialized shard file, so this record owns them. A record built
+    // from an in-memory document borrows the values, and only its document arrays are freed.
+    //
+    ownsAllocations: bool = false,
+
+    //
+    // True when this record frees the document arrays even though it does not own the values in them. A record copied
+    // from another shard shares both the values and the arrays with that shard, and frees neither.
+    //
+    ownsDocumentArrays: bool = true,
+
+    //
+    // True when this record owns the whole metadata document tree, so deinit frees it recursively. A record updateOne
+    // built owns the metadata tree it made, whose field names stay borrowed; a record built from a document frees only
+    // its top-level metadata array.
+    //
+    ownsMetadataTree: bool = false,
+
+    //
+    // True when this record frees its metadata document at all. A record whose metadata is the document of the record it
+    // replaced borrows it, and that replaced record, retired until the shard is freed, frees it instead.
+    //
+    ownsMetadata: bool = true,
+
+    //
+    // True when this record owns the whole fields document tree, so deinit frees it recursively. The record updateOne
+    // builds owns the fields tree it made, whose field names stay borrowed; a record built from a document frees only
+    // its top-level fields array.
+    //
+    ownsFieldsTree: bool = false,
 };
 
 //
@@ -51,12 +83,14 @@ pub const IInternalRecord = struct {
 //
 pub fn recordIdToBuffer(allocator: std.mem.Allocator, id: []const u8) ![]const u8 {
     var hexDigits: std.ArrayList(u8) = .empty;
+    defer hexDigits.deinit(allocator);
     for (id) |character| {
         if (character != '-') {
             try hexDigits.append(allocator, character);
         }
     }
     var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
     var index: usize = 0;
     while (index + 1 < hexDigits.items.len) : (index += 2) {
         const high = std.fmt.charToDigit(hexDigits.items[index], 16) catch {
@@ -67,7 +101,7 @@ pub fn recordIdToBuffer(allocator: std.mem.Allocator, id: []const u8) ![]const u
         };
         try bytes.append(allocator, high * 16 + low);
     }
-    return bytes.items;
+    return try bytes.toOwnedSlice(allocator);
 }
 
 //
@@ -75,6 +109,7 @@ pub fn recordIdToBuffer(allocator: std.mem.Allocator, id: []const u8) ![]const u
 //
 pub fn getRecordKey(allocator: std.mem.Allocator, id: []const u8) ![]const u8 {
     const idBuffer = try recordIdToBuffer(allocator, id);
+    defer allocator.free(idBuffer);
     if (idBuffer.len != 16) {
         return errors.throwError("Invalid record ID {s} with length {d}", .{ id, idBuffer.len });
     }
@@ -114,6 +149,12 @@ pub const BsonShard = struct {
     // In-memory records; undefined until load() or the first setRecord().
     //
     _records: ?RecordMap = null,
+
+    //
+    // Records that a setRecord replaced. A record built by updateOne shares the unchanged field values with the record
+    // it replaced, so the replaced record stays alive here until the shard is freed.
+    //
+    _retired: std.ArrayList(IInternalRecord) = .empty,
 
     //
     // Lazily-created ref for this shard's merkle tree.
@@ -160,6 +201,76 @@ pub const BsonShard = struct {
     }
 
     //
+    // Frees the records and the merkle tree the shard holds. The shard id belongs to the collection that made the shard.
+    //
+    pub fn deinit(self: *BsonShard) void {
+        const allocator = self.allocator;
+        if (self._merkleRef) |merkleRef| {
+            merkleRef.deinit();
+            allocator.destroy(merkleRef);
+        }
+        if (self._records) |*recordMap| {
+            var entryIterator = recordMap.iterator();
+            while (entryIterator.next()) |entry| {
+                allocator.free(entry.key_ptr.*);
+                const storedRecord = entry.value_ptr;
+                // Everything when the record came from a shard file, and only the document arrays when it was
+                // built from an in-memory document whose values belong to the caller.
+                if (storedRecord.ownsAllocations) {
+                    allocator.free(storedRecord._id);
+                    storedRecord.fields.deinit(allocator);
+                    if (storedRecord.ownsMetadata) {
+                        storedRecord.metadata.deinit(allocator);
+                    }
+                }
+                else if (storedRecord.ownsDocumentArrays) {
+                    if (storedRecord.ownsFieldsTree) {
+                        storedRecord.fields.deinit(allocator);
+                    }
+                    else {
+                        storedRecord.fields.fields.deinit(allocator);
+                    }
+                    if (storedRecord.ownsMetadata) {
+                        if (storedRecord.ownsMetadataTree) {
+                            storedRecord.metadata.deinit(allocator);
+                        }
+                        else {
+                            storedRecord.metadata.fields.deinit(allocator);
+                        }
+                    }
+                }
+            }
+            recordMap.deinit(allocator);
+        }
+        for (self._retired.items) |*retiredRecord| {
+            if (retiredRecord.ownsAllocations) {
+                allocator.free(retiredRecord._id);
+                retiredRecord.fields.deinit(allocator);
+                if (retiredRecord.ownsMetadata) {
+                    retiredRecord.metadata.deinit(allocator);
+                }
+            }
+            else if (retiredRecord.ownsDocumentArrays) {
+                if (retiredRecord.ownsFieldsTree) {
+                    retiredRecord.fields.deinit(allocator);
+                }
+                else {
+                    retiredRecord.fields.fields.deinit(allocator);
+                }
+                if (retiredRecord.ownsMetadata) {
+                    if (retiredRecord.ownsMetadataTree) {
+                        retiredRecord.metadata.deinit(allocator);
+                    }
+                    else {
+                        retiredRecord.metadata.fields.deinit(allocator);
+                    }
+                }
+            }
+        }
+        self._retired.deinit(allocator);
+    }
+
+    //
     // True when the shard has uncommitted changes.
     //
     pub fn dirty(self: *const BsonShard) bool {
@@ -189,9 +300,26 @@ pub const BsonShard = struct {
         const key = try getRecordKey(self.allocator, recordId);
 
         //
-        // Add the record to the shard.
+        // Add the record to the shard. An existing key stays in the map, so the lookup key is freed instead, and the
+        // record it held is retired until the shard is freed, because the new record shares the unchanged values.
         //
-        try self._records.?.put(self.allocator, key, newRecord);
+        if (self._records.?.getPtr(key)) |existing| {
+            // Reserve the retired slot first, so the append cannot fail after the map has been changed.
+            try self._retired.ensureUnusedCapacity(self.allocator, 1);
+            // A record that keeps the replaced record's metadata document borrows it: the retired record frees it.
+            var recordToStore = newRecord;
+            if (existing.metadata.fields.items.len > 0 and
+                existing.metadata.fields.items.ptr == newRecord.metadata.fields.items.ptr)
+            {
+                recordToStore.ownsMetadata = false;
+            }
+            self.allocator.free(key);
+            self._retired.appendAssumeCapacity(existing.*);
+            existing.* = recordToStore;
+        }
+        else {
+            try self._records.?.put(self.allocator, key, newRecord);
+        }
 
         //
         // Update the shard's merkle tree.
@@ -214,6 +342,7 @@ pub const BsonShard = struct {
         }
 
         const key = try getRecordKey(self.allocator, recordId);
+        defer self.allocator.free(key);
         return self._records.?.get(key);
     }
 
@@ -237,17 +366,37 @@ pub const BsonShard = struct {
         }
 
         const key = try getRecordKey(self.allocator, recordId);
+        defer self.allocator.free(key);
 
         //
-        // Remove the record from the shard.
-        //
-        _ = self._records.?.orderedRemove(key);
-
-        //
-        // Update the shard merkle tree.
+        // Update the shard merkle tree while the record's id is still alive: an in-memory tree's nodes borrow
+        // their names from the records it was built from.
         //
         const merkleRef = try self.merkleTree();
         try merkleRef.remove(io, log, recordId);
+
+        //
+        // Remove the record from the shard, freeing the key and the record it stored.
+        //
+        if (self._records.?.fetchOrderedRemove(key)) |removed| {
+            self.allocator.free(removed.key);
+            var removedRecord = removed.value;
+            if (removedRecord.ownsAllocations) {
+                self.allocator.free(removedRecord._id);
+                removedRecord.fields.deinit(self.allocator);
+                removedRecord.metadata.deinit(self.allocator);
+            }
+            else if (removedRecord.ownsDocumentArrays) {
+                removedRecord.fields.fields.deinit(self.allocator);
+                if (removedRecord.ownsMetadataTree) {
+                    removedRecord.metadata.deinit(self.allocator);
+                }
+                else {
+                    removedRecord.metadata.fields.deinit(self.allocator);
+                }
+            }
+        }
+
         self.markDirty();
     }
 
@@ -304,6 +453,7 @@ pub const BsonShard = struct {
         }
 
         const shardFilePath = try pathJoin(self.allocator, &.{ self.bsonDbPath, "collections", self.collectionName, "shards", self.shardId });
+        defer self.allocator.free(shardFilePath);
         if (self._records == null or self._records.?.count() == 0) {
             if (try self.storage.fileExists(self.allocator, io, shardFilePath)) {
                 try self.storage.deleteFile(self.allocator, io, shardFilePath);
@@ -320,23 +470,11 @@ pub const BsonShard = struct {
     }
 
     //
-    // Flushes the cache.
-    //
-    pub fn flush(self: *BsonShard) !void {
-        if (self._dirty) {
-            return errors.throwError("Shard {s} is dirty, can't flush the cache.", .{self.shardId});
-        }
-        self._records = null;
-        if (self._merkleRef) |merkleRef| {
-            try merkleRef.flush();
-        }
-    }
-
-    //
     // Serializes a single record for shard file format v2+.
     //
     fn serializeRecord(allocator: std.mem.Allocator, recordToWrite: IInternalRecord, serializer: ISerializer) !void {
         const recordIdBuffer = try recordIdToBuffer(allocator, recordToWrite._id);
+        defer allocator.free(recordIdBuffer);
         if (recordIdBuffer.len != 16) {
             return errors.throwError("Invalid record ID {s} with length {d}", .{ recordToWrite._id, recordIdBuffer.len });
         }
@@ -362,6 +500,7 @@ pub const BsonShard = struct {
         };
         try serializer.writeUInt32(@intCast(recordMap.count()));
         const sortedRecords = try allocator.dupe(IInternalRecord, recordMap.values());
+        defer allocator.free(sortedRecords);
         std.mem.sort(IInternalRecord, sortedRecords, {}, recordLessThan);
         for (sortedRecords) |sortedRecord| {
             try serializeRecord(allocator, sortedRecord, serializer);
@@ -401,7 +540,7 @@ pub const BsonShard = struct {
             try loadedRecords.append(allocator, try deserializeRecordV1(allocator, deserializer));
         }
 
-        return loadedRecords.items;
+        return try loadedRecords.toOwnedSlice(allocator);
     }
 
     //
@@ -420,7 +559,7 @@ pub const BsonShard = struct {
             try loadedRecords.append(allocator, try deserializeRecordV2(allocator, deserializer));
         }
 
-        return loadedRecords.items;
+        return try loadedRecords.toOwnedSlice(allocator);
     }
 
     //
@@ -448,6 +587,7 @@ pub const BsonShard = struct {
             ._id = recordId,
             .fields = fields,
             .metadata = metadata,
+            .ownsAllocations = true,
         };
     }
 
@@ -473,6 +613,7 @@ pub const BsonShard = struct {
             ._id = recordId,
             .fields = fields,
             .metadata = .empty,
+            .ownsAllocations = true,
         };
     }
 
@@ -490,7 +631,7 @@ pub const BsonShard = struct {
     // Returns records in internal format.
     //
     fn loadRecords(self: *BsonShard, io: std.Io, log: ILog, shardFilePath: []const u8) ![]IInternalRecord {
-        const loadedRecords = try serialization.load(
+        const loadResult = try serialization.loadWithBuffer(
             []IInternalRecord,
             self.allocator,
             io,
@@ -501,9 +642,13 @@ pub const BsonShard = struct {
             self,
             &shard_deserializers,
         );
+        // The deserializer copies every record out of the file, so the file buffer is no longer needed.
+        if (loadResult.buffer) |buffer| {
+            self.allocator.free(buffer);
+        }
 
-        // Return empty array if file doesn't exist (load returns undefined)
-        return loadedRecords orelse &.{};
+        // Return empty array if file doesn't exist (loadWithBuffer returns no data)
+        return loadResult.data orelse &.{};
     }
 
     //
@@ -515,13 +660,15 @@ pub const BsonShard = struct {
             return;
         }
         const shardFilePath = try pathJoin(self.allocator, &.{ self.bsonDbPath, "collections", self.collectionName, "shards", self.shardId });
+        defer self.allocator.free(shardFilePath);
         const loaded = try self.loadRecords(io, log, shardFilePath);
+        defer self.allocator.free(loaded);
         var recordMap: RecordMap = .empty;
         for (loaded) |loadedRecord| {
             const key = try getRecordKey(self.allocator, loadedRecord._id);
             try recordMap.put(self.allocator, key, loadedRecord);
         }
         self._records = recordMap;
-        self._merkleRef = null;
+        // A merkle ref made before the records were loaded came from the same shard file, so it stays valid.
     }
 };

@@ -120,6 +120,7 @@ pub const ImageMagick = struct {
         // command.
         const is_identify = arguments.len > 0 and std.mem.eql(u8, arguments[0], "identify");
         var command_arguments: std.ArrayList([]const u8) = .empty;
+        defer command_arguments.deinit(allocator);
         if (!is_identify) {
             try command_arguments.append(allocator, "magick");
         }
@@ -129,12 +130,20 @@ pub const ImageMagick = struct {
         var text_path_buffer: [c.MagickPathExtent]u8 = undefined;
         var text_path: ?[:0]const u8 = null;
         const last_argument = command_arguments.items[command_arguments.items.len - 1];
+        var text_argument: ?[]const u8 = null;
         if (std.mem.endsWith(u8, last_argument, "info:")) {
             text_path = try acquireTemporaryPath(&text_path_buffer);
-            command_arguments.items[command_arguments.items.len - 1] = try std.fmt.allocPrint(allocator, "{s}{s}", .{ last_argument, text_path.? });
         }
         defer if (text_path) |path| {
             _ = c.RelinquishUniqueFileResource(path.ptr);
+        };
+        if (text_path != null) {
+            text_argument = try std.fmt.allocPrint(allocator, "{s}{s}", .{ last_argument, text_path.? });
+            command_arguments.items[command_arguments.items.len - 1] = text_argument.?;
+        }
+        // The text goes into the argument list, which is read until the end of the command, so it is freed at the end of this function.
+        defer if (text_argument) |text| {
+            allocator.free(text);
         };
 
         const argv = try allocator.alloc([*c]u8, command_arguments.items.len + 1);
@@ -142,6 +151,12 @@ pub const ImageMagick = struct {
             argv[index] = (try allocator.dupeZ(u8, argument)).ptr;
         }
         argv[command_arguments.items.len] = null;
+        defer {
+            for (argv[0..command_arguments.items.len]) |argument| {
+                allocator.free(std.mem.span(argument));
+            }
+            allocator.free(argv);
+        }
 
         const image_info = c.AcquireImageInfo();
         defer _ = c.DestroyImageInfo(image_info);
@@ -186,11 +201,13 @@ pub const ImageMagick = struct {
                 .stdout = null,
                 .stderr = messages,
             });
+            allocator.free(messages);
         }
 
         // Only `identify` hands its text back. The text any other command hands back is a summary of the image ("columns,rows,format")
         // that `magick` does not print.
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(allocator);
         if (is_identify and metadata != null) {
             try output.appendSlice(allocator, std.mem.span(metadata));
         }
@@ -198,11 +215,12 @@ pub const ImageMagick = struct {
             const text = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch |err| {
                 return utils.errors.throwError("The text the magick command wrote to {s} could not be read: {s}", .{ path, @errorName(err) });
             };
+            defer allocator.free(text);
             try output.appendSlice(allocator, text);
         }
         return .{
             .exit_code = 0,
-            .output = output.items,
+            .output = try output.toOwnedSlice(allocator),
         };
     }
 
@@ -248,6 +266,7 @@ fn acquireTemporaryPath(buffer: *[c.MagickPathExtent]u8) ![:0]const u8 {
 //
 fn exceptionMessages(allocator: std.mem.Allocator, client: []const u8, exception: [*c]c.ExceptionInfo) ![]const u8 {
     var messages: std.ArrayList(u8) = .empty;
+    errdefer messages.deinit(allocator);
     const list: ?*c.LinkedListInfo = @ptrCast(exception.*.exceptions);
     if (list == null) {
         return "";
@@ -257,7 +276,7 @@ fn exceptionMessages(allocator: std.mem.Allocator, client: []const u8, exception
         const entry: *const c.ExceptionInfo = @ptrCast(@alignCast(value));
         try appendMessage(allocator, &messages, client, entry.reason, entry.description);
     }
-    return messages.items;
+    return try messages.toOwnedSlice(allocator);
 }
 
 //

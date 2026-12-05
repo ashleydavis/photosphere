@@ -57,6 +57,11 @@ fn insertUsers(log: ILog, allocator: std.mem.Allocator, collection: *BsonCollect
         try makeUser(allocator, "223e4567-e89b-12d3-a456-426614174002", "User 2", "user2@example.com", 35, "admin"),
         try makeUser(allocator, "323e4567-e89b-12d3-a456-426614174003", "User 3", "user3@example.com", 25, "user"),
     };
+    defer {
+        for (&users) |*user| {
+            user.deinitFields(allocator);
+        }
+    }
 
     // Insert all users
     for (&users) |*user| {
@@ -67,11 +72,11 @@ fn insertUsers(log: ILog, allocator: std.mem.Allocator, collection: *BsonCollect
 
 test "should iterate through empty collection shards" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
 
     var shardCount: usize = 0;
     var shards = collection.iterateShards();
@@ -84,11 +89,11 @@ test "should iterate through empty collection shards" {
 
 test "should iterate through collection shards" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
 
     // Create test users - choose IDs that will hash to different shards
     const userCount = try insertUsers(log, allocator, collection);
@@ -113,11 +118,11 @@ test "should iterate through collection shards" {
 
 test "should process shards independently" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
 
     // Create users in different roles to test shard-based processing
     const userCount = try insertUsers(log, allocator, collection);
@@ -137,6 +142,7 @@ test "should process shards independently" {
 
         // Count roles per shard
         var roleCounts: std.StringHashMapUnmanaged(usize) = .empty;
+        defer roleCounts.deinit(allocator);
         for (shardRecords) |record| {
             const role = record.fields.get("role").?.string;
             const previous = roleCounts.get(role) orelse 0;

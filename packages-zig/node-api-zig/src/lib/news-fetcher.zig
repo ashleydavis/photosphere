@@ -63,22 +63,28 @@ pub const INewsItem = struct {
 // an object as "[object Object]", and undefined and null by name.
 //
 fn templateText(allocator: std.mem.Allocator, value: ?std.json.Value) anyerror![]const u8 {
-    const present = value orelse return "undefined";
+    const present = value orelse return allocator.dupe(u8, "undefined");
     return switch (present) {
-        .string => |text| text,
-        .null => "null",
-        .bool => |flag| if (flag) "true" else "false",
+        .string => |text| allocator.dupe(u8, text),
+        .null => allocator.dupe(u8, "null"),
+        .bool => |flag| allocator.dupe(u8, if (flag) "true" else "false"),
         .integer => |integer| jsNumberText(allocator, @floatFromInt(integer)),
         .float => |float| jsNumberText(allocator, float),
         .number_string => |text| jsNumberText(allocator, std.fmt.parseFloat(f64, text) catch std.math.nan(f64)),
         .array => |array| {
             var parts: std.ArrayList([]const u8) = .empty;
+            defer {
+                for (parts.items) |part| {
+                    allocator.free(part);
+                }
+                parts.deinit(allocator);
+            }
             for (array.items) |element| {
-                try parts.append(allocator, if (element == .null) "" else try templateText(allocator, element));
+                try parts.append(allocator, if (element == .null) try allocator.dupe(u8, "") else try templateText(allocator, element));
             }
             return std.mem.join(allocator, ",", parts.items);
         },
-        .object => "[object Object]",
+        .object => allocator.dupe(u8, "[object Object]"),
     };
 }
 
@@ -88,7 +94,7 @@ fn templateText(allocator: std.mem.Allocator, value: ?std.json.Value) anyerror![
 fn jsNumberText(allocator: std.mem.Allocator, number: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     try serialization_zig.js_number.writeNumber(&output.writer, number);
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
@@ -117,8 +123,8 @@ fn toLink(allocator: std.mem.Allocator, value: ?std.json.Value) !?INewsLink {
     const object = switch (value.?) {
         .object => |object| object,
         else => return INewsLink{
-            .label = "undefined",
-            .url = "undefined",
+            .label = try allocator.dupe(u8, "undefined"),
+            .url = try allocator.dupe(u8, "undefined"),
         },
     };
     return INewsLink{
@@ -154,6 +160,7 @@ fn isDriveLetterSegment(segment: []const u8) bool {
 //
 fn normalizeUrlPath(allocator: std.mem.Allocator, rawPath: []const u8) ![]const u8 {
     var segments: std.ArrayList([]const u8) = .empty;
+    defer segments.deinit(allocator);
     const withoutLeadingSlash = if (rawPath.len > 0 and rawPath[0] == '/') rawPath[1..] else rawPath;
     var parts = std.mem.splitScalar(u8, withoutLeadingSlash, '/');
     while (parts.next()) |segment| {
@@ -176,6 +183,7 @@ fn normalizeUrlPath(allocator: std.mem.Allocator, rawPath: []const u8) ![]const 
         }
     }
     const joined = try std.mem.join(allocator, "/", segments.items);
+    defer allocator.free(joined);
     return std.mem.concat(allocator, u8, &.{ "/", joined });
 }
 
@@ -198,7 +206,7 @@ fn percentDecode(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
         try result.append(allocator, text[index]);
         index += 1;
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -210,6 +218,7 @@ fn percentDecode(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
 //
 pub fn fileURLToPath(allocator: std.mem.Allocator, url: []const u8) ![]const u8 {
     var cleaned: std.ArrayList(u8) = .empty;
+    defer cleaned.deinit(allocator);
     for (url["file://".len..]) |character| {
         if (character == '\t' or character == '\n' or character == '\r') {
             continue;
@@ -232,22 +241,30 @@ pub fn fileURLToPath(allocator: std.mem.Allocator, url: []const u8) ![]const u8 
         hostEnd = 0;
     }
     const pathname = try normalizeUrlPath(allocator, rest[hostEnd..]);
+    defer allocator.free(pathname);
 
     if (builtin.os.tag == .windows) {
         if (std.ascii.indexOfIgnoreCase(pathname, "%2f") != null or std.ascii.indexOfIgnoreCase(pathname, "%5c") != null) {
             errors.recordError("TypeError", "File URL path must not include encoded \\ or / characters", .{});
             return error.Thrown;
         }
-        const decoded = try allocator.dupe(u8, try percentDecode(allocator, pathname));
+        const decodedText = try percentDecode(allocator, pathname);
+        defer allocator.free(decodedText);
+        const decoded = try allocator.dupe(u8, decodedText);
+        errdefer allocator.free(decoded);
         std.mem.replaceScalar(u8, decoded, '/', '\\');
         if (hostname.len > 0) {
-            return std.mem.concat(allocator, u8, &.{ "\\\\", hostname, decoded });
+            const uncPath = try std.mem.concat(allocator, u8, &.{ "\\\\", hostname, decoded });
+            allocator.free(decoded);
+            return uncPath;
         }
         if (decoded.len < 3 or !std.ascii.isAlphabetic(decoded[1]) or decoded[2] != ':') {
             errors.recordError("TypeError", "File URL path must be absolute", .{});
             return error.Thrown;
         }
-        return decoded[1..];
+        const withoutDrive = try allocator.dupe(u8, decoded[1..]);
+        allocator.free(decoded);
+        return withoutDrive;
     }
 
     if (hostname.len > 0) {
@@ -270,6 +287,7 @@ pub fn fetchNews(allocator: std.mem.Allocator, io: std.Io, url: []const u8) ![]c
     var body: []const u8 = undefined;
     if (std.mem.startsWith(u8, url, "file://")) {
         const filePath = try fileURLToPath(allocator, url);
+        defer allocator.free(filePath);
         body = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
     }
     else {
@@ -279,8 +297,10 @@ pub fn fetchNews(allocator: std.mem.Allocator, io: std.Io, url: []const u8) ![]c
         }
         body = response.body;
     }
+    defer allocator.free(body);
 
-    const parsed = try yaml.load(allocator, body);
+    var parsed = try yaml.load(allocator, body);
+    defer yaml.deinit(allocator, &parsed);
     const items = blk: {
         switch (parsed) {
             .object => |object| {
@@ -311,14 +331,37 @@ pub fn fetchNews(allocator: std.mem.Allocator, io: std.Io, url: []const u8) ![]c
         const object = item.object;
         const color = object.get("color");
         const duration = object.get("duration");
+        const colorText: ?[]const u8 = if (color != null and color.? == .string) color.?.string else null;
         try result.append(allocator, .{
-            .id = object.get("id").?.string,
-            .message = object.get("message").?.string,
-            .color = if (color != null and color.? == .string) color.?.string else null,
+            .id = try allocator.dupe(u8, object.get("id").?.string),
+            .message = try allocator.dupe(u8, object.get("message").?.string),
+            .color = if (colorText) |text| try allocator.dupe(u8, text) else null,
             .duration = if (duration != null and duration.? == .integer) @floatFromInt(duration.?.integer) else if (duration != null and duration.? == .float) duration.?.float else null,
             .link = try toLink(allocator, object.get("link")),
             .action = try toLink(allocator, object.get("action")),
         });
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
+}
+
+//
+// Frees a news feed returned by fetchNews and every string in it.
+//
+pub fn deinitNewsItems(allocator: std.mem.Allocator, items: []const INewsItem) void {
+    for (items) |item| {
+        allocator.free(item.id);
+        allocator.free(item.message);
+        if (item.color) |color| {
+            allocator.free(color);
+        }
+        if (item.link) |link| {
+            allocator.free(link.label);
+            allocator.free(link.url);
+        }
+        if (item.action) |action| {
+            allocator.free(action.label);
+            allocator.free(action.url);
+        }
+    }
+    allocator.free(items);
 }

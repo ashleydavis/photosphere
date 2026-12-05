@@ -10,6 +10,7 @@ const IBsonDatabase = bdb.database.BsonDatabase;
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const ITimestampProvider = utils.timestamp_provider.ITimestampProvider;
 const IBaseCommandOptions = init_cmd.IBaseCommandOptions;
+const IInitResult = init_cmd.IInitResult;
 
 //
 // In-process handle to the currently open database. Replaced when the model calls
@@ -40,6 +41,13 @@ pub const ICurrentDatabase = struct {
     // BSON database handle, used by the asset-query helpers.
     //
     bsonDatabase: *IBsonDatabase,
+
+    //
+    // The result the database was loaded from. It owns the BSON database, the storage objects, the
+    // geocoding key name and the S3 credentials, so the caller deinits it when the database is
+    // closed or replaced.
+    //
+    initResult: IInitResult,
 };
 
 //

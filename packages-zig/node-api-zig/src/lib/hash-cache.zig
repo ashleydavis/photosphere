@@ -60,21 +60,6 @@ const ASSET_ID_BYTES = 36;
 //
 const SAVE_RETRIES = 20;
 
-//
-// Allocates what a HashCache keeps: its buffer, lookup table and changeset, which are replaced and freed as the
-// cache changes, so they cannot live in an arena. Each thread has its own, so no allocator is used by two threads, and a HashCache
-// is used only on the thread that made it, so what it allocates is freed on that thread. It is a thread-local rather than an
-// argument because the CLI calls HashCache's functions as they are, without one.
-//
-threadlocal var cache_allocator_state: ziggy.utils.thread_allocator.ThreadAllocator = .init;
-
-//
-// The calling thread's cache allocator (see cache_allocator_state).
-//
-fn cacheAllocator() std.mem.Allocator {
-    return cache_allocator_state.allocator();
-}
-
 
 //
 // Recognises the two ways updateFileRawOptimistic reports that it could not get in, as opposed to
@@ -116,7 +101,9 @@ fn isUpdateContentionError(err: anyerror) bool {
 // and nothing announced it.
 //
 pub fn getHashCacheDir(allocator: std.mem.Allocator, databasePath: []const u8) ![]const u8 {
-    return path.join(allocator, &.{ try getDatabaseCacheDir(allocator, databasePath), "hash-cache" });
+    const databaseCacheDir = try getDatabaseCacheDir(allocator, databasePath);
+    defer allocator.free(databaseCacheDir);
+    return path.join(allocator, &.{ databaseCacheDir, "hash-cache" });
 }
 
 //
@@ -166,6 +153,16 @@ pub const ICachedHash = struct {
 
     // The id this file has in the database, or undefined when it is not known to be in there.
     assetId: ?[]const u8,
+
+    //
+    // Frees the hash and the asset id this entry owns.
+    //
+    pub fn deinit(self: *ICachedHash, allocator: std.mem.Allocator) void {
+        allocator.free(self.hash);
+        if (self.assetId) |assetId| {
+            allocator.free(assetId);
+        }
+    }
 };
 
 //
@@ -238,17 +235,6 @@ fn writeUInt48LE(buffer: []u8, value: i128, offset: usize) !void {
 }
 
 //
-// A sorted list of entries, with the arena their keys and asset ids live in.
-//
-const IDecodedEntries = struct {
-    // Owns the keys and asset ids.
-    arena: std.heap.ArenaAllocator,
-
-    // The entries.
-    entries: []IHashCacheEntry,
-};
-
-//
 // A record of the loaded buffer of the hash cache.
 //
 pub const HashCache = struct {
@@ -292,9 +278,9 @@ pub const HashCache = struct {
     // Creates a new hash cache.
     // The directory is copied. Free the cache with deinit.
     //
-    pub fn init(cacheDir: []const u8, isReadonly: bool) !HashCache {
+    pub fn init(allocator: std.mem.Allocator, cacheDir: []const u8, isReadonly: bool) !HashCache {
         return .{
-            .cacheDir = try cacheAllocator().dupe(u8, cacheDir),
+            .cacheDir = try allocator.dupe(u8, cacheDir),
             .isReadonly = isReadonly,
         };
     }
@@ -302,27 +288,27 @@ pub const HashCache = struct {
     //
     // Frees the cache.
     //
-    pub fn deinit(self: *HashCache) void {
+    pub fn deinit(self: *HashCache, allocator: std.mem.Allocator) void {
         if (self.buffer) |buffer| {
-            cacheAllocator().free(buffer);
+            allocator.free(buffer);
         }
         self.buffer = null;
-        self.offsetLookup.deinit(cacheAllocator());
-        self.clearPendingUpserts();
-        self.pendingUpserts.deinit(cacheAllocator());
-        self.clearPendingRemovals();
-        self.pendingRemovals.deinit(cacheAllocator());
-        cacheAllocator().free(self.cacheDir);
+        self.offsetLookup.deinit(allocator);
+        self.clearPendingUpserts(allocator);
+        self.pendingUpserts.deinit(allocator);
+        self.clearPendingRemovals(allocator);
+        self.pendingRemovals.deinit(allocator);
+        allocator.free(self.cacheDir);
     }
 
     //
     // Frees the changeset's upserts.
     //
-    fn clearPendingUpserts(self: *HashCache) void {
+    fn clearPendingUpserts(self: *HashCache, allocator: std.mem.Allocator) void {
         for (self.pendingUpserts.keys(), self.pendingUpserts.values()) |key, entry| {
-            cacheAllocator().free(key);
+            allocator.free(key);
             if (entry.assetId) |assetId| {
-                cacheAllocator().free(assetId);
+                allocator.free(assetId);
             }
         }
         self.pendingUpserts.clearRetainingCapacity();
@@ -331,9 +317,9 @@ pub const HashCache = struct {
     //
     // Frees the changeset's removals.
     //
-    fn clearPendingRemovals(self: *HashCache) void {
+    fn clearPendingRemovals(self: *HashCache, allocator: std.mem.Allocator) void {
         for (self.pendingRemovals.keys()) |key| {
-            cacheAllocator().free(key);
+            allocator.free(key);
         }
         self.pendingRemovals.clearRetainingCapacity();
     }
@@ -341,34 +327,34 @@ pub const HashCache = struct {
     //
     // Puts an entry in the changeset's upserts, copying its key and asset id.
     //
-    fn setPendingUpsert(self: *HashCache, key: []const u8, entry: IHashCacheEntry) !void {
-        const ownedAssetId = if (entry.assetId) |assetId| try cacheAllocator().dupe(u8, assetId) else null;
-        errdefer if (ownedAssetId) |assetId| cacheAllocator().free(assetId);
+    fn setPendingUpsert(self: *HashCache, allocator: std.mem.Allocator, key: []const u8, entry: IHashCacheEntry) !void {
+        const ownedAssetId = if (entry.assetId) |assetId| try allocator.dupe(u8, assetId) else null;
+        errdefer if (ownedAssetId) |assetId| allocator.free(assetId);
         if (self.pendingUpserts.getEntry(key)) |existing| {
             if (existing.value_ptr.assetId) |previousAssetId| {
-                cacheAllocator().free(previousAssetId);
+                allocator.free(previousAssetId);
             }
             existing.value_ptr.* = entry;
             existing.value_ptr.key = existing.key_ptr.*;
             existing.value_ptr.assetId = ownedAssetId;
             return;
         }
-        const ownedKey = try cacheAllocator().dupe(u8, key);
-        errdefer cacheAllocator().free(ownedKey);
+        const ownedKey = try allocator.dupe(u8, key);
+        errdefer allocator.free(ownedKey);
         var ownedEntry = entry;
         ownedEntry.key = ownedKey;
         ownedEntry.assetId = ownedAssetId;
-        try self.pendingUpserts.put(cacheAllocator(), ownedKey, ownedEntry);
+        try self.pendingUpserts.put(allocator, ownedKey, ownedEntry);
     }
 
     //
     // Removes a key from the changeset's upserts.
     //
-    fn deletePendingUpsert(self: *HashCache, key: []const u8) void {
+    fn deletePendingUpsert(self: *HashCache, allocator: std.mem.Allocator, key: []const u8) void {
         if (self.pendingUpserts.fetchOrderedRemove(key)) |removed| {
-            cacheAllocator().free(removed.key);
+            allocator.free(removed.key);
             if (removed.value.assetId) |assetId| {
-                cacheAllocator().free(assetId);
+                allocator.free(assetId);
             }
         }
     }
@@ -376,22 +362,22 @@ pub const HashCache = struct {
     //
     // Removes a key from the changeset's removals.
     //
-    fn deletePendingRemoval(self: *HashCache, key: []const u8) void {
+    fn deletePendingRemoval(self: *HashCache, allocator: std.mem.Allocator, key: []const u8) void {
         if (self.pendingRemovals.fetchOrderedRemove(key)) |removed| {
-            cacheAllocator().free(removed.key);
+            allocator.free(removed.key);
         }
     }
 
     //
     // Adds a key to the changeset's removals.
     //
-    fn addPendingRemoval(self: *HashCache, key: []const u8) !void {
+    fn addPendingRemoval(self: *HashCache, allocator: std.mem.Allocator, key: []const u8) !void {
         if (self.pendingRemovals.contains(key)) {
             return;
         }
-        const ownedKey = try cacheAllocator().dupe(u8, key);
-        errdefer cacheAllocator().free(ownedKey);
-        try self.pendingRemovals.put(cacheAllocator(), ownedKey, {});
+        const ownedKey = try allocator.dupe(u8, key);
+        errdefer allocator.free(ownedKey);
+        try self.pendingRemovals.put(allocator, ownedKey, {});
     }
 
     //
@@ -483,6 +469,16 @@ pub const HashCache = struct {
 
         const entryCount = readUInt32LE(dataWithoutChecksum, 4);
         var entries: std.ArrayList(IHashCacheEntry) = .empty;
+        var decodedAll = false;
+        defer if (!decodedAll) {
+            for (entries.items) |entry| {
+                allocator.free(entry.key);
+                if (entry.assetId) |assetId| {
+                    allocator.free(assetId);
+                }
+            }
+            entries.deinit(allocator);
+        };
         var offset: usize = 8; // Start after the version and entry count headers.
 
         var entryIndex: u32 = 0;
@@ -520,7 +516,8 @@ pub const HashCache = struct {
             });
         }
 
-        return entries.items;
+        decodedAll = true;
+        return try entries.toOwnedSlice(allocator);
     }
 
     //
@@ -570,18 +567,20 @@ pub const HashCache = struct {
     // If there's any problem loading the cache, it logs the error and starts fresh.
     // Running out of memory still fails.
     //
-    pub fn load(self: *HashCache, io: std.Io, log: ILog) !bool {
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const cachePath = try path.join(allocator, &.{ self.cacheDir, "hash-cache-x.dat" });
+    pub fn load(self: *HashCache, allocator: std.mem.Allocator, io: std.Io, log: ILog) !bool {
+        // The cache path, the whole file read and every decoded entry are this load's own work, freed when it returns.
+        // What the cache keeps is re-encoded onto the allocator by adoptEntries.
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const cachePath = try path.join(arena, &.{ self.cacheDir, "hash-cache-x.dat" });
 
-        return self.loadFrom(allocator, io, log, cachePath) catch |err| {
+        return self.loadFrom(allocator, arena, io, log, cachePath) catch |err| {
             if (err == error.OutOfMemory) {
                 return err;
             }
             log.exception("Failed to load hash cache", err);
-            try self.initializeFreshCache();
+            try self.initializeFreshCache(allocator);
             return false;
         };
     }
@@ -589,23 +588,23 @@ pub const HashCache = struct {
     //
     // The body of load's try block. It is a function so load can catch its errors.
     //
-    fn loadFrom(self: *HashCache, allocator: std.mem.Allocator, io: std.Io, log: ILog, cachePath: []const u8) !bool {
+    fn loadFrom(self: *HashCache, allocator: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io, log: ILog, cachePath: []const u8) !bool {
         // Check if file exists first
         if (!pathExists(io, cachePath)) {
             // File doesn't exist - create new cache
-            try self.initializeFreshCache();
+            try self.initializeFreshCache(allocator);
             return false;
         }
 
         // File exists - read and decode it.
-        const fileBytes = try std.Io.Dir.cwd().readFileAlloc(io, cachePath, allocator, .unlimited);
-        const entries = try decodeEntries(allocator, fileBytes) orelse {
-            log.err(try std.fmt.allocPrint(allocator, "Hash cache at {s} is unusable (too small, an unsupported version, corrupted, or failing its checksum) - starting with a fresh cache", .{cachePath}));
-            try self.initializeFreshCache();
+        const fileBytes = try std.Io.Dir.cwd().readFileAlloc(io, cachePath, arena, .unlimited);
+        const entries = try decodeEntries(arena, fileBytes) orelse {
+            log.err(try std.fmt.allocPrint(arena, "Hash cache at {s} is unusable (too small, an unsupported version, corrupted, or failing its checksum) - starting with a fresh cache", .{cachePath}));
+            try self.initializeFreshCache(allocator);
             return false;
         };
 
-        try self.adoptEntries(log, entries);
+        try self.adoptEntries(allocator, log, entries);
         self.initialized = true;
         return true;
     }
@@ -613,20 +612,20 @@ pub const HashCache = struct {
     //
     // Initializes a fresh, empty cache
     //
-    fn initializeFreshCache(self: *HashCache) !void {
+    fn initializeFreshCache(self: *HashCache, allocator: std.mem.Allocator) !void {
         if (self.buffer) |buffer| {
-            cacheAllocator().free(buffer);
+            allocator.free(buffer);
         }
         self.buffer = null;
-        const freshBuffer = try cacheAllocator().alloc(u8, 1024); // Start with 1KB
+        const freshBuffer = try allocator.alloc(u8, 1024); // Start with 1KB
         @memset(freshBuffer, 0);
         self.buffer = freshBuffer;
         self.entryCount = 0;
         self.offsetLookup.clearRetainingCapacity();
         self.initialized = true;
         self.isDirty = false;
-        self.clearPendingUpserts();
-        self.clearPendingRemovals();
+        self.clearPendingUpserts(allocator);
+        self.clearPendingRemovals(allocator);
     }
 
     //
@@ -635,16 +634,16 @@ pub const HashCache = struct {
     // what is on disk. The in-memory buffer holds the file layout without its trailing checksum,
     // which is what encodeEntries produces minus its last 32 bytes.
     //
-    fn adoptEntries(self: *HashCache, log: ILog, entries: []const IHashCacheEntry) !void {
-        const encoded = try encodeEntries(cacheAllocator(), entries);
-        const shrunk = cacheAllocator().realloc(encoded, encoded.len - 32) catch encoded[0 .. encoded.len - 32];
+    fn adoptEntries(self: *HashCache, allocator: std.mem.Allocator, log: ILog, entries: []const IHashCacheEntry) !void {
+        const encoded = try encodeEntries(allocator, entries);
+        const shrunk = allocator.realloc(encoded, encoded.len - 32) catch encoded[0 .. encoded.len - 32];
         if (self.buffer) |buffer| {
-            cacheAllocator().free(buffer);
+            allocator.free(buffer);
         }
         self.buffer = shrunk;
-        try self.createLookupTable(log);
-        self.clearPendingUpserts();
-        self.clearPendingRemovals();
+        try self.createLookupTable(allocator, log);
+        self.clearPendingUpserts(allocator);
+        self.clearPendingRemovals(allocator);
         self.isDirty = false;
     }
 
@@ -652,7 +651,7 @@ pub const HashCache = struct {
     // Create the lookup table of index to offset.
     // This function is safe - it will reset the cache if corruption is detected.
     //
-    fn createLookupTable(self: *HashCache, log: ILog) !void {
+    fn createLookupTable(self: *HashCache, allocator: std.mem.Allocator, log: ILog) !void {
         const buffer = self.buffer orelse {
             self.entryCount = 0;
             self.offsetLookup.clearRetainingCapacity();
@@ -674,7 +673,7 @@ pub const HashCache = struct {
         while (index < self.entryCount) : (index += 1) {
             if (offset + 4 > buffer.len) {
                 log.err("Hash cache may be corrupted: insufficient data for entry");
-                try self.initializeFreshCache();
+                try self.initializeFreshCache(allocator);
                 return;
             }
 
@@ -684,12 +683,12 @@ pub const HashCache = struct {
 
             if (offset + size > buffer.len) {
                 log.err("Hash cache may be corrupted: entry extends beyond buffer");
-                try self.initializeFreshCache();
+                try self.initializeFreshCache(allocator);
                 return;
             }
 
             // Store the offset in our lookup table
-            try self.offsetLookup.append(cacheAllocator(), offset);
+            try self.offsetLookup.append(allocator, offset);
 
             // Skip to the next entry
             offset += size;
@@ -699,9 +698,9 @@ pub const HashCache = struct {
     //
     // Ensures the buffer has enough capacity for a new entry
     //
-    fn ensureCapacity(self: *HashCache, requiredBytes: usize) !void {
+    fn ensureCapacity(self: *HashCache, allocator: std.mem.Allocator, requiredBytes: usize) !void {
         const buffer = self.buffer orelse {
-            const newBuffer = try cacheAllocator().alloc(u8, @max(1024, requiredBytes * 2));
+            const newBuffer = try allocator.alloc(u8, @max(1024, requiredBytes * 2));
             @memset(newBuffer, 0);
             self.buffer = newBuffer;
             return;
@@ -721,10 +720,10 @@ pub const HashCache = struct {
         // If we don't have enough space, resize the buffer
         if (usedBytes + requiredBytes > buffer.len) {
             const newSize = @max(buffer.len * 2, usedBytes + requiredBytes);
-            const newBuffer = try cacheAllocator().alloc(u8, newSize);
+            const newBuffer = try allocator.alloc(u8, newSize);
             @memset(newBuffer, 0);
             @memcpy(newBuffer[0..usedBytes], buffer[0..usedBytes]);
-            cacheAllocator().free(buffer);
+            allocator.free(buffer);
             self.buffer = newBuffer;
         }
     }
@@ -789,18 +788,20 @@ pub const HashCache = struct {
     // that it cannot get in at all, it gives up rather than failing the caller: the cache is only
     // an optimization, and a missing entry costs one recomputed hash.
     //
-    pub fn save(self: *HashCache, io: std.Io, log: ILog) !void {
+    pub fn save(self: *HashCache, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
         if (!self.initialized or !self.isDirty or self.buffer == null or self.isReadonly) {
             return;
         }
 
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
-        const cachePath = try path.join(allocator, &.{ self.cacheDir, "hash-cache-x.dat" });
+        // The cache path and everything the read, merge, encode and write of this save allocate are its own work, freed
+        // when the save returns.
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const cachePath = try path.join(arena, &.{ self.cacheDir, "hash-cache-x.dat" });
         var mutator: SaveMutator = .{ .cache = self };
 
-        updateFileRawOptimistic(allocator, io, cachePath, &mutator, SAVE_RETRIES) catch |err| {
+        updateFileRawOptimistic(arena, io, cachePath, &mutator, SAVE_RETRIES) catch |err| {
             if (!isUpdateContentionError(err)) {
                 // Not contention, so it is a real fault and it goes up.
                 //
@@ -826,7 +827,7 @@ pub const HashCache = struct {
         };
 
         // Adopt the merged result so this instance can serve entries other instances contributed.
-        try self.adoptEntries(log, mutator.mergedEntries);
+        try self.adoptEntries(allocator, log, mutator.mergedEntries);
     }
 
     //
@@ -852,6 +853,7 @@ pub const HashCache = struct {
 
         // Normalize the file path for consistent comparison
         const key = try allocator.dupe(u8, searchKey);
+        defer allocator.free(key);
         std.mem.replaceScalar(u8, key, '\\', '/');
 
         // Binary search through the sorted entries
@@ -915,7 +917,9 @@ pub const HashCache = struct {
             return null;
         };
 
-        const entryOffset = try self.findEntryOffset(allocator, try normalizeKey(allocator, key));
+        const normalizedKey = try normalizeKey(allocator, key);
+        defer allocator.free(normalizedKey);
+        const entryOffset = try self.findEntryOffset(allocator, normalizedKey);
 
         if (entryOffset < 0) {
             return null; // Not found
@@ -943,8 +947,8 @@ pub const HashCache = struct {
     //
     // Adds or updates the hash of a file, filed under its path.
     //
-    pub fn addHash(self: *HashCache, key: []const u8, hashedFile: IHashToCache) !void {
-        try self.upsertHash(key, hashedFile, false);
+    pub fn addHash(self: *HashCache, allocator: std.mem.Allocator, key: []const u8, hashedFile: IHashToCache) !void {
+        try self.upsertHash(allocator, key, hashedFile, false);
     }
 
     //
@@ -956,14 +960,14 @@ pub const HashCache = struct {
     // written after paying the cost it was supposed to save. The source id is the identity that
     // exists before the copy, so it is what the entry is filed under.
     //
-    pub fn addSourceHash(self: *HashCache, sourceId: []const u8, hashedFile: IHashToCache) !void {
-        try self.upsertHash(sourceId, hashedFile, true);
+    pub fn addSourceHash(self: *HashCache, allocator: std.mem.Allocator, sourceId: []const u8, hashedFile: IHashToCache) !void {
+        try self.upsertHash(allocator, sourceId, hashedFile, true);
     }
 
     //
     // Adds or updates a hash in the cache
     //
-    fn upsertHash(self: *HashCache, rawKey: []const u8, hashedFile: IHashToCache, keyedBySourceId: bool) !void {
+    fn upsertHash(self: *HashCache, allocator: std.mem.Allocator, rawKey: []const u8, hashedFile: IHashToCache, keyedBySourceId: bool) !void {
         if (!self.initialized) {
             return errors.throwError("Hash cache not initialized", .{});
         }
@@ -976,10 +980,8 @@ pub const HashCache = struct {
             return errors.throwError("Invalid hash length: {d}. Expected 32 bytes.", .{hash.len});
         }
 
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
         const key = try normalizeKey(allocator, rawKey);
+        defer allocator.free(key);
 
         const entryOffset = try self.findEntryOffset(allocator, key);
         if (entryOffset >= 0) {
@@ -1008,7 +1010,7 @@ pub const HashCache = struct {
             const size = entrySize(keyLength);
 
             // Ensure we have enough space
-            try self.ensureCapacity(size);
+            try self.ensureCapacity(allocator, size);
             const buffer = self.buffer.?;
 
             // Get offset where the new entry should be inserted
@@ -1054,22 +1056,22 @@ pub const HashCache = struct {
             // Update the offset lookup table
             // Only need to adjust offsets after the insertion point
             var newOffsetLookup: std.ArrayList(usize) = .empty;
-            try newOffsetLookup.appendSlice(cacheAllocator(), self.offsetLookup.items[0..insertionIndex]);
-            try newOffsetLookup.append(cacheAllocator(), @intCast(newEntryOffset));
+            try newOffsetLookup.appendSlice(allocator, self.offsetLookup.items[0..insertionIndex]);
+            try newOffsetLookup.append(allocator, @intCast(newEntryOffset));
 
             // Shift all subsequent offsets by entrySize
             for (self.offsetLookup.items[insertionIndex..]) |subsequentOffset| {
-                try newOffsetLookup.append(cacheAllocator(), subsequentOffset + size);
+                try newOffsetLookup.append(allocator, subsequentOffset + size);
             }
 
-            self.offsetLookup.deinit(cacheAllocator());
+            self.offsetLookup.deinit(allocator);
             self.offsetLookup = newOffsetLookup;
         }
 
         // Record the change so the next save merges it onto the on-disk cache instead of
         // overwriting entries other instances added. The hash is copied because the caller keeps
         // ownership of the buffer it passed in.
-        try self.setPendingUpsert(key, .{
+        try self.setPendingUpsert(allocator, key, .{
             .key = key,
             .hash = hash[0..32].*,
             .length = length,
@@ -1077,7 +1079,7 @@ pub const HashCache = struct {
             .assetId = null,
             .keyedBySourceId = keyedBySourceId,
         });
-        self.deletePendingRemoval(key);
+        self.deletePendingRemoval(allocator, key);
 
         self.isDirty = true;
     }
@@ -1090,7 +1092,7 @@ pub const HashCache = struct {
     // may have been swept, or written by another process that has not saved yet, and the caller
     // simply pays for one database lookup next time.
     //
-    pub fn setAssetId(self: *HashCache, rawKey: []const u8, assetId: []const u8) !bool {
+    pub fn setAssetId(self: *HashCache, allocator: std.mem.Allocator, rawKey: []const u8, assetId: []const u8) !bool {
         if (!self.initialized) {
             return false;
         }
@@ -1098,10 +1100,8 @@ pub const HashCache = struct {
             return false;
         };
 
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
         const key = try normalizeKey(allocator, rawKey);
+        defer allocator.free(key);
 
         const entryOffset = try self.findEntryOffset(allocator, key);
         if (entryOffset < 0) {
@@ -1123,7 +1123,7 @@ pub const HashCache = struct {
 
         // The whole entry goes into the changeset, because the save merges whole entries rather
         // than fields.
-        try self.setPendingUpsert(key, .{
+        try self.setPendingUpsert(allocator, key, .{
             .key = key,
             .hash = hash,
             .length = length,
@@ -1131,7 +1131,7 @@ pub const HashCache = struct {
             .assetId = assetId,
             .keyedBySourceId = keyedBySourceId,
         });
-        self.deletePendingRemoval(key);
+        self.deletePendingRemoval(allocator, key);
 
         self.isDirty = true;
         return true;
@@ -1156,28 +1156,40 @@ pub const HashCache = struct {
     // and the CLI therefore re-hashed the whole watched folder on every run, while a mobile was
     // unaffected because a photo library id has neither a leading slash nor a backslash in it.
     //
-    pub fn removeSourceEntriesNotIn(self: *HashCache, liveSourceIds: []const []const u8) !usize {
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
-
+    pub fn removeSourceEntriesNotIn(self: *HashCache, allocator: std.mem.Allocator, liveSourceIds: []const []const u8) !usize {
         var liveKeys: std.StringHashMapUnmanaged(void) = .empty;
+        defer {
+            var live_key_iterator = liveKeys.keyIterator();
+            while (live_key_iterator.next()) |liveKey| {
+                allocator.free(liveKey.*);
+            }
+            liveKeys.deinit(allocator);
+        }
         for (liveSourceIds) |liveSourceId| {
-            try liveKeys.put(allocator, try normalizeKey(allocator, liveSourceId), {});
+            const liveKey = try normalizeKey(allocator, liveSourceId);
+            liveKeys.put(allocator, liveKey, {}) catch |err| {
+                allocator.free(liveKey);
+                return err;
+            };
         }
 
+        const entries = try self.getAllEntries(allocator);
+        defer freeEntries(allocator, entries);
+
         var deadKeys: std.ArrayList([]const u8) = .empty;
-        for (try self.getAllEntries(allocator)) |entry| {
+        defer deadKeys.deinit(allocator);
+        for (entries.items) |entry| {
             if (entry.keyedBySourceId and !liveKeys.contains(entry.key)) {
                 try deadKeys.append(allocator, entry.key);
             }
         }
 
+        const removed = deadKeys.items.len;
         for (deadKeys.items) |deadKey| {
-            _ = try self.removeHash(deadKey);
+            _ = try self.removeHash(allocator, deadKey);
         }
 
-        return deadKeys.items.len;
+        return removed;
     }
 
     //
@@ -1185,7 +1197,7 @@ pub const HashCache = struct {
     //
     // Returns true if the hash was removed, false if it wasn't found
     //
-    pub fn removeHash(self: *HashCache, rawKey: []const u8) !bool {
+    pub fn removeHash(self: *HashCache, allocator: std.mem.Allocator, rawKey: []const u8) !bool {
         if (!self.initialized) {
             return false;
         }
@@ -1193,10 +1205,8 @@ pub const HashCache = struct {
             return false;
         };
 
-        var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-        defer arena.deinit();
-        const allocator = arena.allocator();
         const key = try normalizeKey(allocator, rawKey);
+        defer allocator.free(key);
 
         const entryOffsetValue = try self.findEntryOffset(allocator, key);
         if (entryOffsetValue < 0) {
@@ -1218,8 +1228,8 @@ pub const HashCache = struct {
 
         // Record the removal so the next save applies it to the on-disk cache. The key was already
         // put in its stored form above, so it matches the entry that was removed.
-        try self.addPendingRemoval(key);
-        self.deletePendingUpsert(key);
+        try self.addPendingRemoval(allocator, key);
+        self.deletePendingUpsert(allocator, key);
 
         // Find the index of the entry that was removed
         const removedIndex = std.mem.indexOfScalar(usize, self.offsetLookup.items, entryOffset) orelse {
@@ -1229,14 +1239,14 @@ pub const HashCache = struct {
 
         // Remove the entry from the lookup table
         var newOffsetLookup: std.ArrayList(usize) = .empty;
-        try newOffsetLookup.appendSlice(cacheAllocator(), self.offsetLookup.items[0..removedIndex]);
+        try newOffsetLookup.appendSlice(allocator, self.offsetLookup.items[0..removedIndex]);
 
         // Shift all subsequent offsets by -entrySize
         for (self.offsetLookup.items[removedIndex + 1 ..]) |subsequentOffset| {
-            try newOffsetLookup.append(cacheAllocator(), subsequentOffset - size);
+            try newOffsetLookup.append(allocator, subsequentOffset - size);
         }
 
-        self.offsetLookup.deinit(cacheAllocator());
+        self.offsetLookup.deinit(allocator);
         self.offsetLookup = newOffsetLookup;
 
         return true;
@@ -1253,14 +1263,24 @@ pub const HashCache = struct {
     // Gets all entries from the cache
     // The keys, hashes and asset ids are copied into the allocator.
     //
-    pub fn getAllEntries(self: *HashCache, allocator: std.mem.Allocator) ![]IHashCacheListing {
+    pub fn getAllEntries(self: *HashCache, allocator: std.mem.Allocator) !std.ArrayList(IHashCacheListing) {
         var entries: std.ArrayList(IHashCacheListing) = .empty;
+        errdefer {
+            for (entries.items) |entry| {
+                allocator.free(entry.key);
+                allocator.free(entry.hash);
+                if (entry.assetId) |assetId| {
+                    allocator.free(assetId);
+                }
+            }
+            entries.deinit(allocator);
+        }
 
         const buffer = self.buffer orelse {
-            return entries.items;
+            return entries;
         };
         if (self.entryCount == 0) {
-            return entries.items;
+            return entries;
         }
 
         var index: u32 = 0;
@@ -1301,9 +1321,24 @@ pub const HashCache = struct {
             });
         }
 
-        return entries.items;
+        return entries;
     }
 };
+
+//
+// Frees the list getAllEntries returned, with the key, hash and asset id it copied for each entry.
+//
+pub fn freeEntries(allocator: std.mem.Allocator, entries: std.ArrayList(IHashCacheListing)) void {
+    for (entries.items) |entry| {
+        allocator.free(entry.key);
+        allocator.free(entry.hash);
+        if (entry.assetId) |assetId| {
+            allocator.free(assetId);
+        }
+    }
+    var owned = entries;
+    owned.deinit(allocator);
+}
 
 //
 // A read-only hash cache already in hand, and what the file it came from looked like when it was
@@ -1344,10 +1379,9 @@ threadlocal var loadedHashCaches: std.StringHashMapUnmanaged(ILoadedHashCache) =
 // picked up; a change too small and too quick to move either only costs the reader a hash it could
 // have found, which is the same answer it would have given before the entry was written.
 //
-pub fn loadSharedHashCache(io: std.Io, log: ILog, cacheDir: []const u8) !*HashCache {
-    var arena = std.heap.ArenaAllocator.init(cacheAllocator());
-    defer arena.deinit();
-    const cachePath = try path.join(arena.allocator(), &.{ cacheDir, "hash-cache-x.dat" });
+pub fn loadSharedHashCache(allocator: std.mem.Allocator, io: std.Io, log: ILog, cacheDir: []const u8) !*HashCache {
+    const cachePath = try path.join(allocator, &.{ cacheDir, "hash-cache-x.dat" });
+    defer allocator.free(cachePath);
 
     var fileLength: i64 = -1;
     var fileLastModified: i128 = -1;
@@ -1362,16 +1396,16 @@ pub fn loadSharedHashCache(io: std.Io, log: ILog, cacheDir: []const u8) !*HashCa
         return alreadyLoaded.?.cache;
     }
 
-    const cache = try cacheAllocator().create(HashCache);
-    errdefer cacheAllocator().destroy(cache);
-    cache.* = try HashCache.init(cacheDir, true);
-    errdefer cache.deinit();
-    _ = try cache.load(io, log);
+    const cache = try allocator.create(HashCache);
+    errdefer allocator.destroy(cache);
+    cache.* = try HashCache.init(allocator, cacheDir, true);
+    errdefer cache.deinit(allocator);
+    _ = try cache.load(allocator, io, log);
 
     if (loadedHashCaches.getEntry(cacheDir)) |existing| {
         // The copy this thread held before is no longer handed out: the task that used it has finished.
-        existing.value_ptr.cache.deinit();
-        cacheAllocator().destroy(existing.value_ptr.cache);
+        existing.value_ptr.cache.deinit(allocator);
+        allocator.destroy(existing.value_ptr.cache);
         existing.value_ptr.* = .{
             .cache = cache,
             .fileLength = fileLength,
@@ -1379,7 +1413,7 @@ pub fn loadSharedHashCache(io: std.Io, log: ILog, cacheDir: []const u8) !*HashCa
         };
     }
     else {
-        try loadedHashCaches.put(cacheAllocator(), try cacheAllocator().dupe(u8, cacheDir), .{
+        try loadedHashCaches.put(allocator, try allocator.dupe(u8, cacheDir), .{
             .cache = cache,
             .fileLength = fileLength,
             .fileLastModified = fileLastModified,
@@ -1392,15 +1426,19 @@ pub fn loadSharedHashCache(io: std.Io, log: ILog, cacheDir: []const u8) !*HashCa
 //
 // Forgets every cache held, so the next reader loads from the file again.
 //
-// Exported for tests, which need each one to start from nothing rather than from what the test
-// before it left behind. Forgets the caches of the calling thread.
+// A Ziggy worker thread calls this as it ends, through the app's `on_worker_end`, so the thread's allocator does not report the caches
+// it loaded. The tests also call it, so each one starts from nothing rather than from what the test before it left behind. Forgets the
+// caches of the calling thread.
 //
-pub fn forgetSharedHashCaches() void {
+pub fn forgetSharedHashCaches(allocator: std.mem.Allocator) void {
     var iterator = loadedHashCaches.iterator();
     while (iterator.next()) |entry| {
-        entry.value_ptr.cache.deinit();
-        cacheAllocator().destroy(entry.value_ptr.cache);
-        cacheAllocator().free(entry.key_ptr.*);
+        entry.value_ptr.cache.deinit(allocator);
+        allocator.destroy(entry.value_ptr.cache);
+        allocator.free(entry.key_ptr.*);
     }
-    loadedHashCaches.clearRetainingCapacity();
+    // The map itself goes too, rather than keeping its buffer: the buffer was allocated with this caller's allocator, which is usually
+    // an arena that ends before the next reader arrives, and a kept buffer would leave the map pointing into freed memory.
+    loadedHashCaches.deinit(allocator);
+    loadedHashCaches = .empty;
 }

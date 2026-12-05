@@ -35,22 +35,41 @@ const app_state = node_api.app_state;
 const logExceptions = @import("log-exceptions.zig").logExceptions;
 
 //
-// Shows a dialog and returns the paths the user chose, an empty list when they cancelled.
+// Shows a dialog and returns the paths the user chose, an empty list when they cancelled. The caller owns the list and each
+// path in it, so it frees them with freePickedPaths.
 //
 fn pickedPaths(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, kind: ziggy.types.PickKind, title: ?[]const u8, initial_name: ?[]const u8) ![]const []const u8 {
     const answer = try services.pickPaths(io, allocator, timers, kind, title, initial_name);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, answer, .{});
-    if (parsed != .array) {
+    defer allocator.free(answer);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, answer, .{});
+    defer parsed.deinit();
+    if (parsed.value != .array) {
         return utils.errors.throwError("The dialog did not answer with a list of paths.", .{});
     }
     var paths: std.ArrayList([]const u8) = .empty;
-    for (parsed.array.items) |item| {
+    errdefer {
+        for (paths.items) |path| {
+            allocator.free(path);
+        }
+        paths.deinit(allocator);
+    }
+    for (parsed.value.array.items) |item| {
         if (item != .string) {
             return utils.errors.throwError("The dialog did not answer with a list of paths.", .{});
         }
-        try paths.append(allocator, item.string);
+        try paths.append(allocator, try allocator.dupe(u8, item.string));
     }
-    return paths.items;
+    return try paths.toOwnedSlice(allocator);
+}
+
+//
+// Frees the list pickedPaths returned and each path in it.
+//
+fn freePickedPaths(allocator: std.mem.Allocator, paths: []const []const u8) void {
+    for (paths) |path| {
+        allocator.free(path);
+    }
+    allocator.free(paths);
 }
 
 //
@@ -70,7 +89,28 @@ fn nonEmptyString(data: std.json.Value, name: []const u8) ?[]const u8 {
 // A path as the JSON text of the reply, or "null" for no path (`undefined`).
 //
 fn optionalPathReply(allocator: std.mem.Allocator, path: ?[]const u8) ![]const u8 {
-    return try json.stringify(allocator, path);
+    return try std.json.Stringify.valueAlloc(allocator, path, .{ .emit_null_optional_fields = false });
+}
+
+//
+// Frees the state loadAppState read: the strings and lists it owns.
+//
+fn freeAppState(allocator: std.mem.Allocator, state: app_state.IAppState) void {
+    if (state.lastFolder) |folder| {
+        allocator.free(folder);
+    }
+    if (state.lastDownloadFolder) |folder| {
+        allocator.free(folder);
+    }
+    if (state.gallerySort) |sort| {
+        allocator.free(sort);
+    }
+    if (state.recentSearches) |searches| {
+        for (searches) |search| {
+            allocator.free(search);
+        }
+        allocator.free(searches);
+    }
 }
 
 //
@@ -79,11 +119,15 @@ fn optionalPathReply(allocator: std.mem.Allocator, path: ?[]const u8) ![]const u
 //
 fn showDirectoryPicker(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, state_path: []const u8, title: []const u8) !?[]const u8 {
     const state = try app_state.loadAppState(allocator, io, services.log, state_path);
+    defer freeAppState(allocator, state);
     const paths = try pickedPaths(services, io, allocator, timers, .folder, title, state.lastFolder);
     if (paths.len == 0) {
+        freePickedPaths(allocator, paths);
         return null;
     }
-    return paths[0];
+    const chosen = paths[0];
+    allocator.free(paths);
+    return chosen;
 }
 
 //
@@ -97,15 +141,18 @@ fn showDirectoryPicker(services: TaskServices, io: std.Io, allocator: std.mem.Al
 pub fn pickFolder(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, state_path: []const u8, title: []const u8, folder_key: []const u8) !?[]const u8 {
     if (test_mode.isTestMode() and std.mem.eql(u8, folder_key, "lastDownloadFolder")) {
         if (test_mode.envValue("PHOTOSPHERE_TEST_DOWNLOAD_FOLDER")) |download_folder| {
-            return download_folder;
+            return try allocator.dupe(u8, download_folder);
         }
     }
     const default_path = try app_state.getFolderPath(allocator, io, state_path, folder_key);
+    defer if (default_path) |path| allocator.free(path);
     const paths = try pickedPaths(services, io, allocator, timers, .folder, title, default_path);
     if (paths.len == 0) {
+        freePickedPaths(allocator, paths);
         return null;
     }
     const chosen = paths[0];
+    allocator.free(paths);
     try app_state.updateFolderPath(allocator, io, state_path, folder_key, chosen);
     return chosen;
 }
@@ -118,7 +165,9 @@ pub fn pickFolder(services: TaskServices, io: std.Io, allocator: std.mem.Allocat
 fn pickFolderChannel(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     const title = nonEmptyString(data, "title") orelse "Select Folder";
     const folder_key = nonEmptyString(data, "folderKey") orelse "lastFolder";
-    return try optionalPathReply(allocator, try pickFolder(services, io, allocator, timers, context.state_path, title, folder_key));
+    const chosen = try pickFolder(services, io, allocator, timers, context.state_path, title, folder_key);
+    defer if (chosen) |path| allocator.free(path);
+    return try optionalPathReply(allocator, chosen);
 }
 
 //
@@ -131,7 +180,7 @@ fn pickFolderChannel(services: TaskServices, timers: Timers, io: std.Io, allocat
 pub fn pickFile(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, state_path: []const u8, default_filename: []const u8) !?[]const u8 {
     if (test_mode.isTestMode()) {
         if (test_mode.envValue("PHOTOSPHERE_TEST_PICK_FILE_PATH")) |pick_file_path| {
-            return pick_file_path;
+            return try allocator.dupe(u8, pick_file_path);
         }
     }
     return try showSaveDialog(services, io, allocator, timers, state_path, default_filename);
@@ -145,9 +194,11 @@ pub fn pickFile(services: TaskServices, io: std.Io, allocator: std.mem.Allocator
 pub fn showSaveDialog(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, state_path: []const u8, default_filename: []const u8) !?[]const u8 {
     const paths = try pickedPaths(services, io, allocator, timers, .save_file, null, default_filename);
     if (paths.len == 0) {
+        freePickedPaths(allocator, paths);
         return null;
     }
     const chosen = paths[0];
+    allocator.free(paths);
     try app_state.updateLastDownloadFolder(allocator, io, state_path, node_utils.path.dirname(chosen));
     return chosen;
 }
@@ -159,7 +210,9 @@ fn pickFileChannel(services: TaskServices, timers: Timers, io: std.Io, allocator
     if (data != .string) {
         return utils.errors.throwError("The save dialog needs a suggested file name.", .{});
     }
-    return try optionalPathReply(allocator, try pickFile(services, io, allocator, timers, context.state_path, data.string));
+    const chosen = try pickFile(services, io, allocator, timers, context.state_path, data.string);
+    defer if (chosen) |path| allocator.free(path);
+    return try optionalPathReply(allocator, chosen);
 }
 
 //
@@ -171,11 +224,13 @@ fn pickFilesChannel(services: TaskServices, timers: Timers, io: std.Io, allocato
         return utils.errors.throwError("The file dialog needs a title.", .{});
     }
     const state = try app_state.loadAppState(allocator, io, services.log, context.state_path);
+    defer freeAppState(allocator, state);
     const paths = try pickedPaths(services, io, allocator, timers, .open_files, data.string, state.lastFolder);
+    defer freePickedPaths(allocator, paths);
     if (paths.len == 0) {
         return try allocator.dupe(u8, "null");
     }
-    return try json.stringify(allocator, paths);
+    return try std.json.Stringify.valueAlloc(allocator, paths, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -187,6 +242,7 @@ fn openDatabase(services: TaskServices, timers: Timers, io: std.Io, allocator: s
     const database_path = (try showDirectoryPicker(services, io, allocator, timers, context.state_path, "Open Database")) orelse {
         return try allocator.dupe(u8, "null");
     };
+    defer allocator.free(database_path);
     try app_state.updateLastFolder(allocator, io, context.state_path, node_utils.path.dirname(database_path));
 
     // Tell the page to load the database. The asset server does not need to be restarted since it handles multiple databases
@@ -233,14 +289,28 @@ pub const PickFolderRequest = struct {
 //
 // pick-folder: answered by the pick-folder task. The response is the folder's path, or null when the user cancelled.
 //
-pub fn pickFolderMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: PickFolderRequest) !ziggy.core.Response(?[]const u8) {
+pub fn pickFolderMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(PickFolderRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "pick-folder",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "pick-folder",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -248,14 +318,28 @@ pub fn pickFolderMessageHandler(services: HandlerServices, timers: Timers, io: s
 //
 // pick-file: the data is the suggested file name, answered by the pick-file task. The response is the path chosen, or null.
 //
-pub fn pickFileMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, suggested_name: []const u8) !ziggy.core.Response(?[]const u8) {
+pub fn pickFileMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const suggested_name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "pick-file",
-            .data = try json.stringify(allocator, suggested_name),
+        .result = .{
+            .task = .{
+                .task_type = "pick-file",
+                .data = try std.json.Stringify.valueAlloc(allocator, suggested_name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -263,14 +347,28 @@ pub fn pickFileMessageHandler(services: HandlerServices, timers: Timers, io: std
 //
 // pick-files: the data is the dialog's title, answered by the pick-files task. The response is the paths chosen, or null.
 //
-pub fn pickFilesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, title: []const u8) !ziggy.core.Response(?[]const []const u8) {
+pub fn pickFilesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const title = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "pick-files",
-            .data = try json.stringify(allocator, title),
+        .result = .{
+            .task = .{
+                .task_type = "pick-files",
+                .data = try std.json.Stringify.valueAlloc(allocator, title, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -279,14 +377,28 @@ pub fn pickFilesMessageHandler(services: HandlerServices, timers: Timers, io: st
 // open-database: answered by the open-database task, which shows the dialog and tells the page to load the database. The response
 // is null.
 //
-pub fn openDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(void) {
+pub fn openDatabaseMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "open-database",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "open-database",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

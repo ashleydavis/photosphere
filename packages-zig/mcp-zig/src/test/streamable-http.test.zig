@@ -38,6 +38,19 @@ const Reply = struct {
 
     // The body.
     body: []u8,
+
+    //
+    // Frees the header values and the body, which the reply owns.
+    //
+    fn deinit(self: *const Reply, allocator: std.mem.Allocator) void {
+        if (self.contentType) |contentType| {
+            allocator.free(contentType);
+        }
+        if (self.allow) |allow| {
+            allocator.free(allow);
+        }
+        allocator.free(self.body);
+    }
 };
 
 //
@@ -163,8 +176,11 @@ const Running = struct {
             .io = clientIo,
         };
         defer client.deinit();
-        const uri = try std.Uri.parse(try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{ port, target }));
+        const uri_text = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{ port, target });
+        defer allocator.free(uri_text);
+        const uri = try std.Uri.parse(uri_text);
         var extra_headers: std.ArrayList(std.http.Header) = .empty;
+        defer extra_headers.deinit(allocator);
         if (options.accept) |accept| {
             try extra_headers.append(allocator, .{
                 .name = "Accept",
@@ -242,11 +258,10 @@ test "a POST of a request is answered with an event stream holding the response"
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.post(allocator, INITIALIZE);
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings("text/event-stream", reply.contentType.?);
@@ -260,13 +275,12 @@ test "a tool is called through a POST and its result comes back in the stream" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const reply = try running.post(allocator, 
+    const reply = try running.post(allocator,
         \\{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"}}}
     );
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings(
@@ -279,13 +293,12 @@ test "a batch of requests is answered with one event for each, in order" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const reply = try running.post(allocator, 
+    const reply = try running.post(allocator,
         \\[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":"b","method":"ping"}]
     );
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings(
@@ -298,13 +311,12 @@ test "a POST of a notification is accepted and answered with nothing" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const reply = try running.post(allocator, 
+    const reply = try running.post(allocator,
         \\{"jsonrpc":"2.0","method":"notifications/initialized"}
     );
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 202), reply.status);
     try std.testing.expectEqual(@as(usize, 0), reply.body.len);
@@ -314,9 +326,7 @@ test "a POST that does not accept both media types is refused with 406" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = "application/json",
@@ -324,6 +334,7 @@ test "a POST that does not accept both media types is refused with 406" {
         .protocolVersion = null,
         .payload = INITIALIZE,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 406), reply.status);
     try std.testing.expectEqualStrings("application/json", reply.contentType.?);
@@ -337,9 +348,7 @@ test "a POST that is not JSON is refused with 415" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -347,6 +356,7 @@ test "a POST that is not JSON is refused with 415" {
         .protocolVersion = null,
         .payload = "hello",
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 415), reply.status);
     try std.testing.expectEqualStrings(
@@ -359,11 +369,10 @@ test "a POST that is not a JSON-RPC message is refused with a parse error" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.post(allocator, "{\"hello\":1}");
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expectEqualStrings(
@@ -376,11 +385,10 @@ test "a POST with an empty body is refused with a parse error" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.post(allocator, "");
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expect(std.mem.indexOf(u8, reply.body, "Parse error: Invalid JSON-RPC message") != null);
@@ -390,11 +398,10 @@ test "a POST of text that is not JSON is refused with an error page" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.post(allocator, "{\"jsonrpc\":");
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expectEqualStrings("text/html; charset=utf-8", reply.contentType.?);
@@ -430,10 +437,9 @@ test "a POST of a body over the limit is refused with 413" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const text = try allocator.alloc(u8, streamable_http.JSON_BODY_LIMIT + 1);
+    defer allocator.free(text);
     @memset(text, 'a');
     const request: IOverLimitPing = .{
         .jsonrpc = "2.0",
@@ -443,9 +449,11 @@ test "a POST of a body over the limit is refused with 413" {
             .x = text,
         },
     };
-    const payload = try ziggy.json.stringify(allocator, request);
+    const payload = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false });
+    defer allocator.free(payload);
 
     const reply = try running.post(allocator, payload);
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 413), reply.status);
     try std.testing.expect(std.mem.indexOf(u8, reply.body, "request entity too large") != null);
@@ -455,9 +463,7 @@ test "a request that names a protocol version the server does not support is ref
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -467,6 +473,7 @@ test "a request that names a protocol version the server does not support is ref
         \\{"jsonrpc":"2.0","id":1,"method":"ping"}
         ,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expectEqualStrings(
@@ -479,9 +486,7 @@ test "an initialize request is answered whatever protocol version the header nam
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -489,6 +494,7 @@ test "an initialize request is answered whatever protocol version the header nam
         .protocolVersion = "1999-01-01",
         .payload = INITIALIZE,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
 }
@@ -497,13 +503,12 @@ test "a batch holding an initialize request and another message is refused" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const reply = try running.post(allocator, 
+    const reply = try running.post(allocator,
         \\[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}},{"jsonrpc":"2.0","id":2,"method":"ping"}]
     );
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expectEqualStrings(
@@ -516,9 +521,7 @@ test "a GET that does not accept an event stream is refused with 406" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .GET, "/mcp", .{
         .accept = "application/json",
@@ -526,6 +529,7 @@ test "a GET that does not accept an event stream is refused with 406" {
         .protocolVersion = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 406), reply.status);
     try std.testing.expectEqualStrings(
@@ -559,9 +563,7 @@ fn getStreamOnThread(port: u16, replies: *MessageQueue) void {
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
     const clientIo = threaded.io();
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const reply = Running.sendTo(allocator, clientIo, port, .GET, "/mcp", .{
         .accept = "text/event-stream",
         .contentType = null,
@@ -570,12 +572,14 @@ fn getStreamOnThread(port: u16, replies: *MessageQueue) void {
     }) catch |err| {
         std.debug.panic("The GET of the stream failed: {s}", .{@errorName(err)});
     };
+    defer reply.deinit(allocator);
     const reported: IStreamReply = .{
         .status = reply.status,
         .contentType = reply.contentType,
         .bodyLength = reply.body.len,
     };
     const text = std.json.Stringify.valueAlloc(allocator, reported, .{}) catch @panic("out of memory reporting the reply");
+    defer allocator.free(text);
     replies.post(clientIo, 0, text) catch @panic("out of memory reporting the reply");
 }
 
@@ -585,9 +589,7 @@ test "a GET that accepts an event stream gets a stream that ends when the server
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var replies = MessageQueue.init();
     defer replies.deinit();
     const client = try std.Thread.spawn(.{}, getStreamOnThread, .{ running.httpServer.port, &replies });
@@ -598,6 +600,7 @@ test "a GET that accepts an event stream gets a stream that ends when the server
     client.join();
 
     const message = replies.tryTake(io, allocator).?;
+    defer allocator.free(message.text);
     const reply = try std.json.parseFromSliceLeaky(IStreamReply, allocator, message.text, .{});
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings("text/event-stream", reply.contentType.?);
@@ -608,9 +611,7 @@ test "a method with no route is answered with the 404 page of Express" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .DELETE, "/mcp", .{
         .accept = null,
@@ -618,6 +619,7 @@ test "a method with no route is answered with the 404 page of Express" {
         .protocolVersion = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 404), reply.status);
     try std.testing.expectEqualStrings("text/html; charset=utf-8", reply.contentType.?);
@@ -628,9 +630,7 @@ test "a path with no route is answered with the 404 page of Express, with the pa
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .GET, "/other<b>", .{
         .accept = MCP_ACCEPT,
@@ -638,6 +638,7 @@ test "a path with no route is answered with the 404 page of Express, with the pa
         .protocolVersion = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 404), reply.status);
     try std.testing.expect(std.mem.indexOf(u8, reply.body, "<pre>Cannot GET /other&lt;b&gt;</pre>") != null);
@@ -647,9 +648,7 @@ test "OPTIONS on the route lists the methods it answers" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .OPTIONS, "/mcp", .{
         .accept = null,
@@ -657,6 +656,7 @@ test "OPTIONS on the route lists the methods it answers" {
         .protocolVersion = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings("GET,HEAD,POST", reply.allow.?);
@@ -667,9 +667,7 @@ test "the route is found with a trailing slash and in any case" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/MCP/", .{
         .accept = MCP_ACCEPT,
@@ -679,6 +677,7 @@ test "the route is found with a trailing slash and in any case" {
         \\{"jsonrpc":"2.0","id":1,"method":"ping"}
         ,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
 }
@@ -705,9 +704,7 @@ test "a HEAD of the route is refused with 405 and the methods the transport answ
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .HEAD, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -715,6 +712,7 @@ test "a HEAD of the route is refused with 405 and the methods the transport answ
         .protocolVersion = null,
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 405), reply.status);
     try std.testing.expectEqualStrings("application/json", reply.contentType.?);
@@ -727,9 +725,7 @@ test "a POST whose Content-Type names JSON in capitals is refused with 415" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -739,6 +735,7 @@ test "a POST whose Content-Type names JSON in capitals is refused with 415" {
         \\{"jsonrpc":"2.0","id":1,"method":"ping"}
         ,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 415), reply.status);
     try std.testing.expectEqualStrings(
@@ -753,11 +750,10 @@ test "a POST with no body at all is refused as invalid JSON" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try exchange(&running, allocator, "POST /mcp HTTP/1.1\r\nhost: 127.0.0.1\r\naccept: " ++ MCP_ACCEPT ++ "\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n");
+    defer allocator.free(reply);
 
     try std.testing.expect(std.mem.startsWith(u8, reply, "HTTP/1.1 400 "));
     try std.testing.expect(std.mem.endsWith(u8, reply, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON\"},\"id\":null}"));
@@ -769,9 +765,7 @@ test "a POST whose body express does not read is parsed by the transport" {
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .POST, "/mcp", .{
         .accept = MCP_ACCEPT,
@@ -781,6 +775,7 @@ test "a POST whose body express does not read is parsed by the transport" {
         \\{"jsonrpc":"2.0","id":1,"method":"ping"}
         ,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 200), reply.status);
     try std.testing.expectEqualStrings("event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\n", reply.body);
@@ -790,9 +785,7 @@ test "a GET that names a protocol version the server does not support is refused
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try running.send(allocator, .GET, "/mcp", .{
         .accept = "text/event-stream",
@@ -800,6 +793,7 @@ test "a GET that names a protocol version the server does not support is refused
         .protocolVersion = "1999-01-01",
         .payload = null,
     });
+    defer reply.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 400), reply.status);
     try std.testing.expectEqualStrings(
@@ -814,9 +808,7 @@ test "a POST of responses is accepted and a message that is neither a request no
     var running: Running = undefined;
     try running.start();
     defer running.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const accepted = [_][]const u8{
         \\{"jsonrpc":"2.0","id":1,"result":{}}
@@ -826,6 +818,7 @@ test "a POST of responses is accepted and a message that is neither a request no
     };
     for (accepted) |payload| {
         const reply = try running.post(allocator, payload);
+        defer reply.deinit(allocator);
         try std.testing.expectEqual(@as(u16, 202), reply.status);
     }
 
@@ -847,6 +840,7 @@ test "a POST of responses is accepted and a message that is neither a request no
     };
     for (refused) |payload| {
         const reply = try running.post(allocator, payload);
+        defer reply.deinit(allocator);
         try std.testing.expectEqual(@as(u16, 400), reply.status);
         try std.testing.expectEqualStrings(
             "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON-RPC message\"},\"id\":null}",

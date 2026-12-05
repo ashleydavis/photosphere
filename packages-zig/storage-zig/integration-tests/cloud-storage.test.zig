@@ -122,57 +122,57 @@ const basic_test_content = "Hello, CloudStorage!";
 
 test "CloudStorage Tests Basic File Operations should write and read a file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const testFile = try pathOf(allocator, &.{ location, basic_test_dir, "write-read-test.txt" });
+    defer allocator.free(testFile);
     try shared_storage.write(allocator, io, testFile, "text/plain", basic_test_content);
 
     const readContent = try shared_storage.read(allocator, io, log, testFile);
+    defer allocator.free(readContent.?);
     try std.testing.expectEqualStrings(basic_test_content, readContent.?);
 }
 
 test "CloudStorage Tests Basic File Operations should check if file exists" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const existingFile = try pathOf(allocator, &.{ location, basic_test_dir, "exists-test.txt" });
+    defer allocator.free(existingFile);
     try shared_storage.write(allocator, io, existingFile, "text/plain", basic_test_content);
 
+    const missingFile = try pathOf(allocator, &.{ location, basic_test_dir, "non-existent-file.txt" });
+    defer allocator.free(missingFile);
     try std.testing.expect(try shared_storage.fileExists(allocator, io, existingFile));
-    try std.testing.expect(!try shared_storage.fileExists(allocator, io, try pathOf(allocator, &.{ location, basic_test_dir, "non-existent-file.txt" })));
+    try std.testing.expect(!try shared_storage.fileExists(allocator, io, missingFile));
 }
 
 test "CloudStorage Tests Basic File Operations should get file info" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const testFile = try pathOf(allocator, &.{ location, basic_test_dir, "info-test.txt" });
+    defer allocator.free(testFile);
     try shared_storage.write(allocator, io, testFile, "text/plain", basic_test_content);
 
     const info = (try shared_storage.info(allocator, io, testFile)).?;
+    defer allocator.free(info.contentType.?);
     try std.testing.expectEqualStrings("text/plain", info.contentType.?);
     try std.testing.expectEqual(@as(u64, basic_test_content.len), info.length);
     try std.testing.expect(info.lastModified > 0);
 }
 
 test "CloudStorage Tests Basic File Operations should delete a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const testFile = try pathOf(allocator, &.{ location, basic_test_dir, "delete-test.txt" });
+    defer allocator.free(testFile);
     try shared_storage.write(allocator, io, testFile, "text/plain", basic_test_content);
 
     try shared_storage.deleteFile(allocator, io, testFile);
@@ -181,13 +181,12 @@ test "CloudStorage Tests Basic File Operations should delete a file" {
 
 test "CloudStorage Tests Basic File Operations should return undefined for non-existent file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const missingFile = try pathOf(allocator, &.{ location, basic_test_dir, "non-existent.txt" });
+    defer allocator.free(missingFile);
     try std.testing.expect(try shared_storage.read(allocator, io, log, missingFile) == null);
     try std.testing.expect(try shared_storage.info(allocator, io, missingFile) == null);
 }
@@ -210,56 +209,66 @@ const dir_test_files = [_][]const u8{ "file1.txt", "file2.txt", "file3.txt" };
 fn writeDirTestFiles(allocator: std.mem.Allocator, location: []const u8, testDir: []const u8) !void {
     for (dir_test_files) |file| {
         const content = try std.fmt.allocPrint(allocator, "Content of {s}", .{file});
-        try shared_storage.write(allocator, std.testing.io, try pathOf(allocator, &.{ location, base_dir_test_dir, testDir, file }), "text/plain", content);
+        defer allocator.free(content);
+        const filePath = try pathOf(allocator, &.{ location, base_dir_test_dir, testDir, file });
+        defer allocator.free(filePath);
+        try shared_storage.write(allocator, std.testing.io, filePath, "text/plain", content);
     }
 }
 
 test "CloudStorage Tests Directory Operations should check if directory exists" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     // Create files to make directory exist
     try writeDirTestFiles(allocator, location, "exists-test");
 
-    try std.testing.expect(try shared_storage.dirExists(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "exists-test" })));
-    try std.testing.expect(!try shared_storage.dirExists(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "non-existent-dir" })));
+    const existingDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "exists-test" });
+    defer allocator.free(existingDir);
+    const missingDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "non-existent-dir" });
+    defer allocator.free(missingDir);
+    try std.testing.expect(try shared_storage.dirExists(allocator, io, existingDir));
+    try std.testing.expect(!try shared_storage.dirExists(allocator, io, missingDir));
 }
 
 test "CloudStorage Tests Directory Operations should check if directory is empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     // Create files in testDir
     try writeDirTestFiles(allocator, location, "empty-test");
 
-    try std.testing.expect(!try shared_storage.isEmpty(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "empty-test" })));
+    const filledDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "empty-test" });
+    defer allocator.free(filledDir);
+    try std.testing.expect(!try shared_storage.isEmpty(allocator, io, filledDir));
 
     // Create and test empty directory
     const tempFile = try pathOf(allocator, &.{ location, base_dir_test_dir, "empty-dir", "temp.txt" });
+    defer allocator.free(tempFile);
     try shared_storage.write(allocator, io, tempFile, "text/plain", "temp");
     try shared_storage.deleteFile(allocator, io, tempFile);
-    try std.testing.expect(try shared_storage.isEmpty(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "empty-dir" })));
+    const emptyDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "empty-dir" });
+    defer allocator.free(emptyDir);
+    try std.testing.expect(try shared_storage.isEmpty(allocator, io, emptyDir));
 }
 
 test "CloudStorage Tests Directory Operations should list files in directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     // Create test files
     try writeDirTestFiles(allocator, location, "list-files");
 
-    const result = try shared_storage.listFiles(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "list-files" }), 10, null);
+    const listDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "list-files" });
+    defer allocator.free(listDir);
+    const result = try shared_storage.listFiles(allocator, io, listDir, 10, null);
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 3), result.names.len);
     const names = try allocator.dupe([]const u8, result.names);
+    defer allocator.free(names);
     sortNames(names);
     for (dir_test_files, names) |expected, actual| {
         try std.testing.expectEqualStrings(expected, actual);
@@ -267,28 +276,32 @@ test "CloudStorage Tests Directory Operations should list files in directory" {
 }
 
 test "CloudStorage Tests Directory Operations should list directories" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     // Create subdirectories
-    try shared_storage.write(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs", "subdir1", "file.txt" }), "text/plain", "content");
-    try shared_storage.write(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs", "subdir2", "file.txt" }), "text/plain", "content");
+    const firstFile = try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs", "subdir1", "file.txt" });
+    defer allocator.free(firstFile);
+    const secondFile = try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs", "subdir2", "file.txt" });
+    defer allocator.free(secondFile);
+    try shared_storage.write(allocator, io, firstFile, "text/plain", "content");
+    try shared_storage.write(allocator, io, secondFile, "text/plain", "content");
 
-    const result = try shared_storage.listDirs(allocator, io, try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs" }), 10, null);
+    const listDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "list-dirs" });
+    defer allocator.free(listDir);
+    const result = try shared_storage.listDirs(allocator, io, listDir, 10, null);
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), result.names.len);
     const names = try allocator.dupe([]const u8, result.names);
+    defer allocator.free(names);
     sortNames(names);
     try std.testing.expectEqualStrings("subdir1", names[0]);
     try std.testing.expectEqualStrings("subdir2", names[1]);
 }
 
 test "CloudStorage Tests Directory Operations should delete directory and all contents" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
@@ -296,11 +309,14 @@ test "CloudStorage Tests Directory Operations should delete directory and all co
     try writeDirTestFiles(allocator, location, "delete-dir");
 
     const testDir = try pathOf(allocator, &.{ location, base_dir_test_dir, "delete-dir" });
+    defer allocator.free(testDir);
     try shared_storage.deleteDir(allocator, io, testDir);
     try std.testing.expect(!try shared_storage.dirExists(allocator, io, testDir));
 
     for (dir_test_files) |file| {
-        try std.testing.expect(!try shared_storage.fileExists(allocator, io, try pathOf(allocator, &.{ testDir, file })));
+        const filePath = try pathOf(allocator, &.{ testDir, file });
+        defer allocator.free(filePath);
+        try std.testing.expect(!try shared_storage.fileExists(allocator, io, filePath));
     }
 }
 
@@ -308,22 +324,22 @@ test "CloudStorage Tests Directory Operations should delete directory and all co
 
 test "CloudStorage Tests Stream Operations should write and read streams" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const testContent = "Stream test content";
     const testFile = try pathOf(allocator, &.{ location, "stream-ops", "stream-test.txt" });
+    defer allocator.free(testFile);
 
     // Create a readable stream from buffer
     var readableStream = std.Io.Reader.fixed(testContent);
     try shared_storage.writeStream(allocator, io, testFile, "text/plain", &readableStream, testContent.len);
 
     const stream = try shared_storage.readStream(allocator, io, log, testFile);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     const result = try stream.reader().allocRemaining(allocator, .unlimited);
+    defer allocator.free(result);
     try std.testing.expectEqualStrings(testContent, result);
 
     // Leave stream test file for inspection
@@ -345,29 +361,28 @@ fn getLockFile(allocator: std.mem.Allocator, location: []const u8, testName: []c
 }
 
 test "CloudStorage Tests Write Lock Operations checkWriteLock should return undefined for non-existent lock" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "check-nonexistent", 1);
+    defer allocator.free(lockFile);
     try std.testing.expect(try shared_storage.checkWriteLock(allocator, std.testing.io, lockFile) == null);
 }
 
 test "CloudStorage Tests Write Lock Operations checkWriteLock should return lock info for existing lock" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "check-existing", 1);
+    defer allocator.free(lockFile);
     const beforeTime = nowMilliseconds();
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1);
     const afterTime = nowMilliseconds();
 
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(owner1, lockInfo.owner);
     try std.testing.expect(lockInfo.acquiredAt.epochMilliseconds >= beforeTime);
     try std.testing.expect(lockInfo.acquiredAt.epochMilliseconds <= afterTime);
@@ -375,13 +390,12 @@ test "CloudStorage Tests Write Lock Operations checkWriteLock should return lock
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should successfully acquire a lock for new file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "acquire-new", 1);
+    defer allocator.free(lockFile);
     try std.testing.expect(try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1));
 
     // Verify lock was created
@@ -389,24 +403,25 @@ test "CloudStorage Tests Write Lock Operations acquireWriteLock should successfu
 
     // Verify lock content
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(owner1, lockInfo.owner);
     try std.testing.expect(lockInfo.acquiredAt.epochMilliseconds > 0);
 }
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should fail to acquire lock if one already exists" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "acquire-existing", 1);
+    defer allocator.free(lockFile);
     try std.testing.expect(try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1));
     try std.testing.expect(!try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner2));
 
     // Verify original lock is unchanged
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(owner1, lockInfo.owner);
 }
 
@@ -460,15 +475,17 @@ fn attemptLock(orders: *MessageQueue, outcomes: *MessageQueue) void {
     const log = utils.mute_log.MuteLog.init();
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
-    var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    const allocator = std.testing.allocator;
     var threaded: std.Io.Threaded = .init(thread_allocator.allocator(), .{});
     defer threaded.deinit();
     const io = threaded.io();
-    const message = orders.take(io, arena, .none) orelse @panic("the attempt got no order");
-    const order = std.json.parseFromSliceLeaky(ILockOrder, arena, message.text, .{}) catch @panic("the attempt could not read its order");
-    var environment = std.process.Environ.Map.init(arena);
+    const message = orders.take(io, allocator, .none) orelse @panic("the attempt got no order");
+    defer allocator.free(message.text);
+    var order_parsed = std.json.parseFromSlice(ILockOrder, allocator, message.text, .{}) catch @panic("the attempt could not read its order");
+    defer order_parsed.deinit();
+    const order = order_parsed.value;
+    var environment = std.process.Environ.Map.init(allocator);
+    defer environment.deinit();
     for (order.environment) |variable| {
         environment.put(variable.name, variable.value) catch @panic("out of memory making the environment");
     }
@@ -479,11 +496,12 @@ fn attemptLock(orders: *MessageQueue, outcomes: *MessageQueue) void {
     if (order.delayMicroseconds > 0) {
         io.sleep(.fromMicroseconds(order.delayMicroseconds), .awake) catch {};
     }
-    const success = storage.acquireWriteLock(arena, io, log, order.lockFile, order.owner) catch false;
-    const text = std.json.Stringify.valueAlloc(arena, ILockOutcome{
+    const success = storage.acquireWriteLock(allocator, io, log, order.lockFile, order.owner) catch false;
+    const text = std.json.Stringify.valueAlloc(allocator, ILockOutcome{
         .index = order.index,
         .success = success,
     }, .{}) catch @panic("out of memory telling the test the outcome");
+    defer allocator.free(text);
     outcomes.post(io, 0, text) catch @panic("out of memory telling the test the outcome");
 }
 
@@ -494,6 +512,7 @@ fn attemptLock(orders: *MessageQueue, outcomes: *MessageQueue) void {
 fn raceForLock(allocator: std.mem.Allocator, lockFile: []const u8, owners: []const []const u8, maxDelayMicroseconds: u32) ![]const u8 {
     const io = std.testing.io;
     var environment: std.ArrayList(IVariable) = .empty;
+    defer environment.deinit(allocator);
     var variables = node_utils.process_env.getEnvironMap().?.iterator();
     while (variables.next()) |entry| {
         try environment.append(allocator, .{
@@ -502,8 +521,11 @@ fn raceForLock(allocator: std.mem.Allocator, lockFile: []const u8, owners: []con
         });
     }
     const results = try allocator.alloc(ILockAttempt, owners.len);
+    defer allocator.free(results);
     const threads = try allocator.alloc(std.Thread, owners.len);
+    defer allocator.free(threads);
     const orders = try allocator.alloc(MessageQueue, owners.len);
+    defer allocator.free(orders);
     for (orders) |*queue| {
         queue.* = MessageQueue.init();
     }
@@ -522,14 +544,16 @@ fn raceForLock(allocator: std.mem.Allocator, lockFile: []const u8, owners: []con
         var randomBytes: [4]u8 = undefined;
         io.random(&randomBytes);
         const delay: i64 = if (maxDelayMicroseconds == 0) 0 else @intCast(std.mem.readInt(u32, &randomBytes, .little) % maxDelayMicroseconds);
-        try queue.post(io, 0, try std.json.Stringify.valueAlloc(allocator, ILockOrder{
+        const orderText = try std.json.Stringify.valueAlloc(allocator, ILockOrder{
             .index = index,
             .location = shared_location.?,
             .environment = environment.items,
             .lockFile = lockFile,
             .owner = owner,
             .delayMicroseconds = delay,
-        }, .{}));
+        }, .{});
+        defer allocator.free(orderText);
+        try queue.post(io, 0, orderText);
         thread.* = try std.Thread.spawn(.{}, attemptLock, .{ queue, &outcomes });
     }
     for (threads) |thread| {
@@ -539,8 +563,10 @@ fn raceForLock(allocator: std.mem.Allocator, lockFile: []const u8, owners: []con
         const message = outcomes.tryTake(io, allocator) orelse {
             return error.AnAttemptToldNothing;
         };
-        const outcome = try std.json.parseFromSliceLeaky(ILockOutcome, allocator, message.text, .{});
-        results[outcome.index].success = outcome.success;
+        defer allocator.free(message.text);
+        var outcome_parsed = try std.json.parseFromSlice(ILockOutcome, allocator, message.text, .{});
+        defer outcome_parsed.deinit();
+        results[outcome_parsed.value.index].success = outcome_parsed.value.success;
     }
 
     // Exactly one should succeed, all others should fail
@@ -557,13 +583,12 @@ fn raceForLock(allocator: std.mem.Allocator, lockFile: []const u8, owners: []con
 }
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should handle concurrent lock attempts atomically" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "concurrent-test", 1);
+    defer allocator.free(lockFile);
     const winner = try raceForLock(allocator, lockFile, &.{ "user-a", "user-b", "user-c", "user-d", "user-e" }, 0);
 
     // Verify lock exists
@@ -571,27 +596,29 @@ test "CloudStorage Tests Write Lock Operations acquireWriteLock should handle co
 
     // Verify lock has the correct owner
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(winner, lockInfo.owner);
 }
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should handle aggressive race conditions with many concurrent attempts" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "aggressive-race", 1);
+    defer allocator.free(lockFile);
     const numAttempts = 20;
     var owners: [numAttempts][]const u8 = undefined;
     for (&owners, 0..) |*owner, index| {
         owner.* = try std.fmt.allocPrint(allocator, "user-{d}", .{index});
     }
+    defer for (owners) |owner| allocator.free(owner);
     // Minimal timeouts with tiny random delays (0-2ms)
     const winner = try raceForLock(allocator, lockFile, &owners, 2000);
 
     // Verify the lock exists and belongs to the successful user
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(winner, lockInfo.owner);
 
     // Verify only one lock file exists
@@ -599,65 +626,74 @@ test "CloudStorage Tests Write Lock Operations acquireWriteLock should handle ag
 }
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should handle repeated race condition tests" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     // Run multiple rounds of race condition tests to increase chance of catching timing bugs
     const numRounds = 5;
     for (0..numRounds) |round| {
-        const lockFile = try getLockFile(allocator, location, try std.fmt.allocPrint(allocator, "race-round-{d}", .{round}), 1);
+        const roundName = try std.fmt.allocPrint(allocator, "race-round-{d}", .{round});
+        defer allocator.free(roundName);
+        const lockFile = try getLockFile(allocator, location, roundName, 1);
+        defer allocator.free(lockFile);
         const numAttempts = 10;
         var owners: [numAttempts][]const u8 = undefined;
         for (&owners, 0..) |*owner, index| {
             owner.* = try std.fmt.allocPrint(allocator, "round{d}-user{d}", .{ round, index });
         }
+        defer for (owners) |owner| allocator.free(owner);
 
         // Add small random delays to create realistic race conditions (0-3ms)
         const winner = try raceForLock(allocator, lockFile, &owners, 3000);
 
         // Verify the winner has a valid lock
         const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+        defer lockInfo.deinit(allocator);
         try std.testing.expectEqualStrings(winner, lockInfo.owner);
     }
 }
 
 test "CloudStorage Tests Write Lock Operations acquireWriteLock should store valid JSON with owner and timestamp" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "json-format", 1);
+    defer allocator.free(lockFile);
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1);
 
     const content = (try shared_storage.read(allocator, io, log, lockFile)).?;
-    const lockData = try std.json.parseFromSliceLeaky(std.json.Value, allocator, content, .{});
-    const owner = lockData.object.get("owner").?;
-    const acquiredAt = lockData.object.get("acquiredAt").?;
+    defer allocator.free(content);
+    var lockData = try std.json.parseFromSlice(std.json.Value, allocator, content, .{ .parse_numbers = false });
+    defer lockData.deinit();
+    const owner = lockData.value.object.get("owner").?;
+    const acquiredAt = lockData.value.object.get("acquiredAt").?;
     try std.testing.expect(owner == .string);
     try std.testing.expect(acquiredAt == .string);
 
     // Verify it's a valid ISO date string
     const date = storage_zig.storage.parseISOString(acquiredAt.string).?;
-    try std.testing.expectEqualStrings(acquiredAt.string, try date.toISOString(allocator));
+    const isoTimestamp = try date.toISOString(allocator);
+    defer allocator.free(isoTimestamp);
+    try std.testing.expectEqualStrings(acquiredAt.string, isoTimestamp);
 }
 
 test "CloudStorage Tests Write Lock Operations releaseWriteLock should successfully release an existing lock" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "release-existing", 1);
+    defer allocator.free(lockFile);
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1);
-    try std.testing.expect(try shared_storage.checkWriteLock(allocator, io, lockFile) != null);
+    const heldInfo = try shared_storage.checkWriteLock(allocator, io, lockFile);
+    try std.testing.expect(heldInfo != null);
+    if (heldInfo) |info| {
+        info.deinit(allocator);
+    }
 
     try shared_storage.releaseWriteLock(allocator, io, log, lockFile);
     try std.testing.expect(try shared_storage.checkWriteLock(allocator, io, lockFile) == null);
@@ -666,24 +702,22 @@ test "CloudStorage Tests Write Lock Operations releaseWriteLock should successfu
 
 test "CloudStorage Tests Write Lock Operations releaseWriteLock should handle releasing non-existent lock gracefully" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "release-nonexistent", 1);
+    defer allocator.free(lockFile);
     try shared_storage.releaseWriteLock(allocator, std.testing.io, log, lockFile);
 }
 
 test "CloudStorage Tests Write Lock Operations releaseWriteLock should allow reacquisition after release" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "reacquire-after-release", 1);
+    defer allocator.free(lockFile);
     // Acquire, release, then acquire again
     try std.testing.expect(try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1));
     try shared_storage.releaseWriteLock(allocator, io, log, lockFile);
@@ -691,54 +725,55 @@ test "CloudStorage Tests Write Lock Operations releaseWriteLock should allow rea
 
     // Verify new owner
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(owner2, lockInfo.owner);
 }
 
 test "CloudStorage Tests Write Lock Operations lock file format and metadata should create lock files with correct content type" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "content-type", 1);
+    defer allocator.free(lockFile);
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1);
 
     const info = (try shared_storage.info(allocator, io, lockFile)).?;
+    defer allocator.free(info.contentType.?);
     try std.testing.expectEqualStrings("application/json", info.contentType.?);
 }
 
 test "CloudStorage Tests Write Lock Operations lock file format and metadata should handle special characters in owner names" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "special-chars", 1);
+    defer allocator.free(lockFile);
     const specialOwner = "user@domain.com with spaces & symbols!";
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, specialOwner);
 
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(specialOwner, lockInfo.owner);
 }
 
 test "CloudStorage Tests Write Lock Operations lock file format and metadata should preserve lock timing information accurately" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "timing", 1);
+    defer allocator.free(lockFile);
     const beforeTime = nowMilliseconds();
     _ = try shared_storage.acquireWriteLock(allocator, io, log, lockFile, owner1);
     const afterTime = nowMilliseconds();
 
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     const lockTime = lockInfo.acquiredAt.epochMilliseconds;
     try std.testing.expect(lockTime >= beforeTime);
     try std.testing.expect(lockTime <= afterTime);
@@ -746,13 +781,12 @@ test "CloudStorage Tests Write Lock Operations lock file format and metadata sho
 
 test "CloudStorage Tests Write Lock Operations full lock lifecycle should handle complete lock workflow" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
     const lockFile = try getLockFile(allocator, location, "full-lifecycle", 1);
+    defer allocator.free(lockFile);
     // 1. No lock initially
     try std.testing.expect(try shared_storage.checkWriteLock(allocator, io, lockFile) == null);
 
@@ -761,6 +795,7 @@ test "CloudStorage Tests Write Lock Operations full lock lifecycle should handle
 
     // 3. Verify lock exists and has correct details
     const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings(owner1, lockInfo.owner);
     try std.testing.expect(lockInfo.acquiredAt.epochMilliseconds > 0);
 
@@ -780,9 +815,7 @@ test "CloudStorage Tests Write Lock Operations full lock lifecycle should handle
 // Error Handling
 
 test "CloudStorage Tests Error Handling should handle invalid bucket/key combinations" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     _ = try setUp();
 
@@ -800,9 +833,7 @@ test "CloudStorage Tests Error Handling should handle invalid bucket/key combina
 
 test "CloudStorage Tests Path Handling should handle various path formats correctly" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
@@ -815,10 +846,13 @@ test "CloudStorage Tests Path Handling should handle various path formats correc
 
     for (testCases) |testPath| {
         const fullPath = try pathOf(allocator, &.{ location, "path-handling", "various-formats", testPath });
+        defer allocator.free(fullPath);
         const content = try std.fmt.allocPrint(allocator, "Content for {s}", .{testPath});
+        defer allocator.free(content);
 
         try shared_storage.write(allocator, io, fullPath, "text/plain", content);
         const readContent = try shared_storage.read(allocator, io, log, fullPath);
+        defer allocator.free(readContent.?);
         try std.testing.expectEqualStrings(content, readContent.?);
 
         try shared_storage.deleteFile(allocator, io, fullPath);
@@ -836,9 +870,7 @@ fn bucketOf(location: []const u8) []const u8 {
 
 test "CloudStorage Zig: credentials given to the storage reach the server" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
@@ -850,47 +882,66 @@ test "CloudStorage Zig: credentials given to the storage reach the server" {
     });
     defer storage.s3.deinit();
     const filePath = try pathOf(allocator, &.{ location, "zig-credentials", "file.txt" });
+    defer allocator.free(filePath);
     try storage.write(allocator, io, filePath, "text/plain", "with credentials");
-    try std.testing.expectEqualStrings("with credentials", (try storage.read(allocator, io, log, filePath)).?);
+    const readContent = (try storage.read(allocator, io, log, filePath)).?;
+    defer allocator.free(readContent);
+    try std.testing.expectEqualStrings("with credentials", readContent);
 }
 
 test "CloudStorage Zig: a key with a leading slash is the key without it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
     const bucket = bucketOf(location);
     const plainKey = try pathOf(allocator, &.{ location[bucket.len + 1 ..], "zig-leading-slash", "file.txt" });
+    defer allocator.free(plainKey);
     const slashed = try std.mem.concat(allocator, u8, &.{ bucket, "//", plainKey });
+    defer allocator.free(slashed);
     const plain = try pathOf(allocator, &.{ bucket, plainKey });
+    defer allocator.free(plain);
     const slashedDir = try std.mem.concat(allocator, u8, &.{ bucket, "//", std.fs.path.dirnamePosix(plainKey).? });
+    defer allocator.free(slashedDir);
 
     try shared_storage.write(allocator, io, slashed, "text/plain", "slashed");
-    try std.testing.expectEqualStrings("slashed", (try shared_storage.read(allocator, io, log, plain)).?);
-    try std.testing.expectEqualStrings("slashed", (try shared_storage.read(allocator, io, log, slashed)).?);
+    const plainContent = (try shared_storage.read(allocator, io, log, plain)).?;
+    defer allocator.free(plainContent);
+    try std.testing.expectEqualStrings("slashed", plainContent);
+    const slashedContent = (try shared_storage.read(allocator, io, log, slashed)).?;
+    defer allocator.free(slashedContent);
+    try std.testing.expectEqualStrings("slashed", slashedContent);
     try std.testing.expect(try shared_storage.fileExists(allocator, io, slashed));
     try std.testing.expect(try shared_storage.dirExists(allocator, io, slashedDir));
-    try std.testing.expectEqual(@as(u64, "slashed".len), (try shared_storage.info(allocator, io, slashed)).?.length);
-    try std.testing.expectEqual(@as(usize, 1), (try shared_storage.listFiles(allocator, io, slashedDir, 10, null)).names.len);
+    const info = (try shared_storage.info(allocator, io, slashed)).?;
+    defer allocator.free(info.contentType.?);
+    try std.testing.expectEqual(@as(u64, "slashed".len), info.length);
+    const listed = try shared_storage.listFiles(allocator, io, slashedDir, 10, null);
+    defer listed.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), listed.names.len);
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash("hashed", &hash, .{});
     var hashedInput = std.Io.Reader.fixed("hashed");
     try std.testing.expect(try shared_storage.writeStreamHashed(allocator, io, slashed, "text/plain", &hashedInput, "hashed".len, &hash));
-    try std.testing.expectEqualSlices(u8, &hash, (try shared_storage.storedHash(allocator, io, slashed)).?);
+    const storedHash = (try shared_storage.storedHash(allocator, io, slashed)).?;
+    defer allocator.free(storedHash);
+    try std.testing.expectEqualSlices(u8, &hash, storedHash);
 
     var input = std.Io.Reader.fixed("streamed");
     try shared_storage.writeStream(allocator, io, slashed, "text/plain", &input, "streamed".len);
     const stream = try shared_storage.readStream(allocator, io, log, slashed);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     var content: std.ArrayList(u8) = .empty;
+    defer content.deinit(allocator);
     try stream.reader().appendRemainingUnlimited(allocator, &content);
     try std.testing.expectEqualStrings("streamed", content.items);
 
     const copied = try std.mem.concat(allocator, u8, &.{ bucket, "//", plainKey, ".copy" });
+    defer allocator.free(copied);
     try shared_storage.copyTo(allocator, io, slashed, copied);
-    try std.testing.expectEqualStrings("streamed", (try shared_storage.read(allocator, io, log, copied)).?);
+    const copiedContent = (try shared_storage.read(allocator, io, log, copied)).?;
+    defer allocator.free(copiedContent);
+    try std.testing.expectEqualStrings("streamed", copiedContent);
 
     try shared_storage.deleteFile(allocator, io, slashed);
     try std.testing.expect(!try shared_storage.fileExists(allocator, io, plain));
@@ -900,50 +951,57 @@ test "CloudStorage Zig: a key with a leading slash is the key without it" {
 
 test "CloudStorage Zig: a stream larger than one part goes up in parts, whole and in order" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
     const filePath = try pathOf(allocator, &.{ location, "zig-multipart", "large.bin" });
+    defer allocator.free(filePath);
 
     // Two whole parts of 5MB and a short one, each byte telling where it is, so a part out of place shows.
     const content = try allocator.alloc(u8, 11 * 1024 * 1024 + 123);
+    defer allocator.free(content);
     for (content, 0..) |*byte, index| {
         byte.* = @truncate(index *% 7 +% index / 4096);
     }
     var input = std.Io.Reader.fixed(content);
     try shared_storage.writeStream(allocator, io, filePath, "application/octet-stream", &input, null);
 
-    try std.testing.expectEqual(@as(u64, content.len), (try shared_storage.info(allocator, io, filePath)).?.length);
-    try std.testing.expect(std.mem.eql(u8, content, (try shared_storage.read(allocator, io, log, filePath)).?));
+    const info = (try shared_storage.info(allocator, io, filePath)).?;
+    defer allocator.free(info.contentType.?);
+    try std.testing.expectEqual(@as(u64, content.len), info.length);
+    const readContent = (try shared_storage.read(allocator, io, log, filePath)).?;
+    defer allocator.free(readContent);
+    try std.testing.expect(std.mem.eql(u8, content, readContent));
 }
 
 test "CloudStorage Zig: copyTo copies a file to another key" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
     const source = try pathOf(allocator, &.{ location, "zig-copy", "source.txt" });
+    defer allocator.free(source);
     const destination = try pathOf(allocator, &.{ location, "zig-copy", "destination.txt" });
+    defer allocator.free(destination);
     try shared_storage.write(allocator, io, source, "text/plain", "copied content");
 
     try shared_storage.copyTo(allocator, io, source, destination);
-    try std.testing.expectEqualStrings("copied content", (try shared_storage.read(allocator, io, log, destination)).?);
+    const copiedContent = (try shared_storage.read(allocator, io, log, destination)).?;
+    defer allocator.free(copiedContent);
+    try std.testing.expectEqualStrings("copied content", copiedContent);
 
     // Copying a file that is not there fails, naming both paths.
     const missing = try pathOf(allocator, &.{ location, "zig-copy", "missing.txt" });
+    defer allocator.free(missing);
     try std.testing.expectError(error.Thrown, shared_storage.copyTo(allocator, io, missing, destination));
-    try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), try std.fmt.allocPrint(allocator, "Failed to copy from {s} to {s}: ", .{ missing, destination })));
+    const expectedMessage = try std.fmt.allocPrint(allocator, "Failed to copy from {s} to {s}: ", .{ missing, destination });
+    defer allocator.free(expectedMessage);
+    try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), expectedMessage));
 }
 
 test "CloudStorage Zig: every operation on a bucket that does not exist fails, naming what it was doing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     _ = try setUp();
     const missingBucket = "photosphere-zig-no-such-bucket";
@@ -974,9 +1032,7 @@ test "CloudStorage Zig: every operation on a bucket that does not exist fails, n
 }
 
 test "CloudStorage Zig: a lock older than the timeout is broken and taken, and the verbose log says each step" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
 
@@ -996,15 +1052,20 @@ test "CloudStorage Zig: a lock older than the timeout is broken and taken, and t
     };
 
     const lockFile = try pathOf(allocator, &.{ location, "zig-locks", "stale.lock" });
+    defer allocator.free(lockFile);
     const staleTimestamp = nowMilliseconds() - 60_000;
-    try shared_storage.write(allocator, io, lockFile, "application/json", try utils.json.stringify(allocator, .{
+    const staleLock = try utils.json.stringify(allocator, .{
         .owner = "dead-owner",
         .acquiredAt = "2020-01-01T00:00:00.000Z",
         .timestamp = staleTimestamp,
-    }));
+    });
+    defer allocator.free(staleLock);
+    try shared_storage.write(allocator, io, lockFile, "application/json", staleLock);
 
     try std.testing.expect(try shared_storage.acquireWriteLock(allocator, io, log, lockFile, "new-owner"));
-    try std.testing.expectEqualStrings("new-owner", (try shared_storage.checkWriteLock(allocator, io, lockFile)).?.owner);
+    const lockInfo = (try shared_storage.checkWriteLock(allocator, io, lockFile)).?;
+    defer lockInfo.deinit(allocator);
+    try std.testing.expectEqualStrings("new-owner", lockInfo.owner);
 
     // A fresh lock is refused, and releasing it twice is fine.
     try std.testing.expect(!try shared_storage.acquireWriteLock(allocator, io, log, lockFile, "third-owner"));
@@ -1013,16 +1074,17 @@ test "CloudStorage Zig: a lock older than the timeout is broken and taken, and t
 }
 
 test "CloudStorage Zig: a lock file that is not a lock is reported" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const location = try setUp();
     const lockFile = try pathOf(allocator, &.{ location, "zig-locks", "garbage.lock" });
+    defer allocator.free(lockFile);
     try shared_storage.write(allocator, io, lockFile, "application/json", "not json");
 
     try std.testing.expectError(error.Thrown, shared_storage.checkWriteLock(allocator, io, lockFile));
-    try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), try std.fmt.allocPrint(allocator, "Failed to check write lock for {s}: ", .{lockFile})));
+    const expectedMessage = try std.fmt.allocPrint(allocator, "Failed to check write lock for {s}: ", .{lockFile});
+    defer allocator.free(expectedMessage);
+    try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), expectedMessage));
 
     // An empty lock file holds no lock.
     try shared_storage.write(allocator, io, lockFile, "application/json", "");

@@ -36,9 +36,24 @@ test "import-share-payload imports a database: its secrets go to the vault and i
     defer allocator.free(reply);
     try std.testing.expectEqualStrings("null", reply);
     try expectVaultSecret(&app, "share-import-test-geocoding", "api-key", "geo-key-value");
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const entry = (try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "Shared photos")).?;
+    const entry = (try node_api.databases_config.findDatabase(allocator, std.testing.io, "Shared photos")).?;
+    defer {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try std.testing.expectEqualStrings("fs:/photos/shared", entry.path);
     try std.testing.expectEqualStrings("from another device", entry.description);
     try std.testing.expectEqualStrings("share-import-test-geocoding", entry.geocodingKey.?);
@@ -73,9 +88,24 @@ test "import-share-payload saves the incoming secret under a new name when the p
     allocator.free(try app.requestOk("import-share-payload", "{\"payload\":{\"type\":\"database\",\"name\":\"Taken rename\",\"description\":\"\",\"path\":\"fs:/photos/taken-rename\",\"geocodingKey\":{\"name\":\"share-import-test-taken-rename\",\"apiKey\":\"new\"}},\"conflictResolutions\":{\"share-import-test-taken-rename\":{\"action\":\"rename\",\"newName\":\"share-import-test-renamed\"}}}"));
     try expectVaultSecret(&app, "share-import-test-taken-rename", "api-key", "old");
     try expectVaultSecret(&app, "share-import-test-renamed", "api-key", "new");
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const entry = (try node_api.databases_config.findDatabase(arena.allocator(), std.testing.io, "Taken rename")).?;
+    const entry = (try node_api.databases_config.findDatabase(allocator, std.testing.io, "Taken rename")).?;
+    defer {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        allocator.free(entry.path);
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (entry.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
     try std.testing.expectEqualStrings("share-import-test-renamed", entry.geocodingKey.?);
 }
 

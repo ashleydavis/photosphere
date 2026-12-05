@@ -33,5 +33,5 @@ pub fn rootHashCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, cont
 
     log.info(summary.fullHash);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

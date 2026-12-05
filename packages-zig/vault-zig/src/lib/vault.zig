@@ -5,6 +5,10 @@ const std = @import("std");
 // The type field is a caller-defined string that categorises the secret
 // (e.g. "password", "api-key", "private-key", "s3-credentials").
 //
+// A vault allocates the strings of every secret it returns with the caller's
+// allocator, so the caller owns them: free name, type and value with that
+// allocator, and free the slice a list returns.
+//
 pub const ISecret = struct {
     //
     // Unique name that identifies the secret within the vault.
@@ -42,12 +46,14 @@ pub const IVault = struct {
     //
     pub const VTable = struct {
         // Retrieves a secret by name. Returns null if the secret does not exist.
+        // The returned secret's strings are allocated with the allocator and are owned by the caller.
         get: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, name: []const u8) anyerror!?ISecret,
 
         // Creates or overwrites a secret.
         set: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, secret: ISecret) anyerror!void,
 
         // Returns all secrets stored in the vault.
+        // The returned slice and the strings of every secret in it are allocated with the allocator and are owned by the caller.
         list: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io) anyerror![]ISecret,
 
         // Deletes a secret by name. Does nothing if the secret does not exist.
@@ -60,6 +66,7 @@ pub const IVault = struct {
     //
     // Retrieves a secret by name.
     // Returns null if the secret does not exist.
+    // The returned secret's strings are allocated with the allocator and are owned by the caller.
     //
     pub fn get(self: IVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) anyerror!?ISecret {
         return self.vtable.get(self.ptr, allocator, io, name);
@@ -74,6 +81,7 @@ pub const IVault = struct {
 
     //
     // Returns all secrets stored in the vault.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and are owned by the caller.
     //
     pub fn list(self: IVault, allocator: std.mem.Allocator, io: std.Io) anyerror![]ISecret {
         return self.vtable.list(self.ptr, allocator, io);

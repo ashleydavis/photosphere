@@ -22,7 +22,7 @@ const CallbackRecorder = struct {
     //
     // The termination callback.
     //
-    fn callback(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
+    fn callback(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
         _ = io;
         const self: *CallbackRecorder = @ptrCast(@alignCast(context.?));
         self.exitCodes[self.calls] = exitCode;
@@ -50,12 +50,29 @@ test "invokeTerminationCallbacks calls every registered callback in order with t
     try termination.registerTerminationCallback(io, first.terminationCallback());
     try termination.registerTerminationCallback(io, second.terminationCallback());
 
-    try termination.invokeTerminationCallbacks(io, log, 3);
+    try termination.invokeTerminationCallbacks(io, std.testing.allocator, log, 3);
 
     try std.testing.expectEqual(@as(usize, 1), first.calls);
     try std.testing.expectEqual(@as(u8, 3), first.exitCodes[0]);
     try std.testing.expectEqual(@as(usize, 1), second.calls);
     try std.testing.expectEqual(@as(u8, 3), second.exitCodes[0]);
+}
+
+test "unregisterTerminationCallback removes the callback that closes over the context" {
+    const log = utils.mute_log.MuteLog.init();
+    const io = std.testing.io;
+    termination.clearTerminationCallbacks();
+    defer termination.clearTerminationCallbacks();
+    var first: CallbackRecorder = .{};
+    var second: CallbackRecorder = .{};
+    try termination.registerTerminationCallback(io, first.terminationCallback());
+    try termination.registerTerminationCallback(io, second.terminationCallback());
+
+    termination.unregisterTerminationCallback(first.terminationCallback().context);
+
+    try termination.invokeTerminationCallbacks(io, std.testing.allocator, log, 0);
+    try std.testing.expectEqual(@as(usize, 0), first.calls);
+    try std.testing.expectEqual(@as(usize, 1), second.calls);
 }
 
 test "invokeTerminationCallbacks stops at a callback that throws" {
@@ -68,19 +85,17 @@ test "invokeTerminationCallbacks stops at a callback that throws" {
     try termination.registerTerminationCallback(io, failing.terminationCallback());
     try termination.registerTerminationCallback(io, after.terminationCallback());
 
-    try std.testing.expectError(error.Thrown, termination.invokeTerminationCallbacks(io, log, 0));
+    try std.testing.expectError(error.Thrown, termination.invokeTerminationCallbacks(io, std.testing.allocator, log, 0));
     try std.testing.expectEqual(@as(usize, 0), after.calls);
 }
 
 test "exit terminates the process (compiled, not run: it would end the test process)" {
-    const exit_pointer: *const fn (std.Io, ILog, u8) noreturn = &termination.exit;
+    const exit_pointer: *const fn (std.Io, std.mem.Allocator, ILog, u8) noreturn = &termination.exit;
     try std.testing.expect(@intFromPtr(exit_pointer) != 0);
 }
 
 test "exit runs the termination callbacks, then logs the exit code like the 'exit' handler and exits with it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var child = try std.process.spawn(io, .{
         .argv = &.{ test_options.termination_child_path, "exit-verbose" },
@@ -92,6 +107,7 @@ test "exit runs the termination callbacks, then logs the exit code like the 'exi
     var buffer: [256]u8 = undefined;
     var reader = child.stdout.?.readerStreaming(io, &buffer);
     const output = try reader.interface.allocRemaining(allocator, .unlimited);
+    defer allocator.free(output);
     const term = try child.wait(io);
 
     try std.testing.expectEqualStrings("callback 7\nProcess exiting with code: 7\n", output);
@@ -111,6 +127,14 @@ const ChildOutcome = struct {
     // Everything the child wrote to stderr, where a console log writes its errors, the signal watcher thread's included.
     errorOutput: []const u8,
 };
+
+//
+// Frees the output a child wrote.
+//
+fn freeOutcome(allocator: std.mem.Allocator, outcome: ChildOutcome) void {
+    allocator.free(outcome.output);
+    allocator.free(outcome.errorOutput);
+}
 
 //
 // Starts the termination child with the callback mode, waits for it to be ready, sends it the signal and
@@ -152,10 +176,9 @@ test "SIGTERM runs the termination callbacks and exits with EXIT_SUCCESS" {
         // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try terminateChild(arena.allocator(), "succeed", .TERM);
+    const outcome = try terminateChild(std.testing.allocator, "succeed", .TERM);
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 0\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_SUCCESS, outcome.exitCode);
@@ -166,10 +189,9 @@ test "SIGINT whose callbacks throw runs them again with EXIT_FAILURE and exits w
         // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try terminateChild(arena.allocator(), "fail-once", .INT);
+    const outcome = try terminateChild(std.testing.allocator, "fail-once", .INT);
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 0\ncallback 1\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_SIGINT_CLEANUP_FAILED, outcome.exitCode);
@@ -180,10 +202,9 @@ test "callbacks that throw again during a signal shutdown end it like an unhandl
         // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try terminateChild(arena.allocator(), "fail-always", .TERM);
+    const outcome = try terminateChild(std.testing.allocator, "fail-always", .TERM);
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 0\ncallback 1\ncallback 65\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_UNHANDLED_REJECTION_CLEANUP_FAILED, outcome.exitCode);
@@ -194,12 +215,11 @@ test "the unhandled rejection of a failed signal shutdown logs the thrown error 
         // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
     // The signal watcher thread writes to its own console log, so its lines are on stderr and the callbacks' on stdout. The
     // rejection's reason is the Error the handler threw, and `new Error(reason)` takes String(reason) as its message.
-    const outcome = try terminateChild(arena.allocator(), "fail-always", .TERM);
+    const outcome = try terminateChild(std.testing.allocator, "fail-always", .TERM);
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 0\ncallback 1\ncallback 65\n", outcome.output);
     try std.testing.expectEqualStrings(
@@ -242,40 +262,36 @@ fn runChild(allocator: std.mem.Allocator, callbackMode: []const u8) !ChildOutcom
 }
 
 test "an uncaught exception is logged, runs the termination callbacks and exits with EXIT_UNCAUGHT_EXCEPTION" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try runChild(arena.allocator(), "uncaught");
+    const outcome = try runChild(std.testing.allocator, "uncaught");
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("exception Uncaught exception. Boom\ncallback 64\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_UNCAUGHT_EXCEPTION, outcome.exitCode);
 }
 
 test "an uncaught exception whose callbacks throw exits with EXIT_UNCAUGHT_EXCEPTION_CLEANUP_FAILED" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try runChild(arena.allocator(), "uncaught-fail");
+    const outcome = try runChild(std.testing.allocator, "uncaught-fail");
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("exception Uncaught exception. Boom\ncallback 64\nexception Error during uncaught exception shutdown. Callback failed\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_UNCAUGHT_EXCEPTION_CLEANUP_FAILED, outcome.exitCode);
 }
 
 test "exit whose callbacks throw logs the error and exits with EXIT_TERMINATION_CALLBACKS_THREW" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try runChild(arena.allocator(), "exit-fail");
+    const outcome = try runChild(std.testing.allocator, "exit-fail");
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 7\nexception Error during exit termination callbacks. Callback failed\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_TERMINATION_CALLBACKS_THREW, outcome.exitCode);
 }
 
 test "an uncaught exception before the termination handlers are set up exits with 1, as Bun does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try runChild(arena.allocator(), "uncaught-uninitialized");
+    const outcome = try runChild(std.testing.allocator, "uncaught-uninitialized");
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("", outcome.output);
     try std.testing.expectEqual(@as(u8, 1), outcome.exitCode);
@@ -286,10 +302,9 @@ test "registering a second callback keeps the handlers set up once, and both cal
         // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const outcome = try terminateChild(arena.allocator(), "register-twice", .TERM);
+    const outcome = try terminateChild(std.testing.allocator, "register-twice", .TERM);
+    defer freeOutcome(std.testing.allocator, outcome);
 
     try std.testing.expectEqualStrings("callback 0\ncallback 0\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_SUCCESS, outcome.exitCode);

@@ -24,6 +24,14 @@ const Generators = struct {
 
     // The real clock.
     timestampProvider: utils.timestamp_provider.TimestampProvider,
+
+    //
+    // Frees the generator's paths and then the struct.
+    //
+    fn deinit(self: *Generators, allocator: std.mem.Allocator) void {
+        self.uuidGenerator.deinit(allocator);
+        allocator.destroy(self);
+    }
 };
 
 //
@@ -42,9 +50,8 @@ test "DATABASE_README_CONTENT is the README of the test databases" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const readme = try test_files.readFile(arena.allocator(), std.testing.io, fixture_dirs.TEST_DBS_DIR ++ "/v6/README.md");
+    const readme = try test_files.readFile(std.testing.allocator, std.testing.io, fixture_dirs.TEST_DBS_DIR ++ "/v6/README.md");
+    defer std.testing.allocator.free(readme);
     try std.testing.expectEqualStrings(readme, media_file_database.DATABASE_README_CONTENT);
 }
 
@@ -52,16 +59,18 @@ test "createMediaFileDatabase creates the BSON database under .db/bson with the 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
-    const storage = try test_files.directoryStorage(allocator, io, fixture_dirs.TEST_DBS_DIR ++ "/v6");
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer generators.deinit(allocator);
+    var created = try test_files.directoryStorage(allocator, io, fixture_dirs.TEST_DBS_DIR ++ "/v6");
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
     try std.testing.expectEqualStrings(".db/bson", database.bsonDatabase.bsonDbPath);
     try std.testing.expectEqualStrings("metadata", database.metadataCollection.name);
     var records = database.metadataCollection.iterateRecords();
@@ -74,27 +83,42 @@ test "createDatabase creates README.md, the files tree, the sort indexes and con
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const dir = try temp_dirs.makeTempDir(allocator, io, "create-database");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const created = try node_api.open_storage.openStorage(allocator, io, log, "", dir, null, null, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer created.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
 
     try media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, generators.uuidGenerator.uuidGenerator(), database.metadataCollection, "12345678-1234-4678-8abc-123456789abc");
 
-    try std.testing.expectEqualStrings(media_file_database.DATABASE_README_CONTENT, try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ dir, "README.md" })));
-    try std.testing.expectEqualStrings("{}", try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ dir, ".db", "config.json" })));
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ dir, ".db", "bson", "indexes", "metadata", "hash_asc", "tree.dat" })));
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ dir, ".db", "bson", "indexes", "metadata", "photoDate_desc", "tree.dat" })));
+    const readmePath = try std.fs.path.join(allocator, &.{ dir, "README.md" });
+    defer allocator.free(readmePath);
+    const readme = try test_files.readFile(allocator, io, readmePath);
+    defer allocator.free(readme);
+    try std.testing.expectEqualStrings(media_file_database.DATABASE_README_CONTENT, readme);
+    const configPath = try std.fs.path.join(allocator, &.{ dir, ".db", "config.json" });
+    defer allocator.free(configPath);
+    const configJson = try test_files.readFile(allocator, io, configPath);
+    defer allocator.free(configJson);
+    try std.testing.expectEqualStrings("{}", configJson);
+    const hashIndexPath = try std.fs.path.join(allocator, &.{ dir, ".db", "bson", "indexes", "metadata", "hash_asc", "tree.dat" });
+    defer allocator.free(hashIndexPath);
+    try std.testing.expect(test_files.fileExists(io, hashIndexPath));
+    const photoDateIndexPath = try std.fs.path.join(allocator, &.{ dir, ".db", "bson", "indexes", "metadata", "photoDate_desc", "tree.dat" });
+    defer allocator.free(photoDateIndexPath);
+    try std.testing.expect(test_files.fileExists(io, photoDateIndexPath));
 
-    const loaded = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    var loaded = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    defer loaded.deinit(allocator);
     try std.testing.expectEqualStrings("12345678-1234-4678-8abc-123456789abc", loaded.id);
     try std.testing.expectEqual(@as(u32, 1), loaded.sort.?.leafCount);
     try std.testing.expectEqualStrings("README.md", loaded.sort.?.name.?);
@@ -107,20 +131,23 @@ test "createDatabase generates a database id when none is given" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const dir = try temp_dirs.makeTempDir(allocator, io, "create-database-id");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const created = try node_api.open_storage.openStorage(allocator, io, log, "", dir, null, null, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer created.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
     try media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, generators.uuidGenerator.uuidGenerator(), database.metadataCollection, null);
-    const loaded = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    var loaded = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    defer loaded.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 36), loaded.id.len);
 }
 
@@ -128,26 +155,33 @@ test "createDatabase throws when the directory already contains files" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const dir = try temp_dirs.makeTempDir(allocator, io, "create-database-full");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ dir, "something.txt" }), "x");
+    const somethingPath = try std.fs.path.join(allocator, &.{ dir, "something.txt" });
+    defer allocator.free(somethingPath);
+    try test_files.writeFile(io, somethingPath, "x");
     const created = try node_api.open_storage.openStorage(allocator, io, log, "", dir, null, null, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer created.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, created.storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
     try std.testing.expectError(error.Thrown, media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, generators.uuidGenerator.uuidGenerator(), database.metadataCollection, null));
 
     // The location is `pathJoin("fs:", path)` with forward slashes, so on Windows it reads "fs:/C:/...".
     const forwardSlashDir = try allocator.dupe(u8, dir);
+    defer allocator.free(forwardSlashDir);
     std.mem.replaceScalar(u8, forwardSlashDir, '\\', '/');
     const location = try storage_zig.storage_factory.pathJoin(allocator, &.{ "fs:", forwardSlashDir });
+    defer allocator.free(location);
     const expected = try std.fmt.allocPrint(allocator, "Cannot create new media file database in {s}. This storage location already contains files! Please create your database in a new empty directory.", .{location});
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, errors.lastErrorMessage());
 }
 
@@ -155,17 +189,19 @@ test "createReadme writes README.md and adds it to the tree" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const dir = try temp_dirs.makeTempDir(allocator, io, "create-readme");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
-    const storage = try test_files.directoryStorage(allocator, io, dir);
-    const merkleTree = try media_file_database.createReadme(allocator, io, log, storage, merkle_tree_zig.merkle_tree.createTree("id"));
+    var created = try test_files.directoryStorage(allocator, io, dir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var merkleTree = try media_file_database.createReadme(allocator, io, log, storage, merkle_tree_zig.merkle_tree.createTree("id"));
+    defer merkleTree.deinit(allocator);
     try std.testing.expect(merkleTree.dirty);
     try std.testing.expectEqualStrings("README.md", merkleTree.sort.?.name.?);
     var expectedHash: [32]u8 = undefined;
@@ -177,38 +213,51 @@ test "ensureSortIndex builds the hash and photoDate sort indexes" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    try std.Io.Dir.cwd().deleteTree(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes" }));
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
-    try media_file_database.ensureSortIndex(io, log, database.metadataCollection);
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "hash_asc", "tree.dat" })));
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "photoDate_desc", "tree.dat" })));
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
+    const indexesDir = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes" });
+    defer allocator.free(indexesDir);
+    try std.Io.Dir.cwd().deleteTree(io, indexesDir);
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
+    try media_file_database.ensureSortIndex(allocator, io, log, database.metadataCollection);
+    const hashIndexPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "hash_asc", "tree.dat" });
+    defer allocator.free(hashIndexPath);
+    try std.testing.expect(test_files.fileExists(io, hashIndexPath));
+    const photoDateIndexPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "bson", "indexes", "metadata", "photoDate_desc", "tree.dat" });
+    defer allocator.free(photoDateIndexPath);
+    try std.testing.expect(test_files.fileExists(io, photoDateIndexPath));
 }
 
 test "loadSortIndexes succeeds for an existing database" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
-    const storage = try test_files.directoryStorage(allocator, io, fixture_dirs.TEST_DBS_DIR ++ "/v6");
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer generators.deinit(allocator);
+    var created = try test_files.directoryStorage(allocator, io, fixture_dirs.TEST_DBS_DIR ++ "/v6");
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
     try media_file_database.loadSortIndexes(allocator, log, database.assetStorage, database.metadataCollection);
 }
 
@@ -216,22 +265,24 @@ test "getFilesImported, isPartialDatabase, emptyDatabaseMetadata and copyDatabas
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectEqual(@as(u64, 0), media_file_database.getFilesImported(null));
     try std.testing.expect(!media_file_database.isPartialDatabase(null));
     var metadata = try media_file_database.emptyDatabaseMetadata(allocator);
+    defer metadata.deinitFields(allocator);
     try std.testing.expectEqual(@as(u64, 0), media_file_database.getFilesImported(metadata));
     try metadata.put(allocator, "filesImported", .{ .number = 7 });
     try metadata.put(allocator, "isPartial", .{ .boolean = true });
     try std.testing.expectEqual(@as(u64, 7), media_file_database.getFilesImported(metadata));
     try std.testing.expect(media_file_database.isPartialDatabase(metadata));
-    const copy = try media_file_database.copyDatabaseMetadata(allocator, metadata);
+    var copy = try media_file_database.copyDatabaseMetadata(allocator, metadata);
+    // The copy owns its keys and every value in it, so it is freed whole.
+    defer copy.deinit(allocator);
     try std.testing.expect(copy.eql(metadata));
     try metadata.put(allocator, "isPartial", .{ .string = "true" });
     try std.testing.expect(!media_file_database.isPartialDatabase(metadata));
     const bytes = try bson.serialize(allocator, copy);
+    defer allocator.free(bytes);
     try std.testing.expect(bytes.len > 0);
 }
 
@@ -239,9 +290,12 @@ test "getFilesImported, isPartialDatabase, emptyDatabaseMetadata and copyDatabas
 // Builds a one-file database in a storage, with the database metadata under test written into its files merkle
 // tree, and returns the storage ready for getDatabaseSummary to read.
 //
-fn buildSummaryDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, directory: []const u8, databaseMetadata: ?bson.BsonDocument) !storage_zig.storage.IStorage {
-    const storage = try test_files.directoryStorage(allocator, io, directory);
+fn buildSummaryDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, directory: []const u8, databaseMetadata: ?bson.BsonDocument) !storage_zig.storage_factory.ICreateStorageResult {
+    var created = try test_files.directoryStorage(allocator, io, directory);
+    errdefer created.deinit(allocator);
+    const storage = created.storage;
     var tree = merkle_tree_zig.merkle_tree.createTree("12345678-1234-5678-9abc-123456789abc");
+    defer tree.deinit(allocator);
     const hash = [_]u8{1} ** 32;
     tree = try merkle_tree_zig.merkle_tree.addItem(allocator, &tree, .{
         .name = "thumb/photo.jpg",
@@ -253,7 +307,7 @@ fn buildSummaryDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, dir
     tree.dirty = false;
     tree.databaseMetadata = databaseMetadata;
     try node_api.tree.saveMerkleTree(allocator, io, log, &tree, storage);
-    return storage;
+    return created;
 }
 
 //
@@ -270,18 +324,20 @@ test "getDatabaseSummary reports partial mode when the tree says the database is
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const dir = try temp_dirs.makeTempDir(allocator, io, "summary-partial");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
-    const storage = try buildSummaryDatabase(allocator, io, log, dir, try summaryMetadata(allocator, true));
+    var created = try buildSummaryDatabase(allocator, io, log, dir, try summaryMetadata(allocator, true));
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const summary = try media_file_database.getDatabaseSummary(allocator, io, log, storage);
+    defer media_file_database.deinitDatabaseSummary(allocator, &summary);
 
     try std.testing.expectEqual(media_file_database.DatabaseMode.partial, summary.mode);
 }
@@ -290,18 +346,20 @@ test "getDatabaseSummary reports full mode when the tree says the database is no
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const dir = try temp_dirs.makeTempDir(allocator, io, "summary-full");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
-    const storage = try buildSummaryDatabase(allocator, io, log, dir, try summaryMetadata(allocator, false));
+    var created = try buildSummaryDatabase(allocator, io, log, dir, try summaryMetadata(allocator, false));
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const summary = try media_file_database.getDatabaseSummary(allocator, io, log, storage);
+    defer media_file_database.deinitDatabaseSummary(allocator, &summary);
 
     try std.testing.expectEqual(media_file_database.DatabaseMode.full, summary.mode);
 }
@@ -310,18 +368,20 @@ test "getDatabaseSummary reports full mode when the tree has no database metadat
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const dir = try temp_dirs.makeTempDir(allocator, io, "summary-no-metadata");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
-    const storage = try buildSummaryDatabase(allocator, io, log, dir, null);
+    var created = try buildSummaryDatabase(allocator, io, log, dir, null);
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const summary = try media_file_database.getDatabaseSummary(allocator, io, log, storage);
+    defer media_file_database.deinitDatabaseSummary(allocator, &summary);
 
     try std.testing.expectEqual(media_file_database.DatabaseMode.full, summary.mode);
 }
@@ -330,18 +390,20 @@ test "getDatabaseSummary reads the counts and hashes of test/dbs/v6" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
-    const storage = try test_files.directoryStorage(allocator, io, "../test/dbs/v6");
+    var created = try test_files.directoryStorage(allocator, io, "../test/dbs/v6");
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     const summary = try media_file_database.getDatabaseSummary(allocator, io, log, storage);
+    defer media_file_database.deinitDatabaseSummary(allocator, &summary);
 
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expectEqual(media_file_database.DatabaseMode.full, summary.mode);
     // README.md and the asset, display and thumb files of its one asset: 913 + 2,049,800 + 696,014 + 130,591
     // bytes in a tree of 7 nodes (the numbers psi verify reports for it).
@@ -351,10 +413,14 @@ test "getDatabaseSummary reads the counts and hashes of test/dbs/v6" {
     try std.testing.expectEqual(@as(u64, 2_877_318), summary.totalSize);
     try std.testing.expectEqual(@as(u32, 6), summary.databaseVersion);
     const filesHash = try std.fmt.allocPrint(allocator, "{x}", .{filesTree.merkle.?.hash});
+    defer allocator.free(filesHash);
     try std.testing.expectEqualStrings(filesHash, summary.filesHash.?);
     const databaseHash = (try @import("bdb-zig").merkle_tree.getDatabaseRootHash(allocator, io, log, storage, ".db/bson")).?;
+    defer allocator.free(databaseHash);
     const combined = merkle_tree_zig.merkle_tree.combineHashes(filesTree.merkle.?.hash, databaseHash);
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{x}", .{&combined}), summary.fullHash);
+    const combinedText = try std.fmt.allocPrint(allocator, "{x}", .{&combined});
+    defer allocator.free(combinedText);
+    try std.testing.expectEqualStrings(combinedText, summary.fullHash);
 }
 
 //
@@ -366,29 +432,38 @@ test "removeAsset removes the files, the tree entries and the record of an asset
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
 
     try media_file_database.removeAsset(allocator, io, log, storage, storage, "session", database.bsonDatabase, database.metadataCollection, V6_ASSET_ID, true);
 
     for ([_][]const u8{ "asset", "display", "thumb" }) |directory| {
         const filePath = try std.fs.path.join(allocator, &.{ databaseDir, directory, V6_ASSET_ID });
+        defer allocator.free(filePath);
         try std.testing.expect(!test_files.fileExists(io, filePath));
     }
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ databaseDir, ".db", "write.lock" })));
+    const lockPath = try std.fs.path.join(allocator, &.{ databaseDir, ".db", "write.lock" });
+    defer allocator.free(lockPath);
+    try std.testing.expect(!test_files.fileExists(io, lockPath));
 
     // The tree holds only the README, and its metadata counts no imports and names the asset as deleted.
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expectEqual(@as(u32, 1), filesTree.sort.?.leafCount);
     try std.testing.expectEqual(@as(u64, 0), media_file_database.getFilesImported(filesTree.databaseMetadata));
     const deletedAssetIds = filesTree.databaseMetadata.?.get("deletedAssetIds").?.array;
@@ -396,12 +471,19 @@ test "removeAsset removes the files, the tree entries and the record of an asset
     try std.testing.expectEqualStrings(V6_ASSET_ID, deletedAssetIds[0].string);
 
     // The record is gone from a fresh read of the collection.
-    const reloaded = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
-    try std.testing.expect((try reloaded.metadataCollection.getOne(io, log, V6_ASSET_ID)) == null);
+    var reloaded = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer reloaded.deinit();
+    const removedRecord = try reloaded.metadataCollection.getOne(io, log, V6_ASSET_ID);
+    if (removedRecord) |record| {
+        var ownedRecord = record;
+        ownedRecord.deinit(allocator);
+    }
+    try std.testing.expect(removedRecord == null);
 
     // Removing it again finds no record, so the metadata is left as it is.
     try media_file_database.removeAsset(allocator, io, log, storage, storage, "session", reloaded.bsonDatabase, reloaded.metadataCollection, V6_ASSET_ID, true);
-    const again = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var again = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer again.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), again.databaseMetadata.?.get("deletedAssetIds").?.array.len);
 }
 
@@ -409,22 +491,28 @@ test "removeAsset leaves deletedAssetIds alone when the removal is not to be rec
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
 
     try media_file_database.removeAsset(allocator, io, log, storage, storage, "session", database.bsonDatabase, database.metadataCollection, V6_ASSET_ID, false);
 
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expectEqual(@as(u64, 0), media_file_database.getFilesImported(filesTree.databaseMetadata));
     try std.testing.expect(filesTree.databaseMetadata.?.get("deletedAssetIds") == null);
 }
@@ -433,24 +521,31 @@ test "removeAsset throws when another session holds the write lock" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const generators = try makeGenerators(allocator);
+    defer generators.deinit(allocator);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    const storage = try test_files.directoryStorage(allocator, io, databaseDir);
-    const database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
+    var created = try test_files.directoryStorage(allocator, io, databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, generators.uuidGenerator.uuidGenerator(), generators.timestampProvider.timestampProvider());
+    defer database.deinit();
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, ".db/write.lock", "another-session"));
     // Waiting for the lock logs the failure; a passing test must write nothing to stderr, so the log is muted.
 
     try std.testing.expectError(error.Thrown, media_file_database.removeAsset(allocator, io, log, storage, storage, "session", database.bsonDatabase, database.metadataCollection, V6_ASSET_ID, true));
     try std.testing.expectEqualStrings("Failed to acquire write lock.", errors.lastErrorMessage());
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ databaseDir, "asset", V6_ASSET_ID })));
+    const assetPath = try std.fs.path.join(allocator, &.{ databaseDir, "asset", V6_ASSET_ID });
+    defer allocator.free(assetPath);
+    try std.testing.expect(test_files.fileExists(io, assetPath));
 }
 
 //
@@ -475,7 +570,13 @@ fn registerPathWithMissingKey(allocator: std.mem.Allocator, io: std.Io, database
     try entries.append(.{ .object = entry });
     var document: std.json.ObjectMap = .empty;
     try document.put(allocator, "databases", .{ .array = entries });
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" }), try node_utils.toml.stringify(allocator, .{ .object = document }));
+    var documentValue: std.json.Value = .{ .object = document };
+    defer test_environment.freeBuiltContainers(allocator, &documentValue);
+    const configPath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(configPath);
+    const tomlText = try node_utils.toml.stringify(allocator, documentValue);
+    defer allocator.free(tomlText);
+    try test_files.writeFile(io, configPath, tomlText);
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", configDir);
     return .{
         .previous = previous,
@@ -499,14 +600,14 @@ const ConfigDirs = struct {
 //
 fn restoreConfigDir(io: std.Io, dirs: ConfigDirs) void {
     test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", dirs.previous) catch {};
+    std.testing.allocator.free(dirs.previous);
     temp_dirs.removeTempDir(io, dirs.current);
+    std.testing.allocator.free(dirs.current);
 }
 
 test "checkDatabaseExists is true when the database has a merkle tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -514,16 +615,17 @@ test "checkDatabaseExists is true when the database has a merkle tree" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "1-asset");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
 
     try std.testing.expect(try media_file_database.checkDatabaseExists(allocator, io, log, "", databaseDir, null));
 }
 
 test "checkDatabaseExists finds a database by its short name in the base directory" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -532,16 +634,17 @@ test "checkDatabaseExists finds a database by its short name in the base directo
     defer test_env.deinit(log);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "1-asset");
     const baseDir = std.fs.path.dirname(databaseDir).?;
-    defer temp_dirs.removeTempDir(io, baseDir);
+    defer {
+        temp_dirs.removeTempDir(io, baseDir);
+        allocator.free(databaseDir);
+    }
 
     try std.testing.expect(try media_file_database.checkDatabaseExists(allocator, io, log, baseDir, std.fs.path.basename(databaseDir), null));
 }
 
 test "checkDatabaseExists is false when the directory exists but holds no database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -549,6 +652,7 @@ test "checkDatabaseExists is false when the directory exists but holds no databa
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const emptyDir = try temp_dirs.makeTempDir(allocator, io, "check-database-exists-empty");
+    defer allocator.free(emptyDir);
     defer temp_dirs.removeTempDir(io, emptyDir);
 
     try std.testing.expect(!try media_file_database.checkDatabaseExists(allocator, io, log, "", emptyDir, null));
@@ -556,9 +660,7 @@ test "checkDatabaseExists is false when the directory exists but holds no databa
 
 test "checkDatabaseExists is false when the path does not exist at all" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -566,16 +668,17 @@ test "checkDatabaseExists is false when the path does not exist at all" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const tempDir = try temp_dirs.makeTempDir(allocator, io, "check-database-exists-missing");
+    defer allocator.free(tempDir);
     defer temp_dirs.removeTempDir(io, tempDir);
+    const missingPath = try std.fs.path.join(allocator, &.{ tempDir, "does-not-exist" });
+    defer allocator.free(missingPath);
 
-    try std.testing.expect(!try media_file_database.checkDatabaseExists(allocator, io, log, "", try std.fs.path.join(allocator, &.{ tempDir, "does-not-exist" }), null));
+    try std.testing.expect(!try media_file_database.checkDatabaseExists(allocator, io, log, "", missingPath, null));
 }
 
 test "checkDatabaseExists does not catch a storage error: it is not reported as no database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -583,7 +686,10 @@ test "checkDatabaseExists does not catch a storage error: it is not reported as 
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "1-asset");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
     const dirs = try registerPathWithMissingKey(allocator, io, databaseDir);
     defer restoreConfigDir(io, dirs);
 
@@ -595,10 +701,9 @@ test "getFilesImported reads a count held as a 32 bit integer" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var metadata = try media_file_database.emptyDatabaseMetadata(allocator);
+    defer metadata.deinitFields(allocator);
     try metadata.put(allocator, "filesImported", .{ .int32 = 12 });
 
     try std.testing.expectEqual(@as(u64, 12), media_file_database.getFilesImported(metadata));
@@ -606,15 +711,17 @@ test "getFilesImported reads a count held as a 32 bit integer" {
 
 test "openLazyOriginStorage hands back the local storage of a database with no origin" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    const created = try storage_zig.storage_factory.createStorage(allocator, io, "", databaseDir, null, null);
+    defer {
+        temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+        allocator.free(databaseDir);
+    }
+    var created = try storage_zig.storage_factory.createStorage(allocator, io, "", databaseDir, null, null);
+    defer created.deinit(allocator);
 
     const opened = try media_file_database.openLazyOriginStorage(allocator, io, log, "", created.storage, created.rawStorage, null);
 

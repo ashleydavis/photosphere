@@ -30,9 +30,15 @@ const Fixtures = struct {
     // Makes both databases.
     //
     fn init(fixtures: *Fixtures, allocator: std.mem.Allocator, io: std.Io, log: ILog, name: []const u8) !void {
-        try fixtures.source.init(allocator, io, log, try std.fmt.allocPrint(allocator, "{s}-source", .{name}));
-        try fixtures.dest.init(allocator, io, log, try std.fmt.allocPrint(allocator, "{s}-dest", .{name}));
-        try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ fixtures.source.dir, "thumb", "src-id" }), "abcd");
+        const sourceName = try std.fmt.allocPrint(allocator, "{s}-source", .{name});
+        defer allocator.free(sourceName);
+        try fixtures.source.init(allocator, io, log, sourceName);
+        const destName = try std.fmt.allocPrint(allocator, "{s}-dest", .{name});
+        defer allocator.free(destName);
+        try fixtures.dest.init(allocator, io, log, destName);
+        const thumbFile = try std.fs.path.join(allocator, &.{ fixtures.source.dir, "thumb", "src-id" });
+        defer allocator.free(thumbFile);
+        try test_files.writeFile(io, thumbFile, "abcd");
     }
 
     //
@@ -53,9 +59,7 @@ fn startIo(virtual_time: *virtual_time_io.VirtualTimeIo) void {
 
 test "writeAssetStreamVerified calls writeAssetStream with dest storage and correct arguments" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     startIo(&virtual_time);
     defer virtual_time.deinit();
@@ -67,6 +71,7 @@ test "writeAssetStreamVerified calls writeAssetStream with dest storage and corr
         .allocator = allocator,
         .inner = fixtures.dest.database.assetStorage,
     };
+    defer spy.deinit(allocator);
     var stream = std.Io.Reader.fixed("abcd");
 
     try media_file_database.writeAssetStreamVerified(allocator, io, log, fixtures.source.database.assetStorage, spy.storage(), fixtures.dest.rawStorage, "session-1", "src-id", "dst-id", "thumb", "image/jpeg", &stream, 4);
@@ -76,15 +81,16 @@ test "writeAssetStreamVerified calls writeAssetStream with dest storage and corr
     try std.testing.expectEqualStrings("image/jpeg", spy.writeStreamCalls.items[0].contentType.?);
     try std.testing.expectEqual(@as(?u64, 4), spy.writeStreamCalls.items[0].contentLength);
 
-    const written = try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ fixtures.dest.dir, "thumb", "dst-id" }));
+    const writtenPath = try std.fs.path.join(allocator, &.{ fixtures.dest.dir, "thumb", "dst-id" });
+    defer allocator.free(writtenPath);
+    const written = try test_files.readFile(allocator, io, writtenPath);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings("abcd", written);
 }
 
 test "writeAssetStreamVerified throws when source file is not accessible after write" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     startIo(&virtual_time);
     defer virtual_time.deinit();
@@ -100,9 +106,7 @@ test "writeAssetStreamVerified throws when source file is not accessible after w
 
 test "writeAssetStreamVerified throws when destination file is not found after write" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     startIo(&virtual_time);
     defer virtual_time.deinit();
@@ -119,6 +123,7 @@ test "writeAssetStreamVerified throws when destination file is not found after w
         .inner = fixtures.dest.database.assetStorage,
         .infoHiddenAfter = 1,
     };
+    defer spy.deinit(allocator);
 
     try std.testing.expectError(error.Thrown, media_file_database.writeAssetStreamVerified(allocator, io, log, fixtures.source.database.assetStorage, spy.storage(), fixtures.dest.rawStorage, "session-1", "src-id", "dst-id", "thumb", "image/jpeg", &stream, 4));
     try std.testing.expectEqualStrings("Verification failed: destination file \"thumb/dst-id\" not found after write.", utils.errors.errorMessage(error.Thrown));
@@ -126,9 +131,7 @@ test "writeAssetStreamVerified throws when destination file is not found after w
 
 test "writeAssetStreamVerified throws when source and dest hashes do not match" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     startIo(&virtual_time);
     defer virtual_time.deinit();
@@ -144,9 +147,7 @@ test "writeAssetStreamVerified throws when source and dest hashes do not match" 
 
 test "writeAssetStreamVerified resolves when source and dest hashes match" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     startIo(&virtual_time);
     defer virtual_time.deinit();

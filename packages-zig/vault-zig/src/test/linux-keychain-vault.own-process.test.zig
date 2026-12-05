@@ -12,10 +12,8 @@ const errors = utils.errors;
 //
 
 test "checkPrereqs and every operation report a missing secret-tool" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var standIns = try IStandIns.setUp(arena.allocator(), std.testing.io);
+    const allocator = std.testing.allocator;
+    var standIns = try IStandIns.setUp(std.testing.allocator, std.testing.io);
     defer standIns.tearDown();
     try standIns.setMode("missing-secret-tool");
     var linuxVault = LinuxKeychainVault.init();

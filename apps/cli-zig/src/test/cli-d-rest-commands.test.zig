@@ -18,7 +18,7 @@ const cli = @import("cli-zig");
 //
 // Gets the absolute path of the built Zig CLI.
 //
-fn zigCliPath(allocator: std.mem.Allocator) ![]const u8 {
+fn zigCliPath(allocator: std.mem.Allocator) ![:0]u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, helpers.psi_path, allocator);
 }
 
@@ -27,15 +27,19 @@ fn zigCliPath(allocator: std.mem.Allocator) ![]const u8 {
 //
 fn runZig(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8) !helpers.CliResult {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try zigCliPath(allocator));
+    defer argv.deinit(allocator);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try argv.append(allocator, program);
     try argv.appendSlice(allocator, args);
     return helpers.runCli(allocator, argv.items, environment);
 }
 
 //
-// Expects the CLI to exit with the code and write the output.
+// Expects the CLI to exit with the code and write the output, and frees the captured output.
 //
-fn expectResult(result: helpers.CliResult, expectedStdout: []const u8, expectedStderr: []const u8, expectedExitCode: u8) !void {
+fn expectResult(allocator: std.mem.Allocator, result: helpers.CliResult, expectedStdout: []const u8, expectedStderr: []const u8, expectedExitCode: u8) !void {
+    defer result.deinit(allocator);
     try std.testing.expectEqualStrings(expectedStdout, result.stdout);
     try std.testing.expectEqualStrings(expectedStderr, result.stderr);
     try std.testing.expectEqual(expectedExitCode, result.exitCode);
@@ -61,20 +65,26 @@ fn expectWhat(result: helpers.CliResult, condition: bool, allocator: std.mem.All
 fn maskRetainedSessionDir(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     const label = "Temporary files retained for inspection: ";
     const start = std.mem.indexOf(u8, text, label) orelse {
-        return text;
+        return allocator.dupe(u8, text);
     };
     const end = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
     return std.mem.concat(allocator, u8, &.{ text[0 .. start + label.len], "<session dir>", text[end..] });
 }
 
 //
-// Replaces every occurrence of a path in the output.
+// Replaces every occurrence of a path in the output. The caller frees the returned result, and the input result
+// is freed here.
 //
 fn normalize(allocator: std.mem.Allocator, result: helpers.CliResult, path: []const u8, placeholder: []const u8) !helpers.CliResult {
+    const stdout = try std.mem.replaceOwned(u8, allocator, result.stdout, path, placeholder);
+    errdefer allocator.free(stdout);
+    const stderr = try std.mem.replaceOwned(u8, allocator, result.stderr, path, placeholder);
+    allocator.free(result.stdout);
+    allocator.free(result.stderr);
     return .{
         .exitCode = result.exitCode,
-        .stdout = try std.mem.replaceOwned(u8, allocator, result.stdout, path, placeholder),
-        .stderr = try std.mem.replaceOwned(u8, allocator, result.stderr, path, placeholder),
+        .stdout = stdout,
+        .stderr = stderr,
     };
 }
 
@@ -84,7 +94,9 @@ fn normalize(allocator: std.mem.Allocator, result: helpers.CliResult, path: []co
 //
 fn isolatedCacheEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.process.Environ.Map {
     const environment = try helpers.cliEnvironment(allocator, root);
-    try environment.put("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ root, "cache" }));
+    const cacheDir = try std.fs.path.join(allocator, &.{ root, "cache" });
+    defer allocator.free(cacheDir);
+    try environment.put("PHOTOSPHERE_CACHE_DIR", cacheDir);
     return environment;
 }
 
@@ -93,7 +105,11 @@ fn isolatedCacheEnvironment(allocator: std.mem.Allocator, root: []const u8) !*st
 //
 fn setupDatabase(allocator: std.mem.Allocator, name: []const u8, fixture: []const u8) ![]const u8 {
     const root = try helpers.makeTempDir(allocator, name);
-    try helpers.copyDirectory(allocator, try std.fs.path.join(allocator, &.{ "../../test/dbs", fixture }), try std.fs.path.join(allocator, &.{ root, "db" }));
+    const source = try std.fs.path.join(allocator, &.{ "../../test/dbs", fixture });
+    defer allocator.free(source);
+    const destination = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(destination);
+    try helpers.copyDirectory(allocator, source, destination);
     return root;
 }
 
@@ -141,21 +157,23 @@ const summary_empty_report_tail =
 ;
 
 test "list and summary report a database with no assets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setupDatabase(allocator, "cmd-d-list-empty", "no-assets");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
-    try expectResult(try runZig(allocator, environment, &.{ "list", "--db", db, "--yes" }), list_empty_report, "", 0);
+    try expectResult(allocator, try runZig(allocator, environment, &.{ "list", "--db", db, "--yes" }), list_empty_report, "", 0);
 
     // A page size of any size shows the same empty database.
-    try expectResult(try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size", "1", "--yes" }), list_empty_report, "", 0);
-    try expectResult(try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size=-1", "--yes" }), list_empty_report, "", 0);
+    try expectResult(allocator, try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size", "1", "--yes" }), list_empty_report, "", 0);
+    try expectResult(allocator, try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size=-1", "--yes" }), list_empty_report, "", 0);
 
     const summary = try runZig(allocator, environment, &.{ "summary", "--db", db, "--yes" });
+    defer summary.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, summary.stdout, summary_empty_report_tail) != null);
     try std.testing.expectEqual(@as(u8, 0), summary.exitCode);
     // A database with no asset has no database hash, so that line of the report is absent.
@@ -170,8 +188,10 @@ fn listOnTerminal(allocator: std.mem.Allocator, environment: *const std.process.
     const io = std.testing.io;
     const terminal = try helpers.openPseudoTerminal(allocator);
     defer terminal.master.close(io);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
     var child = std.process.spawn(io, .{
-        .argv = &.{ try zigCliPath(allocator), "list", "--db", db, "--page-size", pageSize, "--yes" },
+        .argv = &.{ program, "list", "--db", db, "--page-size", pageSize, "--yes" },
         .environ_map = environment,
         .stdin = .{ .file = terminal.slave },
         .stdout = .{ .file = terminal.slave },
@@ -228,7 +248,7 @@ fn listOnTerminal(allocator: std.mem.Allocator, environment: *const std.process.
     }
     waiter.join();
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try term);
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -245,17 +265,19 @@ test "list shows every record of a sort index page over pages of the page size" 
         // A Windows console cannot be given to a child and read back by a test.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setupDatabase(allocator, "cmd-d-list-paging", "50-assets");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // test/dbs/50-assets holds its 50 records in one sort index page, so pages of 20 are 20, 20 and 10 records
     // taken from that one sort index page.
     const output = try listOnTerminal(allocator, environment, db, "20");
+    defer allocator.free(output);
 
     try std.testing.expectEqual(@as(usize, 1), countLines(output, "--- Page 1 ---"));
     try std.testing.expectEqual(@as(usize, 1), countLines(output, "--- Page 2 ---"));
@@ -271,30 +293,36 @@ test "list shows every record of a sort index page over pages of the page size" 
         .stdout = output,
         .stderr = "",
     };
-    var assets = try std.Io.Dir.cwd().openDir(std.testing.io, try std.fs.path.join(allocator, &.{ db, "asset" }), .{ .iterate = true });
+    const assetDir = try std.fs.path.join(allocator, &.{ db, "asset" });
+    defer allocator.free(assetDir);
+    var assets = try std.Io.Dir.cwd().openDir(std.testing.io, assetDir, .{ .iterate = true });
     defer assets.close(std.testing.io);
     var iterator = assets.iterate();
     var assetCount: usize = 0;
     while (try iterator.next(std.testing.io)) |entry| {
         assetCount += 1;
-        try expectWhat(shown, countLines(output, entry.name) == 1, allocator, try std.fmt.allocPrint(allocator, "asset {s} was not shown exactly once", .{entry.name}));
+        const message = try std.fmt.allocPrint(allocator, "asset {s} was not shown exactly once", .{entry.name});
+        defer allocator.free(message);
+        try expectWhat(shown, countLines(output, entry.name) == 1, allocator, message);
     }
     try std.testing.expectEqual(@as(usize, 50), assetCount);
 }
 
 test "list counts back from the end of the page for a negative page size" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setupDatabase(allocator, "cmd-d-list-negative", "50-assets");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // test/dbs/50-assets holds 50 records and its sort index holds them in one page, so the page is every
     // record there is. `records.slice(0, -1)` drops the last one, which is 49 records, where the page size
     // that is not a number (NaN) and a page size of 0 both drop all of them.
     const negative = try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size=-1", "--yes" });
+    defer negative.deinit(allocator);
     try expectWhat(negative, countLines(negative.stdout, "  Encryption: unencrypted\n") == 49, allocator, "a negative page size did not drop the last record of the page");
     try expectWhat(negative, std.mem.endsWith(u8, negative.stdout, "\nEnd of results. Displayed 49 files total.\n"), allocator, "the count of the records the negative page size showed is not 49");
     try std.testing.expectEqualStrings("", negative.stderr);
@@ -302,6 +330,7 @@ test "list counts back from the end of the page for a negative page size" {
 
     // A page size of 0 shows the header of the page and no records at all.
     const zero = try runZig(allocator, environment, &.{ "list", "--db", db, "--page-size", "0", "--yes" });
+    defer zero.deinit(allocator);
     try expectWhat(zero, countLines(zero.stdout, "  Encryption: unencrypted\n") == 0, allocator, "a page size of 0 showed a record");
     try expectWhat(zero, std.mem.endsWith(u8, zero.stdout, "--- Page 1 ---\n\nEnd of results. Displayed 0 files total.\n"), allocator, "a page size of 0 did not show an empty page");
 }
@@ -365,7 +394,7 @@ fn withPlatformSeparators(allocator: std.mem.Allocator, text: []const u8) ![]con
     if (builtin.os.tag == .windows) {
         return std.mem.replaceOwned(u8, allocator, text, "/", "\\");
     }
-    return text;
+    return allocator.dupe(u8, text);
 }
 
 //
@@ -389,21 +418,26 @@ const compare_full_report_tail =
 ;
 
 test "compare lists nothing for a maximum that is not a number and everything for --full" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-d-compare-max");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const source = try std.fs.path.join(allocator, &.{ root, "source" });
+    defer allocator.free(source);
     const destination = try std.fs.path.join(allocator, &.{ root, "dest" });
+    defer allocator.free(destination);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset", source);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset-2", destination);
 
     const notANumber = try normalize(allocator, try runZig(allocator, environment, &.{ "compare", "--db", source, "--dest", destination, "--max", "abc", "--yes" }), root, "<root>");
-    try expectResult(notANumber, try withPlatformSeparators(allocator, compare_max_not_a_number_report), "", 0);
+    const notANumberReport = try withPlatformSeparators(allocator, compare_max_not_a_number_report);
+    defer allocator.free(notANumberReport);
+    try expectResult(allocator, notANumber, notANumberReport, "", 0);
 
     const full = try normalize(allocator, try runZig(allocator, environment, &.{ "compare", "--db", source, "--dest", destination, "--full", "--yes" }), root, "<root>");
+    defer full.deinit(allocator);
     try expectWhat(full, std.mem.indexOf(u8, full.stdout, compare_full_report_tail) != null, allocator, "--full did not list every file of every category");
     try expectWhat(full, std.mem.indexOf(u8, full.stdout, "... and") == null, allocator, "--full truncated a category");
     try std.testing.expectEqualStrings("", full.stderr);
@@ -412,7 +446,9 @@ test "compare lists nothing for a maximum that is not a number and everything fo
     // A maximum of 0 shows nothing, and every category says how many it did not show, because 0 is a number
     // that any number of files is more than.
     const zeroMax = try normalize(allocator, try runZig(allocator, environment, &.{ "compare", "--db", source, "--dest", destination, "--max", "0", "--yes" }), root, "<root>");
-    try expectResult(zeroMax, try withPlatformSeparators(allocator, compare_max_zero_report), "", 0);
+    const zeroMaxReport = try withPlatformSeparators(allocator, compare_max_zero_report);
+    defer allocator.free(zeroMaxReport);
+    try expectResult(allocator, zeroMax, zeroMaxReport, "", 0);
 }
 
 //
@@ -430,22 +466,26 @@ const compare_missing_dest_report =
 ;
 
 test "compare reports a destination that is not a database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setupDatabase(allocator, "cmd-d-compare-missing", "1-asset");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const missing = try std.fs.path.join(allocator, &.{ root, "missing" });
+    defer allocator.free(missing);
 
     const result = try runZig(allocator, environment, &.{ "compare", "--db", db, "--dest", missing, "--yes" });
     var normalized = try normalize(allocator, result, missing, "<missing>");
-    normalized.stdout = try maskRetainedSessionDir(allocator, normalized.stdout);
-    try expectResult(normalized, compare_missing_dest_report, "", 1);
+    const masked = try maskRetainedSessionDir(allocator, normalized.stdout);
+    allocator.free(normalized.stdout);
+    normalized.stdout = masked;
 
     // Nothing is compared, so the results are never printed.
     try std.testing.expect(std.mem.indexOf(u8, normalized.stdout, "Comparison Results") == null);
+    try expectResult(allocator, normalized, compare_missing_dest_report, "", 1);
 }
 
 //
@@ -462,16 +502,16 @@ const news_empty_report =
 ;
 
 test "news says the feed is empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-d-news-empty");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     // cliEnvironment writes a feed with no items and points PHOTOSPHERE_NEWS_URL at it, so no network is used.
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
-    try expectResult(try runZig(allocator, environment, &.{"news"}), news_empty_report, "", 0);
-    try expectResult(try runZig(allocator, environment, &.{ "-q", "news" }), news_empty_report, "", 0);
+    try expectResult(allocator, try runZig(allocator, environment, &.{"news"}), news_empty_report, "", 0);
+    try expectResult(allocator, try runZig(allocator, environment, &.{ "-q", "news" }), news_empty_report, "", 0);
 }
 
 //
@@ -480,20 +520,24 @@ test "news says the feed is empty" {
 const test_png_hash = "3d9d6f073e60a13e6706bec322b47615f76b594b17bd64495614996b995908d9";
 
 test "hash-cache show names the asset id of an entry added by add" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setupDatabase(allocator, "cmd-d-hash-cache-asset-id", "no-assets");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try isolatedCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const added = try runZig(allocator, environment, &.{ "add", "../../test/test.png", "--db", db, "--yes" });
+    defer added.deinit(allocator);
     try expectWhat(added, added.exitCode == 0, allocator, "adding a file to the database failed");
 
     const dirResult = try runZig(allocator, environment, &.{ "hash-cache", "dir", "--db", db });
+    defer dirResult.deinit(allocator);
     const location = dirResult.stdout[0 .. dirResult.stdout.len - 1];
     const shown = try runZig(allocator, environment, &.{ "hash-cache", "show", "--db", db, "--yes" });
+    defer shown.deinit(allocator);
     try expectWhat(shown, shown.exitCode == 0, allocator, "showing the hash cache failed");
 
     const expectedHead = try std.fmt.allocPrint(allocator,
@@ -507,6 +551,7 @@ test "hash-cache show names the asset id of an entry added by add" {
         \\
         \\
     , .{ db, location });
+    defer allocator.free(expectedHead);
     try expectWhat(shown, std.mem.startsWith(u8, shown.stdout, expectedHead), allocator, "the head of the hash cache report is not what it should be");
 
     // The entry is keyed by the path of the file add was given, and holds the hash add computed. The key is
@@ -517,7 +562,9 @@ test "hash-cache show names the asset id of an entry added by add" {
     // everywhere.
     const keySuffix = "test/test.png\n    Keyed by: file path\n";
     try expectWhat(shown, std.mem.indexOf(u8, shown.stdout, keySuffix) != null, allocator, "the hash cache entry is not keyed by the path add hashed");
-    try expectWhat(shown, std.mem.indexOf(u8, shown.stdout, try std.fmt.allocPrint(allocator, "\n    Hash: {s}\n", .{test_png_hash})) != null, allocator, "the hash cache entry does not hold the hash of the file");
+    const hashLine = try std.fmt.allocPrint(allocator, "\n    Hash: {s}\n", .{test_png_hash});
+    defer allocator.free(hashLine);
+    try expectWhat(shown, std.mem.indexOf(u8, shown.stdout, hashLine) != null, allocator, "the hash cache entry does not hold the hash of the file");
 
     // add records the id the new asset has in the database, where the entries the tools record do not have one,
     // and a single entry is counted in the singular.

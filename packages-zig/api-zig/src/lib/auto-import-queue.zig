@@ -42,6 +42,19 @@ pub const AutoImportQueue = struct {
     }
 
     //
+    // Frees the queue's own lists and the copies of the source ids it kept. The items themselves belong to the caller that
+    // offered them, so it does not free them. Call it when the queue is finished with.
+    //
+    pub fn deinit(self: *AutoImportQueue) void {
+        var sourceIds = self.queuedSourceIds.keyIterator();
+        while (sourceIds.next()) |sourceId| {
+            self.allocator.free(sourceId.*);
+        }
+        self.queuedSourceIds.deinit(self.allocator);
+        self.waiting.deinit(self.allocator);
+    }
+
+    //
     // Offers items to the queue. Returns how many were accepted; the rest were already queued.
     //
     pub fn addItems(self: *AutoImportQueue, items: []const IMediaItem) !usize {

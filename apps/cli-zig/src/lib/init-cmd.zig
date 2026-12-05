@@ -24,10 +24,13 @@ const process_argv = @import("process-argv.zig");
 const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const IStorage = storage_zig.storage.IStorage;
 const createStorage = storage_zig.storage_factory.createStorage;
+const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const pathJoin = storage_zig.storage_factory.pathJoin;
 const loadEncryptionKeysFromPem = encryption.key_utils.loadEncryptionKeysFromPem;
 const IDatabaseEntry = node_api.databases_config.IDatabaseEntry;
+const IDatabasesConfig = node_api.databases_config.IDatabasesConfig;
 const getDatabases = node_api.databases_config.getDatabases;
+const deinitDatabasesConfig = node_api.databases_config.deinitDatabasesConfig;
 const createMediaFileDatabase = node_api.media_file_database.createMediaFileDatabase;
 const loadSortIndexes = node_api.media_file_database.loadSortIndexes;
 const createMediaDatabase = node_api.media_file_database.createDatabase;
@@ -82,6 +85,7 @@ pub fn cpuCount(allocator: std.mem.Allocator, io: std.Io) !usize {
     var buffer: [4096]u8 = undefined;
     var reader = file.readerStreaming(io, &buffer);
     const stat = try reader.interface.allocRemaining(allocator, .unlimited);
+    defer allocator.free(stat);
     var count: usize = 0;
     var lines = std.mem.splitScalar(u8, stat, '\n');
     while (lines.next()) |line| {
@@ -108,27 +112,68 @@ fn jsonString(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
 //
 fn parseS3Credentials(allocator: std.mem.Allocator, json: []const u8) !IS3Credentials {
     // The last value of a repeated key is kept.
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, json, .{
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, json, .{
         .duplicate_field_behavior = .use_last,
     }) catch |err| {
         utils.errors.recordError("SyntaxError", "JSON Parse error: {s}", .{@errorName(err)});
         return error.Thrown;
     };
-    const object = switch (parsed) {
+    defer parsed.deinit();
+    const object = switch (parsed.value) {
         .object => |object| object,
         // `parsed.region` of null throws.
         .null => {
             utils.errors.recordError("TypeError", "null is not an object (evaluating 'parsed.region')", .{});
             return error.Thrown;
         },
-        else => return .{ .region = null, .accessKeyId = "", .secretAccessKey = "", .endpoint = null },
+        else => return .{
+            .region = null,
+            .accessKeyId = try allocator.dupe(u8, ""),
+            .secretAccessKey = try allocator.dupe(u8, ""),
+            .endpoint = null,
+        },
     };
     return .{
-        .region = jsonString(object, "region"),
-        .accessKeyId = jsonString(object, "accessKeyId") orelse "",
-        .secretAccessKey = jsonString(object, "secretAccessKey") orelse "",
-        .endpoint = jsonString(object, "endpoint"),
+        .region = if (jsonString(object, "region")) |region| try allocator.dupe(u8, region) else null,
+        .accessKeyId = try allocator.dupe(u8, jsonString(object, "accessKeyId") orelse ""),
+        .secretAccessKey = try allocator.dupe(u8, jsonString(object, "secretAccessKey") orelse ""),
+        .endpoint = if (jsonString(object, "endpoint")) |endpoint| try allocator.dupe(u8, endpoint) else null,
     };
+}
+
+//
+// Frees the strings of an IS3Credentials that parseS3Credentials returned.
+//
+pub fn deinitS3Credentials(allocator: std.mem.Allocator, credentials: IS3Credentials) void {
+    if (credentials.region) |region| {
+        allocator.free(region);
+    }
+    allocator.free(credentials.accessKeyId);
+    allocator.free(credentials.secretAccessKey);
+    if (credentials.endpoint) |endpoint| {
+        allocator.free(endpoint);
+    }
+}
+
+//
+// Frees the strings of an IDatabaseEntry the caller owns.
+//
+pub fn deinitDatabaseEntry(allocator: std.mem.Allocator, entry: IDatabaseEntry) void {
+    allocator.free(entry.name);
+    allocator.free(entry.description);
+    allocator.free(entry.path);
+    if (entry.origin) |origin| {
+        allocator.free(origin);
+    }
+    if (entry.s3Key) |s3Key| {
+        allocator.free(s3Key);
+    }
+    if (entry.encryptionKey) |key| {
+        allocator.free(key);
+    }
+    if (entry.geocodingKey) |key| {
+        allocator.free(key);
+    }
 }
 
 //
@@ -219,15 +264,20 @@ pub fn getDefaultS3Config(allocator: std.mem.Allocator, io: std.Io) !?IS3Credent
     if (accessKeyId.len > 0 and secretAccessKey.len > 0) {
         const region = process_env.getEnv("AWS_REGION") orelse "";
         return .{
-            .region = if (region.len > 0) region else "us-east-1",
-            .accessKeyId = accessKeyId,
-            .secretAccessKey = secretAccessKey,
-            .endpoint = process_env.getEnv("AWS_ENDPOINT_URL"),
+            .region = try allocator.dupe(u8, if (region.len > 0) region else "us-east-1"),
+            .accessKeyId = try allocator.dupe(u8, accessKeyId),
+            .secretAccessKey = try allocator.dupe(u8, secretAccessKey),
+            .endpoint = if (process_env.getEnv("AWS_ENDPOINT_URL")) |endpoint| try allocator.dupe(u8, endpoint) else null,
         };
     }
 
     const vault = try getVault(getDefaultVaultType());
     const secret = try vault.get(allocator, io, "default:s3") orelse return null;
+    defer {
+        allocator.free(secret.name);
+        allocator.free(secret.type);
+        allocator.free(secret.value);
+    }
     return try parseS3Credentials(allocator, secret.value);
 }
 
@@ -242,6 +292,8 @@ pub fn resolveGeocodingApiKey(allocator: std.mem.Allocator, io: std.Io, geocodin
         const vault = try getVault(getDefaultVaultType());
         const geocodingSecret = try vault.get(allocator, io, geocodingKeyName.?);
         if (geocodingSecret) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
             return secret.value;
         }
         return null;
@@ -249,7 +301,7 @@ pub fn resolveGeocodingApiKey(allocator: std.mem.Allocator, io: std.Io, geocodin
     const googleApiKey = process_env.getEnv("GOOGLE_API_KEY") orelse {
         return null;
     };
-    return utils.js_string.trim(googleApiKey);
+    return try allocator.dupe(u8, utils.js_string.trim(googleApiKey));
 }
 
 //
@@ -335,22 +387,30 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     }
 
     if (nonInteractive) {
-        log.err(try pc.red(allocator, "\u{2717} S3 credentials are required. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables, or run interactively to configure credentials."));
-        exit(io, log, 1);
+        const message = try pc.red(allocator, "\u{2717} S3 credentials are required. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables, or run interactively to configure credentials.");
+        defer allocator.free(message);
+        log.err(message);
+        exit(io, allocator, log, 1);
     }
 
-    log.info(try pc.yellow(allocator, "\nNo S3 credentials found."));
+    const noCredentials = try pc.yellow(allocator, "\nNo S3 credentials found.");
+    defer allocator.free(noCredentials);
+    log.info(noCredentials);
     const shouldConfigure = try confirm(allocator, io, .{
         .message = "Would you like to configure S3 credentials now?",
         .initialValue = true,
     });
 
     if (isCancel(shouldConfigure) or !shouldConfigure.value) {
-        log.err(try pc.red(allocator, "S3 credentials are required."));
-        exit(io, log, 1);
+        const message = try pc.red(allocator, "S3 credentials are required.");
+        defer allocator.free(message);
+        log.err(message);
+        exit(io, allocator, log, 1);
     }
 
-    log.info(try pc.cyan(allocator, "Your credentials will be stored securely in your OS keychain as 'default:s3'."));
+    const keychainNotice = try pc.cyan(allocator, "Your credentials will be stored securely in your OS keychain as 'default:s3'.");
+    defer allocator.free(keychainNotice);
+    log.info(keychainNotice);
 
     const endpoint = try text(allocator, io, .{
         .message = "S3 Endpoint URL (leave empty for AWS S3):",
@@ -359,7 +419,7 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(endpoint)) {
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const region = try text(allocator, io, .{
@@ -369,7 +429,7 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(region)) {
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const accessKeyId = try text(allocator, io, .{
@@ -378,7 +438,7 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(accessKeyId)) {
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const secretAccessKey = try password(allocator, io, .{
@@ -387,7 +447,7 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(secretAccessKey)) {
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     var credentials: IS3Credentials = .{
@@ -409,10 +469,12 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
         .secretAccessKey = credentials.secretAccessKey,
         .endpoint = credentials.endpoint,
     };
+    const storedJson = try std.json.Stringify.valueAlloc(allocator, stored, .{ .emit_null_optional_fields = false });
+    defer allocator.free(storedJson);
     try vault.set(allocator, io, .{
         .name = "default:s3",
         .type = "s3-credentials",
-        .value = try std.json.Stringify.valueAlloc(allocator, stored, .{ .emit_null_optional_fields = false }),
+        .value = storedJson,
     });
 
     return credentials;
@@ -420,17 +482,32 @@ pub fn configureS3IfNeeded(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
 
 //
 // Lists vault key names for all encryption keys stored in the vault.
+// The names and the list holding them are allocated with allocator, so the caller owns them and frees them.
 //
 pub fn getAvailableKeys(allocator: std.mem.Allocator, io: std.Io) ![]const []const u8 {
     const vault = try getVault(getDefaultVaultType());
     const secrets = try vault.list(allocator, io);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
     var names: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (names.items) |name| {
+            allocator.free(name);
+        }
+        names.deinit(allocator);
+    }
     for (secrets) |secret| {
         if (std.mem.eql(u8, secret.type, "encryption-key")) {
-            try names.append(allocator, secret.name);
+            try names.append(allocator, try allocator.dupe(u8, secret.name));
         }
     }
-    return names.items;
+    return names.toOwnedSlice(allocator);
 }
 
 //
@@ -438,13 +515,22 @@ pub fn getAvailableKeys(allocator: std.mem.Allocator, io: std.Io) ![]const []con
 //
 pub fn selectEncryptionKey(allocator: std.mem.Allocator, io: std.Io, log: ILog, message: []const u8) ![]const u8 {
     const keyNames = try getAvailableKeys(allocator, io);
+    defer {
+        for (keyNames) |keyName| {
+            allocator.free(keyName);
+        }
+        allocator.free(keyNames);
+    }
 
     if (keyNames.len == 0) {
-        try outro(io, try pc.red(allocator, "\u{2717} No encryption keys found.\n  Use \"psi secrets add\" to add a key or \"psi secrets import\" to import an existing key file."), .{});
-        exit(io, log, 1);
+        const noKeys = try pc.red(allocator, "\u{2717} No encryption keys found.\n  Use \"psi secrets add\" to add a key or \"psi secrets import\" to import an existing key file.");
+        defer allocator.free(noKeys);
+        try outro(io, noKeys, .{});
+        exit(io, allocator, log, 1);
     }
 
     var options: std.ArrayList(prompts.Option) = .empty;
+    defer options.deinit(allocator);
     for (keyNames) |name| {
         try options.append(allocator, .{
             .value = name,
@@ -457,10 +543,11 @@ pub fn selectEncryptionKey(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(selectedKey)) {
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
+    defer allocator.free(selectedKey.value);
 
-    return selectedKey.value;
+    return try allocator.dupe(u8, selectedKey.value);
 }
 
 //
@@ -497,6 +584,7 @@ fn validateKeyName(context: ?*anyopaque, value: ?[]const u8) ?[]const u8 {
 //
 fn generatePrivateKeyPem(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
     const keyPair = try generateKeyPair(allocator, io);
+    defer keyPair.deinit(allocator);
     return exportPrivateKey(allocator, keyPair.privateKey, .pem);
 }
 
@@ -511,14 +599,16 @@ pub fn promptForEncryption(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(wantEncryption)) {
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     if (!wantEncryption.value) {
         return .{};
     }
 
-    log.info(try pc.yellow(allocator, "\n\u{26A0}\u{FE0F} To encrypt your database you need a private key that you will have to keep safe and not lose\n   (otherwise you'll lose access to your encrypted database)"));
+    const encryptionWarning = try pc.yellow(allocator, "\n\u{26A0}\u{FE0F} To encrypt your database you need a private key that you will have to keep safe and not lose\n   (otherwise you'll lose access to your encrypted database)");
+    defer allocator.free(encryptionWarning);
+    log.info(encryptionWarning);
 
     // Ask how they want to handle the key
     const keyChoice = try select(allocator, io, .{
@@ -530,8 +620,9 @@ pub fn promptForEncryption(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     });
 
     if (isCancel(keyChoice)) {
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
+    defer allocator.free(keyChoice.value);
 
     if (std.mem.eql(u8, keyChoice.value, "existing")) {
         const selectedKey = try selectEncryptionKey(allocator, io, log, "Select an encryption key:");
@@ -546,11 +637,12 @@ pub fn promptForEncryption(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
         });
 
         if (isCancel(keyNameInput)) {
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
 
         const keyName = utils.js_string.trim(keyNameInput.value);
         const privateKeyPem = try generatePrivateKeyPem(allocator, io);
+        defer allocator.free(privateKeyPem);
 
         const vault = try getVault(getDefaultVaultType());
         try vault.set(allocator, io, .{
@@ -559,7 +651,11 @@ pub fn promptForEncryption(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
             .value = privateKeyPem,
         });
 
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Encryption key \"{s}\" stored.", .{keyName})));
+        const storedNotice = try std.fmt.allocPrint(allocator, "\u{2713} Encryption key \"{s}\" stored.", .{keyName});
+        defer allocator.free(storedNotice);
+        const greenNotice = try pc.green(allocator, storedNotice);
+        defer allocator.free(greenNotice);
+        log.info(greenNotice);
 
         return .{ .keyName = keyName, .generateKey = true };
     }
@@ -588,7 +684,7 @@ pub fn resolveKeyPems(allocator: std.mem.Allocator, io: std.Io, keyNames: ?[]con
             try pairs.append(allocator, keyPair);
         }
     }
-    return pairs.items;
+    return pairs.toOwnedSlice(allocator);
 }
 
 //
@@ -599,10 +695,17 @@ fn loadKeyPairFromVault(allocator: std.mem.Allocator, io: std.Io, keyName: []con
     const vault = try getVault(getDefaultVaultType());
     const secret = try vault.get(allocator, io, keyName) orelse return null;
     if (!std.mem.eql(u8, secret.type, "encryption-key")) {
+        allocator.free(secret.name);
+        allocator.free(secret.type);
+        allocator.free(secret.value);
         return null;
     }
+    allocator.free(secret.name);
+    allocator.free(secret.type);
     const privateKeyPem = secret.value;
+    errdefer allocator.free(privateKeyPem);
     const privateKeyObj = try createPrivateKey(allocator, privateKeyPem);
+    defer privateKeyObj.destroy(allocator);
     const publicKeyPem = try exportPublicKeyToPem(allocator, createPublicKey(privateKeyObj));
     return .{ .privateKeyPem = privateKeyPem, .publicKeyPem = publicKeyPem };
 }
@@ -614,6 +717,7 @@ fn buildAndStoreKeyPem(allocator: std.mem.Allocator, io: std.Io, keyName: []cons
     const vault = try getVault(getDefaultVaultType());
     try vault.set(allocator, io, .{ .name = keyName, .type = "encryption-key", .value = privateKeyPem });
     const privateKeyObj = try createPrivateKey(allocator, privateKeyPem);
+    defer privateKeyObj.destroy(allocator);
     const publicKeyPem = try exportPublicKeyToPem(allocator, createPublicKey(privateKeyObj));
     return .{ .privateKeyPem = privateKeyPem, .publicKeyPem = publicKeyPem };
 }
@@ -634,8 +738,10 @@ pub fn promptToAddKey(allocator: std.mem.Allocator, io: std.Io, keyName: []const
         return null;
     }
 
+    const addKeyMessage = try std.fmt.allocPrint(allocator, "Encryption key \"{s}\" was not found. How would you like to add it?", .{keyName});
+    defer allocator.free(addKeyMessage);
     const choice = try select(allocator, io, .{
-        .message = try std.fmt.allocPrint(allocator, "Encryption key \"{s}\" was not found. How would you like to add it?", .{keyName}),
+        .message = addKeyMessage,
         .options = &.{
             .{ .value = "paste", .label = "Paste PEM" },
             .{ .value = "import", .label = "Import from file" },
@@ -646,6 +752,7 @@ pub fn promptToAddKey(allocator: std.mem.Allocator, io: std.Io, keyName: []const
     if (isCancel(choice) or std.mem.eql(u8, choice.value, "cancel")) {
         return null;
     }
+    defer allocator.free(choice.value);
 
     if (std.mem.eql(u8, choice.value, "paste")) {
         const pem = try multiline(allocator, io, .{ .message = "Paste the private key PEM:" });
@@ -660,6 +767,7 @@ pub fn promptToAddKey(allocator: std.mem.Allocator, io: std.Io, keyName: []const
         if (isCancel(filePath)) {
             return null;
         }
+        defer allocator.free(filePath.value);
         const pem = try readPemFile(allocator, io, utils.js_string.trim(filePath.value));
         return try buildAndStoreKeyPem(allocator, io, keyName, pem);
     }
@@ -676,8 +784,10 @@ pub fn promptToGenerateOrAddKey(allocator: std.mem.Allocator, io: std.Io, keyNam
         return null;
     }
 
+    const addKeyMessage = try std.fmt.allocPrint(allocator, "Encryption key \"{s}\" was not found. How would you like to add it?", .{keyName});
+    defer allocator.free(addKeyMessage);
     const choice = try select(allocator, io, .{
-        .message = try std.fmt.allocPrint(allocator, "Encryption key \"{s}\" was not found. How would you like to add it?", .{keyName}),
+        .message = addKeyMessage,
         .options = &.{
             .{ .value = "generate", .label = "Generate a new key" },
             .{ .value = "paste", .label = "Paste PEM" },
@@ -689,6 +799,7 @@ pub fn promptToGenerateOrAddKey(allocator: std.mem.Allocator, io: std.Io, keyNam
     if (isCancel(choice) or std.mem.eql(u8, choice.value, "cancel")) {
         return null;
     }
+    defer allocator.free(choice.value);
 
     if (std.mem.eql(u8, choice.value, "generate")) {
         const privateKeyPem = try generatePrivateKeyPem(allocator, io);
@@ -708,6 +819,7 @@ pub fn promptToGenerateOrAddKey(allocator: std.mem.Allocator, io: std.Io, keyNam
         if (isCancel(filePath)) {
             return null;
         }
+        defer allocator.free(filePath.value);
         const pem = try readPemFile(allocator, io, utils.js_string.trim(filePath.value));
         return try buildAndStoreKeyPem(allocator, io, keyName, pem);
     }
@@ -760,64 +872,140 @@ pub const IResolvedDatabaseSecrets = struct {
 //
 // Resolves a --db value to a database entry from databases.json.
 // Tries exact path match first, then case-insensitive name match.
-// Returns undefined if no match is found (not an error - the value is treated as a raw path).
+// Returns null if no match is found (not an error - the value is treated as a raw path). The entry and
+// its strings are copied into allocator, so the caller owns them and frees them with deinitDatabaseEntry.
 // Errors if multiple entries match by name (ambiguous).
 //
 pub fn resolveDatabaseEntry(allocator: std.mem.Allocator, io: std.Io, log: ILog, dbValue: []const u8) !?IDatabaseEntry {
     const databases = try getDatabases(allocator, io);
+    var databasesConfig: IDatabasesConfig = .{ .databases = databases };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
 
     // Try exact path match first.
+    var matched: ?IDatabaseEntry = null;
     for (databases) |dbEntry| {
         if (std.mem.eql(u8, dbEntry.path, dbValue)) {
-            return dbEntry;
+            matched = dbEntry;
+            break;
         }
     }
 
     // Try case-insensitive name match.
-    var nameMatches: std.ArrayList(IDatabaseEntry) = .empty;
-    for (databases) |dbEntry| {
-        if (std.ascii.eqlIgnoreCase(dbEntry.name, dbValue)) {
-            try nameMatches.append(allocator, dbEntry);
+    if (matched == null) {
+        var nameMatches: std.ArrayList(IDatabaseEntry) = .empty;
+        defer nameMatches.deinit(allocator);
+        for (databases) |dbEntry| {
+            if (std.ascii.eqlIgnoreCase(dbEntry.name, dbValue)) {
+                try nameMatches.append(allocator, dbEntry);
+            }
+        }
+
+        if (nameMatches.items.len == 0) {
+            return null;
+        }
+
+        if (nameMatches.items.len > 1) {
+            const ambiguous = try std.fmt.allocPrint(allocator, "\u{2717} Ambiguous database name \"{s}\" \u{2014} matches {d} entries:", .{ dbValue, nameMatches.items.len });
+            defer allocator.free(ambiguous);
+            const redAmbiguous = try pc.red(allocator, ambiguous);
+            defer allocator.free(redAmbiguous);
+            log.err(redAmbiguous);
+            for (nameMatches.items) |match| {
+                const matchLine = try std.fmt.allocPrint(allocator, "  \u{2022} {s} \u{2192} {s}", .{ match.name, match.path });
+                defer allocator.free(matchLine);
+                log.err(matchLine);
+            }
+            exit(io, allocator, log, 1);
+        }
+
+        matched = nameMatches.items[0];
+    }
+
+    const found = matched.?;
+    var owned: IDatabaseEntry = undefined;
+    owned.name = try allocator.dupe(u8, found.name);
+    errdefer allocator.free(owned.name);
+    owned.description = try allocator.dupe(u8, found.description);
+    errdefer allocator.free(owned.description);
+    owned.path = try allocator.dupe(u8, found.path);
+    errdefer allocator.free(owned.path);
+    owned.origin = if (found.origin) |origin| try allocator.dupe(u8, origin) else null;
+    errdefer {
+        if (owned.origin) |origin| {
+            allocator.free(origin);
         }
     }
-
-    if (nameMatches.items.len == 0) {
-        return null;
-    }
-
-    if (nameMatches.items.len > 1) {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Ambiguous database name \"{s}\" \u{2014} matches {d} entries:", .{ dbValue, nameMatches.items.len })));
-        for (nameMatches.items) |match| {
-            log.err(try std.fmt.allocPrint(allocator, "  \u{2022} {s} \u{2192} {s}", .{ match.name, match.path }));
+    owned.s3Key = if (found.s3Key) |s3Key| try allocator.dupe(u8, s3Key) else null;
+    errdefer {
+        if (owned.s3Key) |s3Key| {
+            allocator.free(s3Key);
         }
-        exit(io, log, 1);
     }
-
-    return nameMatches.items[0];
+    owned.encryptionKey = if (found.encryptionKey) |key| try allocator.dupe(u8, key) else null;
+    errdefer {
+        if (owned.encryptionKey) |key| {
+            allocator.free(key);
+        }
+    }
+    owned.geocodingKey = if (found.geocodingKey) |key| try allocator.dupe(u8, key) else null;
+    errdefer {
+        if (owned.geocodingKey) |key| {
+            allocator.free(key);
+        }
+    }
+    return owned;
 }
 
 //
 // Returns registered database names whose edit distance from dbValue is within
 // the fuzzy threshold. Used to suggest alternatives in "No database found" errors.
+// The names and the list holding them are allocated with allocator, so the caller owns them and frees them.
 //
 pub fn findSimilarDatabaseNames(allocator: std.mem.Allocator, io: std.Io, dbValue: []const u8) ![]const []const u8 {
     const databases = try getDatabases(allocator, io);
+    var databasesConfig: IDatabasesConfig = .{ .databases = databases };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
     var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(allocator);
     for (databases) |dbEntry| {
         try names.append(allocator, dbEntry.name);
     }
-    return fuzzyMatch(allocator, dbValue, names.items);
+    // fuzzyMatch's result refers to the database names, which the config above frees, so the matches
+    // are copied into their own strings before they are returned.
+    const matches = try fuzzyMatch(allocator, dbValue, names.items);
+    defer allocator.free(matches);
+    var owned: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (owned.items) |ownedName| {
+            allocator.free(ownedName);
+        }
+        owned.deinit(allocator);
+    }
+    for (matches) |match| {
+        try owned.append(allocator, try allocator.dupe(u8, match));
+    }
+    return owned.toOwnedSlice(allocator);
 }
 
 //
 // Returns vault secret names whose edit distance from secretName is within the
 // fuzzy threshold. When type is provided only secrets of that type are considered.
 // Used to suggest alternatives in "No secret found" errors.
+// The names and the list holding them are allocated with allocator, so the caller owns them and frees them.
 //
 pub fn findSimilarSecretNames(allocator: std.mem.Allocator, io: std.Io, secretName: []const u8, @"type": ?[]const u8) ![]const []const u8 {
     const vault = try getVault(getDefaultVaultType());
     const secrets = try vault.list(allocator, io);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
     var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(allocator);
     for (secrets) |secret| {
         if (@"type") |secretType| {
             if (!std.mem.eql(u8, secret.type, secretType)) {
@@ -826,7 +1014,19 @@ pub fn findSimilarSecretNames(allocator: std.mem.Allocator, io: std.Io, secretNa
         }
         try names.append(allocator, secret.name);
     }
-    return fuzzyMatch(allocator, secretName, names.items);
+    const matches = try fuzzyMatch(allocator, secretName, names.items);
+    defer allocator.free(matches);
+    var owned: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (owned.items) |ownedName| {
+            allocator.free(ownedName);
+        }
+        owned.deinit(allocator);
+    }
+    for (matches) |match| {
+        try owned.append(allocator, try allocator.dupe(u8, match));
+    }
+    return owned.toOwnedSlice(allocator);
 }
 
 //
@@ -850,6 +1050,11 @@ pub fn resolveSecretsFromEntry(allocator: std.mem.Allocator, io: std.Io, entry: 
         const vault = try getVault(getDefaultVaultType());
         const s3Secret = try vault.get(allocator, io, entry.s3Key.?);
         if (s3Secret) |secret| {
+            defer {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
             result.s3Config = try parseS3Credentials(allocator, secret.value);
         }
     }
@@ -985,19 +1190,56 @@ pub fn jsNumber(textValue: []const u8) f64 {
 const MAX_CONCURRENT_CHILD_TASKS = 10;
 
 //
-// The task types the workers run: every task handler of the application. Each task that runs ImageMagick or FFmpeg makes the tools
-// built into the program on its own thread.
+// Registers the media source builders the CLI serves on the task's thread. The CLI has no native app, so it serves folders only.
 //
-const task_types = node_api.task_handlers.taskEntries(media_tools.ThreadTools, registerMediaSources);
+fn registerMediaSources(_: ziggy.task_runner.TaskServices) anyerror!void {
+    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
+}
 
 //
-// Registers, on a task's thread before the task runs, the builders of the media sources an import reads (initTaskHandlers in
-// TypeScript).
+// The task types the workers run: every task handler of the application. Each task that runs ImageMagick or FFmpeg makes the tools
+// built into the program on its own thread, and each registers the media sources it serves on its thread first.
 //
-fn registerMediaSources(context: task_queue.types.ITaskContext) anyerror!void {
-    _ = context;
-    try node_api.task_handlers.registerMediaSourceBuilders();
-}
+const task_types = blk: {
+    const entries = [_]ziggy.task_runner.TaskHandlerEntry{
+    // Does nothing but take a while, so the job manager can be driven from the developer section of the sidebar without staging a
+    // database first.
+    .{ .name = "verify-file", .handler = node_api.verify_worker.verifyFileHandler },
+    .{ .name = "load-assets", .handler = node_api.load_assets_worker.loadAssetsHandler },
+    .{ .name = "prefetch-database", .handler = node_api.prefetch_database_worker.prefetchDatabaseHandler },
+    .{ .name = "sync-database", .handler = node_api.sync_database_worker.syncDatabaseHandler },
+    .{ .name = "replicate-database", .handler = node_api.replicate_database_worker.replicateDatabaseHandler },
+    .{ .name = "save-asset", .handler = node_api.save_asset_worker.saveAssetHandler },
+    .{ .name = "save-assets-batch", .handler = node_api.save_assets_batch_worker.saveAssetsBatchHandler },
+    .{ .name = "create-database", .handler = node_api.create_database_worker.createDatabaseHandler },
+    .{ .name = "create-default-database", .handler = node_api.create_default_database_worker.createDefaultDatabaseHandler },
+    .{ .name = "import-assets", .handler = node_api.import_assets_worker.importAssetsHandler },
+    .{ .name = "get-database-summary", .handler = node_api.get_database_summary_worker.getDatabaseSummaryHandler },
+    .{ .name = "get-import-record", .handler = node_api.get_import_record_worker.getImportRecordHandler },
+    .{ .name = "set-database-origin", .handler = node_api.set_database_origin_worker.setDatabaseOriginHandler },
+    .{ .name = "move-assets", .handler = node_api.move_assets_worker.moveAssetsHandler },
+    .{ .name = "receive-share", .handler = node_api.lan_share_worker.receiveShareHandler },
+    .{ .name = "find-receiver", .handler = node_api.lan_share_worker.findReceiverHandler },
+    .{ .name = "send-payload", .handler = node_api.lan_share_worker.sendPayloadHandler },
+    .{ .name = "check-database-exists", .handler = node_api.check_database_exists_worker.checkDatabaseExistsHandler },
+    .{ .name = "evict-originals", .handler = node_api.evict_originals_worker.evictOriginalsHandler },
+    .{ .name = "cleanup-sources", .handler = node_api.cleanup_sources_worker.cleanupSourcesHandler },
+    .{ .name = "consolidate-database", .handler = node_api.consolidate_database_worker.consolidateDatabaseHandler },
+    .{ .name = "reset-app-storage", .handler = node_api.reset_app_storage_worker.resetAppStorageHandler },
+    .{ .name = "check-file", .handler = node_api.check_worker.checkFileHandler },
+    .{ .name = "upload-asset", .handler = node_api.upload_asset_worker.uploadAssetHandler },
+    .{ .name = "hash-file", .handler = node_api.hash_file_worker.hashFileHandler },
+    };
+    var wrapped: [entries.len]ziggy.task_runner.TaskHandlerEntry = undefined;
+    for (entries, 0..) |entry, index| {
+        wrapped[index] = .{
+            .name = entry.name,
+            .handler = node_api.media_source_registry.withMediaSources(registerMediaSources, entry.handler),
+            .kind = entry.kind,
+        };
+    }
+    break :blk wrapped;
+};
 
 //
 // Converts the --workers value, or the CPU count, to the most workers the pool may start. The value is a JavaScript number, and the
@@ -1053,23 +1295,27 @@ const ICleanupContext = struct {
 // Termination callback: shuts down the worker pool, then deletes the session temporary directory on
 // success or reports that it was retained on failure.
 //
-fn cleanupOnTermination(context: ?*anyopaque, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
+fn cleanupOnTermination(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
     const cleanup: *ICleanupContext = @ptrCast(@alignCast(context.?));
-    cleanup.workerPool.stopWorkers(io);
-    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    defer allocator.destroy(cleanup);
+    cleanup.workerPool.stopWorkers(io, allocator);
     if (exitCode == 0) {
         // Successful exit - clean up temp directory
         std.Io.Dir.cwd().deleteTree(io, cleanup.sessionTempDir) catch |err| {
-            log.exception(try std.fmt.allocPrint(allocator, "Failed to clean up temporary directory {s}", .{cleanup.sessionTempDir}), err);
+            const message = try std.fmt.allocPrint(allocator, "Failed to clean up temporary directory {s}", .{cleanup.sessionTempDir});
+            defer allocator.free(message);
+            log.exception(message, err);
             return;
         };
-        log.verbose(try std.fmt.allocPrint(allocator, "Cleaned up temporary directory \"{s}\"", .{cleanup.sessionTempDir}));
+        const message = try std.fmt.allocPrint(allocator, "Cleaned up temporary directory \"{s}\"", .{cleanup.sessionTempDir});
+        defer allocator.free(message);
+        log.verbose(message);
     }
     else {
         // Error exit - retain temp directory for inspection
-        log.info(try std.fmt.allocPrint(allocator, "Temporary files retained for inspection: {s}", .{cleanup.sessionTempDir}));
+        const message = try std.fmt.allocPrint(allocator, "Temporary files retained for inspection: {s}", .{cleanup.sessionTempDir});
+        defer allocator.free(message);
+        log.info(message);
     }
 }
 
@@ -1079,6 +1325,13 @@ fn cleanupOnTermination(context: ?*anyopaque, io: std.Io, log: ILog, exitCode: u
 // Everything is allocated with the allocator, which must live until the process exits.
 // mediaTools is the ImageMagick and FFmpeg built into the program, which must also live until the process exits.
 //
+//
+// Frees the shared hash caches a worker thread loaded, before its thread allocator ends.
+//
+fn forgetWorkerThreadHashCaches(allocator: std.mem.Allocator) void {
+    node_api.hash_cache.forgetSharedHashCaches(allocator);
+}
+
 pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaTools: *media_tools.MediaTools, options: IBaseCommandOptions) !ICommandContext {
     // The S3 library and Winsock start once, here on the main thread, before any worker does, so no lock guards their start.
     storage_zig.s3_client.startLibrary();
@@ -1111,9 +1364,13 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
     const sessionId = if (options.sessionId != null and options.sessionId.?.len > 0) options.sessionId.? else try uuidGenerator.generate(allocator, io);
 
     // Create a session temporary directory for this command execution
-    const sessionTempDir = try node_utils.path.join(allocator, &.{ try getProcessTmpDir(allocator, io), "photosphere", sessionId });
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    const sessionTempDir = try node_utils.path.join(allocator, &.{ processTmpDir, "photosphere", sessionId });
     try std.Io.Dir.cwd().createDirPath(io, sessionTempDir);
-    log.verbose(try std.fmt.allocPrint(allocator, "Created temporary directory for command session: \"{s}\"", .{sessionTempDir}));
+    const createdMessage = try std.fmt.allocPrint(allocator, "Created temporary directory for command session: \"{s}\"", .{sessionTempDir});
+    defer allocator.free(createdMessage);
+    log.verbose(createdMessage);
 
     // Worker pool defaults to number of CPUs if not specified
     //
@@ -1135,6 +1392,7 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
             .configPath = config_file_path,
             .statePath = state_file_path,
         },
+        .on_worker_end = forgetWorkerThreadHashCaches,
         .on_log = try worker_log.logHandler(allocator, log, options.tools orelse false),
         .task_timeout_ms = utils.sleep.setTimeoutDelay(timeout),
     });
@@ -1154,7 +1412,10 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
     };
 
     // Register cleanup handler for termination
+    // The termination callbacks are always invoked with the page allocator (see node-utils termination), so the
+    // context they free is allocated with it too.
     const cleanup = try allocator.create(ICleanupContext);
+    errdefer allocator.destroy(cleanup);
     cleanup.* = .{ .workerPool = workerPool, .sessionTempDir = sessionTempDir };
     try registerTerminationCallback(io, .{ .context = cleanup, .function = cleanupOnTermination });
 
@@ -1200,6 +1461,27 @@ pub const IInitResult = struct {
     // S3 credentials resolved from the database entry's linked shared secret.
     //
     s3Config: ?IS3Credentials = null,
+
+    //
+    // The storage objects behind assetStorage and rawAssetStorage. They are owned here so the caller
+    // can free them when it closes the database.
+    //
+    createdStorage: ICreateStorageResult,
+
+    //
+    // Frees the database, the storage objects and the S3 credentials this result owns. The caller uses
+    // neither the database nor its storages afterwards.
+    //
+    pub fn deinit(self: *IInitResult, allocator: std.mem.Allocator) void {
+        self.bsonDatabase.deinit();
+        self.createdStorage.deinit(allocator);
+        if (self.geocodingKeyName) |geocodingKeyName| {
+            allocator.free(geocodingKeyName);
+        }
+        if (self.s3Config) |s3Config| {
+            deinitS3Credentials(allocator, s3Config);
+        }
+    }
 };
 
 //
@@ -1207,10 +1489,17 @@ pub const IInitResult = struct {
 //
 fn didYouMeanList(allocator: std.mem.Allocator, similarNames: []const []const u8) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(allocator);
     for (similarNames) |similarName| {
-        try lines.append(allocator, try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{try pc.cyan(allocator, similarName)}));
+        const cyanName = try pc.cyan(allocator, similarName);
+        defer allocator.free(cyanName);
+        try lines.append(allocator, try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{cyanName}));
     }
-    return std.mem.join(allocator, "\n", lines.items);
+    const joined = try std.mem.join(allocator, "\n", lines.items);
+    for (lines.items) |line| {
+        allocator.free(line);
+    }
+    return joined;
 }
 
 //
@@ -1244,15 +1533,43 @@ pub fn loadDatabase(
     // This allows --db to accept a database name in addition to a path.
     var resolvedSecrets: ?IResolvedDatabaseSecrets = null;
     const matchedEntry = try resolveDatabaseEntry(allocator, io, log, dbDir);
+    // The matched entry is owned. Its path is kept when it becomes the returned databaseDir, and its
+    // geocoding key name is kept when it is returned in the result; every other string is freed here.
+    var keepMatchedPath = false;
+    var keepMatchedGeocodingKey = false;
+    defer if (matchedEntry) |entry| {
+        allocator.free(entry.name);
+        allocator.free(entry.description);
+        if (!keepMatchedPath) {
+            allocator.free(entry.path);
+        }
+        if (entry.origin) |origin| {
+            allocator.free(origin);
+        }
+        if (entry.s3Key) |s3Key| {
+            allocator.free(s3Key);
+        }
+        if (entry.encryptionKey) |key| {
+            allocator.free(key);
+        }
+        if (!keepMatchedGeocodingKey) {
+            if (entry.geocodingKey) |geocodingKey| {
+                allocator.free(geocodingKey);
+            }
+        }
+    };
     if (matchedEntry) |entry| {
         // If matched by name (dbDir doesn't equal the entry's path), use the entry's path.
         if (!std.mem.eql(u8, entry.path, dbDir)) {
             dbDir = entry.path;
+            keepMatchedPath = true;
         }
         resolvedSecrets = try resolveSecretsFromEntry(allocator, io, entry);
+        keepMatchedGeocodingKey = resolvedSecrets != null and resolvedSecrets.?.geocodingKeyName != null;
     }
 
     const metaPath = try pathJoin(allocator, &.{ dbDir, ".db" });
+    defer allocator.free(metaPath);
 
     if (std.mem.startsWith(u8, dbDir, "s3:") or std.mem.startsWith(u8, metaPath, "s3:")) {
         const hasS3Config = if (resolvedSecrets) |secrets| secrets.s3Config != null else false;
@@ -1263,24 +1580,40 @@ pub fn loadDatabase(
 
     var keyName = options.key;
     var keyPems: []const IEncryptionKeyPem = &.{};
+    var keyPemsOwned = false;
+    defer if (keyPemsOwned) {
+        for (keyPems) |keyPem| {
+            allocator.free(keyPem.privateKeyPem);
+            allocator.free(keyPem.publicKeyPem);
+        }
+        allocator.free(keyPems);
+    };
 
     if (keyName != null and keyName.?.len > 0) {
         // Explicit --key overrides any resolved keys.
         keyPems = try resolveKeyPemsWithPrompt(allocator, io, keyName, nonInteractive, false);
+        keyPemsOwned = keyPems.len > 0;
         if (keyPems.len == 0) {
-            try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.\n  Use \"psi secrets list\" to see available keys.", .{keyName.?})), .{});
-            exit(io, log, 1);
+            const notFound = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.\n  Use \"psi secrets list\" to see available keys.", .{keyName.?});
+            defer allocator.free(notFound);
+            const redNotFoundKey = try pc.red(allocator, notFound);
+            defer allocator.free(redNotFoundKey);
+            try outro(io, redNotFoundKey, .{});
+            exit(io, allocator, log, 1);
         }
     }
 
-    var storageOptions = (try loadEncryptionKeysFromPem(allocator, keyPems)).options;
+    var loadedKeys = try loadEncryptionKeysFromPem(allocator, keyPems);
+    defer loadedKeys.deinit(allocator);
+    var storageOptions = loadedKeys.options;
 
     const resolvedS3Config: ?IS3Credentials = if (resolvedSecrets) |secrets| secrets.s3Config else null;
     const s3Config = resolvedS3Config orelse (if (std.mem.startsWith(u8, dbDir, "s3:")) try getDefaultS3Config(allocator, io) else null);
     // The empty base directory resolves a relative dbDir against the working directory, as every path on the command line is.
-    const created = try createStorage(allocator, io, "", dbDir, s3Config, storageOptions);
+    var created = try createStorage(allocator, io, "", dbDir, s3Config, storageOptions);
+    errdefer created.deinit(allocator);
     var assetStorage = created.storage;
-    const rawAssetStorage = created.rawStorage;
+    var rawAssetStorage = created.rawStorage;
 
     //
     // Check that the files tree exists (.db/files.dat or legacy .db/tree.dat).
@@ -1288,20 +1621,40 @@ pub fn loadDatabase(
     const hasFilesDat = try assetStorage.fileExists(allocator, io, ".db/files.dat");
     const hasTreeDat = try assetStorage.fileExists(allocator, io, ".db/tree.dat");
     if (!hasFilesDat and !hasTreeDat) {
-        var notFoundMessage = try std.mem.concat(allocator, u8, &.{
-            try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} No database found at: {s}\n  The database directory must contain a \".db\" folder with files.dat or tree.dat.", .{try pc.cyan(allocator, dbDir)})),
-            try std.fmt.allocPrint(allocator, "\n\nTo create a new database at this directory, use:\n  {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi init --db {s}", .{dbDir}))}),
-        });
+        const cyanDbDir = try pc.cyan(allocator, dbDir);
+        defer allocator.free(cyanDbDir);
+        const notFoundText = try std.fmt.allocPrint(allocator, "\u{2717} No database found at: {s}\n  The database directory must contain a \".db\" folder with files.dat or tree.dat.", .{cyanDbDir});
+        defer allocator.free(notFoundText);
+        const redNotFound = try pc.red(allocator, notFoundText);
+        defer allocator.free(redNotFound);
+        const initCommand = try std.fmt.allocPrint(allocator, "psi init --db {s}", .{dbDir});
+        defer allocator.free(initCommand);
+        const cyanInitCommand = try pc.cyan(allocator, initCommand);
+        defer allocator.free(cyanInitCommand);
+        const initHint = try std.fmt.allocPrint(allocator, "\n\nTo create a new database at this directory, use:\n  {s}", .{cyanInitCommand});
+        defer allocator.free(initHint);
+        var notFoundMessage = try std.mem.concat(allocator, u8, &.{ redNotFound, initHint });
+        defer allocator.free(notFoundMessage);
 
         if (matchedEntry == null) {
             const similarNames = try findSimilarDatabaseNames(allocator, io, dbDir);
+            defer {
+                for (similarNames) |similarName| {
+                    allocator.free(similarName);
+                }
+                allocator.free(similarNames);
+            }
             if (similarNames.len > 0) {
-                notFoundMessage = try std.fmt.allocPrint(allocator, "{s}\n\nDid you mean:\n{s}", .{ notFoundMessage, try didYouMeanList(allocator, similarNames) });
+                const didYouMean = try didYouMeanList(allocator, similarNames);
+                defer allocator.free(didYouMean);
+                const replaced = try std.fmt.allocPrint(allocator, "{s}\n\nDid you mean:\n{s}", .{ notFoundMessage, didYouMean });
+                allocator.free(notFoundMessage);
+                notFoundMessage = replaced;
             }
         }
 
         try outro(io, notFoundMessage, .{});
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     if (!allowOlderVersions) {
@@ -1312,8 +1665,12 @@ pub fn loadDatabase(
         const treePath = if (hasFilesDat) ".db/files.dat" else ".db/tree.dat";
         const databaseVersion = loadTreeVersion(allocator, io, log, treePath, assetStorage);
         if (databaseVersion != null and databaseVersion.? != 0 and databaseVersion.? < CURRENT_DATABASE_VERSION) {
-            try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Database version {d} is outdated. Current version is {d}. Please run 'psi upgrade' to upgrade your database.", .{ databaseVersion.?, CURRENT_DATABASE_VERSION })), .{});
-            exit(io, log, 1);
+            const outdated = try std.fmt.allocPrint(allocator, "\u{2717} Database version {d} is outdated. Current version is {d}. Please run 'psi upgrade' to upgrade your database.", .{ databaseVersion.?, CURRENT_DATABASE_VERSION });
+            defer allocator.free(outdated);
+            const redOutdated = try pc.red(allocator, outdated);
+            defer allocator.free(redOutdated);
+            try outro(io, redOutdated, .{});
+            exit(io, allocator, log, 1);
         }
     }
 
@@ -1326,43 +1683,95 @@ pub fn loadDatabase(
             if (encryptionKeyName) |resolvedKeyName| {
                 // Lazy fetch: the database is confirmed encrypted, so retrieve the key from vault now.
                 keyPems = try resolveKeyPems(allocator, io, resolvedKeyName);
+                keyPemsOwned = keyPems.len > 0;
                 if (keyPems.len == 0) {
-                    try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.\n  Use \"psi secrets list\" to see available keys.", .{resolvedKeyName})), .{});
+                    const notFound = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.\n  Use \"psi secrets list\" to see available keys.", .{resolvedKeyName});
+                    defer allocator.free(notFound);
+                    const redNotFoundKey = try pc.red(allocator, notFound);
+                    defer allocator.free(redNotFoundKey);
+                    try outro(io, redNotFoundKey, .{});
                     const similarKeyNames = try findSimilarKeyNames(allocator, io, resolvedKeyName);
-                    if (similarKeyNames.len > 0) {
-                        log.info(try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{try didYouMeanList(allocator, similarKeyNames)}));
+                    defer {
+                        for (similarKeyNames) |similarKeyName| {
+                            allocator.free(similarKeyName);
+                        }
+                        allocator.free(similarKeyNames);
                     }
-                    exit(io, log, 1);
+                    if (similarKeyNames.len > 0) {
+                        const suggestions = try didYouMeanList(allocator, similarKeyNames);
+                        defer allocator.free(suggestions);
+                        const suggestionLine = try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{suggestions});
+                        defer allocator.free(suggestionLine);
+                        log.info(suggestionLine);
+                    }
+                    exit(io, allocator, log, 1);
                 }
 
-                storageOptions = (try loadEncryptionKeysFromPem(allocator, keyPems)).options;
+                const newLoadedKeys = try loadEncryptionKeysFromPem(allocator, keyPems);
+                loadedKeys.deinit(allocator);
+                loadedKeys = newLoadedKeys;
+                storageOptions = loadedKeys.options;
 
-                assetStorage = (try createStorage(allocator, io, "", dbDir, s3Config, storageOptions)).storage;
+                const newCreated = try createStorage(allocator, io, "", dbDir, s3Config, storageOptions);
+                created.deinit(allocator);
+                created = newCreated;
+                assetStorage = created.storage;
+                rawAssetStorage = created.rawStorage;
             }
             else if (nonInteractive) {
-                try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} This database is encrypted and requires a private key to access.\n  Please provide the key name using the --key option.\n\nExample:\n    {s}", .{try pc.cyan(allocator, "psi <command> --key my-photos")})), .{});
-                exit(io, log, 1);
+                const keyExample = try pc.cyan(allocator, "psi <command> --key my-photos");
+                defer allocator.free(keyExample);
+                const encrypted = try std.fmt.allocPrint(allocator, "\u{2717} This database is encrypted and requires a private key to access.\n  Please provide the key name using the --key option.\n\nExample:\n    {s}", .{keyExample});
+                defer allocator.free(encrypted);
+                const redEncrypted = try pc.red(allocator, encrypted);
+                defer allocator.free(redEncrypted);
+                try outro(io, redEncrypted, .{});
+                exit(io, allocator, log, 1);
             }
             else {
-                log.info(try pc.yellow(allocator, "This database is encrypted and requires a private key to access."));
+                const needsKey = try pc.yellow(allocator, "This database is encrypted and requires a private key to access.");
+                defer allocator.free(needsKey);
+                log.info(needsKey);
 
                 const selectedKeyName = try selectEncryptionKey(allocator, io, log, "Select the encryption key for this database:");
                 keyName = selectedKeyName;
                 options.key = keyName;
 
                 keyPems = try resolveKeyPems(allocator, io, keyName);
+                keyPemsOwned = keyPems.len > 0;
                 if (keyPems.len == 0) {
-                    try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.", .{keyName.?})), .{});
+                    const notFound = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found.", .{keyName.?});
+                    defer allocator.free(notFound);
+                    const redNotFoundKey = try pc.red(allocator, notFound);
+                    defer allocator.free(redNotFoundKey);
+                    try outro(io, redNotFoundKey, .{});
                     const similarKeyNames = try findSimilarKeyNames(allocator, io, keyName.?);
-                    if (similarKeyNames.len > 0) {
-                        log.info(try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{try didYouMeanList(allocator, similarKeyNames)}));
+                    defer {
+                        for (similarKeyNames) |similarKeyName| {
+                            allocator.free(similarKeyName);
+                        }
+                        allocator.free(similarKeyNames);
                     }
-                    exit(io, log, 1);
+                    if (similarKeyNames.len > 0) {
+                        const suggestions = try didYouMeanList(allocator, similarKeyNames);
+                        defer allocator.free(suggestions);
+                        const suggestionLine = try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{suggestions});
+                        defer allocator.free(suggestionLine);
+                        log.info(suggestionLine);
+                    }
+                    exit(io, allocator, log, 1);
                 }
 
-                storageOptions = (try loadEncryptionKeysFromPem(allocator, keyPems)).options;
+                const newLoadedKeys = try loadEncryptionKeysFromPem(allocator, keyPems);
+                loadedKeys.deinit(allocator);
+                loadedKeys = newLoadedKeys;
+                storageOptions = loadedKeys.options;
 
-                assetStorage = (try createStorage(allocator, io, "", dbDir, s3Config, storageOptions)).storage;
+                const newCreated = try createStorage(allocator, io, "", dbDir, s3Config, storageOptions);
+                created.deinit(allocator);
+                created = newCreated;
+                assetStorage = created.storage;
+                rawAssetStorage = created.rawStorage;
             }
         }
     }
@@ -1388,6 +1797,7 @@ pub fn loadDatabase(
         .metadataCollection = database.metadataCollection,
         .geocodingKeyName = if (resolvedSecrets) |secrets| secrets.geocodingKeyName else null,
         .s3Config = s3Config,
+        .createdStorage = created,
     };
 }
 
@@ -1409,7 +1819,10 @@ pub fn createDatabase(
 
     // Log the command being executed
     const command = try std.mem.join(allocator, " ", process_argv.userArgs());
-    log.verbose(try std.fmt.allocPrint(allocator, "Executing command: {s}", .{command}));
+    defer allocator.free(command);
+    const executingMessage = try std.fmt.allocPrint(allocator, "Executing command: {s}", .{command});
+    defer allocator.free(executingMessage);
+    log.verbose(executingMessage);
 
     var dbDir: []const u8 = undefined;
     if (dbDirOption) |value| {
@@ -1443,6 +1856,7 @@ pub fn createDatabase(
     }
 
     const metaPath = try pathJoin(allocator, &.{ dbDir, ".db" });
+    defer allocator.free(metaPath);
 
     // S3 credentials registered against this database in the database list, when it is already
     // registered there. Resolved once here and reused when the storage is created below.
@@ -1455,6 +1869,7 @@ pub fn createDatabase(
         // to configureS3IfNeeded, which only knows about the AWS_* environment variables and the
         // shared 'default:s3' keychain entry.
         const matchedEntry = try resolveDatabaseEntry(allocator, io, log, dbDir);
+        defer if (matchedEntry) |entry| deinitDatabaseEntry(allocator, entry);
         if (matchedEntry) |entry| {
             resolvedSecrets = try resolveSecretsFromEntry(allocator, io, entry);
         }
@@ -1466,6 +1881,14 @@ pub fn createDatabase(
 
     // Load encryption key pair from vault
     var keyPems: []const IEncryptionKeyPem = &.{};
+    var keyPemsOwned = false;
+    defer if (keyPemsOwned) {
+        for (keyPems) |keyPem| {
+            allocator.free(keyPem.privateKeyPem);
+            allocator.free(keyPem.publicKeyPem);
+        }
+        allocator.free(keyPems);
+    };
     var publicKeyPemForMarker: ?[]const u8 = null;
 
     if (options.base.key != null and options.base.key.?.len > 0) {
@@ -1474,6 +1897,7 @@ pub fn createDatabase(
         if (pair == null) {
             if (options.generateKey orelse false) {
                 const keyPair = try generateKeyPair(allocator, io);
+                defer keyPair.deinit(allocator);
                 const privateKeyPem = try exportPrivateKey(allocator, keyPair.privateKey, .pem);
                 const vault = try getVault(getDefaultVaultType());
                 try vault.set(allocator, io, .{
@@ -1487,8 +1911,12 @@ pub fn createDatabase(
             else {
                 const newPair = try promptToGenerateOrAddKey(allocator, io, keyName, nonInteractive);
                 if (newPair == null) {
-                    try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found in vault.", .{keyName})), .{});
-                    exit(io, log, 1);
+                    const notFound = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found in vault.", .{keyName});
+                    defer allocator.free(notFound);
+                    const redNotFoundKey = try pc.red(allocator, notFound);
+                    defer allocator.free(redNotFoundKey);
+                    try outro(io, redNotFoundKey, .{});
+                    exit(io, allocator, log, 1);
                 }
                 else {
                     pair = newPair;
@@ -1497,11 +1925,13 @@ pub fn createDatabase(
         }
         if (pair) |keyPair| {
             keyPems = try allocator.dupe(IEncryptionKeyPem, &.{keyPair});
+            keyPemsOwned = true;
             publicKeyPemForMarker = keyPair.publicKeyPem;
         }
     }
 
-    const loaded = try loadEncryptionKeysFromPem(allocator, keyPems);
+    var loaded = try loadEncryptionKeysFromPem(allocator, keyPems);
+    defer loaded.deinit(allocator);
     const storageOptions = loaded.options;
     const isEncrypted = loaded.isEncrypted;
 
@@ -1522,13 +1952,25 @@ pub fn createDatabase(
 
     // Check the requested directory is empty or non-existent using the storage interface.
     if (!try assetStorage.isEmpty(allocator, io, "/")) {
-        try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} The directory {s} is not empty or already contains a database.\n  Please choose an empty directory or a non-existent one.", .{try pc.cyan(allocator, dbDir)})), .{});
-        exit(io, log, 1);
+        const cyanDbDir = try pc.cyan(allocator, dbDir);
+        defer allocator.free(cyanDbDir);
+        const notEmpty = try std.fmt.allocPrint(allocator, "\u{2717} The directory {s} is not empty or already contains a database.\n  Please choose an empty directory or a non-existent one.", .{cyanDbDir});
+        defer allocator.free(notEmpty);
+        const redNotEmpty = try pc.red(allocator, notEmpty);
+        defer allocator.free(redNotEmpty);
+        try outro(io, redNotEmpty, .{});
+        exit(io, allocator, log, 1);
     }
 
     if (!try assetStorage.isEmpty(allocator, io, ".db")) {
-        try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} The metadata directory {s} is not empty or already contains a database.\n  Please choose an empty directory or a non-existent one.", .{try pc.cyan(allocator, metaPath)})), .{});
-        exit(io, log, 1);
+        const cyanMetaPath = try pc.cyan(allocator, metaPath);
+        defer allocator.free(cyanMetaPath);
+        const notEmpty = try std.fmt.allocPrint(allocator, "\u{2717} The metadata directory {s} is not empty or already contains a database.\n  Please choose an empty directory or a non-existent one.", .{cyanMetaPath});
+        defer allocator.free(notEmpty);
+        const redNotEmpty = try pc.red(allocator, notEmpty);
+        defer allocator.free(redNotEmpty);
+        try outro(io, redNotEmpty, .{});
+        exit(io, allocator, log, 1);
     }
 
     // Create database instance (v6 layout: BSON under .db/bson)
@@ -1549,5 +1991,7 @@ pub fn createDatabase(
         .bsonDatabase = database.bsonDatabase,
         .sessionId = sessionId,
         .metadataCollection = database.metadataCollection,
+        .s3Config = s3Config,
+        .createdStorage = created,
     };
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const android_libc = @import("packages-zig/android-libc.zig");
 const apple_sdk = @import("packages-zig/apple-sdk.zig");
 const translate_target = @import("packages-zig/translate-target.zig");
@@ -94,14 +95,19 @@ const packages = [_]IPackage{
         .link_libc = false,
     },
     .{
+        .name = "media-tools-zig",
+        .dependencies = &.{ "utils-zig", "node-utils-zig" },
+        .link_libc = true,
+    },
+    .{
         .name = "node-api-zig",
-        .dependencies = &.{ "lan-share-network-zig", "utils-zig", "node-utils-zig", "encryption-zig", "serialization-zig", "storage-zig", "merkle-tree-zig", "bdb-zig", "api-zig", "vault-zig", "tools-zig" },
-        .link_libc = false,
+        .dependencies = &.{ "lan-share-network-zig", "utils-zig", "node-utils-zig", "encryption-zig", "serialization-zig", "storage-zig", "merkle-tree-zig", "bdb-zig", "api-zig", "vault-zig", "tools-zig", "media-tools-zig" },
+        .link_libc = true,
     },
     .{
         .name = "rest-api-zig",
         .dependencies = &.{ "utils-zig", "node-utils-zig", "node-api-zig" },
-        .link_libc = false,
+        .link_libc = true,
     },
     .{
         .name = "config-zig",
@@ -116,11 +122,6 @@ const packages = [_]IPackage{
     .{
         .name = "worker-zig",
         .dependencies = &.{ "utils-zig", "api-zig", "node-api-zig", "node-utils-zig" },
-        .link_libc = false,
-    },
-    .{
-        .name = "media-tools-zig",
-        .dependencies = &.{ "utils-zig", "node-utils-zig" },
         .link_libc = true,
     },
     .{
@@ -194,9 +195,9 @@ pub fn build(b: *std.Build) !void {
     // Whether the desktop executables leave out their debug information. Only the release packages do: a dev or test build keeps it, so
     // a panic there prints where it happened.
     const strip = b.option(bool, "strip", "Leave the debug information out of the desktop executables (for a release)") orelse false;
-    // ReleaseSafe by default: the tests keep the safety checks, and the work of the database and storage tests is several times
-    // slower in Debug.
-    const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Prioritize performance, safety, or binary size (default: ReleaseSafe)") orelse .ReleaseSafe;
+    // Debug by default: development, debugging and test builds need the debug information that names the site in a panic and in a
+    // leak report. Release builds pass -Doptimize=ReleaseSafe.
+    const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Prioritize performance, safety, or binary size (default: Debug)") orelse .Debug;
     // The packages, the CLI and their tests are built for the machine running the build only (Windows, iOS and Android are cross builds of Photosphere's core only, below): the AWS SDK for C builds for Linux,
     // Windows, iOS and macOS (iOS with the SDK of Xcode, macOS natively), and zlib-ng for x86_64 and aarch64 on Windows. For any other
     // target the steps of Photosphere say why they cannot be built. The steps of the packages and the tests are not registered, so asking
@@ -226,11 +227,13 @@ pub fn build(b: *std.Build) !void {
     if (!packages_supported) {
         // An Android, iOS or Windows build here is a cross build of Photosphere's core only: the packages are made for the target, but
         // their tests and the CLI are not, since none can run on the build machine.
-        try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules);
+        try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules, null);
         return;
     }
 
     const test_step = b.step("test", "Run every Zig test: the unit tests of the packages and the tests of the CLI");
+    // Compiles every Zig source file and test set without running anything.
+    const compile_step = b.step("compile", "Compile every Zig source file and test set without running anything");
     // The directory to write kcov line-coverage reports of the unit tests and the CLI's tests to (see docs/zig-test-coverage.md).
     // The tests are then compiled with the LLVM backend, whose debug info kcov reads, and run under kcov.
     const coverage_dir = b.option([]const u8, "coverage", "Write kcov line-coverage reports of the unit tests and the CLI's tests to this directory");
@@ -239,7 +242,7 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(test_packages_step);
     test_step.dependOn(test_cli_step);
     const stand_ins = addStandIns(b, target, optimize);
-    try addUnitTests(b, test_packages_step, modules, target, optimize, stand_ins, coverage_dir);
+    try addUnitTests(b, test_packages_step, compile_step, modules, target, optimize, stand_ins, coverage_dir);
     // The tests inside the build helper files (they are compiled by the build itself, so they are not under a package's src/test).
     const apple_sdk_tests = b.addTest(.{
         .name = "apple-sdk",
@@ -250,6 +253,7 @@ pub fn build(b: *std.Build) !void {
         }),
     });
     test_packages_step.dependOn(&b.addRunArtifact(apple_sdk_tests).step);
+    compile_step.dependOn(&apple_sdk_tests.step);
     const translate_target_tests = b.addTest(.{
         .name = "translate-target",
         .root_module = b.createModule(.{
@@ -259,10 +263,11 @@ pub fn build(b: *std.Build) !void {
         }),
     });
     test_packages_step.dependOn(&b.addRunArtifact(translate_target_tests).step);
-    try addOwnProcessTests(b, test_packages_step, modules, target, optimize, stand_ins);
-    try addStorageIntegrationTests(b, modules, target, optimize);
-    try addCli(b, test_cli_step, modules, target, optimize, coverage_dir);
-    try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules);
+    compile_step.dependOn(&translate_target_tests.step);
+    try addOwnProcessTests(b, test_packages_step, compile_step, modules, target, optimize, stand_ins);
+    try addStorageIntegrationTests(b, compile_step, modules, target, optimize);
+    try addCli(b, test_cli_step, compile_step, modules, target, optimize, coverage_dir);
+    try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules, compile_step);
 
     // Prints the time the build took after the tests: Zig's summary gives the time of each step and no total.
     const elapsed = b.allocator.create(ElapsedStep) catch @panic("out of memory");
@@ -750,6 +755,7 @@ fn buildThirdPartyLibraries(b: *std.Build, target: std.Build.ResolvedTarget, nam
 fn addUnitTests(
     b: *std.Build,
     test_step: *std.Build.Step,
+    compile_step: *std.Build.Step,
     modules: std.StringHashMap(*std.Build.Module),
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -865,6 +871,8 @@ fn addUnitTests(
         .root_module = tests,
         .use_llvm = if (coverage_dir != null) true else null,
     });
+    compile_step.dependOn(&unit_test.step);
+    addPrintArtifactPathStep(b, "print-unit-tests-binary", "Print the path of the packages' unit test program", unit_test.getEmittedBin());
     // The images and videos the format tests read, which are made on the machine rather than committed (see
     // scripts/make-format-test-images.sh, which keeps any that are already there). Steps run before the tests, so a test never fails
     // for want of one.
@@ -898,6 +906,7 @@ fn isOwnProcessTest(package_name: []const u8, path: []const u8) bool {
 fn addOwnProcessTests(
     b: *std.Build,
     test_step: *std.Build.Step,
+    compile_step: *std.Build.Step,
     modules: std.StringHashMap(*std.Build.Module),
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -913,10 +922,12 @@ fn addOwnProcessTests(
     termination_child.addImport("utils-zig", modules.get("utils-zig").?);
     termination_child.addImport("ziggy", modules.get("ziggy").?);
     const termination_options = b.addOptions();
-    termination_options.addOptionPath("termination_child_path", b.addExecutable(.{
+    const termination_child_exe = b.addExecutable(.{
         .name = "termination-child",
         .root_module = termination_child,
-    }).getEmittedBin());
+    });
+    compile_step.dependOn(&termination_child_exe.step);
+    termination_options.addOptionPath("termination_child_path", termination_child_exe.getEmittedBin());
     const termination = b.createModule(.{
         .root_source_file = b.path("packages-zig/node-utils-zig/src/test/termination.test.zig"),
         .target = target,
@@ -931,6 +942,7 @@ fn addOwnProcessTests(
         .root_module = termination,
     });
     test_step.dependOn(&b.addRunArtifact(termination_test).step);
+    compile_step.dependOn(&termination_test.step);
 
     // The console writing to the real stdout, which a unit test cannot see: a program writes through it and the build checks what it
     // printed.
@@ -940,10 +952,12 @@ fn addOwnProcessTests(
         .optimize = optimize,
     });
     console_stdout.addImport("utils-zig", modules.get("utils-zig").?);
-    const run_console_stdout = b.addRunArtifact(b.addExecutable(.{
+    const console_stdout_exe = b.addExecutable(.{
         .name = "console-stdout",
         .root_module = console_stdout,
-    }));
+    });
+    compile_step.dependOn(&console_stdout_exe.step);
+    const run_console_stdout = b.addRunArtifact(console_stdout_exe);
     run_console_stdout.expectStdOutEqual("logged to stdout\ndebugged to stdout\n");
     test_step.dependOn(&run_console_stdout.step);
 
@@ -969,6 +983,7 @@ fn addOwnProcessTests(
         const own_process_test = b.addTest(.{
             .root_module = own_process,
         });
+        compile_step.dependOn(&own_process_test.step);
         const run_own_process_test = b.addRunArtifact(own_process_test);
         run_own_process_test.setCwd(b.path("packages-zig"));
         addStandInsToPath(b, run_own_process_test, target, stand_ins);
@@ -982,6 +997,7 @@ fn addOwnProcessTests(
 //
 fn addStorageIntegrationTests(
     b: *std.Build,
+    compile_step: *std.Build.Step,
     modules: std.StringHashMap(*std.Build.Module),
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -1000,6 +1016,7 @@ fn addStorageIntegrationTests(
         .name = "integration-test",
         .root_module = integration_tests,
     });
+    compile_step.dependOn(&integration_test.step);
     const run_integration_test = b.addRunArtifact(integration_test);
     run_integration_test.has_side_effects = true;
     integration_test_step.dependOn(&run_integration_test.step);
@@ -1092,6 +1109,50 @@ fn addStandInsToPath(b: *std.Build, run: *std.Build.Step.Run, target: std.Build.
 }
 
 //
+// Prints the path of a build artifact. The leak report builds a test program with a step that uses this, then runs that program
+// itself, so it sees each test's output as the test ends instead of after the whole suite does.
+//
+const PrintArtifactPathStep = struct {
+    // The step Zig runs.
+    step: std.Build.Step,
+    // The artifact whose path is printed.
+    artifact_path: std.Build.LazyPath,
+
+    //
+    // Prints the path, on the stderr the build's own messages use.
+    //
+    fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!void {
+        _ = options;
+        const self: *PrintArtifactPathStep = @fieldParentPtr("step", step);
+        const path = self.artifact_path.getPath2(step.owner, step);
+        if (std.fs.path.isAbsolute(path)) {
+            std.debug.print("{s}\n", .{path});
+        }
+        else {
+            std.debug.print("{s}\n", .{step.owner.pathJoin(&.{ step.owner.graph.cache.cwd, path })});
+        }
+    }
+};
+
+//
+// Adds a step named `name` that builds the artifact and prints its path. The caller reads the last line of the build's output.
+//
+fn addPrintArtifactPathStep(b: *std.Build, name: []const u8, description: []const u8, artifact_path: std.Build.LazyPath) void {
+    const print_step = b.allocator.create(PrintArtifactPathStep) catch @panic("out of memory");
+    print_step.* = .{
+        .step = std.Build.Step.init(.{
+            .id = .custom,
+            .name = name,
+            .owner = b,
+            .makeFn = PrintArtifactPathStep.make,
+        }),
+        .artifact_path = artifact_path,
+    };
+    artifact_path.addStepDependencies(&print_step.step);
+    b.step(name, description).dependOn(&print_step.step);
+}
+
+//
 // A step that prints how long the build has been running. Zig's own summary gives the time of each step and no total, so this is the
 // last step of `test`: it depends on the unit tests and runs after them.
 //
@@ -1148,6 +1209,7 @@ const cli_dependency_names = [_][]const u8{
 fn addCli(
     b: *std.Build,
     test_step: *std.Build.Step,
+    compile_step: *std.Build.Step,
     modules: std.StringHashMap(*std.Build.Module),
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -1166,6 +1228,7 @@ fn addCli(
         .root_module = cli,
     });
     b.installArtifact(psi);
+    compile_step.dependOn(&psi.step);
 
     // Every test file is compiled into one test program, whose root imports each of them. The test files, with test-helpers.zig
     // beside them, are copied next to the generated root so that its imports and theirs resolve as they do in src/test.
@@ -1209,6 +1272,8 @@ fn addCli(
         .root_module = tests,
         .use_llvm = if (coverage_dir != null) true else null,
     });
+    compile_step.dependOn(&unit_test.step);
+    addPrintArtifactPathStep(b, "print-cli-tests-binary", "Print the path of the CLI's test program", unit_test.getEmittedBin());
     const run_test = if (coverage_dir) |directory| blk: {
         const run = b.addSystemCommand(&.{
             "kcov",
@@ -1232,6 +1297,7 @@ fn addCli(
             .optimize = optimize,
         }),
     });
+    compile_step.dependOn(&opener_recorder.step);
 
     // The tests are handed the paths of the psi and the opener recorder this build compiled, in the build cache, rather than
     // reading them from zig-out: a path every build installs to is shared by every run in the checkout, and on Windows an
@@ -1260,6 +1326,7 @@ fn addPhotosphere(
     strip: bool,
     ziggy: ziggy_build.IZiggy,
     modules: std.StringHashMap(*std.Build.Module),
+    compile_step: ?*std.Build.Step,
 ) !void {
     const libraries = try ziggy_build.addAppBackend(b, ziggy, .{
         .name = "photosphere",
@@ -1341,6 +1408,59 @@ fn addPhotosphere(
                     install.artifact.root_module.addObjectFile(archive);
                 }
             }
+        }
+    }
+    // Everything Photosphere can compile on the machine running the build: the backend library, the dev host, the native app of the
+    // host's platform, the macOS and iOS apps through their Xcode scripts on a Mac, and the Windows native app compiled for a Windows
+    // target without being linked, where the host cannot link it.
+    if (compile_step) |step| {
+        step.dependOn(&b.top_level_steps.get("photosphere-backend").?.step);
+        step.dependOn(&b.top_level_steps.get("photosphere-dev-host").?.step);
+        switch (builtin.os.tag) {
+            .linux => step.dependOn(&b.top_level_steps.get("photosphere-linux").?.step),
+            .windows => step.dependOn(&b.top_level_steps.get("photosphere-windows").?.step),
+            .macos => for ([_][]const u8{ "build:macos", "build:ios" }) |script| {
+                const compile_apple_app = b.addSystemCommand(&.{ "bun", "run", script });
+                compile_apple_app.setCwd(b.path("apps/photosphere"));
+                compile_apple_app.has_side_effects = true;
+                step.dependOn(&compile_apple_app.step);
+            },
+            else => {},
+        }
+        if (builtin.os.tag != .windows) {
+            const windows_check = b.addSystemCommand(&.{
+                b.graph.zig_exe,
+                "build",
+                "photosphere-windows-check",
+                "-Dtarget=x86_64-windows",
+                "--summary",
+                "all",
+            });
+            windows_check.setCwd(b.path("."));
+            windows_check.has_side_effects = true;
+            step.dependOn(&windows_check.step);
+        }
+        // The Windows backend, which needs no platform SDK. The macOS and iOS cores need the Apple SDK, which only a Mac has, so
+        // they are built by the app's scripts there.
+        for ([_][]const u8{"x86_64-windows"}) |cross_target| {
+            const compile_cross = b.addSystemCommand(&.{
+                b.graph.zig_exe,
+                "build",
+                "photosphere-backend",
+                b.fmt("-Dtarget={s}", .{cross_target}),
+                "--summary",
+                "all",
+            });
+            compile_cross.setCwd(b.path("."));
+            compile_cross.has_side_effects = true;
+            step.dependOn(&compile_cross.step);
+        }
+        // The Android app is built by its own script, which generates the NDK libc files the Zig build needs and builds the APK.
+        if (builtin.os.tag != .windows) {
+            const compile_android_app = b.addSystemCommand(&.{ "bash", "apps/photosphere/scripts/build-android.sh" });
+            compile_android_app.setCwd(b.path("."));
+            compile_android_app.has_side_effects = true;
+            step.dependOn(&compile_android_app.step);
         }
     }
 }

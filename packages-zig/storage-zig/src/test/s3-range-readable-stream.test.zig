@@ -70,6 +70,9 @@ const MockS3 = struct {
     // The Range of every request sent, in order.
     ranges: std.ArrayList([]const u8),
 
+    // The strings the answers allocated, freed with the mock.
+    ownedStrings: std.ArrayList([]const u8),
+
     // The Io the stream runs on.
     streamIo: std.Io,
 
@@ -85,6 +88,7 @@ const MockS3 = struct {
             .data = data,
             .answer = answer,
             .ranges = .empty,
+            .ownedStrings = .empty,
             .streamIo = std.testing.io,
             .s3 = S3Client.init(.{ .endpoint = null, .region = null, .credentials = null }),
         };
@@ -92,10 +96,19 @@ const MockS3 = struct {
     }
 
     //
-    // Shuts the client down.
+    // Shuts the client down and frees everything the mock owns.
     //
     fn deinit(mock: *MockS3) void {
         mock.s3.deinit();
+        for (mock.ranges.items) |range| {
+            mock.allocator.free(range);
+        }
+        mock.ranges.deinit(mock.allocator);
+        for (mock.ownedStrings.items) |text| {
+            mock.allocator.free(text);
+        }
+        mock.ownedStrings.deinit(mock.allocator);
+        mock.allocator.free(mock.data);
     }
 
     //
@@ -126,10 +139,12 @@ const MockS3 = struct {
 //
 // Builds a mock S3 range response for a slice of data.
 //
-fn makeRangeResponse(allocator: std.mem.Allocator, slice: []u8, totalSize: u64, rangeStart: u64) !S3CommandOutput {
+fn makeRangeResponse(mock: *MockS3, slice: []u8, totalSize: u64, rangeStart: u64) !S3CommandOutput {
     const rangeEnd = rangeStart + slice.len - 1;
+    const contentRange = try std.fmt.allocPrint(mock.allocator, "bytes {d}-{d}/{d}", .{ rangeStart, rangeEnd, totalSize });
+    try mock.ownedStrings.append(mock.allocator, contentRange);
     return .{ .GetObject = .{
-        .ContentRange = try std.fmt.allocPrint(allocator, "bytes {d}-{d}/{d}", .{ rangeStart, rangeEnd, totalSize }),
+        .ContentRange = contentRange,
         .Body = slice,
     } };
 }
@@ -142,7 +157,7 @@ fn sliceAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
         return s3_client.throwServiceException("NoSuchKey", "NoSuchKey", 0);
     }
     const end = @min(range.end, mock.data.len - 1);
-    return makeRangeResponse(mock.allocator, mock.data[range.start .. end + 1], mock.data.len, range.start);
+    return makeRangeResponse(mock, mock.data[range.start .. end + 1], mock.data.len, range.start);
 }
 
 //
@@ -164,14 +179,13 @@ fn captureStderr(allocator: std.mem.Allocator) *std.Io.Writer.Allocating {
 
 test "reads a small file in a single chunk" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), try arena.allocator().dupe(u8, "hello world"), sliceAnswer);
+    mock.init(std.testing.allocator, try std.testing.allocator.dupe(u8, "hello world"), sliceAnswer);
     defer mock.deinit();
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(std.testing.io);
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, std.testing.io);
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("hello world", result);
     try std.testing.expectEqual(@as(usize, 1), mock.callCount());
 }
@@ -191,16 +205,15 @@ test "ends the stream on a short read when the response carries no Content-Range
     // range that comes back shorter than it asked for is then the only signal that the end of the
     // object has been reached, and without acting on it the stream requests ranges for ever and
     // never ends, which hung every read from S3 on a device until its caller timed out.
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), try arena.allocator().dupe(u8, "a short object with no content range"), noContentRangeAnswer);
+    mock.init(std.testing.allocator, try std.testing.allocator.dupe(u8, "a short object with no content range"), noContentRangeAnswer);
     defer mock.deinit();
 
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(std.testing.io);
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, std.testing.io);
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
 
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("a short object with no content range", result);
     try std.testing.expectEqual(@as(usize, 1), mock.callCount());
 }
@@ -215,14 +228,13 @@ fn emptyAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
 
 test "reads an empty file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), &.{}, emptyAnswer);
+    mock.init(std.testing.allocator, &.{}, emptyAnswer);
     defer mock.deinit();
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(std.testing.io);
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, std.testing.io);
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqual(@as(usize, 0), result.len);
 }
 
@@ -240,17 +252,19 @@ test "emits an error when all chunk sizes fail" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), &.{}, unavailableAnswer);
+    mock.init(std.testing.allocator, &.{}, unavailableAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
-    try std.testing.expectError(error.ReadFailed, streamToBuffer(arena.allocator(), rangeStream));
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
+    try std.testing.expectError(error.ReadFailed, streamToBuffer(std.testing.allocator, rangeStream));
     try std.testing.expectEqualStrings("S3 unavailable", utils.errors.lastErrorMessage());
 }
 
@@ -268,17 +282,19 @@ test "tries all three chunk sizes before emitting error" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), &.{}, networkFailureAnswer);
+    mock.init(std.testing.allocator, &.{}, networkFailureAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
-    try std.testing.expectError(error.ReadFailed, streamToBuffer(arena.allocator(), rangeStream));
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
+    try std.testing.expectError(error.ReadFailed, streamToBuffer(std.testing.allocator, rangeStream));
     try std.testing.expectEqualStrings("network failure", utils.errors.lastErrorMessage());
     try std.testing.expectEqual(@as(usize, 3), mock.callCount());
 }
@@ -291,7 +307,7 @@ fn failLargeAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
         return s3_client.throwServiceException("Error", "chunk too large", 0);
     }
     const sliceEnd = @min(range.end, mock.data.len - 1);
-    return makeRangeResponse(mock.allocator, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
+    return makeRangeResponse(mock, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
 }
 
 test "falls back to medium chunk size when large chunk fails" {
@@ -299,17 +315,20 @@ test "falls back to medium chunk size when large chunk fails" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), try arena.allocator().dupe(u8, "hello world"), failLargeAnswer);
+    mock.init(std.testing.allocator, try std.testing.allocator.dupe(u8, "hello world"), failLargeAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("hello world", result);
     // First call fails (100 MB), second succeeds (20 MB)
     try std.testing.expectEqual(@as(usize, 2), mock.callCount());
@@ -324,7 +343,7 @@ fn failMediumAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
         return s3_client.throwServiceException("Error", "chunk failed", 0);
     }
     const sliceEnd = @min(range.end, mock.data.len - 1);
-    return makeRangeResponse(mock.allocator, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
+    return makeRangeResponse(mock, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
 }
 
 test "falls back to small chunk size when large and medium chunks fail" {
@@ -332,17 +351,20 @@ test "falls back to small chunk size when large and medium chunks fail" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), try arena.allocator().dupe(u8, "hello world"), failMediumAnswer);
+    mock.init(std.testing.allocator, try std.testing.allocator.dupe(u8, "hello world"), failMediumAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualStrings("hello world", result);
     // First two calls fail (100 MB, 20 MB), third succeeds (10 MB)
     try std.testing.expectEqual(@as(usize, 3), mock.callCount());
@@ -357,7 +379,7 @@ fn failFirstAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
         return s3_client.throwServiceException("Error", "first chunk failed", 0);
     }
     const sliceEnd = @min(range.end, mock.data.len - 1);
-    return makeRangeResponse(mock.allocator, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
+    return makeRangeResponse(mock, mock.data[range.start .. sliceEnd + 1], mock.data.len, range.start);
 }
 
 test "uses the smaller chunk size for all subsequent chunks after a fallback" {
@@ -365,19 +387,22 @@ test "uses the smaller chunk size for all subsequent chunks after a fallback" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const data = try arena.allocator().alloc(u8, 25);
+    const data = try std.testing.allocator.alloc(u8, 25);
     @memset(data, 0xaa);
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), data, failFirstAnswer);
+    mock.init(std.testing.allocator, data, failFirstAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqualSlices(u8, data, result);
     // 1 failed large + 1 medium chunk that covers the whole 25-byte file
     try std.testing.expectEqual(@as(usize, 2), mock.callCount());
@@ -386,17 +411,15 @@ test "uses the smaller chunk size for all subsequent chunks after a fallback" {
 
 test "does not make additional requests after being destroyed" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const data = try arena.allocator().alloc(u8, 200 * 1024 * 1024); // 200 MB, spans two 100 MB chunks
+    const data = try std.testing.allocator.alloc(u8, 200 * 1024 * 1024); // 200 MB, spans two 100 MB chunks
     @memset(data, 0xff);
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), data, sliceAnswer);
+    mock.init(std.testing.allocator, data, sliceAnswer);
     defer mock.deinit();
     const rangeStream = try mock.stream(log);
 
     _ = try rangeStream.reader().takeByte();
-    rangeStream.destroy(std.testing.io);
+    rangeStream.destroy(mock.allocator, std.testing.io);
 
     const callsAfterDestroy = mock.callCount();
     try std.Io.sleep(std.testing.io, .fromMilliseconds(20), .awake);
@@ -414,14 +437,13 @@ fn missingBodyAnswer(mock: *MockS3, range: IRange) anyerror!S3CommandOutput {
 
 test "handles missing Body in response gracefully" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), &.{}, missingBodyAnswer);
+    mock.init(std.testing.allocator, &.{}, missingBodyAnswer);
     defer mock.deinit();
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(std.testing.io);
-    const result = try streamToBuffer(arena.allocator(), rangeStream);
+    defer rangeStream.destroy(mock.allocator, std.testing.io);
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqual(@as(usize, 0), result.len);
 }
 
@@ -433,21 +455,23 @@ test "a stream that failed keeps failing when read again" {
     var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
     backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.backoff);
     defer backoff_time.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), &.{}, unavailableAnswer);
+    mock.init(std.testing.allocator, &.{}, unavailableAnswer);
     defer mock.deinit();
     mock.streamIo = backoff_time.io();
-    _ = captureStderr(arena.allocator());
+    const captured = captureStderr(std.testing.allocator);
+    defer {
+        captured.deinit();
+        std.testing.allocator.destroy(captured);
+    }
     defer utils.console.setCapture(null, null);
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(backoff_time.io());
+    defer rangeStream.destroy(mock.allocator, backoff_time.io());
 
-    try std.testing.expectError(error.ReadFailed, streamToBuffer(arena.allocator(), rangeStream));
+    try std.testing.expectError(error.ReadFailed, streamToBuffer(std.testing.allocator, rangeStream));
 
     const callsAfterFailure = mock.callCount();
-    try std.testing.expectError(error.ReadFailed, streamToBuffer(arena.allocator(), rangeStream));
+    try std.testing.expectError(error.ReadFailed, streamToBuffer(std.testing.allocator, rangeStream));
     try std.testing.expectEqual(callsAfterFailure, mock.callCount());
 }
 
@@ -457,17 +481,19 @@ test "a stream that failed keeps failing when read again" {
 //
 test "ends the stream when the reported size is already read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mock: MockS3 = undefined;
-    mock.init(arena.allocator(), try arena.allocator().dupe(u8, "hello world"), sliceAnswer);
+    mock.init(std.testing.allocator, try std.testing.allocator.dupe(u8, "hello world"), sliceAnswer);
     defer mock.deinit();
     const rangeStream = try mock.stream(log);
-    defer rangeStream.destroy(std.testing.io);
-    try std.testing.expectEqualStrings("hello world", try streamToBuffer(arena.allocator(), rangeStream));
+    defer rangeStream.destroy(mock.allocator, std.testing.io);
+    const result = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqualStrings("hello world", result);
     try std.testing.expectEqual(@as(usize, 1), mock.callCount());
 
     // Reading again past the end gives nothing and asks for nothing more.
-    try std.testing.expectEqual(@as(usize, 0), (try streamToBuffer(arena.allocator(), rangeStream)).len);
+    const pastEnd = try streamToBuffer(std.testing.allocator, rangeStream);
+    defer std.testing.allocator.free(pastEnd);
+    try std.testing.expectEqual(@as(usize, 0), pastEnd.len);
     try std.testing.expectEqual(@as(usize, 1), mock.callCount());
 }

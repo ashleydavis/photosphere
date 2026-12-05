@@ -37,11 +37,17 @@ pub fn clearCacheCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, co
 
     if (pathExists(io, localHashCachePath)) {
         try std.Io.Dir.cwd().deleteTree(io, localHashCachePath);
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Cleared hash cache at: {s}", .{localHashCachePath})));
+        const message_40_1 = try std.fmt.allocPrint(allocator, "\u{2713} Cleared hash cache at: {s}", .{localHashCachePath});
+        defer allocator.free(message_40_1);
+        const message_40_2 = try pc.green(allocator, message_40_1);
+        defer allocator.free(message_40_2);
+        log.info(message_40_2);
     }
     else {
-        log.info(try pc.yellow(allocator, "Local hash cache not found or already empty."));
+        const message_43_1 = try pc.yellow(allocator, "Local hash cache not found or already empty.");
+        defer allocator.free(message_43_1);
+        log.info(message_43_1);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

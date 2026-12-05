@@ -1,7 +1,6 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const ziggy = @import("ziggy");
-const node_api = @import("node-api-zig");
 const media_tools = @import("media-tools-zig");
 const test_environment = @import("test-environment.zig");
 const test_timers = @import("test-timers.zig");
@@ -12,7 +11,7 @@ const WorkerPool = ziggy.worker_pool.WorkerPool;
 //
 // The task types of the pool: every task handler of node-api, each task that runs the tools making them on its own thread.
 //
-const task_entries = node_api.task_handlers.taskEntries(media_tools.ThreadTools, test_environment.registerMediaSources);
+const task_entries = test_environment.task_entries;
 
 //
 // A worker pool whose tasks make the runner of the tools built into the program (ImageMagick and FFmpeg) on their threads, as the app's

@@ -26,7 +26,8 @@ const ITaskResult = task_queue_zig.types.ITaskResult;
 const ICheckFileData = check_worker.ICheckFileData;
 const ICheckFileResult = check_worker.ICheckFileResult;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const SaveHashCacheOperation = create_auto_import_scanner.SaveHashCacheOperation;
+const saveHashCacheSwallowed = create_auto_import_scanner.saveHashCacheSwallowed;
+const saveHashCacheWithRetry = create_auto_import_scanner.saveHashCacheWithRetry;
 const parseISOString = storage_zig.storage.parseISOString;
 
 //
@@ -37,8 +38,8 @@ pub const CheckPathsProgressCallback = struct {
     // The state of the callback, passed to function.
     context: ?*anyopaque,
 
-    // The callback function.
-    function: *const fn (context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void,
+    // The callback function. The allocator is the caller's own, and is only valid during the call.
+    function: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void,
 };
 
 //
@@ -78,19 +79,23 @@ const CheckPathsState = struct {
     fn onTaskComplete(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, log: ILog, result: ITaskResult) anyerror!void {
         const self: *CheckPathsState = @ptrCast(@alignCast(context.?));
         const allocator = self.allocator;
-        const inputs = try std.json.parseFromValueLeaky(ICheckFileData, allocator, result.inputs, .{
+        const inputs_parsed = try std.json.parseFromValue(ICheckFileData, allocator, result.inputs, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
         });
+        defer inputs_parsed.deinit();
+        const inputs = inputs_parsed.value;
 
         if (result.status == TaskStatus.Succeeded) {
 
             self.summary.filesProcessed += 1;
 
-            const checkResult = try std.json.parseFromValueLeaky(ICheckFileResult, allocator, result.outputs.?, .{
+            const check_result_parsed = try std.json.parseFromValue(ICheckFileResult, allocator, result.outputs.?, .{
                 .ignore_unknown_fields = true,
                 .allocate = .alloc_always,
             });
+            defer check_result_parsed.deinit();
+            const checkResult = check_result_parsed.value;
 
             // Add hash to cache if computation was successful and hash wasn't already in cache
             if (checkResult.hashedFile) |hashedFile| {
@@ -100,7 +105,7 @@ const CheckPathsState = struct {
                     const lastModified = parseISOString(hashedFile.lastModified) orelse {
                         return errors.throwError("Invalid lastModified \"{s}\" in the result of check-file", .{hashedFile.lastModified});
                     };
-                    try self.localHashCache.addHash(inputs.filePath, .{
+                    try self.localHashCache.addHash(allocator, inputs.filePath, .{
                         .hash = &hash,
                         .lastModified = lastModified.epochMilliseconds,
                         .length = hashedFile.length,
@@ -111,10 +116,7 @@ const CheckPathsState = struct {
                     // Save cache periodically (every 100 files added to cache)
                     if (self.filesAddedToCache % 100 == 0) {
 
-                        var saveOperation: SaveHashCacheOperation = .{
-                            .cache = self.localHashCache,
-                        };
-                        _ = swallowError(self.io, log, &saveOperation);
+                        saveHashCacheSwallowed(allocator, self.localHashCache, self.io, log);
                     }
                 }
 
@@ -157,6 +159,9 @@ const CheckPathsState = struct {
     fn visitFile(context: ?*anyopaque, log: ILog, result: FileScannedResult) anyerror!void {
         const self: *CheckPathsState = @ptrCast(@alignCast(context.?));
         const allocator = self.allocator;
+        // The scanner hands over the path it made for this file, and the check keeps its own copy in the task text.
+        defer allocator.free(result.filePath);
+        defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) allocator.free(result.logicalPath);
 
         // Queue all files for worker processing (workers will check cache and database)
         const data: ICheckFileData = .{
@@ -170,7 +175,11 @@ const CheckPathsState = struct {
         const text = try std.json.Stringify.valueAlloc(allocator, data, .{
             .emit_null_optional_fields = false,
         });
-        _ = try self.queue.addTask(self.io, allocator, log, "check-file", try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}), null, null);
+        defer allocator.free(text);
+        const taskData = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+        defer taskData.deinit();
+        const taskId = try self.queue.addTask(self.io, allocator, log, "check-file", taskData.value, null, null);
+        allocator.free(taskId);
     }
 
     //
@@ -180,7 +189,7 @@ const CheckPathsState = struct {
         const self: *CheckPathsState = @ptrCast(@alignCast(context.?));
         self.summary.filesIgnored = @floatFromInt(state.numFilesIgnored);
         if (self.progressCallback) |progressCallback| {
-            progressCallback.function(progressCallback.context, log, currentlyScanning, &self.summary);
+            progressCallback.function(progressCallback.context, self.allocator, log, currentlyScanning, &self.summary);
         }
     }
 };
@@ -201,9 +210,9 @@ pub fn checkPaths(
 ) !IAddSummary {
     // Create hash cache for file hashing optimization
     const hashCacheDir = try getHashCacheDir(allocator, storageDescriptor.databasePath);
-    var localHashCache = try HashCache.init(hashCacheDir, false);
-    defer localHashCache.deinit();
-    _ = try localHashCache.load(io, log);
+    var localHashCache = try HashCache.init(allocator, hashCacheDir, false);
+    defer localHashCache.deinit(allocator);
+    _ = try localHashCache.load(allocator, io, log);
 
     const queue = try TaskQueue.init(allocator, uuidGenerator, storageDescriptor.databasePath);
     defer queue.deinit(io, allocator, log);
@@ -257,10 +266,7 @@ pub fn checkPaths(
     try queue.awaitAllTasks(io, allocator, timers, log);
 
     // Final save of hash cache
-    var saveOperation: SaveHashCacheOperation = .{
-        .cache = &localHashCache,
-    };
-    _ = try retryOrLog(io, log, &saveOperation, "Failed to save hash cache", 3, 1000, 2);
+    saveHashCacheWithRetry(allocator, &localHashCache, io, log, "Failed to save hash cache");
 
     state.summary.averageSize = if (state.summary.filesAdded > 0) @floor(state.summary.totalSize / state.summary.filesAdded) else 0;
     return state.summary;

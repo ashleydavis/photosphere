@@ -40,3 +40,17 @@ pub fn objectValue(allocator: std.mem.Allocator, properties: []const bson.BsonFi
         .document = try BsonDocument.fromFields(allocator, properties),
     };
 }
+
+//
+// Frees a document these builders made, and every document nested in it. Only the field lists are freed, because
+// the keys, strings and arrays of a test document are borrowed from the test that wrote them.
+//
+pub fn deinitDocumentTree(allocator: std.mem.Allocator, document: BsonDocument) void {
+    for (document.fields.items) |field| {
+        if (field.value == .document) {
+            deinitDocumentTree(allocator, field.value.document);
+        }
+    }
+    var freedDocument = document;
+    freedDocument.deinitFields(allocator);
+}

@@ -43,16 +43,14 @@ const ConcurrentWrite = struct {
     // Runs the write.
     //
     fn run(self: *ConcurrentWrite) void {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-        defer arena.deinit();
         if (self.useStream) {
             var input = std.Io.Reader.fixed(self.data);
-            self.storage.writeStream(arena.allocator(), std.testing.io, self.target, null, &input, null) catch |err| {
+            self.storage.writeStream(std.testing.allocator, std.testing.io, self.target, null, &input, null) catch |err| {
                 self.err = err;
             };
         }
         else {
-            self.storage.write(arena.allocator(), std.testing.io, self.target, null, self.data) catch |err| {
+            self.storage.write(std.testing.allocator, std.testing.io, self.target, null, self.data) catch |err| {
                 self.err = err;
             };
         }
@@ -64,8 +62,10 @@ const ConcurrentWrite = struct {
 //
 fn writeTwiceAtOnce(allocator: std.mem.Allocator, storage: *FileStorage, target: []const u8, useStream: bool) !void {
     const alpha = try allocator.alloc(u8, WRITE_LENGTH);
+    defer allocator.free(alpha);
     @memset(alpha, 'A');
     const beta = try allocator.alloc(u8, WRITE_LENGTH);
+    defer allocator.free(beta);
     @memset(beta, 'B');
     var writes = [_]ConcurrentWrite{
         .{
@@ -97,6 +97,7 @@ fn writeTwiceAtOnce(allocator: std.mem.Allocator, storage: *FileStorage, target:
 //
 fn expectOneWritersContent(allocator: std.mem.Allocator, target: []const u8) !void {
     const written = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, target, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqual(@as(usize, WRITE_LENGTH), written.len);
     for (written) |byte| {
         try std.testing.expectEqual(written[0], byte);
@@ -104,13 +105,13 @@ fn expectOneWritersContent(allocator: std.mem.Allocator, target: []const u8) !vo
 }
 
 test "both writes complete and the file holds one writer's content in full" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const tempDir = try test_files.makeTempDir(allocator, std.testing.io, "temp-test-concurrent-write");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(std.testing.io, tempDir);
     var storage = FileStorage.init(tempDir);
     const target = try std.fs.path.join(allocator, &.{ tempDir, "files.dat" });
+    defer allocator.free(target);
 
     try writeTwiceAtOnce(allocator, &storage, target, false);
 
@@ -118,13 +119,13 @@ test "both writes complete and the file holds one writer's content in full" {
 }
 
 test "both stream writes complete and the file holds one writer's content in full" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const tempDir = try test_files.makeTempDir(allocator, std.testing.io, "temp-test-concurrent-write");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(std.testing.io, tempDir);
     var storage = FileStorage.init(tempDir);
     const target = try std.fs.path.join(allocator, &.{ tempDir, "files.dat" });
+    defer allocator.free(target);
 
     try writeTwiceAtOnce(allocator, &storage, target, true);
 
@@ -132,13 +133,13 @@ test "both stream writes complete and the file holds one writer's content in ful
 }
 
 test "no staging files are left behind" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const tempDir = try test_files.makeTempDir(allocator, std.testing.io, "temp-test-concurrent-write");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(std.testing.io, tempDir);
     var storage = FileStorage.init(tempDir);
     const target = try std.fs.path.join(allocator, &.{ tempDir, "files.dat" });
+    defer allocator.free(target);
 
     try writeTwiceAtOnce(allocator, &storage, target, false);
 

@@ -1,6 +1,6 @@
 //
 // The operations that several files pass to retry. utils-zig's retry takes an operation value with a
-// `run(self, io)` method, so each operation is defined here.
+// `run(self, allocator, io, log)` method, so each operation is defined here.
 // Each is a function of the operation's source text (which retryOnce puts in its timeout message), because
 // the same operation is written with different variable names in different places.
 //
@@ -24,9 +24,6 @@ pub fn InfoOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the result.
-        allocator: std.mem.Allocator,
-
         // The storage holding the file.
         storage: IStorage,
 
@@ -36,8 +33,8 @@ pub fn InfoOperation(comptime sourceText: []const u8) type {
         //
         // Gets the file information.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !?IFileInfo {
-            return self.storage.info(self.allocator, io, self.fileName);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !?IFileInfo {
+            return self.storage.info(allocator, io, self.fileName);
         }
     };
 }
@@ -50,9 +47,6 @@ pub fn ReadOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the result.
-        allocator: std.mem.Allocator,
-
         // The storage holding the file.
         storage: IStorage,
 
@@ -62,8 +56,8 @@ pub fn ReadOperation(comptime sourceText: []const u8) type {
         //
         // Reads the file.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !?[]u8 {
-            return self.storage.read(self.allocator, io, log, self.fileName);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !?[]u8 {
+            return self.storage.read(allocator, io, log, self.fileName);
         }
     };
 }
@@ -75,9 +69,6 @@ pub fn WriteOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage to write to.
         storage: IStorage,
@@ -94,8 +85,8 @@ pub fn WriteOperation(comptime sourceText: []const u8) type {
         //
         // Writes the file.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !void {
-            return self.storage.write(self.allocator, io, self.fileName, self.contentType, self.data);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
+            return self.storage.write(allocator, io, self.fileName, self.contentType, self.data);
         }
     };
 }
@@ -108,9 +99,6 @@ pub fn ComputeStorageHashOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
-
         // The storage to read the file from.
         storage: IStorage,
 
@@ -120,9 +108,9 @@ pub fn ComputeStorageHashOperation(comptime sourceText: []const u8) type {
         //
         // Streams the file from storage and hashes it.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) ![Sha256.digest_length]u8 {
-            const readStream = try self.storage.readStream(self.allocator, io, log, self.fileName);
-            defer readStream.destroy(io);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) ![Sha256.digest_length]u8 {
+            const readStream = try self.storage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
             return hash.computeHash(readStream.reader());
         }
     };
@@ -135,9 +123,6 @@ pub fn CopyStreamOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the storage implementations' temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage to copy the file from.
         sourceStorage: IStorage,
@@ -154,10 +139,10 @@ pub fn CopyStreamOperation(comptime sourceText: []const u8) type {
         //
         // Streams the file from the source storage to the destination storage.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !void {
-            const readStream = try self.sourceStorage.readStream(self.allocator, io, log, self.fileName);
-            defer readStream.destroy(io);
-            try self.destStorage.writeStream(self.allocator, io, self.fileName, self.contentType, readStream.reader(), null);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+            const readStream = try self.sourceStorage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
+            try self.destStorage.writeStream(allocator, io, self.fileName, self.contentType, readStream.reader(), null);
         }
     };
 }
@@ -169,9 +154,6 @@ pub fn CopyStreamWithLengthOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the storage implementations' temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage to copy the file from.
         sourceStorage: IStorage,
@@ -191,10 +173,10 @@ pub fn CopyStreamWithLengthOperation(comptime sourceText: []const u8) type {
         //
         // Streams the file from the source storage to the destination storage.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !void {
-            const readStream = try self.sourceStorage.readStream(self.allocator, io, log, self.fileName);
-            defer readStream.destroy(io);
-            try self.destStorage.writeStream(self.allocator, io, self.fileName, self.contentType, readStream.reader(), self.contentLength);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+            const readStream = try self.sourceStorage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
+            try self.destStorage.writeStream(allocator, io, self.fileName, self.contentType, readStream.reader(), self.contentLength);
         }
     };
 }
@@ -207,17 +189,14 @@ pub fn MerkleTreeExistsOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
-
         // The database storage.
         storage: IStorage,
 
         //
         // Checks whether the files tree exists.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !bool {
-            return tree.merkleTreeExists(self.allocator, io, self.storage);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !bool {
+            return tree.merkleTreeExists(allocator, io, self.storage);
         }
     };
 }
@@ -230,17 +209,14 @@ pub fn LoadMerkleTreeOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the loaded tree.
-        allocator: std.mem.Allocator,
-
         // The database storage.
         storage: IStorage,
 
         //
         // Loads the files tree.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !?IMerkleTree {
-            return tree.loadMerkleTree(self.allocator, io, log, self.storage);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !?IMerkleTree {
+            return tree.loadMerkleTree(allocator, io, log, self.storage);
         }
     };
 }
@@ -253,9 +229,6 @@ pub fn SaveMerkleTreeOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the rebuilt merkle nodes and the serialized data.
-        allocator: std.mem.Allocator,
-
         // The tree to save.
         merkleTree: *IMerkleTree,
 
@@ -265,8 +238,8 @@ pub fn SaveMerkleTreeOperation(comptime sourceText: []const u8) type {
         //
         // Saves the files tree.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !void {
-            return tree.saveMerkleTree(self.allocator, io, log, self.merkleTree, self.storage);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+            return tree.saveMerkleTree(allocator, io, log, self.merkleTree, self.storage);
         }
     };
 }
@@ -279,9 +252,6 @@ pub fn DeleteFileOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
-
         // The storage to delete from.
         storage: IStorage,
 
@@ -291,8 +261,8 @@ pub fn DeleteFileOperation(comptime sourceText: []const u8) type {
         //
         // Deletes the file.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !void {
-            try self.storage.deleteFile(self.allocator, io, self.filePath);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
+            try self.storage.deleteFile(allocator, io, self.filePath);
         }
     };
 }
@@ -304,9 +274,6 @@ pub fn WriteStreamOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage to write to.
         storage: IStorage,
@@ -326,8 +293,8 @@ pub fn WriteStreamOperation(comptime sourceText: []const u8) type {
         //
         // Writes the stream to the file.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !void {
-            return self.storage.writeStream(self.allocator, io, self.fileName, self.contentType, self.inputStream, self.contentLength);
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
+            return self.storage.writeStream(allocator, io, self.fileName, self.contentType, self.inputStream, self.contentLength);
         }
     };
 }
@@ -339,9 +306,6 @@ pub fn ComputeAssetHashOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the hash and the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage holding the file.
         storage: IStorage,
@@ -355,10 +319,10 @@ pub fn ComputeAssetHashOperation(comptime sourceText: []const u8) type {
         //
         // Streams the file and hashes it.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !merkle_tree_zig.merkle_tree.IHashedData {
-            const readStream = try self.storage.readStream(self.allocator, io, log, self.fileName);
-            defer readStream.destroy(io);
-            return hash.computeAssetHash(self.allocator, readStream.reader(), .{
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !merkle_tree_zig.merkle_tree.IHashedData {
+            const readStream = try self.storage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
+            return hash.computeAssetHash(allocator, readStream.reader(), .{
                 .contentType = self.fileInfo.contentType,
                 .length = self.fileInfo.length,
                 .lastModified = self.fileInfo.lastModified,

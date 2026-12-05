@@ -7,12 +7,11 @@ const MediaTools = media_tools.MediaTools;
 
 test "the runner runs magick" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var tools = try MediaTools.init();
     defer tools.deinit();
     const runner = tools.runner();
-    const result = try runner.run(runner.context, std.testing.io, log, arena.allocator(), "magick", &.{"-version"});
+    const result = try runner.run(runner.context, std.testing.io, log, std.testing.allocator, "magick", &.{"-version"});
+    defer if (result.output.len > 0) std.testing.allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.output, "Version: ImageMagick 7.") != null);
 }
@@ -41,14 +40,14 @@ fn runWithOwnRunner(outcome: *ThreadOutcome) void {
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
     var tools = media_tools.ThreadTools.init();
     const runner = tools.runner();
     outcome.runner_state = @intFromPtr(runner.context.?);
-    const magick = runner.run(runner.context, threaded.io(), log, arena.allocator(), "magick", &.{"-version"}) catch return;
+    const magick = runner.run(runner.context, threaded.io(), log, std.testing.allocator, "magick", &.{"-version"}) catch return;
+    defer if (magick.output.len > 0) std.testing.allocator.free(magick.output);
     outcome.magick_ran = magick.exit_code == 0 and std.mem.indexOf(u8, magick.output, "Version: ImageMagick 7.") != null;
-    const ffprobe = runner.run(runner.context, threaded.io(), log, arena.allocator(), "ffprobe", &.{"-version"}) catch return;
+    const ffprobe = runner.run(runner.context, threaded.io(), log, std.testing.allocator, "ffprobe", &.{"-version"}) catch return;
+    defer if (ffprobe.output.len > 0) std.testing.allocator.free(ffprobe.output);
     outcome.ffprobe_ran = ffprobe.exit_code == 0 and std.mem.startsWith(u8, ffprobe.output, "ffprobe version ");
 }
 
@@ -73,11 +72,9 @@ test "each thread makes tools of its own, and runs them while another thread run
 
 test "the runner fails for a tool that is not built in, naming it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var tools = try MediaTools.init();
     defer tools.deinit();
     const runner = tools.runner();
-    try std.testing.expectError(error.Thrown, runner.run(runner.context, std.testing.io, log, arena.allocator(), "convert", &.{"-version"}));
+    try std.testing.expectError(error.Thrown, runner.run(runner.context, std.testing.io, log, std.testing.allocator, "convert", &.{"-version"}));
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "convert is not built into the program.") != null);
 }

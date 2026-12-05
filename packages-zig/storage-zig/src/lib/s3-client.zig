@@ -247,6 +247,27 @@ pub const ListObjectsV2Output = struct {
 
     // True when there are more results.
     IsTruncated: bool,
+
+    //
+    // Frees the keys, the prefixes and the continuation token the parser allocated for this output.
+    //
+    pub fn deinit(self: *const ListObjectsV2Output, allocator: std.mem.Allocator) void {
+        if (self.Contents) |contents| {
+            for (contents) |item| {
+                allocator.free(item.Key);
+            }
+            allocator.free(contents);
+        }
+        if (self.CommonPrefixes) |commonPrefixes| {
+            for (commonPrefixes) |item| {
+                allocator.free(item.Prefix);
+            }
+            allocator.free(commonPrefixes);
+        }
+        if (self.NextContinuationToken) |token| {
+            allocator.free(token);
+        }
+    }
 };
 
 //
@@ -492,18 +513,48 @@ const xml_ampersand_entity: IXmlEntity = .{
 //
 pub fn decodeXmlEntities(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     var decoded = text;
+    var owned: ?[]const u8 = null;
+    errdefer {
+        if (owned) |buffer| {
+            allocator.free(buffer);
+        }
+    }
     for (xml_standard_entities) |entity| {
-        decoded = try replaceXmlEntity(allocator, decoded, entity);
+        const next = try replaceXmlEntity(allocator, decoded, entity);
+        if (owned) |buffer| {
+            allocator.free(buffer);
+        }
+        decoded = next;
+        owned = next;
     }
     if (std.mem.indexOfScalar(u8, decoded, '&') == null) {
         return decoded;
     }
     for (xml_html_entities) |entity| {
-        decoded = try replaceXmlEntity(allocator, decoded, entity);
+        const next = try replaceXmlEntity(allocator, decoded, entity);
+        if (owned) |buffer| {
+            allocator.free(buffer);
+        }
+        decoded = next;
+        owned = next;
     }
-    decoded = try replaceNumericReferences(allocator, decoded, 10, 7);
-    decoded = try replaceNumericReferences(allocator, decoded, 16, 6);
-    return replaceXmlEntity(allocator, decoded, xml_ampersand_entity);
+    const decimalReplaced = try replaceNumericReferences(allocator, decoded, 10, 7);
+    if (owned) |buffer| {
+        allocator.free(buffer);
+    }
+    decoded = decimalReplaced;
+    owned = decimalReplaced;
+    const hexReplaced = try replaceNumericReferences(allocator, decoded, 16, 6);
+    if (owned) |buffer| {
+        allocator.free(buffer);
+    }
+    decoded = hexReplaced;
+    owned = hexReplaced;
+    const ampersandReplaced = try replaceXmlEntity(allocator, decoded, xml_ampersand_entity);
+    if (owned) |buffer| {
+        allocator.free(buffer);
+    }
+    return ampersandReplaced;
 }
 
 //
@@ -511,6 +562,7 @@ pub fn decodeXmlEntities(allocator: std.mem.Allocator, text: []const u8) ![]cons
 //
 fn replaceXmlEntity(allocator: std.mem.Allocator, text: []const u8, entity: IXmlEntity) ![]const u8 {
     var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         if (xmlEntityLength(text[index..], entity)) |length| {
@@ -522,7 +574,7 @@ fn replaceXmlEntity(allocator: std.mem.Allocator, text: []const u8, entity: IXml
             index += 1;
         }
     }
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -549,6 +601,7 @@ fn xmlEntityLength(text: []const u8, entity: IXmlEntity) ?usize {
 fn replaceNumericReferences(allocator: std.mem.Allocator, text: []const u8, base: u8, maxDigits: usize) ![]const u8 {
     const prefix = if (base == 16) "&#x" else "&#";
     var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         if (std.mem.startsWith(u8, text[index..], prefix)) {
@@ -572,7 +625,7 @@ fn replaceNumericReferences(allocator: std.mem.Allocator, text: []const u8, base
         try output.append(allocator, text[index]);
         index += 1;
     }
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -593,14 +646,23 @@ fn throwResultError(allocator: std.mem.Allocator, result: *const MetaRequestCall
     last_http_status_code = @intCast(result.responseStatus);
     var name = errorNameForStatus(last_http_status_code);
     var message: []const u8 = "UnknownError";
+    var ownedMessage: ?[]const u8 = null;
+    defer {
+        if (ownedMessage) |text| {
+            allocator.free(text);
+        }
+    }
     if (result.errorBody == null) {
-        message = try errorMessageForStatus(allocator, last_http_status_code);
+        ownedMessage = try errorMessageForStatus(allocator, last_http_status_code);
+        message = ownedMessage.?;
     }
     if (result.errorBody) |body| {
         if (try errorElementText(allocator, body, "Code")) |code| {
             name = try staticErrorName(code);
+            allocator.free(code);
         }
         if (try errorElementText(allocator, body, "Message")) |text| {
+            ownedMessage = text;
             message = text;
         }
     }
@@ -751,6 +813,23 @@ const MetaRequestCall = struct {
     fn deinit(self: *MetaRequestCall) void {
         aws.aws_condition_variable_clean_up(&self.signal);
         aws.aws_mutex_clean_up(&self.mutex);
+    }
+
+    //
+    // Frees the response the call copied out and the call itself, once the caller is done with both. Call deinit first
+    // (sendOnce does it before it returns the call).
+    //
+    fn destroy(self: *MetaRequestCall, allocator: std.mem.Allocator) void {
+        for (self.headers.items) |responseHeader| {
+            allocator.free(responseHeader.name);
+            allocator.free(responseHeader.value);
+        }
+        self.headers.deinit(allocator);
+        self.body.deinit(allocator);
+        if (self.errorBody) |body| {
+            allocator.free(body);
+        }
+        allocator.destroy(self);
     }
 
     //
@@ -1518,7 +1597,9 @@ pub const S3Client = struct {
             return throwLastSdkError();
         }
         if (self.config.endpoint) |endpoint| {
-            if (aws.aws_endpoints_request_context_add_string(sdkAllocator, context, cursorOf("Endpoint"), cursorOf(try endpointHref(allocator, endpoint))) != aws.AWS_OP_SUCCESS) {
+            const href = try endpointHref(allocator, endpoint);
+            defer allocator.free(href);
+            if (aws.aws_endpoints_request_context_add_string(sdkAllocator, context, cursorOf("Endpoint"), cursorOf(href)) != aws.AWS_OP_SUCCESS) {
                 return throwLastSdkError();
             }
         }
@@ -1555,9 +1636,11 @@ pub const S3Client = struct {
     fn run(self: *S3Client, allocator: std.mem.Allocator, io: std.Io, request: OperationRequest) !*MetaRequestCall {
         var call = try self.sendOnce(allocator, io, request);
         if (canResendOnClosedConnection(call.errorCode, call.responseStatus, request.method, request.bodyStream != null)) {
+            call.destroy(allocator);
             call = try self.sendOnce(allocator, io, request);
         }
         if (call.errorCode != 0) {
+            defer call.destroy(allocator);
             return throwResultError(allocator, call);
         }
         return call;
@@ -1572,6 +1655,7 @@ pub const S3Client = struct {
         const sdkAllocator = aws.aws_default_allocator();
 
         const url = try self.resolveEndpoint(allocator, request.bucket);
+        defer allocator.free(url);
         var endpoint: aws.aws_uri = undefined;
         var urlCursor = cursorOf(url);
         if (aws.aws_uri_init_parse(&endpoint, sdkAllocator, &urlCursor) != aws.AWS_OP_SUCCESS) {
@@ -1635,7 +1719,9 @@ pub const S3Client = struct {
         switch (request.body) {
             .none => {},
             .bytes => |bytes| {
-                try addHeader(message, "Content-Length", try std.fmt.allocPrint(allocator, "{d}", .{bytes.len}));
+                const lengthText = try std.fmt.allocPrint(allocator, "{d}", .{bytes.len});
+                defer allocator.free(lengthText);
+                try addHeader(message, "Content-Length", lengthText);
                 options.signing_config = runtime.unsignedPayloadSigningConfig.sdk();
                 if (request.type == aws.AWS_S3_META_REQUEST_TYPE_DEFAULT) {
                     options.request_body = cursorOf(bytes);
@@ -1656,6 +1742,7 @@ pub const S3Client = struct {
 
         const call = try allocator.create(MetaRequestCall);
         call.init(allocator);
+        errdefer allocator.destroy(call);
         defer call.deinit();
         options.user_data = call;
         options.headers_callback = MetaRequestCall.onHeaders;
@@ -1713,12 +1800,15 @@ pub const S3Client = struct {
             try appendQueryParameter(allocator, &query, "delimiter", delimiter);
         }
         if (input.MaxKeys) |maxKeys| {
-            try appendQueryParameter(allocator, &query, "max-keys", try std.fmt.allocPrint(allocator, "{d}", .{maxKeys}));
+            const maxKeysText = try std.fmt.allocPrint(allocator, "{d}", .{maxKeys});
+            defer allocator.free(maxKeysText);
+            try appendQueryParameter(allocator, &query, "max-keys", maxKeysText);
         }
         try appendQueryParameter(allocator, &query, "prefix", input.Prefix);
         if (input.ContinuationToken) |continuationToken| {
             try appendQueryParameter(allocator, &query, "continuation-token", continuationToken);
         }
+        defer query.deinit(allocator);
         const call = try self.run(allocator, io, .{
             .type = aws.AWS_S3_META_REQUEST_TYPE_DEFAULT,
             .operationName = "ListObjectsV2",
@@ -1732,6 +1822,7 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        defer call.destroy(allocator);
         return parseListObjectsV2(allocator, call.body.items);
     }
 
@@ -1743,6 +1834,7 @@ pub const S3Client = struct {
             return (try send.function(send.context, .{ .HeadObjectCommand = .{ .Bucket = bucket, .Key = key, .ChecksumMode = checksumMode } })).HeadObject;
         }
         var headers: std.ArrayList(IHeader) = .empty;
+        defer headers.deinit(allocator);
         if (checksumMode) |checksumModeValue| {
             try headers.append(allocator, .{
                 .name = "x-amz-checksum-mode",
@@ -1762,6 +1854,7 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        defer call.destroy(allocator);
         var contentLength: u64 = 0;
         if (call.header("content-length")) |lengthText| {
             contentLength = std.fmt.parseInt(u64, lengthText, 10) catch 0;
@@ -1770,11 +1863,18 @@ pub const S3Client = struct {
         if (call.header("last-modified")) |dateText| {
             lastModified = parseHttpDate(dateText);
         }
+        const contentType = try dupeHeader(allocator, call.header("content-type"));
+        errdefer {
+            if (contentType) |value| {
+                allocator.free(value);
+            }
+        }
+        const checksum = try dupeHeader(allocator, call.header("x-amz-checksum-sha256"));
         return .{
-            .ContentType = call.header("content-type"),
+            .ContentType = contentType,
             .ContentLength = contentLength,
             .LastModified = lastModified,
-            .ChecksumSHA256 = call.header("x-amz-checksum-sha256"),
+            .ChecksumSHA256 = checksum,
         };
     }
 
@@ -1786,6 +1886,7 @@ pub const S3Client = struct {
             return (try send.function(send.context, .{ .GetObjectCommand = .{ .Bucket = bucket, .Key = key, .Range = range } })).GetObject;
         }
         var headers: std.ArrayList(IHeader) = .empty;
+        defer headers.deinit(allocator);
         if (range) |rangeValue| {
             try headers.append(allocator, .{
                 .name = "Range",
@@ -1805,9 +1906,17 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        defer call.destroy(allocator);
+        const body: ?[]u8 = if (call.body.items.len == 0) null else try allocator.dupe(u8, call.body.items);
+        errdefer {
+            if (body) |bytes| {
+                allocator.free(bytes);
+            }
+        }
+        const contentRange = try dupeHeader(allocator, call.header("content-range"));
         return .{
-            .Body = if (call.body.items.len == 0) null else call.body.items,
-            .ContentRange = call.header("content-range"),
+            .Body = body,
+            .ContentRange = contentRange,
         };
     }
 
@@ -1830,6 +1939,7 @@ pub const S3Client = struct {
             return;
         }
         var headers: std.ArrayList(IHeader) = .empty;
+        defer headers.deinit(allocator);
         if (contentType) |contentTypeValue| {
             try headers.append(allocator, .{
                 .name = "Content-Type",
@@ -1848,7 +1958,7 @@ pub const S3Client = struct {
                 .value = checksumValue,
             });
         }
-        _ = try self.run(allocator, io, .{
+        const call = try self.run(allocator, io, .{
             .type = aws.AWS_S3_META_REQUEST_TYPE_DEFAULT,
             .operationName = "PutObject",
             .method = "PUT",
@@ -1861,6 +1971,7 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        call.destroy(allocator);
     }
 
     //
@@ -1871,7 +1982,7 @@ pub const S3Client = struct {
             _ = try send.function(send.context, .{ .DeleteObjectCommand = .{ .Bucket = bucket, .Key = key } });
             return;
         }
-        _ = try self.run(allocator, io, .{
+        const call = try self.run(allocator, io, .{
             .type = aws.AWS_S3_META_REQUEST_TYPE_DEFAULT,
             .operationName = "DeleteObject",
             .method = "DELETE",
@@ -1884,6 +1995,7 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        call.destroy(allocator);
     }
 
     //
@@ -1896,6 +2008,7 @@ pub const S3Client = struct {
             return;
         }
         var body: std.ArrayList(u8) = .empty;
+        defer body.deinit(allocator);
         try body.appendSlice(allocator, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
         for (keys) |key| {
             try body.appendSlice(allocator, "<Object><Key>");
@@ -1903,17 +2016,19 @@ pub const S3Client = struct {
             try body.appendSlice(allocator, "</Key></Object>");
         }
         try body.appendSlice(allocator, "</Delete>");
+        const contentMd5Value = try contentMd5(allocator, body.items);
+        defer allocator.free(contentMd5Value);
         const headers = [_]IHeader{
             .{
                 .name = "Content-MD5",
-                .value = try contentMd5(allocator, body.items),
+                .value = contentMd5Value,
             },
             .{
                 .name = "Content-Type",
                 .value = "application/xml",
             },
         };
-        _ = try self.run(allocator, io, .{
+        const call = try self.run(allocator, io, .{
             .type = aws.AWS_S3_META_REQUEST_TYPE_DEFAULT,
             .operationName = "DeleteObjects",
             .method = "POST",
@@ -1926,6 +2041,7 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        call.destroy(allocator);
     }
 
     //
@@ -1945,13 +2061,15 @@ pub const S3Client = struct {
         if (aws.aws_byte_buf_append_encoding_uri_path(&encodedCopySource, &copySourceCursor) != aws.AWS_OP_SUCCESS) {
             return throwLastSdkError();
         }
+        const copySourceValue = try allocator.dupe(u8, sliceOf(aws.aws_byte_cursor_from_buf(&encodedCopySource)));
+        defer allocator.free(copySourceValue);
         const headers = [_]IHeader{
             .{
                 .name = "x-amz-copy-source",
-                .value = try allocator.dupe(u8, sliceOf(aws.aws_byte_cursor_from_buf(&encodedCopySource))),
+                .value = copySourceValue,
             },
         };
-        _ = try self.run(allocator, io, .{
+        const call = try self.run(allocator, io, .{
             .type = aws.AWS_S3_META_REQUEST_TYPE_DEFAULT,
             .operationName = "CopyObject",
             .method = "PUT",
@@ -1964,8 +2082,19 @@ pub const S3Client = struct {
             .maxActiveConnections = 0,
             .bodyStream = null,
         });
+        call.destroy(allocator);
     }
 };
+
+//
+// Copies a response header value, or none when the response has no such header.
+//
+fn dupeHeader(allocator: std.mem.Allocator, header: ?[]const u8) !?[]const u8 {
+    if (header) |text| {
+        return try allocator.dupe(u8, text);
+    }
+    return null;
+}
 
 //
 // Adds a header to an SDK HTTP message (the SDK copies the name and value).
@@ -1990,6 +2119,7 @@ const special_url_schemes = [_][]const u8{ "http", "https", "ftp", "ws", "wss", 
 // The endpoint as handed to the endpoint rules, in the form of the WHATWG URL `href`: an endpoint that is
 // not a URL is a TypeError, and the empty path of a URL with a special scheme is "/". (std.Uri
 // stands in for the WHATWG URL parser, so an endpoint that only one of them accepts is judged differently.)
+// The returned text is a copy the caller owns.
 //
 pub fn endpointHref(allocator: std.mem.Allocator, endpoint: []const u8) ![]const u8 {
     const uri = std.Uri.parse(endpoint) catch {
@@ -1998,14 +2128,14 @@ pub fn endpointHref(allocator: std.mem.Allocator, endpoint: []const u8) ![]const
         return error.Thrown;
     };
     if (uri.host == null or !uri.path.isEmpty() or uri.query != null or uri.fragment != null) {
-        return endpoint;
+        return allocator.dupe(u8, endpoint);
     }
     for (special_url_schemes) |scheme| {
         if (std.ascii.eqlIgnoreCase(uri.scheme, scheme)) {
             return std.mem.concat(allocator, u8, &.{ endpoint, "/" });
         }
     }
-    return endpoint;
+    return allocator.dupe(u8, endpoint);
 }
 
 //
@@ -2174,6 +2304,7 @@ const ListObjectsV2Parse = struct {
             const value = self.text(node) catch |err| {
                 return self.fail(err);
             };
+            defer self.allocator.free(value);
             self.isTruncated = std.mem.eql(u8, value, "true");
         }
         return aws.AWS_OP_SUCCESS;
@@ -2224,6 +2355,17 @@ pub fn parseListObjectsV2(allocator: std.mem.Allocator, xml: []const u8) !ListOb
         .isTruncated = false,
         .failure = null,
     };
+    // The output owns exact-size slices, so its deinit can free them.
+    errdefer {
+        for (parse.contents.items) |item| {
+            allocator.free(item.Key);
+        }
+        parse.contents.deinit(allocator);
+        for (parse.commonPrefixes.items) |item| {
+            allocator.free(item.Prefix);
+        }
+        parse.commonPrefixes.deinit(allocator);
+    }
     const options: aws.aws_xml_parser_options = .{
         .doc = cursorOf(xml),
         .max_depth = 16,
@@ -2236,9 +2378,17 @@ pub fn parseListObjectsV2(allocator: std.mem.Allocator, xml: []const u8) !ListOb
         }
         return throwLastSdkError();
     }
+    const contents = try parse.contents.toOwnedSlice(allocator);
+    errdefer {
+        for (contents) |item| {
+            allocator.free(item.Key);
+        }
+        allocator.free(contents);
+    }
+    const commonPrefixes = try parse.commonPrefixes.toOwnedSlice(allocator);
     return .{
-        .Contents = if (parse.contents.items.len > 0) parse.contents.items else null,
-        .CommonPrefixes = if (parse.commonPrefixes.items.len > 0) parse.commonPrefixes.items else null,
+        .Contents = if (contents.len > 0) contents else null,
+        .CommonPrefixes = if (commonPrefixes.len > 0) commonPrefixes else null,
         .NextContinuationToken = parse.nextContinuationToken,
         .IsTruncated = parse.isTruncated,
     };
@@ -2362,9 +2512,15 @@ pub const Upload = struct {
         if (self.options.client.send != null) {
             // lib-storage sends its commands through the client's `send`, so a client whose `send` is replaced sees
             // them. A body that fits in one part is sent as one PutObjectCommand carrying the params.
+            var ownedBody: ?[]u8 = null;
+            defer if (ownedBody) |owned| allocator.free(owned);
             const body = switch (params.Body) {
                 .buffer => |buffer| buffer,
-                .stream => |stream| try stream.allocRemaining(allocator, .unlimited),
+                .stream => |stream| blk: {
+                    const streamBytes = try stream.allocRemaining(allocator, .unlimited);
+                    ownedBody = streamBytes;
+                    break :blk streamBytes;
+                },
             };
             if (body.len > self.options.partSize) {
                 return errors.throwError("A multipart upload through a replaced send is not ported", .{});
@@ -2372,6 +2528,7 @@ pub const Upload = struct {
             return self.options.client.putObject(allocator, io, params.Bucket, params.Key, body, params.ContentType, null, params.ContentLength, null);
         }
         var headers: std.ArrayList(IHeader) = .empty;
+        defer headers.deinit(allocator);
         if (params.ContentType) |contentType| {
             try headers.append(allocator, .{
                 .name = "Content-Type",
@@ -2395,7 +2552,8 @@ pub const Upload = struct {
         switch (params.Body) {
             .buffer => |buffer| {
                 request.body = .{ .bytes = buffer };
-                _ = try self.options.client.run(allocator, io, request);
+                const call = try self.options.client.run(allocator, io, request);
+                call.destroy(allocator);
             },
             .stream => |stream| {
                 const partSize: usize = @intCast(self.options.partSize);
@@ -2415,7 +2573,8 @@ pub const Upload = struct {
                         .rest = stream,
                     };
                 }
-                _ = try self.options.client.run(allocator, io, request);
+                const call = try self.options.client.run(allocator, io, request);
+                call.destroy(allocator);
             },
         }
     }

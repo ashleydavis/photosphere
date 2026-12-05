@@ -6,7 +6,6 @@ test "every file of the package compiles" {
     std.testing.refAllDecls(node_api.file_scanner);
     std.testing.refAllDecls(node_api.verify);
     std.testing.refAllDecls(node_api.verify_worker);
-    std.testing.refAllDecls(node_api.task_handlers);
     std.testing.refAllDecls(node_api.replicate);
     std.testing.refAllDecls(node_api.replicate.LeafNameIterator);
     std.testing.refAllDecls(node_api.replicate.ShardDifferenceIterator);

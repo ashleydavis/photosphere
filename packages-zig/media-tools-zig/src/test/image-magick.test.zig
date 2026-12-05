@@ -14,6 +14,7 @@ const ToolOutput = @import("node-utils-zig").in_process_tools.ToolOutput;
 //
 fn tempFilePath(allocator: std.mem.Allocator, tmp_dir: std.testing.TmpDir, name: []const u8) ![]const u8 {
     const current_path = try std.process.currentPathAlloc(std.testing.io, allocator);
+    defer allocator.free(current_path);
     return try std.fs.path.join(allocator, &.{ current_path, ".zig-cache", "tmp", &tmp_dir.sub_path, name });
 }
 
@@ -23,18 +24,23 @@ fn tempFilePath(allocator: std.mem.Allocator, tmp_dir: std.testing.TmpDir, name:
 //
 fn makeImage(log: ILog, allocator: std.mem.Allocator, tmp_dir: std.testing.TmpDir, name: []const u8, size: []const u8, color: []const u8) ![]const u8 {
     const path = try tempFilePath(allocator, tmp_dir, name);
-    const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.png", "-strip", "-resize", try std.fmt.allocPrint(allocator, "{s}!", .{size}), "-fill", color, "-colorize", "100", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{path}) });
+    errdefer allocator.free(path);
+    const resize = try std.fmt.allocPrint(allocator, "{s}!", .{size});
+    defer allocator.free(resize);
+    const output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{path});
+    defer allocator.free(output);
+    const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.png", "-strip", "-resize", resize, "-fill", color, "-colorize", "100", output });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 0), result.exit_code);
     return path;
 }
 
 test "magick -version names the version, the quantum depth and the delegates the library was built with" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
-    const result = try ImageMagick.runMagick(std.testing.io, log, arena.allocator(), &.{"-version"});
+    const result = try ImageMagick.runMagick(std.testing.io, log, std.testing.allocator, &.{"-version"});
+    defer if (result.output.len > 0) std.testing.allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.output, "Version: ImageMagick 7.") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.output, "Q16-HDRI") != null);
@@ -45,75 +51,83 @@ test "magick -version names the version, the quantum depth and the delegates the
 
 test "identify -format hands back the size of a JPEG written by the JPEG delegate" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try makeImage(log, allocator, tmp_dir, "red.jpg", "20x10", "red");
+    defer allocator.free(path);
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%w %h", path });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 0), result.exit_code);
     try std.testing.expectEqualStrings("20 10", result.output);
 }
 
 test "a command that ends in info: hands back what it printed, for a PNG read by the PNG delegate" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.png", "-format", "%w %h", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 0), result.exit_code);
     try std.testing.expectEqualStrings("100 90", result.output);
 }
 
 test "resizing writes a file of the new size" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try makeImage(log, allocator, tmp_dir, "big.jpg", "200x100", "blue");
+    defer allocator.free(path);
     const resized_path = try tempFilePath(allocator, tmp_dir, "small.jpg");
-    const resize_result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ path, "-resize", "40x40", "-quality", "80", "-strip", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path}) });
+    defer allocator.free(resized_path);
+    const resized_output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path});
+    defer allocator.free(resized_output);
+    const resize_result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ path, "-resize", "40x40", "-quality", "80", "-strip", resized_output });
+    defer if (resize_result.output.len > 0) allocator.free(resize_result.output);
     try std.testing.expectEqual(@as(i32, 0), resize_result.exit_code);
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ resized_path, "-format", "%w %h", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqualStrings("40 20", result.output);
 }
 
 test "the dominant colour command averages the image to one pixel" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     // An 8x8 PNG of pure red. A JPEG would not do: its compression reads the red back as 254.
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/red.png", "-resize", "1x1!", "-format", "%[fx:int(mean.r*255)],%[fx:int(mean.g*255)],%[fx:int(mean.b*255)]", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqualStrings("255,0,0", result.output);
 }
 
 test "the security policy refuses to write any type but JPEG and the text of info:, naming the coder it refused" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const refused = [_][]const u8{ "png", "webp", "gif", "bmp", "psd", "svg", "ps", "pdf", "mvg", "txt", "miff", "histogram" };
     for (refused) |coder| {
-        const path = try tempFilePath(allocator, tmp_dir, try std.fmt.allocPrint(allocator, "written.{s}", .{coder}));
+        const written_name = try std.fmt.allocPrint(allocator, "written.{s}", .{coder});
+        defer allocator.free(written_name);
+        const path = try tempFilePath(allocator, tmp_dir, written_name);
+        defer allocator.free(path);
         errdefer std.debug.print("The write of {s} was not refused\n", .{coder});
-        const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.png", try std.fmt.allocPrint(allocator, "{s}:{s}", .{ coder, path }) });
-        try expectRefusedByPolicy(result, try std.ascii.allocUpperString(allocator, coder));
+        const written_argument = try std.fmt.allocPrint(allocator, "{s}:{s}", .{ coder, path });
+        defer allocator.free(written_argument);
+        const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.png", written_argument });
+        defer if (result.output.len > 0) allocator.free(result.output);
+        const upper_coder = try std.ascii.allocUpperString(allocator, coder);
+        defer allocator.free(upper_coder);
+        try expectRefusedByPolicy(result, upper_coder);
         // Nothing is written. For a coder that needs a seekable file (PSD) ImageMagick opens the output to check that before it asks
         // the policy, so an empty file is left there; for the others there is no file at all.
         if (std.Io.Dir.cwd().statFile(std.testing.io, path, .{})) |stat| {
@@ -127,15 +141,15 @@ test "the security policy refuses to write any type but JPEG and the text of inf
 
 test "a file that is not there makes the command fail, with ImageMagick's error naming the file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try tempFilePath(allocator, tmp_dir, "missing.jpg");
+    defer allocator.free(path);
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ path, "-format", "%w", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 1), result.exit_code);
     try std.testing.expect(std.mem.startsWith(u8, result.output, "magick: "));
     try std.testing.expect(std.mem.indexOf(u8, result.output, path) != null);
@@ -143,15 +157,15 @@ test "a file that is not there makes the command fail, with ImageMagick's error 
 
 test "identify of a file that is not an image fails with ImageMagick's error" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try writeTextFile(allocator, tmp_dir, "broken.png", "not an image");
+    defer allocator.free(path);
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%w %h", path });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try std.testing.expectEqual(@as(i32, 1), result.exit_code);
     try std.testing.expect(std.mem.startsWith(u8, result.output, "identify: ImproperImageHeader"));
     try std.testing.expect(std.mem.indexOf(u8, result.output, path) != null);
@@ -234,18 +248,24 @@ const IToolLog = struct {
         .getLogDetails = getLogDetails,
         .logFilePath = logFilePath,
     };
+
+    //
+    // Frees the text the log kept.
+    //
+    fn deinit(self: *IToolLog) void {
+        self.stderr.deinit(self.allocator);
+    }
 };
 
 test "the warnings of a command that works go to the log as the tool's standard error, and not into what it hands back" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var tool_log: IToolLog = .{
         .stderr = .empty,
         .allocator = allocator,
     };
+    defer tool_log.deinit();
     const log: utils.log.ILog = .{
         .ptr = &tool_log,
         .vtable = &IToolLog.vtable,
@@ -256,12 +276,17 @@ test "the warnings of a command that works go to the log as the tool's standard 
     // The JPEG fixture holds an XMP profile, which ImageMagick warns it cannot check without the XML library it is built without.
     // `identify` leaves the warning with the command, and `magick` hands it to ImageMagick's warning handler as it goes.
     const identified = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%m", "../test/test.jpg" });
+    defer if (identified.output.len > 0) allocator.free(identified.output);
     try std.testing.expectEqual(@as(i32, 0), identified.exit_code);
     try std.testing.expectEqualStrings("JPEG", identified.output);
     try std.testing.expect(std.mem.indexOf(u8, tool_log.stderr.items, "magick: identify: DelegateLibrarySupportNotBuiltIn") != null);
     tool_log.stderr.clearRetainingCapacity();
     const resized_path = try tempFilePath(allocator, tmp_dir, "resized.jpg");
-    const converted = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path}) });
+    defer allocator.free(resized_path);
+    const resized_output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path});
+    defer allocator.free(resized_output);
+    const converted = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", resized_output });
+    defer if (converted.output.len > 0) allocator.free(converted.output);
     try std.testing.expectEqual(@as(i32, 0), converted.exit_code);
     try std.testing.expectEqualStrings("", converted.output);
     try std.testing.expect(std.mem.indexOf(u8, tool_log.stderr.items, "magick: magick: DelegateLibrarySupportNotBuiltIn") != null);
@@ -274,37 +299,50 @@ test "the warnings of a command that works go to the log as the tool's standard 
 const StandardErrorTests = struct {
     test "ImageMagick prints none of its warnings or errors to the standard error" {
         const log = utils.mute_log.MuteLog.init();
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
-        const allocator = arena.allocator();
+        const allocator = std.testing.allocator;
         var tmp_dir = std.testing.tmpDir(.{});
         defer tmp_dir.cleanup();
         var started = try media_tools.image_magick.Started.start();
         defer started.stop();
         const missing_path = try tempFilePath(allocator, tmp_dir, "missing.jpg");
+        defer allocator.free(missing_path);
         const broken_path = try writeTextFile(allocator, tmp_dir, "broken.png", "not an image");
+        defer allocator.free(broken_path);
         const resized_path = try tempFilePath(allocator, tmp_dir, "resized.jpg");
+        defer allocator.free(resized_path);
 
         const stderr_path = try tempFilePath(allocator, tmp_dir, "stderr.txt");
+        defer allocator.free(stderr_path);
         const stderr_file = try std.Io.Dir.cwd().createFile(std.testing.io, stderr_path, .{});
         const saved_stderr = std.c.dup(2);
         try std.testing.expect(saved_stderr >= 0);
         try std.testing.expect(std.c.dup2(stderr_file.handle, 2) == 2);
         // A warning from `identify`, a warning from `magick`, an error from `magick` and an error from `identify`.
-        const identified = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%m", "../test/test.jpg" });
-        const converted = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path}) });
-        const missing = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ missing_path, "-format", "%w", "info:" });
-        const broken = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%w %h", broken_path });
+        const resized_output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path});
+        defer allocator.free(resized_output);
+        const identified_result = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%m", "../test/test.jpg" });
+        const converted_result = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", resized_output });
+        const missing_result = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ missing_path, "-format", "%w", "info:" });
+        const broken_result = ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%w %h", broken_path });
         const restored = std.c.dup2(saved_stderr, 2);
         _ = std.c.close(saved_stderr);
         stderr_file.close(std.testing.io);
-        try std.testing.expect(restored == 2);
 
-        try std.testing.expectEqual(@as(i32, 0), (try identified).exit_code);
-        try std.testing.expectEqual(@as(i32, 0), (try converted).exit_code);
-        try std.testing.expectEqual(@as(i32, 1), (try missing).exit_code);
-        try std.testing.expectEqual(@as(i32, 1), (try broken).exit_code);
+        const identified = try identified_result;
+        defer if (identified.output.len > 0) allocator.free(identified.output);
+        const converted = try converted_result;
+        defer if (converted.output.len > 0) allocator.free(converted.output);
+        const missing = try missing_result;
+        defer if (missing.output.len > 0) allocator.free(missing.output);
+        const broken = try broken_result;
+        defer if (broken.output.len > 0) allocator.free(broken.output);
+        try std.testing.expect(restored == 2);
+        try std.testing.expectEqual(@as(i32, 0), identified.exit_code);
+        try std.testing.expectEqual(@as(i32, 0), converted.exit_code);
+        try std.testing.expectEqual(@as(i32, 1), missing.exit_code);
+        try std.testing.expectEqual(@as(i32, 1), broken.exit_code);
         const printed = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, stderr_path, allocator, .unlimited);
+        defer allocator.free(printed);
         try std.testing.expectEqualStrings("", printed);
     }
 };
@@ -336,11 +374,10 @@ const IWorker = struct {
         defer threaded.deinit();
         var round: usize = 0;
         while (round < 20) : (round += 1) {
-            var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-            defer arena.deinit();
-            const result = ImageMagick.runMagick(threaded.io(), log, arena.allocator(), &.{ worker.path, "-format", "%w %h", "info:" }) catch {
+            const result = ImageMagick.runMagick(threaded.io(), log, std.testing.allocator, &.{ worker.path, "-format", "%w %h", "info:" }) catch {
                 return;
             };
+            defer if (result.output.len > 0) std.testing.allocator.free(result.output);
             if (result.exit_code == 0 and std.mem.eql(u8, result.output, "30 20")) {
                 worker.correct += 1;
             }
@@ -350,14 +387,13 @@ const IWorker = struct {
 
 test "commands run on several threads at once all give their own answer" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try makeImage(log, allocator, tmp_dir, "shared.jpg", "30x20", "red");
+    defer allocator.free(path);
     var workers: [8]IWorker = undefined;
     var threads: [8]std.Thread = undefined;
     for (&workers, &threads) |*worker, *thread| {
@@ -377,27 +413,32 @@ test "commands run on several threads at once all give their own answer" {
 
 test "a WebP picture is read through the WebP delegate, and made into a JPEG" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const read = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.webp", "-format", "%w %h", "info:" });
+    defer if (read.output.len > 0) allocator.free(read.output);
     try std.testing.expectEqual(@as(i32, 0), read.exit_code);
     var sizes = std.mem.splitScalar(u8, read.output, ' ');
     try std.testing.expect(try std.fmt.parseInt(u32, sizes.next().?, 10) > 0);
     try std.testing.expect(try std.fmt.parseInt(u32, sizes.next().?, 10) > 0);
 
     const format = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.webp", "-format", "%m", "info:" });
+    defer if (format.output.len > 0) allocator.free(format.output);
     try std.testing.expectEqualStrings("WEBP", format.output);
 
     // The app turns a picture into a JPEG of another size. It writes no WebP, which the security policy refuses.
     const jpeg_path = try tempFilePath(allocator, tmp_dir, "from-webp.jpg");
-    const resized = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.webp", "-resize", "8x8", "-quality", "80", "-strip", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{jpeg_path}) });
+    defer allocator.free(jpeg_path);
+    const jpeg_output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{jpeg_path});
+    defer allocator.free(jpeg_output);
+    const resized = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.webp", "-resize", "8x8", "-quality", "80", "-strip", jpeg_output });
+    defer if (resized.output.len > 0) allocator.free(resized.output);
     try std.testing.expectEqual(@as(i32, 0), resized.exit_code);
     const again = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ jpeg_path, "-format", "%m", "info:" });
+    defer if (again.output.len > 0) allocator.free(again.output);
     try std.testing.expectEqualStrings("JPEG", again.output);
 }
 
@@ -406,6 +447,7 @@ test "a WebP picture is read through the WebP delegate, and made into a JPEG" {
 //
 fn writeTextFile(allocator: std.mem.Allocator, tmp_dir: std.testing.TmpDir, name: []const u8, text: []const u8) ![]const u8 {
     const path = try tempFilePath(allocator, tmp_dir, name);
+    errdefer allocator.free(path);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
         .sub_path = path,
         .data = text,
@@ -433,6 +475,7 @@ fn expectRefusedByPolicy(result: ToolOutput, refused: []const u8) !void {
 //
 fn expectReadRefused(log: ILog, allocator: std.mem.Allocator, input: []const u8, refused: []const u8) !void {
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ input, "-format", "%w %h", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     try expectRefusedByPolicy(result, refused);
 }
 
@@ -441,6 +484,7 @@ fn expectReadRefused(log: ILog, allocator: std.mem.Allocator, input: []const u8,
 //
 fn expectReadAllowed(log: ILog, allocator: std.mem.Allocator, input: []const u8) !void {
     const result = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ input, "-format", "%w %h", "info:" });
+    defer if (result.output.len > 0) allocator.free(result.output);
     if (result.exit_code != 0) {
         std.debug.print("The read of {s} failed with exit code {d}\n", .{ input, result.exit_code });
     }
@@ -452,20 +496,24 @@ fn expectReadAllowed(log: ILog, allocator: std.mem.Allocator, input: []const u8)
 
 test "with the security policy set, a JPEG still converts and identifies" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const resized_path = try tempFilePath(allocator, tmp_dir, "resized.jpg");
-    const converted = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path}) });
+    defer allocator.free(resized_path);
+    const resized_output = try std.fmt.allocPrint(allocator, "jpeg:{s}", .{resized_path});
+    defer allocator.free(resized_output);
+    const converted = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "../test/test.jpg", "-resize", "16x16", resized_output });
+    defer if (converted.output.len > 0) allocator.free(converted.output);
     try std.testing.expectEqual(@as(i32, 0), converted.exit_code);
     const identified = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ "identify", "-format", "%m", "../test/test.jpg" });
+    defer if (identified.output.len > 0) allocator.free(identified.output);
     try std.testing.expectEqual(@as(i32, 0), identified.exit_code);
     try std.testing.expectEqualStrings("JPEG", identified.output);
     const again = try ImageMagick.runMagick(std.testing.io, log, allocator, &.{ resized_path, "-format", "%m", "info:" });
+    defer if (again.output.len > 0) allocator.free(again.output);
     try std.testing.expectEqualStrings("JPEG", again.output);
 }
 
@@ -474,15 +522,16 @@ test "with the security policy set, a JPEG still converts and identifies" {
 // a colon, or nothing) in front of its path, and its error naming the coder it refused.
 //
 fn expectTextFileRefused(log: ILog, name: []const u8, text: []const u8, prefix: []const u8, refused: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const path = try writeTextFile(allocator, tmp_dir, name, text);
-    try expectReadRefused(log, allocator, try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, path }), refused);
+    defer allocator.free(path);
+    const input = try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, path });
+    defer allocator.free(input);
+    try expectReadRefused(log, allocator, input, refused);
 }
 
 test "the security policy refuses an MVG drawing" {
@@ -517,9 +566,7 @@ test "the security policy refuses an SVG drawing, a PostScript program and a Pho
 
 test "the security policy refuses an icon, a type the import takes that the program does not read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     try expectReadRefused(log, allocator, "../apps/photosphere/icons/photosphere.ico", "ICO");
@@ -527,18 +574,20 @@ test "the security policy refuses an icon, a type the import takes that the prog
 
 test "the security policy refuses an indirect read of the paths listed in a file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     const image_path = try makeImage(log, allocator, tmp_dir, "listed.jpg", "6x4", "red");
+    defer allocator.free(image_path);
     const list_path = try writeTextFile(allocator, tmp_dir, "list.txt", image_path);
+    defer allocator.free(list_path);
     // The path rule stops ImageMagick reading the list, and ImageMagick drops that error itself and goes on to read the list file
     // as a picture, which the policy refuses as TXT. Without the path rule the listed JPEG would be read and the command would work.
-    try expectReadRefused(log, allocator, try std.fmt.allocPrint(allocator, "@{s}", .{list_path}), "TXT");
+    const indirect_path = try std.fmt.allocPrint(allocator, "@{s}", .{list_path});
+    defer allocator.free(indirect_path);
+    try expectReadRefused(log, allocator, indirect_path, "TXT");
 }
 
 //
@@ -578,9 +627,7 @@ test "the security policy allows only the coders the program reads and writes, a
 
 test "with the security policy set, every image type the program reads still reads" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var started = try media_tools.image_magick.Started.start();
     defer started.stop();
     try expectReadAllowed(log, allocator, "../test/test.jpg");

@@ -42,8 +42,9 @@ pub const PasswordPrompt = struct {
     // (`text.replaceAll(/./g, mask)`): a character outside the Basic Multilingual Plane is two code units, and `.`
     // does not match a line terminator (\n, \r, U+2028, U+2029), which is kept.
     //
-    fn maskedUnits(self: *PasswordPrompt, allocator: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    fn maskedUnits(self: *PasswordPrompt, allocator: std.mem.Allocator, text: []const u8) !std.ArrayList([]const u8) {
         var pieces: std.ArrayList([]const u8) = .empty;
+        errdefer pieces.deinit(allocator);
         var index: usize = 0;
         while (index < text.len) {
             const decoded = string_width.decodeAt(text, index);
@@ -59,14 +60,16 @@ pub const PasswordPrompt = struct {
             }
             index += decoded.length;
         }
-        return pieces.items;
+        return pieces;
     }
 
     //
     // The user input with every character replaced by the mask.
     //
     pub fn masked(self: *PasswordPrompt, allocator: std.mem.Allocator) ![]const u8 {
-        return std.mem.concat(allocator, u8, try self.maskedUnits(allocator, self.prompt.userInput));
+        var pieces = try self.maskedUnits(allocator, self.prompt.userInput);
+        defer pieces.deinit(allocator);
+        return std.mem.concat(allocator, u8, pieces.items);
     }
 
     //
@@ -79,13 +82,26 @@ pub const PasswordPrompt = struct {
         }
         const userInput = self.prompt.userInput;
         if (self.cursor() >= userInput.len) {
-            return std.mem.concat(allocator, u8, &.{ try self.masked(allocator), try picocolors.inverse(allocator, try picocolors.hidden(allocator, "_")) });
+            const maskedInput = try self.masked(allocator);
+            defer allocator.free(maskedInput);
+            const hidden = try picocolors.hidden(allocator, "_");
+            defer allocator.free(hidden);
+            const inverted = try picocolors.inverse(allocator, hidden);
+            defer allocator.free(inverted);
+            return std.mem.concat(allocator, u8, &.{ maskedInput, inverted });
         }
-        const pieces = try self.maskedUnits(allocator, userInput);
-        const unitsBefore = (try self.maskedUnits(allocator, userInput[0..self.cursor()])).len;
-        const s1 = try std.mem.concat(allocator, u8, pieces[0..unitsBefore]);
-        const rest = try std.mem.concat(allocator, u8, pieces[unitsBefore + 1 ..]);
-        return std.mem.concat(allocator, u8, &.{ s1, try picocolors.inverse(allocator, pieces[unitsBefore]), rest });
+        var pieces = try self.maskedUnits(allocator, userInput);
+        defer pieces.deinit(allocator);
+        var beforePieces = try self.maskedUnits(allocator, userInput[0..self.cursor()]);
+        defer beforePieces.deinit(allocator);
+        const unitsBefore = beforePieces.items.len;
+        const s1 = try std.mem.concat(allocator, u8, pieces.items[0..unitsBefore]);
+        defer allocator.free(s1);
+        const rest = try std.mem.concat(allocator, u8, pieces.items[unitsBefore + 1 ..]);
+        defer allocator.free(rest);
+        const inverted = try picocolors.inverse(allocator, pieces.items[unitsBefore]);
+        defer allocator.free(inverted);
+        return std.mem.concat(allocator, u8, &.{ s1, inverted, rest });
     }
 
     //

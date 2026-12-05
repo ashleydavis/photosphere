@@ -101,7 +101,8 @@ pub fn createImportRecord() IImportRecord {
 // Returns the record with the given imports added, newest first, capped.
 //
 // The new entries are taken as being in the order they happened, so the last of them ends up first.
-// Nothing is mutated: the caller decides what to do with the result.
+// Nothing is mutated: the caller decides what to do with the result. The returned record's entries are
+// allocated for the caller, which frees them with the same allocator.
 //
 pub fn addImportEntries(allocator: std.mem.Allocator, record: IImportRecord, newEntries: []const IImportRecordEntry) !IImportRecord {
     if (newEntries.len == 0) {
@@ -109,6 +110,7 @@ pub fn addImportEntries(allocator: std.mem.Allocator, record: IImportRecord, new
     }
 
     var combined: std.ArrayList(IImportRecordEntry) = .empty;
+    errdefer combined.deinit(allocator);
     try combined.ensureTotalCapacity(allocator, newEntries.len + record.entries.len);
     var newEntryIndex = newEntries.len;
     while (newEntryIndex > 0) {
@@ -119,13 +121,14 @@ pub fn addImportEntries(allocator: std.mem.Allocator, record: IImportRecord, new
 
     if (combined.items.len <= MAX_IMPORT_RECORD_ENTRIES) {
         return .{
-            .entries = combined.items,
+            .entries = try combined.toOwnedSlice(allocator),
             .truncated = record.truncated,
         };
     }
 
+    combined.shrinkRetainingCapacity(MAX_IMPORT_RECORD_ENTRIES);
     return .{
-        .entries = combined.items[0..MAX_IMPORT_RECORD_ENTRIES],
+        .entries = try combined.toOwnedSlice(allocator),
         // Once something has been dropped it stays true: the history has a hole in it from then on.
         .truncated = true,
     };
@@ -153,7 +156,7 @@ fn stringProperty(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
 //
 pub fn parseImportRecord(allocator: std.mem.Allocator, fileContents: []const u8) !IImportRecord {
     // The last value of a repeated key is kept.
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, fileContents, .{
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, fileContents, .{
         .duplicate_field_behavior = .use_last,
     }) catch |err| {
         if (err == error.OutOfMemory) {
@@ -161,11 +164,12 @@ pub fn parseImportRecord(allocator: std.mem.Allocator, fileContents: []const u8)
         }
         return createImportRecord();
     };
+    defer parsed.deinit();
 
-    if (parsed != .object) {
+    if (parsed.value != .object) {
         return createImportRecord();
     }
-    const entriesValue = parsed.object.get("entries") orelse {
+    const entriesValue = parsed.value.object.get("entries") orelse {
         return createImportRecord();
     };
     if (entriesValue != .array) {
@@ -173,12 +177,23 @@ pub fn parseImportRecord(allocator: std.mem.Allocator, fileContents: []const u8)
     }
 
     var entries: std.ArrayList(IImportRecordEntry) = .empty;
+    errdefer {
+        for (entries.items) |entry| {
+            allocator.free(entry.assetId);
+            allocator.free(entry.logicalPath);
+            allocator.free(entry.importedAt);
+            if (entry.micro) |micro| {
+                allocator.free(micro);
+            }
+        }
+        entries.deinit(allocator);
+    }
     for (entriesValue.array.items) |candidate| {
         if (candidate != .object) {
             continue;
         }
         const fields = candidate.object;
-        const logicalPath = stringProperty(fields, "logicalPath") orelse {
+        const logicalPathValue = stringProperty(fields, "logicalPath") orelse {
             continue;
         };
         const outcomeText = stringProperty(fields, "outcome") orelse "";
@@ -190,22 +205,66 @@ pub fn parseImportRecord(allocator: std.mem.Allocator, fileContents: []const u8)
             continue;
         };
 
+        // Each entry keeps its own copy of every string, so the parse can be freed before the record is returned.
+        const assetId = try allocator.dupe(u8, stringProperty(fields, "assetId") orelse "");
+        errdefer allocator.free(assetId);
+        const logicalPath = try allocator.dupe(u8, logicalPathValue);
+        errdefer allocator.free(logicalPath);
+        const importedAt = try allocator.dupe(u8, stringProperty(fields, "importedAt") orelse "");
+        errdefer allocator.free(importedAt);
+        const microValue = stringProperty(fields, "micro");
+        const micro = if (microValue) |text| try allocator.dupe(u8, text) else null;
+        errdefer if (micro) |text| {
+            allocator.free(text);
+        };
+
         try entries.append(allocator, .{
-            .assetId = stringProperty(fields, "assetId") orelse "",
+            .assetId = assetId,
             .logicalPath = logicalPath,
             .outcome = outcome,
-            .importedAt = stringProperty(fields, "importedAt") orelse "",
+            .importedAt = importedAt,
             .source = source,
-            .micro = stringProperty(fields, "micro"),
+            .micro = micro,
         });
     }
 
-    const truncatedValue = parsed.object.get("truncated");
+    const truncatedValue = parsed.value.object.get("truncated");
     const storedTruncated = truncatedValue != null and truncatedValue.? == .bool and truncatedValue.?.bool;
+    const truncated = storedTruncated or entries.items.len > MAX_IMPORT_RECORD_ENTRIES;
+    if (entries.items.len > MAX_IMPORT_RECORD_ENTRIES) {
+        // The entries past the cap go, and so do the strings only they hold.
+        for (entries.items[MAX_IMPORT_RECORD_ENTRIES..]) |entry| {
+            allocator.free(entry.assetId);
+            allocator.free(entry.logicalPath);
+            allocator.free(entry.importedAt);
+            if (entry.micro) |micro| {
+                allocator.free(micro);
+            }
+        }
+        entries.shrinkRetainingCapacity(MAX_IMPORT_RECORD_ENTRIES);
+    }
     return .{
-        .entries = entries.items[0..@min(entries.items.len, MAX_IMPORT_RECORD_ENTRIES)],
-        .truncated = storedTruncated or entries.items.len > MAX_IMPORT_RECORD_ENTRIES,
+        .entries = try entries.toOwnedSlice(allocator),
+        .truncated = truncated,
     };
+}
+
+//
+// Frees a record that parseImportRecord returned: the strings each entry owns, then the entries themselves.
+//
+// A record that addImportEntries returned is not freed with this. Its entries borrow their strings from the records
+// and imports it was given, so only its entries slice belongs to the caller.
+//
+pub fn freeImportRecord(allocator: std.mem.Allocator, record: IImportRecord) void {
+    for (record.entries) |entry| {
+        allocator.free(entry.assetId);
+        allocator.free(entry.logicalPath);
+        allocator.free(entry.importedAt);
+        if (entry.micro) |micro| {
+            allocator.free(micro);
+        }
+    }
+    allocator.free(record.entries);
 }
 
 //

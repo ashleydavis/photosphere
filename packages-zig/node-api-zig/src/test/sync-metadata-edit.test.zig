@@ -19,6 +19,7 @@ const BsonDocument = serialization_zig.bson.BsonDocument;
 const SettableTimestampProvider = sync_helpers.SettableTimestampProvider;
 const syncDatabases = node_api.sync.syncDatabases;
 const replicate = node_api.replicate.replicate;
+const deinitReplicationResult = node_api.replicate.deinitReplicationResult;
 
 //
 // The asset whose description is edited.
@@ -37,10 +38,13 @@ fn makeOriginDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, worki
     const originPath = try std.fs.path.join(allocator, &.{ workingDir, "origin" });
     try std.Io.Dir.cwd().createDirPath(io, originPath);
 
-    const uuidGenerator = try sync_helpers.testUuidGenerator(allocator);
-    const created = try createStorage(allocator, io, "", originPath, null, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, created.storage, uuidGenerator, clock.timestampProvider());
-    try media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, uuidGenerator, database.metadataCollection, null);
+    var uuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer uuidGenerator.deinit(allocator);
+    var created = try createStorage(allocator, io, "", originPath, null, null);
+    defer created.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, created.storage, uuidGenerator.interface, clock.timestampProvider());
+    defer database.deinit();
+    try media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, uuidGenerator.interface, database.metadataCollection, null);
 
     var originRecord = try BsonDocument.fromFields(allocator, &.{
         .{
@@ -56,13 +60,13 @@ fn makeOriginDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, worki
             .value = .{ .string = "image/jpeg" },
         },
     });
+    defer originRecord.deinitFields(allocator);
     if (originDescription) |description| {
         try originRecord.put(allocator, "description", .{ .string = description });
     }
 
     try database.metadataCollection.insertOne(io, log, &originRecord, null);
     try database.bsonDatabase.commit(io, log);
-    try database.bsonDatabase.flush();
 
     return originPath;
 }
@@ -72,17 +76,23 @@ fn makeOriginDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, worki
 // (This is what applyDatabaseOps does for a "set" op on the metadata collection.)
 //
 fn applySetOp(allocator: std.mem.Allocator, io: std.Io, log: ILog, clock: *SettableTimestampProvider, databasePath: []const u8, recordId: []const u8, fields: BsonDocument) !void {
-    const created = try createStorage(allocator, io, "", databasePath, null, null);
-    const assetStorage = try media_file_database.openLazyOriginStorage(allocator, io, log, "", created.storage, created.rawStorage, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, assetStorage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    try media_file_database.loadSortIndexes(allocator, log, assetStorage, database.metadataCollection);
+    var created = try createStorage(allocator, io, "", databasePath, null, null);
+    defer created.deinit(allocator);
+    var assetStorage = try media_file_database.openLazyOriginStorageOwned(allocator, io, log, "", created.storage, created.rawStorage, null);
+    defer assetStorage.deinit(allocator);
+    const storage = assetStorage.storage;
+    var databaseUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer databaseUuidGenerator.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, storage, databaseUuidGenerator.interface, clock.timestampProvider());
+    defer database.deinit();
+    try media_file_database.loadSortIndexes(allocator, log, storage, database.metadataCollection);
 
     if (!try api.write_lock.acquireWriteLock(allocator, io, log, created.rawStorage, "session-edit", 3)) {
         return error.FailedToAcquireWriteLock;
     }
     _ = try database.metadataCollection.updateOne(io, log, recordId, fields, .{ .upsert = true });
     try database.bsonDatabase.commit(io, log);
-    try tree.stampDatabaseModified(allocator, io, log, assetStorage, created.rawStorage);
+    try tree.stampDatabaseModified(allocator, io, log, storage, created.rawStorage);
     try api.write_lock.releaseWriteLock(allocator, io, log, created.rawStorage);
 }
 
@@ -97,46 +107,67 @@ fn runEditAndSync(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDi
     // The origin is written first, so its record carries the earlier timestamp.
     const clock = try allocator.create(SettableTimestampProvider);
     clock.* = .{ .current = 1767225600000 }; // 2026-01-01T00:00:00.000Z
+    defer allocator.destroy(clock);
     const originPath = try makeOriginDatabase(allocator, io, log, workingDir, clock, originDescription);
+    defer allocator.free(originPath);
 
     // The replica, exactly as the app makes it: a replicate of the origin, which records the
     // origin path in the replica's own config.
     const replicaPath = try std.fs.path.join(allocator, &.{ workingDir, "replica" });
-    const sourceForReplicate = try createStorage(allocator, io, "", originPath, null, null);
-    const sourceDbForReplicate = try media_file_database.createMediaFileDatabase(allocator, sourceForReplicate.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    const destForReplicate = try createStorage(allocator, io, "", replicaPath, null, null);
-    _ = try replicate(
+    defer allocator.free(replicaPath);
+    var sourceForReplicate = try createStorage(allocator, io, "", originPath, null, null);
+    defer sourceForReplicate.deinit(allocator);
+    var sourceDbForReplicateUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer sourceDbForReplicateUuidGenerator.deinit(allocator);
+    var sourceDbForReplicate = try media_file_database.createMediaFileDatabase(allocator, sourceForReplicate.storage, sourceDbForReplicateUuidGenerator.interface, clock.timestampProvider());
+    defer sourceDbForReplicate.deinit();
+    var destForReplicate = try createStorage(allocator, io, "", replicaPath, null, null);
+    defer destForReplicate.deinit(allocator);
+    var replicateUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer replicateUuidGenerator.deinit(allocator);
+    var replicationResult = try replicate(
         allocator,
         io,
         log,
         originPath,
         sourceForReplicate.storage,
         sourceDbForReplicate.bsonDatabase,
-        try sync_helpers.testUuidGenerator(allocator),
+        replicateUuidGenerator.interface,
         clock.timestampProvider(),
         destForReplicate.storage,
         destForReplicate.rawStorage,
         .{ .partial = partial },
         null,
     );
+    defer deinitReplicationResult(allocator, &replicationResult);
 
     // The edit happens after the origin was written, so on a last-write-wins merge it must win,
     // unless the caller has asked for a clock far enough behind to change that.
     clock.advance(60_000 + editClockOffsetMs);
 
-    try applySetOp(allocator, io, log, clock, replicaPath, assetId, try BsonDocument.fromFields(allocator, &.{
+    var editFields = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "description",
             .value = .{ .string = "Edited on the replica" },
         },
-    }));
+    });
+    defer editFields.deinitFields(allocator);
+    try applySetOp(allocator, io, log, clock, replicaPath, assetId, editFields);
 
     // Sync the replica up to its origin, the way syncDatabaseHandler does: source is the local
     // replica, target is the origin.
-    const replicaStorage = try createStorage(allocator, io, "", replicaPath, null, null);
-    const originStorage = try createStorage(allocator, io, "", originPath, null, null);
-    const replicaDb = try media_file_database.createMediaFileDatabase(allocator, replicaStorage.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    const originDb = try media_file_database.createMediaFileDatabase(allocator, originStorage.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
+    var replicaStorage = try createStorage(allocator, io, "", replicaPath, null, null);
+    defer replicaStorage.deinit(allocator);
+    var originStorage = try createStorage(allocator, io, "", originPath, null, null);
+    defer originStorage.deinit(allocator);
+    var replicaDbUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer replicaDbUuidGenerator.deinit(allocator);
+    var replicaDb = try media_file_database.createMediaFileDatabase(allocator, replicaStorage.storage, replicaDbUuidGenerator.interface, clock.timestampProvider());
+    defer replicaDb.deinit();
+    var originDbUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer originDbUuidGenerator.deinit(allocator);
+    var originDb = try media_file_database.createMediaFileDatabase(allocator, originStorage.storage, originDbUuidGenerator.interface, clock.timestampProvider());
+    defer originDb.deinit();
 
     const result = try syncDatabases(
         allocator,
@@ -156,38 +187,42 @@ fn runEditAndSync(allocator: std.mem.Allocator, io: std.Io, log: ILog, workingDi
 
     // Read the origin back from disk with a database of its own, so this cannot pass on anything
     // the sync left cached in memory.
-    try originDb.bsonDatabase.flush();
-    try replicaDb.bsonDatabase.flush();
-
-    const verifyStorage = try createStorage(allocator, io, "", originPath, null, null);
-    const verifyDb = try media_file_database.createMediaFileDatabase(allocator, verifyStorage.storage, try sync_helpers.testUuidGenerator(allocator), clock.timestampProvider());
-    const originRecord = try verifyDb.metadataCollection.getOne(io, log, assetId);
-    try verifyDb.bsonDatabase.flush();
-
-    const record = originRecord orelse {
+    var verifyStorage = try createStorage(allocator, io, "", originPath, null, null);
+    defer verifyStorage.deinit(allocator);
+    var verifyDbUuidGenerator = try sync_helpers.testUuidGenerator(allocator);
+    defer verifyDbUuidGenerator.deinit(allocator);
+    var verifyDb = try media_file_database.createMediaFileDatabase(allocator, verifyStorage.storage, verifyDbUuidGenerator.interface, clock.timestampProvider());
+    defer verifyDb.deinit();
+    var originRecord = (try verifyDb.metadataCollection.getOne(io, log, assetId)) orelse {
         return null;
     };
-    const description = record.get("description") orelse {
+    defer originRecord.deinitFields(allocator);
+
+    const description = originRecord.get("description") orelse {
         return null;
     };
-    return description.string;
+    return try allocator.dupe(u8, description.string);
 }
 
 //
 // Runs the journey in a fresh working directory and checks the edit reached the origin.
 //
 fn expectEditReachesTheOrigin(log: ILog, partial: bool, editClockOffsetMs: i64, originDescription: ?[]const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "psphere-sync-edit");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     const description = try runEditAndSync(allocator, io, log, workingDir, partial, editClockOffsetMs, originDescription);
+    defer {
+        if (description) |text| {
+            allocator.free(text);
+        }
+    }
     try std.testing.expectEqualStrings("Edited on the replica", description.?);
 }
 

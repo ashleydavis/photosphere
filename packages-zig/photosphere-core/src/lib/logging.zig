@@ -27,9 +27,11 @@ const telemetry_metrics = @import("telemetry-metrics.zig");
 fn getLogDetails(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = timers;
     _ = context;
-    const given = try std.json.parseFromValueLeaky(ILogDetailsData, allocator, data, .{
+    const given_parsed = try std.json.parseFromValue(ILogDetailsData, allocator, data, .{
         .ignore_unknown_fields = true,
     });
+    defer given_parsed.deinit();
+    const given = given_parsed.value;
     const log_file = given.logFilePath orelse {
         return try std.json.Stringify.valueAlloc(allocator, utils.log.noLogDetails, .{});
     };
@@ -39,6 +41,12 @@ fn getLogDetails(services: TaskServices, timers: Timers, io: std.Io, allocator: 
         }
         return err;
     };
+    defer {
+        if (details.logFilePath) |path| {
+            allocator.free(path);
+        }
+        allocator.free(details.logHeader);
+    }
     return try std.json.Stringify.valueAlloc(allocator, details, .{});
 }
 
@@ -61,14 +69,28 @@ const ILogDetailsData = struct {
 // environment variable is read for each message, and a message with it off is an error reply. A value that is
 // not a number is refused by Ziggy as InvalidMessageData, because all failures here are noisy.
 //
-pub fn fpsMeasurementHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, fps: f64) !void {
+pub fn fpsMeasurementHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = timers;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(f64, allocator, message.data);
+    defer parsed.deinit();
+    const fps = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     const enabled = node_utils.process_env.getEnv("FPS_LOGGING") orelse "";
     if (!std.mem.eql(u8, enabled, "1")) {
         return utils.errors.throwError("FPS logging is off. Start Photosphere with the environment variable FPS_LOGGING set to 1 to record frame rates.", .{});
     }
     const fps_path = try std.fs.path.join(allocator, &.{ services.dataDir(), "photosphere-fps.csv" });
+    defer allocator.free(fps_path);
     var rows = std.Io.Writer.Allocating.init(allocator);
+    defer rows.deinit();
     const existing_length = existingLength(io, fps_path) catch |err| {
         return utils.errors.throwError("The frame rate file {s} could not be read: {s}", .{ fps_path, @errorName(err) });
     };
@@ -80,6 +102,9 @@ pub fn fpsMeasurementHandler(services: HandlerServices, timers: Timers, io: std.
     try rows.writer.writeAll("\n");
     appendToFile(io, fps_path, rows.written()) catch |err| {
         return utils.errors.throwError("The frame rate could not be written to {s}: {s}", .{ fps_path, @errorName(err) });
+    };
+    return .{
+        .result = .none,
     };
 }
 
@@ -125,16 +150,30 @@ pub const NoRequest = struct {};
 //
 // get-log-details: answered by the get-log-details task. The response is the path of the log file and its header.
 //
-pub fn getLogDetailsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(utils.log.ILogDetails) {
+pub fn getLogDetailsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     _ = request;
     return .{
-        .task = .{
-            .task_type = "get-log-details",
-            .data = try json.stringify(allocator, ILogDetailsData{
-                .logFilePath = services.log.logFilePath(),
-            }),
+        .result = .{
+            .task = .{
+                .task_type = "get-log-details",
+                .data = try json.stringify(allocator, ILogDetailsData{
+                    .logFilePath = services.log.logFilePath(),
+                }),
+            },
         },
     };
 }

@@ -29,13 +29,13 @@ pub const ISettingTarget = struct {
 // Reads one setting through the typed API. A value of the wrong type in a hand-edited file is logged, and the setting is given its
 // default; every other error is returned.
 //
-pub fn readSetting(comptime T: type, arena: std.mem.Allocator, io: std.Io, log: ILog, target: ISettingTarget) !T {
+pub fn readSetting(comptime T: type, allocator: std.mem.Allocator, io: std.Io, log: ILog, target: ISettingTarget) !T {
     comptime {
         if (@typeInfo(T) != .optional) {
             @compileError("readSetting reads an optional type, so a bad setting can be told apart from an absent one.");
         }
     }
-    return ziggy.config_state.config.get(T, arena, io, target.configPath, target.keyPath) catch |err| switch (err) {
+    return ziggy.config_state.config.get(T, allocator, io, target.configPath, target.keyPath) catch |err| switch (err) {
         error.SettingWrongType => {
             log.err(ziggy.utils.errors.lastErrorMessage());
             log.err("The setting is at its default.");
@@ -63,6 +63,18 @@ pub fn loadConfigFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, confi
         .cleanup_enabled = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.cleanup_enabled" }),
         .sources = try readSetting(?[]const config_format.IStoredAutoImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.sources" }),
     };
+    // The returned settings keep the paths and album ids of the stored sources, but not their type strings or the array
+    // that held the structs.
+    defer {
+        if (loaded_auto_import.sources) |stored_sources| {
+            for (stored_sources) |source| {
+                if (source.@"type") |sourceType| {
+                    allocator.free(sourceType);
+                }
+            }
+            allocator.free(stored_sources);
+        }
+    }
     return .{
         .developerMode = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "developer_mode" }),
         .showFpsIndicator = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "show_fps_indicator" }),
@@ -90,22 +102,27 @@ const SaveConfigChange = struct {
     //
     // Writes every key.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: ziggy.config_state.config.Values) !void {
-        try values.set("developer_mode", self.config.developerMode);
-        try values.set("show_fps_indicator", self.config.showFpsIndicator);
-        try values.set("saved_searches", self.config.savedSearches);
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: ziggy.config_state.config.Values) !void {
+        try values.set(allocator, "developer_mode", self.config.developerMode);
+        try values.set(allocator, "show_fps_indicator", self.config.showFpsIndicator);
+        try values.set(allocator, "saved_searches", self.config.savedSearches);
         const sync = self.config.sync;
-        try values.set("sync.enabled", sync.settings.enabled);
-        try values.set("sync.only_on_wifi", sync.settings.onlyOnWifi);
-        try values.set("sync.database_path", sync.databasePath);
-        try config_format.setPause(values, "sync.pause_between_runs_ms", sync.pauseBetweenRunsMs);
+        try values.set(allocator, "sync.enabled", sync.settings.enabled);
+        try values.set(allocator, "sync.only_on_wifi", sync.settings.onlyOnWifi);
+        try values.set(allocator, "sync.database_path", sync.databasePath);
+        try config_format.setPause(allocator, values, "sync.pause_between_runs_ms", sync.pauseBetweenRunsMs);
         const auto_import = self.config.autoImport;
-        try values.set("auto_import.enabled", auto_import.settings.enabled);
-        try values.set("auto_import.default_database_path", auto_import.defaultDatabasePath);
-        try config_format.setPause(values, "auto_import.pause_between_runs_ms", auto_import.pauseBetweenRunsMs);
-        try values.set("auto_import.cleanup_enabled", self.config.autoImportCleanupEnabled);
-        const stored_sources = (try config_format.autoImportSourcesToStored(arena, auto_import.settings.sources)) orelse &[_]config_format.IStoredAutoImportSource{};
-        try values.set("auto_import.sources", stored_sources);
+        try values.set(allocator, "auto_import.enabled", auto_import.settings.enabled);
+        try values.set(allocator, "auto_import.default_database_path", auto_import.defaultDatabasePath);
+        try config_format.setPause(allocator, values, "auto_import.pause_between_runs_ms", auto_import.pauseBetweenRunsMs);
+        try values.set(allocator, "auto_import.cleanup_enabled", self.config.autoImportCleanupEnabled);
+        if (try config_format.autoImportSourcesToStored(allocator, auto_import.settings.sources)) |stored_sources| {
+            defer allocator.free(stored_sources);
+            try values.set(allocator, "auto_import.sources", stored_sources);
+        }
+        else {
+            try values.set(allocator, "auto_import.sources", &[_]config_format.IStoredAutoImportSource{});
+        }
     }
 };
 

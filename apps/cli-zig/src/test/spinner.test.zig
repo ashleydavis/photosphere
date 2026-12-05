@@ -29,15 +29,28 @@ fn startCapture(allocator: std.mem.Allocator) !*ICapture {
     return capture;
 }
 
+//
+// Stops capturing and frees the capture.
+//
+fn stopCapture(allocator: std.mem.Allocator, capture: *ICapture) void {
+    utils.console.setCapture(null, null);
+    capture.stdout.deinit();
+    capture.stderr.deinit();
+    allocator.destroy(capture);
+}
+
 test "uses the animated spinner when a user is watching" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const capture = try startCapture(allocator);
-    defer utils.console.setCapture(null, null);
+    defer stopCapture(allocator, capture);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
 
     const spin = try spinner(allocator, std.testing.io, true);
+    defer switch (spin) {
+        .animated => |animated| cli.prompts.spinner_module.deinitSpinner(allocator, animated),
+        .plain => {},
+    };
 
     // The animated spinner draws on the terminal; starting it here would draw on the test runner's stdout, so the
     // test checks which kind it is and that nothing was logged.
@@ -48,11 +61,9 @@ test "uses the animated spinner when a user is watching" {
 
 test "does not create an animated spinner when non-interactive" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    _ = try startCapture(allocator);
-    defer utils.console.setCapture(null, null);
+    const allocator = std.testing.allocator;
+    const capture = try startCapture(allocator);
+    defer stopCapture(allocator, capture);
 
     // The animated spinner takes hold of the terminal, which stops the process outright when it
     // is not the terminal's foreground job. With --yes there is nobody watching it anyway.
@@ -64,12 +75,11 @@ test "does not create an animated spinner when non-interactive" {
 }
 
 test "reports the same messages as plain log lines when non-interactive" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const capture = try startCapture(allocator);
-    defer utils.console.setCapture(null, null);
+    defer stopCapture(allocator, capture);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
     const spin = try spinner(allocator, std.testing.io, false);
 
@@ -84,9 +94,7 @@ test "reports the same messages as plain log lines when non-interactive" {
 }
 
 test "reports nothing as cancelled when non-interactive" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const spin = try spinner(arena.allocator(), std.testing.io, false);
+    const spin = try spinner(std.testing.allocator, std.testing.io, false);
 
     try std.testing.expect(!spin.isCancelled());
 }

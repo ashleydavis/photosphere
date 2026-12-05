@@ -73,13 +73,14 @@ fn candidateIsOlder(context: void, left: IEvictionCandidate, right: IEvictionCan
 //
 fn evictableOldestFirst(allocator: std.mem.Allocator, candidates: []const IEvictionCandidate) ![]IEvictionCandidate {
     var confirmed: std.ArrayList(IEvictionCandidate) = .empty;
+    errdefer confirmed.deinit(allocator);
     for (candidates) |candidate| {
         if (candidate.confirmedOnOrigin) {
             try confirmed.append(allocator, candidate);
         }
     }
     std.mem.sort(IEvictionCandidate, confirmed.items, {}, candidateIsOlder);
-    return confirmed.items;
+    return try confirmed.toOwnedSlice(allocator);
 }
 
 //
@@ -100,14 +101,17 @@ pub const SizeBudgetRetentionPolicy = struct {
         }
 
         var selected: std.ArrayList([]const u8) = .empty;
-        for (try evictableOldestFirst(allocator, candidates)) |candidate| {
+        errdefer selected.deinit(allocator);
+        const evictable = try evictableOldestFirst(allocator, candidates);
+        defer allocator.free(evictable);
+        for (evictable) |candidate| {
             if (remainingBytes <= self.budgetBytes) {
                 break;
             }
             try selected.append(allocator, candidate.assetId);
             remainingBytes -= candidate.originalSizeBytes;
         }
-        return selected.items;
+        return try selected.toOwnedSlice(allocator);
     }
 };
 
@@ -124,12 +128,15 @@ pub const RecentDaysRetentionPolicy = struct {
     pub fn selectForEviction(self: RecentDaysRetentionPolicy, allocator: std.mem.Allocator, candidates: []const IEvictionCandidate, context: IRetentionContext) ![]const []const u8 {
         const cutoffMs = context.nowMs - (self.days * 24 * 60 * 60 * 1000);
         var selected: std.ArrayList([]const u8) = .empty;
-        for (try evictableOldestFirst(allocator, candidates)) |candidate| {
+        errdefer selected.deinit(allocator);
+        const evictable = try evictableOldestFirst(allocator, candidates);
+        defer allocator.free(evictable);
+        for (evictable) |candidate| {
             if (candidate.importedAtMs < cutoffMs) {
                 try selected.append(allocator, candidate.assetId);
             }
         }
-        return selected.items;
+        return try selected.toOwnedSlice(allocator);
     }
 };
 
@@ -152,14 +159,17 @@ pub const FreeSpaceRetentionPolicy = struct {
         }
 
         var selected: std.ArrayList([]const u8) = .empty;
-        for (try evictableOldestFirst(allocator, candidates)) |candidate| {
+        errdefer selected.deinit(allocator);
+        const evictable = try evictableOldestFirst(allocator, candidates);
+        defer allocator.free(evictable);
+        for (evictable) |candidate| {
             if (freeBytes >= self.requiredFreeBytes) {
                 break;
             }
             try selected.append(allocator, candidate.assetId);
             freeBytes += candidate.originalSizeBytes;
         }
-        return selected.items;
+        return try selected.toOwnedSlice(allocator);
     }
 };
 
@@ -175,10 +185,13 @@ pub const DropWhenConfirmedRetentionPolicy = struct {
         _ = self;
         _ = context;
         var selected: std.ArrayList([]const u8) = .empty;
-        for (try evictableOldestFirst(allocator, candidates)) |candidate| {
+        errdefer selected.deinit(allocator);
+        const evictable = try evictableOldestFirst(allocator, candidates);
+        defer allocator.free(evictable);
+        for (evictable) |candidate| {
             try selected.append(allocator, candidate.assetId);
         }
-        return selected.items;
+        return try selected.toOwnedSlice(allocator);
     }
 };
 

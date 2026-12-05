@@ -8,6 +8,7 @@ const IPrereqCheckResult = vault.IPrereqCheckResult;
 const toKeychainName = keychain_types.toKeychainName;
 const fromKeychainName = keychain_types.fromKeychainName;
 const runCommand = keychain_types.runCommand;
+const spawn = keychain_types.spawn;
 const errors = utils.errors;
 
 //
@@ -30,15 +31,23 @@ threadlocal var toolChecked: bool = false;
 // Returns ok=true on success, or ok=false with an error message on failure.
 //
 fn checkPrereqsOnce(allocator: std.mem.Allocator, io: std.Io) IPrereqCheckResult {
-    if (runCommand(allocator, io, &.{ "which", SECRET_TOOL })) |_| {
-        return .{ .ok = true, .message = null };
-    }
-    else |_| {
+    const result = spawn(allocator, io, &.{ "which", SECRET_TOOL }, null) catch {
         return .{
             .ok = false,
             .message = "secret-tool is not installed. Install it with: sudo apt install libsecret-tools",
         };
+    };
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (result.code) |code| {
+        if (code == 0) {
+            return .{ .ok = true, .message = null };
+        }
     }
+    return .{
+        .ok = false,
+        .message = "secret-tool is not installed. Install it with: sudo apt install libsecret-tools",
+    };
 }
 
 //
@@ -54,7 +63,8 @@ fn checkTool(allocator: std.mem.Allocator, io: std.Io) !void {
     if (!result.ok) {
         return errors.throwError("{s}", .{result.message.?});
     }
-    _ = try runCommand(allocator, io, &.{ "which", SECRET_TOOL });
+    const versionOutput = try runCommand(allocator, io, &.{ "which", SECRET_TOOL });
+    allocator.free(versionOutput);
 }
 
 //
@@ -105,6 +115,7 @@ const SearchParseState = struct {
 //
 pub fn parseSearchOutput(allocator: std.mem.Allocator, output: []const u8) ![]ISearchEntry {
     var state: SearchParseState = .{ .entries = .empty, .currentAccount = null, .currentSecretType = null };
+    errdefer state.entries.deinit(allocator);
 
     const account_prefix = "attribute.account = ";
     const secret_type_prefix = "attribute.secrettype = ";
@@ -139,10 +150,16 @@ fn runSecretToolSearchAll(allocator: std.mem.Allocator, io: std.Io) ![]const u8 
     }, null);
     if (result.code) |code| {
         if (code == 0 or code == 1) {
+            allocator.free(result.stdout);
             return result.stderr;
         }
     }
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
     const code_text = if (result.code) |code| try std.fmt.allocPrint(allocator, "{d}", .{code}) else "null";
+    defer {
+        if (result.code != null) allocator.free(code_text);
+    }
     return errors.throwError("secret-tool search exited with code {s}", .{code_text});
 }
 
@@ -158,10 +175,16 @@ fn runSecretToolSearchOne(allocator: std.mem.Allocator, io: std.Io, keychainName
     }, null);
     if (result.code) |code| {
         if (code == 0 or code == 1) {
+            allocator.free(result.stdout);
             return result.stderr;
         }
     }
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
     const code_text = if (result.code) |code| try std.fmt.allocPrint(allocator, "{d}", .{code}) else "null";
+    defer {
+        if (result.code != null) allocator.free(code_text);
+    }
     return errors.throwError("secret-tool search exited with code {s}", .{code_text});
 }
 
@@ -172,6 +195,7 @@ fn runSecretToolSearchOne(allocator: std.mem.Allocator, io: std.Io, keychainName
 //
 fn runSecretToolStore(allocator: std.mem.Allocator, io: std.Io, keychainName: []const u8, secretType: []const u8, value: []const u8) !void {
     const label_arg = try std.mem.concat(allocator, u8, &.{ "--label=", keychainName });
+    defer allocator.free(label_arg);
     const result = try keychain_types.spawn(allocator, io, &.{
         SECRET_TOOL,  "store",
         label_arg,    "service",
@@ -179,6 +203,8 @@ fn runSecretToolStore(allocator: std.mem.Allocator, io: std.Io, keychainName: []
         keychainName, "secrettype",
         secretType,
     }, value);
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
     if (result.code) |code| {
         if (code == 0) {
             return;
@@ -186,6 +212,9 @@ fn runSecretToolStore(allocator: std.mem.Allocator, io: std.Io, keychainName: []
     }
     const stderr = utils.js_string.trim(result.stderr);
     const code_text = if (result.code) |code| try std.fmt.allocPrint(allocator, "{d}", .{code}) else "null";
+    defer {
+        if (result.code != null) allocator.free(code_text);
+    }
     return errors.throwError("secret-tool store exited with code {s}. stderr: {s}", .{ code_text, stderr });
 }
 
@@ -232,19 +261,25 @@ pub const LinuxKeychainVault = struct {
     //
     // Retrieves a secret by name from the Secret Service.
     // Returns null if no secret with that name exists.
+    // The returned secret's strings are allocated with the allocator and owned by the caller.
     //
     pub fn get(self: *LinuxKeychainVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?ISecret {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
+        defer allocator.free(keychainName);
         const value = runCommand(allocator, io, &.{ SECRET_TOOL, "lookup", "service", KEYCHAIN_SERVICE, "account", keychainName }) catch {
             return null;
         };
         if (value.len == 0) {
+            allocator.free(value);
             return null;
         }
+        errdefer allocator.free(value);
         const searchOutput = try runSecretToolSearchOne(allocator, io, keychainName);
+        defer allocator.free(searchOutput);
         const entries = try parseSearchOutput(allocator, searchOutput);
+        defer allocator.free(entries);
         var secretType: []const u8 = "plain";
         for (entries) |entry| {
             if (std.mem.eql(u8, entry.account, keychainName)) {
@@ -252,7 +287,10 @@ pub const LinuxKeychainVault = struct {
                 break;
             }
         }
-        return .{ .name = name, .type = secretType, .value = value };
+        const ownedType = try allocator.dupe(u8, secretType);
+        errdefer allocator.free(ownedType);
+        const ownedName = try allocator.dupe(u8, name);
+        return .{ .name = ownedName, .type = ownedType, .value = value };
     }
 
     //
@@ -263,12 +301,14 @@ pub const LinuxKeychainVault = struct {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, secret.name);
+        defer allocator.free(keychainName);
         try runSecretToolStore(allocator, io, keychainName, secret.type, secret.value);
     }
 
     //
     // Returns all photosphere secrets from the Secret Service.
     // Reads type from the secrettype attribute and value from a per-entry lookup.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and owned by the caller.
     //
     pub fn list(self: *LinuxKeychainVault, allocator: std.mem.Allocator, io: std.Io) ![]ISecret {
         _ = self;
@@ -276,19 +316,43 @@ pub const LinuxKeychainVault = struct {
         const output = runSecretToolSearchAll(allocator, io) catch {
             return &.{};
         };
+        defer allocator.free(output);
 
         const entries = try parseSearchOutput(allocator, output);
+        defer allocator.free(entries);
         var secrets: std.ArrayList(ISecret) = .empty;
+        errdefer {
+            for (secrets.items) |secret| {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
+            secrets.deinit(allocator);
+        }
 
         for (entries) |entry| {
-            const name = fromKeychainName(entry.account);
             const value = runCommand(allocator, io, &.{ SECRET_TOOL, "lookup", "service", KEYCHAIN_SERVICE, "account", entry.account }) catch {
                 continue;
             };
             if (value.len == 0) {
+                allocator.free(value);
                 continue;
             }
-            try secrets.append(allocator, .{ .name = name, .type = entry.secretType, .value = value });
+            const ownedName = allocator.dupe(u8, fromKeychainName(entry.account)) catch |err| {
+                allocator.free(value);
+                return err;
+            };
+            const ownedType = allocator.dupe(u8, entry.secretType) catch |err| {
+                allocator.free(ownedName);
+                allocator.free(value);
+                return err;
+            };
+            secrets.append(allocator, .{ .name = ownedName, .type = ownedType, .value = value }) catch |err| {
+                allocator.free(ownedName);
+                allocator.free(ownedType);
+                allocator.free(value);
+                return err;
+            };
         }
 
         return secrets.toOwnedSlice(allocator);
@@ -302,10 +366,12 @@ pub const LinuxKeychainVault = struct {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
-        _ = runCommand(allocator, io, &.{ SECRET_TOOL, "clear", "service", KEYCHAIN_SERVICE, "account", keychainName }) catch {
+        defer allocator.free(keychainName);
+        const output = runCommand(allocator, io, &.{ SECRET_TOOL, "clear", "service", KEYCHAIN_SERVICE, "account", keychainName }) catch {
             // Secret did not exist; ignore.
             return;
         };
+        allocator.free(output);
     }
 
     //

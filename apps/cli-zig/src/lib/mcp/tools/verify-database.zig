@@ -8,6 +8,7 @@ const mcp_zig = @import("mcp-zig");
 const protocol = mcp_zig.protocol;
 const result = @import("../result.zig");
 const types = @import("../types.zig");
+const BsonValue = serialization_zig.bson.BsonValue;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const McpServer = protocol.McpServer;
 const CallToolResult = protocol.ICallToolResult;
@@ -58,8 +59,38 @@ fn verifyDatabase(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io
     const dbFileResult = try verifyDatabaseFiles(toolContext.allocator, io, log, database.assetStorage, null);
     var timer_list = TimerList.init();
     const verifyResult = try verify(toolContext.allocator, io, log, timer_list.interface(), storageDescriptor, database.assetStorage, toolContext.uuidGenerator, database.metadataCollection, null, null);
+    const databaseFilesValue = try toJsValue(allocator, dbFileResult);
+    defer freeJsValue(allocator, databaseFilesValue);
+    const assetsValue = try toJsValue(allocator, verifyResult);
+    defer freeJsValue(allocator, assetsValue);
     var response: BsonDocument = .empty;
-    try response.put(allocator, "databaseFiles", try toJsValue(allocator, dbFileResult));
-    try response.put(allocator, "assets", try toJsValue(allocator, verifyResult));
-    return textResult(allocator, try jsonStringifyIndented(allocator, .{ .document = response }));
+    defer response.deinitFields(allocator);
+    try response.put(allocator, "databaseFiles", databaseFilesValue);
+    try response.put(allocator, "assets", assetsValue);
+    const text = try jsonStringifyIndented(allocator, .{ .document = response });
+    defer allocator.free(text);
+    return textResult(allocator, text);
+}
+
+//
+// Frees the arrays and documents toJsValue allocated. Its strings are the result's, so they are not freed.
+//
+fn freeJsValue(allocator: std.mem.Allocator, value: BsonValue) void {
+    switch (value) {
+        .document => |document| {
+            for (document.fields.items) |field| {
+                freeJsValue(allocator, field.value);
+            }
+            var fields = document;
+            fields.deinitFields(allocator);
+        },
+        .array => |elements| {
+            const mutable: []BsonValue = @constCast(elements);
+            for (mutable) |element| {
+                freeJsValue(allocator, element);
+            }
+            allocator.free(mutable);
+        },
+        else => {},
+    }
 }

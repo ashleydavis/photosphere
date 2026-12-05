@@ -29,22 +29,30 @@ const three_item_feed =
 //
 // Sets up a config dir and a news feed file in the root, and points the process environment at them.
 //
-fn setup(allocator: std.mem.Allocator, root: []const u8, feed: []const u8) !void {
+fn setup(allocator: std.mem.Allocator, root: []const u8, feed: []const u8) !*std.process.Environ.Map {
     const map = try allocator.create(std.process.Environ.Map);
     map.* = std.process.Environ.Map.init(allocator);
-    try map.put("PHOTOSPHERE_CONFIG_DIR", try std.fs.path.join(allocator, &.{ root, "config" }));
-    try map.put("PHOTOSPHERE_STATE_DIR", try std.fs.path.join(allocator, &.{ root, "config" }));
+    const configDir = try std.fs.path.join(allocator, &.{ root, "config" });
+    defer allocator.free(configDir);
+    try map.put("PHOTOSPHERE_CONFIG_DIR", configDir);
+    try map.put("PHOTOSPHERE_STATE_DIR", configDir);
     const feedPath = try std.fs.path.join(allocator, &.{ root, "news.yaml" });
+    defer allocator.free(feedPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = feedPath, .data = feed });
-    try map.put("PHOTOSPHERE_NEWS_URL", try helpers.fileUrl(allocator, feedPath));
+    const feedUrl = try helpers.fileUrl(allocator, feedPath);
+    defer allocator.free(feedUrl);
+    try map.put("PHOTOSPHERE_NEWS_URL", feedUrl);
     node_utils.process_env.setEnvironMap(map);
+    return map;
 }
 
 //
 // Reads the state file of the config dir.
 //
 fn readState(allocator: std.mem.Allocator, root: []const u8) ![]const u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" }), allocator, .unlimited);
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, statePath, allocator, .unlimited);
 }
 
 //
@@ -52,8 +60,10 @@ fn readState(allocator: std.mem.Allocator, root: []const u8) ![]const u8 {
 //
 fn expectShownNewsIds(allocator: std.mem.Allocator, root: []const u8, expected: []const []const u8) !void {
     const text = try readState(allocator, root);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-    const ids = parsed.object.get("news").?.object.get("shown_news_ids").?.array.items;
+    defer allocator.free(text);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+    defer parsed.deinit();
+    const ids = parsed.value.object.get("news").?.object.get("shown_news_ids").?.array.items;
     try std.testing.expectEqual(expected.len, ids.len);
     for (expected, ids) |expected_id, id| {
         try std.testing.expectEqualStrings(expected_id, id.string);
@@ -61,9 +71,7 @@ fn expectShownNewsIds(allocator: std.mem.Allocator, root: []const u8, expected: 
 }
 
 test "newsCommand prints the whole feed newest first, marks the new items and records them as shown" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -71,8 +79,10 @@ test "newsCommand prints the whole feed newest first, marks the new items and re
     });
     defer memory.deinit();
     const root = try helpers.makeTempDir(allocator, "news-command");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, three_item_feed);
+    const environment = try setup(allocator, root, three_item_feed);
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
@@ -100,9 +110,7 @@ test "newsCommand prints the whole feed newest first, marks the new items and re
 }
 
 test "newsCommand says there is no news when the feed is empty or cannot be read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -110,13 +118,15 @@ test "newsCommand says there is no news when the feed is empty or cannot be read
     });
     defer memory.deinit();
     const root = try helpers.makeTempDir(allocator, "news-command-empty");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     defer node_utils.process_env.setEnvironMap(null);
 
     for ([_][]const u8{ "items: []\n", "items: [unclosed" }) |feed| {
-        try setup(allocator, root, feed);
+        const environment = try setup(allocator, root, feed);
+        defer helpers.freeEnvironment(allocator, environment);
         // What this run writes starts where the previous run's text ends.
         const start = memory.stdout().len;
         try cli.news.newsCommand(allocator, std.testing.io, memory.log);
@@ -126,16 +136,17 @@ test "newsCommand says there is no news when the feed is empty or cannot be read
 
 test "getAllNews pairs every item with whether it was shown, and is empty when the feed cannot be read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-all");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, three_item_feed);
+    const environment = try setup(allocator, root, three_item_feed);
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
 
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{"second"});
     const allNews = cli.check_for_news.getAllNews(allocator, std.testing.io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, allNews);
     try std.testing.expectEqual(@as(usize, 3), allNews.len);
     try std.testing.expectEqualStrings("first", allNews[0].item.id);
     try std.testing.expect(!allNews[0].seen);
@@ -144,41 +155,45 @@ test "getAllNews pairs every item with whether it was shown, and is empty when t
     try std.testing.expectEqualStrings("third", allNews[2].item.id);
     try std.testing.expect(!allNews[2].seen);
 
-    try setup(allocator, root, "items: [unclosed");
-    try std.testing.expectEqual(@as(usize, 0), cli.check_for_news.getAllNews(allocator, std.testing.io, log).len);
+    const secondEnvironment = try setup(allocator, root, "items: [unclosed");
+    defer helpers.freeEnvironment(allocator, secondEnvironment);
+    const noNews = cli.check_for_news.getAllNews(allocator, std.testing.io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, noNews);
+    try std.testing.expectEqual(@as(usize, 0), noNews.len);
 }
 
 test "markNewsAsShown records the ids, and nothing for no ids" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-mark");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, three_item_feed);
+    const environment = try setup(allocator, root, three_item_feed);
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
 
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{});
-    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" })));
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, statePath));
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{"first"});
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{ "second", "third" });
     try expectShownNewsIds(allocator, root, &.{ "first", "second", "third" });
 }
 
 test "getLatestVersion looks nothing up for the dev version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(cli.check_for_updates.getLatestVersion(arena.allocator(), std.testing.io) == null);
+    try std.testing.expect(cli.check_for_updates.getLatestVersion(std.testing.allocator, std.testing.io) == null);
 }
 
 test "newsCommand always prints the running version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-version");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.news.newsCommand(allocator, std.testing.io, log);
@@ -193,46 +208,51 @@ test "newsCommand always prints the running version" {
 }
 
 test "newsCommand omits the latest release line when latest version is unknown" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-no-latest");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.news.newsCommand(allocator, std.testing.io, log);
 
     try std.testing.expect(!mock.wasCalledContaining(.info, "Latest release"));
-    try std.testing.expect(try node_api.news_state.getLastShownUpdateVersion(allocator, std.testing.io, log, try std.fs.path.join(allocator, &.{ root, "config", "state.json" })) == null);
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    try std.testing.expect(try node_api.news_state.getLastShownUpdateVersion(allocator, std.testing.io, log, statePath) == null);
 }
 
 test "newsCommand prints \"No news items available\" when the feed is empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-no-news");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.news.newsCommand(allocator, std.testing.io, log);
 
     try std.testing.expect(mock.wasCalledContaining(.info, "No news items available"));
-    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" })));
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, statePath));
 }
 
 test "newsCommand renders both seen and unseen items and marks unseen ones as shown" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-seen-unseen");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: older seen item
@@ -240,8 +260,10 @@ test "newsCommand renders both seen and unseen items and marks unseen ones as sh
         \\    message: new item
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{"a"});
 
@@ -259,12 +281,11 @@ test "newsCommand renders both seen and unseen items and marks unseen ones as sh
 }
 
 test "newsCommand renders items newest-first (reverse of feed order)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-order");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: oldest
@@ -274,8 +295,10 @@ test "newsCommand renders items newest-first (reverse of feed order)" {
         \\    message: newest
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{ "a", "b", "c" });
 
@@ -297,12 +320,11 @@ test "newsCommand renders items newest-first (reverse of feed order)" {
 }
 
 test "newsCommand renders link and action lines when present on items" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-link-action");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: Body
@@ -314,8 +336,10 @@ test "newsCommand renders link and action lines when present on items" {
         \\      url: https://example.com/open
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.news.newsCommand(allocator, std.testing.io, log);
@@ -325,12 +349,11 @@ test "newsCommand renders link and action lines when present on items" {
 }
 
 test "newsCommand records nothing when every item is already seen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "news-command-all-seen");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: a
@@ -338,13 +361,18 @@ test "newsCommand records nothing when every item is already seen" {
         \\    message: b
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
     cli.check_for_news.markNewsAsShown(allocator, std.testing.io, &.{ "a", "b" });
     const stateBefore = try readState(allocator, root);
+    defer allocator.free(stateBefore);
 
     try cli.news.newsCommand(allocator, std.testing.io, log);
 
-    try std.testing.expectEqualStrings(stateBefore, try readState(allocator, root));
+    const stateAfter = try readState(allocator, root);
+    defer allocator.free(stateAfter);
+    try std.testing.expectEqualStrings(stateBefore, stateAfter);
 }

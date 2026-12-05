@@ -58,8 +58,11 @@ pub fn compareTrees(allocator: std.mem.Allocator, log: ILog, treeA: *const IMerk
     }
 
     var onlyInA: std.ArrayList([]const u8) = .empty;
+    errdefer onlyInA.deinit(allocator);
     var onlyInB: std.ArrayList([]const u8) = .empty;
+    errdefer onlyInB.deinit(allocator);
     var modified: std.ArrayList([]const u8) = .empty;
+    errdefer modified.deinit(allocator);
 
     // TODO: equal roots are treated as identical trees even when the leaf names differ, because a leaf hash does not cover its name.
     if (treeA.merkle != null and treeB.merkle != null and std.mem.eql(u8, treeA.merkle.?.hash, treeB.merkle.?.hash)) {
@@ -72,7 +75,9 @@ pub fn compareTrees(allocator: std.mem.Allocator, log: ILog, treeA: *const IMerk
 
     // (An array hash map keeps insertion order.)
     var hashesInB: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer hashesInB.deinit(allocator);
     var leavesOfB = iterateLeaves(SortNode, allocator, treeB.sort);
+    defer leavesOfB.deinit();
     while (try leavesOfB.next()) |leaf| {
         if (leaf.name != null and leaf.contentHash != null) {
             try hashesInB.put(allocator, leaf.name.?, leaf.contentHash.?);
@@ -80,7 +85,9 @@ pub fn compareTrees(allocator: std.mem.Allocator, log: ILog, treeA: *const IMerk
     }
 
     var namesInA: std.StringHashMapUnmanaged(void) = .empty;
+    defer namesInA.deinit(allocator);
     var leavesOfA = iterateLeaves(SortNode, allocator, treeA.sort);
+    defer leavesOfA.deinit();
     while (try leavesOfA.next()) |leaf| {
         if (leaf.name == null or leaf.contentHash == null) {
             continue;
@@ -101,9 +108,14 @@ pub fn compareTrees(allocator: std.mem.Allocator, log: ILog, treeA: *const IMerk
         }
     }
 
+    const onlyInAResult = try onlyInA.toOwnedSlice(allocator);
+    errdefer allocator.free(onlyInAResult);
+    const onlyInBResult = try onlyInB.toOwnedSlice(allocator);
+    errdefer allocator.free(onlyInBResult);
+    const modifiedResult = try modified.toOwnedSlice(allocator);
     return .{
-        .onlyInA = onlyInA.items,
-        .onlyInB = onlyInB.items,
-        .modified = modified.items,
+        .onlyInA = onlyInAResult,
+        .onlyInB = onlyInBResult,
+        .modified = modifiedResult,
     };
 }

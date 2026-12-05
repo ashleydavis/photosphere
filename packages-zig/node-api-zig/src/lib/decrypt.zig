@@ -70,11 +70,10 @@ pub fn decryptFile(
     merkleTree: *IMerkleTree,
 ) !bool {
     var srcInfoOperation: retry_operations.InfoOperation("() => readStorage.info(fileName)") = .{
-        .allocator = allocator,
         .storage = readStorage,
         .fileName = fileName,
     };
-    const srcFileInfo = try retry(io, log, &srcInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const srcFileInfo = try retry(allocator, io, log, &srcInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Source file \"{s}\" does not exist.", .{fileName});
     };
 
@@ -84,30 +83,30 @@ pub fn decryptFile(
     const sameStorage = readStorage.ptr == writeStorage.ptr and readStorage.vtable == writeStorage.vtable;
     const shouldDecrypt = header != null or !sameStorage;
     if (shouldDecrypt) {
-        log.verbose(try std.fmt.allocPrint(allocator, "Decrypting {s}", .{fileName}));
+        const decryptLog = try std.fmt.allocPrint(allocator, "Decrypting {s}", .{fileName});
+        defer allocator.free(decryptLog);
+        log.verbose(decryptLog);
 
         var copyOperation: retry_operations.CopyStreamWithLengthOperation("async () => {\n      const stream = await readStorage.readStream(fileName);\n      await writeStorage.writeStream(fileName, srcFileInfo.contentType, stream, srcFileInfo.length);\n    }") = .{
-            .allocator = allocator,
             .sourceStorage = readStorage,
             .destStorage = writeStorage,
             .fileName = fileName,
             .contentType = srcFileInfo.contentType,
             .contentLength = srcFileInfo.length,
         };
-        try retry(io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+        try retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
 
         if (!std.mem.startsWith(u8, fileName, ".db/")) {
             const existing = try getItemInfo(merkleTree, fileName);
             if (existing) |existingInfo| {
                 var updatedInfoOperation: retry_operations.InfoOperation("() => writeStorage.info(fileName)") = .{
-                    .allocator = allocator,
                     .storage = writeStorage,
                     .fileName = fileName,
                 };
-                const updatedInfo = try retry(io, log, &updatedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+                const updatedInfo = try retry(allocator, io, log, &updatedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
                     return errors.throwError("Written file \"{s}\" has no info.", .{fileName});
                 };
-                _ = try updateItem(merkleTree, .{
+                _ = try updateItem(allocator, merkleTree, .{
                     .name = fileName,
                     .hash = existingInfo.hash,
                     .length = updatedInfo.length,
@@ -119,7 +118,9 @@ pub fn decryptFile(
         return true;
     }
     else {
-        log.info(try std.fmt.allocPrint(allocator, "Already decrypted {s}", .{fileName}));
+        const skippedLog = try std.fmt.allocPrint(allocator, "Already decrypted {s}", .{fileName});
+        defer allocator.free(skippedLog);
+        log.info(skippedLog);
         return false;
     }
 }
@@ -142,6 +143,8 @@ pub const DecryptableFilesIterator = struct {
             if (!std.mem.eql(u8, fileName, ".db/files.dat") and !std.mem.eql(u8, fileName, ".db/encryption.pub") and !std.mem.eql(u8, fileName, ".db/config.json") and !std.mem.eql(u8, fileName, "README.md")) {
                 return fileName;
             }
+            // A skipped file's path was made for this caller and would otherwise be leaked.
+            self.walker.allocator.free(fileName);
         }
         return null;
     }
@@ -172,22 +175,32 @@ pub fn decrypt(
     rawReadStorage: IStorage,
 ) !IDecryptResult {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(readStorage)") = .{
-        .allocator = allocator,
         .storage = readStorage,
     };
-    var merkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load merkle tree.", .{});
     };
+    defer merkleTree.deinit(allocator);
 
     var decrypted: u64 = 0;
     var skipped: u64 = 0;
     const BATCH_SIZE = 10;
 
     var files = try decryptableFiles(allocator, io, readStorage);
+    defer files.walker.deinit();
     var batches = batchGenerator([]const u8, allocator, &files, BATCH_SIZE);
     while (try batches.next(log)) |batch| {
+        defer {
+            for (batch) |fileName| {
+                allocator.free(fileName);
+            }
+            allocator.free(batch);
+        }
         // The files of a batch are decrypted one after another, on the task's own thread.
         for (batch) |fileName| {
+            // One file's work lives here, including the S3 call behind its info and header read, and is freed before the next file.
+            // TODO: The S3 client never frees that call; this arena is what does. It cannot be removed until that is fixed.
+            // See docs/s3-call-ownership-problem.md.
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
             if (try decryptFile(arena.allocator(), io, log, fileName, readStorage, writeStorage, rawReadStorage, &merkleTree)) {
@@ -197,17 +210,20 @@ pub fn decrypt(
                 skipped += 1;
             }
         }
-        progressCallback.call(log, try std.fmt.allocPrint(allocator, "Decrypted {d} files, skipped {d} already plain", .{ decrypted, skipped }));
+        const progressMessage = try std.fmt.allocPrint(allocator, "Decrypted {d} files, skipped {d} already plain", .{ decrypted, skipped });
+        defer allocator.free(progressMessage);
+        progressCallback.call(log, progressMessage);
     }
 
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, writeStorage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = writeStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
 
-    progressCallback.call(log, try std.fmt.allocPrint(allocator, "Decrypted {d} files, skipped {d} already plain, saved merkle tree", .{ decrypted, skipped }));
+    const finalProgressMessage = try std.fmt.allocPrint(allocator, "Decrypted {d} files, skipped {d} already plain, saved merkle tree", .{ decrypted, skipped });
+    defer allocator.free(finalProgressMessage);
+    progressCallback.call(log, finalProgressMessage);
     return .{
         .decrypted = decrypted,
         .skipped = skipped,

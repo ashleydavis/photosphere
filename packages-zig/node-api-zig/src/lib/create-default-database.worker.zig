@@ -1,7 +1,7 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const media_file_database = @import("media-file-database.zig");
 const database_base_dir = @import("database-base-dir.zig");
@@ -9,7 +9,6 @@ const create_database_worker = @import("create-database.worker.zig");
 const config_worker = @import("config.worker.zig");
 const databases_config = @import("databases-config.zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const DEFAULT_DATABASE_DISPLAY_NAME = api.auto_import.DEFAULT_DATABASE_DISPLAY_NAME;
 const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
 const checkDatabaseExists = media_file_database.checkDatabaseExists;
@@ -17,6 +16,28 @@ const createDatabaseHandler = create_database_worker.createDatabaseHandler;
 const readConfig = config_worker.readConfig;
 const writeConfigHandler = config_worker.writeConfigHandler;
 const IDatabasesConfig = databases_config.IDatabasesConfig;
+
+//
+// Frees the maps and arrays of a JSON value this task built. The keys and strings it holds borrow from the task data or
+// the config it read, so they are left alone.
+//
+fn freeJsonContainers(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*item| {
+                freeJsonContainers(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
 
 //
 // The task that creates the default private photo database and records it.
@@ -118,7 +139,7 @@ const ListDefaultDatabaseMutator = struct {
             .path = self.databasePath,
         });
         var updated = config;
-        updated.databases = databases.items;
+        updated.databases = try databases.toOwnedSlice(allocator);
         return updated;
     }
 };
@@ -129,20 +150,25 @@ const ListDefaultDatabaseMutator = struct {
 // returns JSON null. The handlers it calls take and give JSON values, so the data for each is built as one.)
 //
 pub fn createDefaultDatabaseHandler(
-    allocator: std.mem.Allocator,
-    io: std.Io,
+    services: ziggy.task_runner.TaskServices,
     timers: Timers,
-    log: utils.log.ILog,
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
+) anyerror!?[]const u8 {
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
     // (Zig: reading the task data into the typed struct fails when a key holds the wrong type.
     // The failure is reported as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(ICreateDefaultDatabaseData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(ICreateDefaultDatabaseData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The create-default-database task data is not valid: databasePath and configPath must be strings and open must be a boolean", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
@@ -150,20 +176,25 @@ pub fn createDefaultDatabaseHandler(
         return errors.throwError("configPath is required", .{});
     }
 
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
     // Only made when it is not there. A pass that was killed between making the database and
     // recording it leaves one behind, and create-database refuses a directory that already holds a
     // database, so without this the next pass would fail on it and every pass after that.
-    if (!try checkDatabaseExists(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, context.nativeCaller)) {
+    if (!try checkDatabaseExists(allocator, io, log, base_dir, data.databasePath, native_caller)) {
         var createData: std.json.ObjectMap = .empty;
         try createData.put(allocator, "databasePath", .{
             .string = data.databasePath,
         });
-        _ = try createDatabaseHandler(allocator, io, timers, log, .{
-            .object = createData,
-        }, context);
+        var createValue: std.json.Value = .{ .object = createData };
+        defer freeJsonContainers(allocator, &createValue);
+        const createResult = try createDatabaseHandler(services, timers, io, allocator, context, createValue);
+        defer if (createResult) |text| allocator.free(text);
     }
 
     const configRead = try readConfig(allocator, io, log, data.configPath);
+    defer configRead.config.deinit(allocator);
     const autoImportFile = configRead.config.autoImport;
     // Only the automatic import section is sent, so the syncing settings in the same file are left
     // exactly as they were.
@@ -180,9 +211,10 @@ pub fn createDefaultDatabaseHandler(
     try writeConfigData.put(allocator, "autoImport", .{
         .object = autoImportData,
     });
-    _ = try writeConfigHandler(allocator, io, timers, log, .{
-        .object = writeConfigData,
-    }, context);
+    var writeConfigValue: std.json.Value = .{ .object = writeConfigData };
+    defer freeJsonContainers(allocator, &writeConfigValue);
+    const writeConfigResult = try writeConfigHandler(services, timers, io, allocator, context, writeConfigValue);
+    defer if (writeConfigResult) |text| allocator.free(text);
 
     const listMutator: ListDefaultDatabaseMutator = .{
         .databasePath = data.databasePath,
@@ -196,7 +228,10 @@ pub fn createDefaultDatabaseHandler(
             .databasePath = data.databasePath,
         };
         const text = try std.json.Stringify.valueAlloc(allocator, openedMessage, .{});
-        context.sendEvent(io, allocator, log, try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}));
+        defer allocator.free(text);
+        const openedValue = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+        defer openedValue.deinit();
+        try services.sendEvent(io, allocator, openedValue.value);
     }
-    return .null;
+    return null;
 }

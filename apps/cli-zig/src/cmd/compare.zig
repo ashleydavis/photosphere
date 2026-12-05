@@ -57,6 +57,7 @@ pub const ICompareCommandOptions = struct {
 // Writes each comparison progress message, prefixed with "Comparing |", to the log.
 //
 fn onProgress(_: ?*anyopaque, log: ILog, progress: []const u8) void {
+    // The callback is given no allocator, so the arena holds the progress line and frees it at return.
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const message = std.fmt.allocPrint(arena.allocator(), "\u{1F50D} Comparing | {s}", .{progress}) catch @panic("out of memory writing the progress line");
@@ -66,8 +67,9 @@ fn onProgress(_: ?*anyopaque, log: ILog, progress: []const u8) void {
 //
 // Gets `config?.origin` (null when the config or its origin is missing, or the origin is not a string).
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse return null;
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse return null;
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => return null,
@@ -101,11 +103,17 @@ fn sliceEnd(length: usize, maxItems: f64) usize {
 fn showFiles(log: ILog, allocator: std.mem.Allocator, files: []const []const u8, marker: []const u8, showFull: bool, maxItems: f64) !void {
     const filesToShow = if (showFull) files else files[0..sliceEnd(files.len, maxItems)];
     for (filesToShow) |file| {
-        log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ marker, file }));
+        const message_105_1 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ marker, file });
+        defer allocator.free(message_105_1);
+        log.info(message_105_1);
     }
     const length: f64 = @floatFromInt(files.len);
     if (!showFull and length > maxItems) {
-        log.info(try std.fmt.allocPrint(allocator, "  ... and {s} more", .{try js_value.toString(allocator, .{ .number = length - maxItems })}));
+        const message_109_1 = try js_value.toString(allocator, .{ .number = length - maxItems });
+        defer allocator.free(message_109_1);
+        const message_109_2 = try std.fmt.allocPrint(allocator, "  ... and {s} more", .{message_109_1});
+        defer allocator.free(message_109_2);
+        log.info(message_109_2);
     }
     log.info("");
 }
@@ -131,9 +139,15 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     const srcRawAssetStorage = src.rawAssetStorage;
     const srcDirResolved = src.databaseDir;
 
+    var config: ?std.json.Parsed(std.json.Value) = null;
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     var destDir = options.dest;
     if (destDir == null) {
-        const config = try loadDatabaseConfig(allocator, io, log, srcRawAssetStorage);
+        config = try loadDatabaseConfig(allocator, io, log, srcRawAssetStorage);
         destDir = configOrigin(config);
         if (destDir == null) {
             destDir = try getDirectoryForCommand(allocator, io, log, .existing, nonInteractive, cwd);
@@ -150,31 +164,49 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
 
     log.info("");
     log.info("Comparing two databases:");
-    log.info(try std.fmt.allocPrint(allocator, "  Source:         {s}", .{try pc.cyan(allocator, srcDirResolved)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Destination:    {s}", .{try pc.cyan(allocator, destDirResolved)}));
+    const message_154_1 = try pc.cyan(allocator, srcDirResolved);
+    defer allocator.free(message_154_1);
+    const message_154_2 = try std.fmt.allocPrint(allocator, "  Source:         {s}", .{message_154_1});
+    defer allocator.free(message_154_2);
+    log.info(message_154_2);
+    const message_155_1 = try pc.cyan(allocator, destDirResolved);
+    defer allocator.free(message_155_1);
+    const message_155_2 = try std.fmt.allocPrint(allocator, "  Destination:    {s}", .{message_155_1});
+    defer allocator.free(message_155_2);
+    log.info(message_155_2);
     log.info("");
 
     // Load merkle trees from the databases
     const srcMerkleTree = try loadMerkleTree(allocator, io, log, srcAssetStorage) orelse {
         clearProgressMessage(log);
-        log.info(try pc.red(allocator, "Error: Failed to load source database merkle tree"));
-        exit(io, log, 1);
+        const message_161_1 = try pc.red(allocator, "Error: Failed to load source database merkle tree");
+        defer allocator.free(message_161_1);
+        log.info(message_161_1);
+        exit(io, allocator, log, 1);
     };
 
     const destMerkleTree = try loadMerkleTree(allocator, io, log, destAssetStorage) orelse {
         clearProgressMessage(log);
-        log.info(try pc.red(allocator, "Error: Failed to load destination database merkle tree"));
-        exit(io, log, 1);
+        const message_167_1 = try pc.red(allocator, "Error: Failed to load destination database merkle tree");
+        defer allocator.free(message_167_1);
+        log.info(message_167_1);
+        exit(io, allocator, log, 1);
     };
 
     // Fast path: Compare root hashes first
     if (std.mem.eql(u8, srcMerkleTree.merkle.?.hash, destMerkleTree.merkle.?.hash)) {
         log.info("");
-        log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CA} Comparison Results")));
+        const message_174_1 = try pc.blue(allocator, "\u{1F4CA} Comparison Results");
+        defer allocator.free(message_174_1);
+        const message_174_2 = try pc.bold(allocator, message_174_1);
+        defer allocator.free(message_174_2);
+        log.info(message_174_2);
         log.info("");
 
-        log.info(try pc.green(allocator, "No differences detected"));
-        exit(io, log, 0);
+        const message_177_1 = try pc.green(allocator, "No differences detected");
+        defer allocator.free(message_177_1);
+        log.info(message_177_1);
+        exit(io, allocator, log, 0);
     }
 
     writeProgress(log, "Comparing trees...");
@@ -184,7 +216,11 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     clearProgressMessage(log);
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F4CA} Comparison Results")));
+    const message_188_1 = try pc.blue(allocator, "\u{1F4CA} Comparison Results");
+    defer allocator.free(message_188_1);
+    const message_188_2 = try pc.bold(allocator, message_188_1);
+    defer allocator.free(message_188_2);
+    log.info(message_188_2);
     log.info("");
 
     const totalDifferences =
@@ -193,6 +229,12 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
         compareResult.modified.len;
 
     var summaryParts: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (summaryParts.items) |part| {
+            allocator.free(part);
+        }
+        summaryParts.deinit(allocator);
+    }
     if (compareResult.onlyInA.len > 0) {
         try summaryParts.append(allocator, try std.fmt.allocPrint(allocator, "{d} files only in source", .{compareResult.onlyInA.len}));
     }
@@ -203,7 +245,13 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
         try summaryParts.append(allocator, try std.fmt.allocPrint(allocator, "{d} modified files", .{compareResult.modified.len}));
     }
 
-    log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "Found differences: {s}", .{try std.mem.join(allocator, ", ", summaryParts.items)})));
+    const message_207_1 = try std.mem.join(allocator, ", ", summaryParts.items);
+    defer allocator.free(message_207_1);
+    const message_207_2 = try std.fmt.allocPrint(allocator, "Found differences: {s}", .{message_207_1});
+    defer allocator.free(message_207_2);
+    const message_207_3 = try pc.yellow(allocator, message_207_2);
+    defer allocator.free(message_207_3);
+    log.info(message_207_3);
     log.info("");
 
     const showFull = options.full orelse false;
@@ -213,22 +261,38 @@ pub fn compareCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
 
     // Files only in source
     if (compareResult.onlyInA.len > 0) {
-        log.info(try pc.cyan(allocator, "Files only in source:"));
-        try showFiles(log, allocator, compareResult.onlyInA, try pc.cyan(allocator, "+"), showFull, maxItems);
+        const message_217_1 = try pc.cyan(allocator, "Files only in source:");
+        defer allocator.free(message_217_1);
+        log.info(message_217_1);
+        const marker = try pc.cyan(allocator, "+");
+        defer allocator.free(marker);
+        try showFiles(log, allocator, compareResult.onlyInA, marker, showFull, maxItems);
     }
 
     // Files only in destination
     if (compareResult.onlyInB.len > 0) {
-        log.info(try pc.magenta(allocator, "Files only in destination:"));
-        try showFiles(log, allocator, compareResult.onlyInB, try pc.magenta(allocator, "+"), showFull, maxItems);
+        const message_223_1 = try pc.magenta(allocator, "Files only in destination:");
+        defer allocator.free(message_223_1);
+        log.info(message_223_1);
+        const marker = try pc.magenta(allocator, "+");
+        defer allocator.free(marker);
+        try showFiles(log, allocator, compareResult.onlyInB, marker, showFull, maxItems);
     }
 
     // Modified files
     if (compareResult.modified.len > 0) {
-        log.info(try pc.yellow(allocator, "Modified files:"));
-        try showFiles(log, allocator, compareResult.modified, try pc.yellow(allocator, "\u{25CF}"), showFull, maxItems);
+        const message_229_1 = try pc.yellow(allocator, "Modified files:");
+        defer allocator.free(message_229_1);
+        log.info(message_229_1);
+        const marker = try pc.yellow(allocator, "\u{25CF}");
+        defer allocator.free(marker);
+        try showFiles(log, allocator, compareResult.modified, marker, showFull, maxItems);
     }
 
-    log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F} Databases have {d} differences", .{totalDifferences})));
-    exit(io, log, 0);
+    const message_233_1 = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F} Databases have {d} differences", .{totalDifferences});
+    defer allocator.free(message_233_1);
+    const message_233_2 = try pc.yellow(allocator, message_233_1);
+    defer allocator.free(message_233_2);
+    log.info(message_233_2);
+    exit(io, allocator, log, 0);
 }

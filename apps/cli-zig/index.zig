@@ -1546,6 +1546,7 @@ pub fn helpCommand(program: *Command, commandName: ?[]const u8) anyerror {
             const message = std.fmt.allocPrint(program.allocator, "Unknown command: {s}", .{name}) catch |err| {
                 return err;
             };
+            defer program.allocator.free(message);
             console.@"error"(message);
             return program.help(false);
         }
@@ -1560,8 +1561,15 @@ pub fn helpCommand(program: *Command, commandName: ?[]const u8) anyerror {
 //
 pub fn mainHelpText(allocator: std.mem.Allocator) ![]const u8 {
     var exampleLines: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (exampleLines.items) |line| {
+            allocator.free(line);
+        }
+        exampleLines.deinit(allocator);
+    }
     for (MAIN_EXAMPLES) |example| {
         var line: std.ArrayList(u8) = .empty;
+        errdefer line.deinit(allocator);
         try line.appendSlice(allocator, "  ");
         try line.appendSlice(allocator, example.command);
         const length = commander.jsLength(example.command);
@@ -1570,8 +1578,14 @@ pub fn mainHelpText(allocator: std.mem.Allocator) ![]const u8 {
         }
         try line.append(allocator, ' ');
         try line.appendSlice(allocator, example.description);
-        try exampleLines.append(allocator, line.items);
+        try exampleLines.append(allocator, try line.toOwnedSlice(allocator));
     }
+    const commandHelp = try pc.bold(allocator, "psi <command> --help");
+    defer allocator.free(commandHelp);
+    const allHelp = try pc.bold(allocator, "psi --help");
+    defer allocator.free(allHelp);
+    const formattedExamples = try std.mem.join(allocator, "\n", exampleLines.items);
+    defer allocator.free(formattedExamples);
     return std.fmt.allocPrint(allocator,
         \\
         \\
@@ -1589,9 +1603,9 @@ pub fn mainHelpText(allocator: std.mem.Allocator) ![]const u8 {
         \\  🐛 View Issues: https://github.com/ashleydavis/photosphere/issues
         \\  ➕ New Issue: https://github.com/ashleydavis/photosphere/issues/new
     , .{
-        try pc.bold(allocator, "psi <command> --help"),
-        try pc.bold(allocator, "psi --help"),
-        try std.mem.join(allocator, "\n", exampleLines.items),
+        commandHelp,
+        allHelp,
+        formattedExamples,
     });
 }
 
@@ -1606,7 +1620,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
         .optionWithArgParser("--version", "output the version number", state, versionOption)
         .option("--debug", "Enable debug REST API server", null)
         .option("-q, --quiet", "Suppress optional output (update and news notifications). Give it before the command name.", null)
-        .addHelpText(.after, try mainHelpText(allocator))
+        .addOwnedHelpText(.after, try mainHelpText(allocator))
         .exitOverride() // Prevent commander from calling process.exit
         .addHelpCommand(false); // Disable default help command so we can add it in alphabetical order
 
@@ -1629,7 +1643,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = addDefinition
         .option("--watch", "Keep watching the named folders and import what turns up, rather than importing them once.", .{ .boolean = false })
         .option("--cleanup", "Delete the source files the database is confirmed to hold, once the import has finished.", .{ .boolean = false })
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "add"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "add"))
         .action(state, addAction);
 
     const bugDefinition = program
@@ -1639,7 +1653,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(bugDefinition, yesOption);
     _ = bugDefinition
         .option("--no-browser", "Don't open the browser automatically", null)
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "bug"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "bug"))
         .action(state, bugAction);
 
     const checkDefinition = program
@@ -1656,7 +1670,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(checkDefinition, timeoutOption);
     _ = optionFrom(checkDefinition, cwdOption);
     _ = checkDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "check"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "check"))
         .action(state, checkAction);
 
     const compareDefinition = program
@@ -1673,7 +1687,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(compareDefinition, fullOption);
     _ = optionFrom(compareDefinition, maxOption);
     _ = compareDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "compare"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "compare"))
         .action(state, compareAction);
 
     const examplesDefinition = program
@@ -1681,7 +1695,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
         .description("Shows usage examples for all CLI commands.");
     _ = optionFrom(examplesDefinition, yesOption);
     _ = examplesDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "examples"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "examples"))
         .action(state, examplesAction);
 
     const exportDefinition = program
@@ -1697,7 +1711,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(exportDefinition, yesOption);
     _ = optionFrom(exportDefinition, cwdOption);
     _ = exportDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "export"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "export"))
         .action(state, exportAction);
 
     const findOrphansDefinition = program
@@ -1709,7 +1723,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(findOrphansDefinition, yesOption);
     _ = optionFrom(findOrphansDefinition, cwdOption);
     _ = findOrphansDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "find-orphans"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "find-orphans"))
         .action(state, findOrphansAction);
 
     const hashDefinition = program
@@ -1721,7 +1735,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(hashDefinition, yesOption);
     _ = optionFrom(hashDefinition, cwdOption);
     _ = hashDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "hash"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "hash"))
         .action(state, hashAction);
 
     //
@@ -1950,7 +1964,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(infoDefinition, cwdOption);
     _ = infoDefinition
         .argument("<files...>", "File path(s), asset ID(s), or hash(es). --db is required only when looking up by asset ID or hash.")
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "info"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "info"))
         .action(state, infoAction);
 
     const initDefinition = program
@@ -1967,7 +1981,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(initDefinition, sessionIdOption);
     _ = optionFrom(initDefinition, databaseIdOption);
     _ = initDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "init"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "init"))
         .action(state, initAction);
 
     const originDefinition = program
@@ -2003,7 +2017,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(consolidateDefinition, cwdOption);
     _ = optionFrom(consolidateDefinition, sessionIdOption);
     _ = consolidateDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "consolidate"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "consolidate"))
         .action(state, consolidateAction);
 
     const listDefinition = program
@@ -2018,7 +2032,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(listDefinition, cwdOption);
     _ = listDefinition
         .option("--page-size <size>", "Number of files to display per page (default: 20)", .{ .string = "20" })
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "list"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "list"))
         .action(state, listAction);
 
     const mcpDefinition = program
@@ -2032,7 +2046,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = program
         .command("news", .{})
         .description("Displays the latest update notification and all news items from the Photosphere feed.")
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "news"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "news"))
         .action(state, newsAction);
 
     const removeDefinition = program
@@ -2046,7 +2060,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(removeDefinition, yesOption);
     _ = optionFrom(removeDefinition, cwdOption);
     _ = removeDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "remove"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "remove"))
         .action(state, removeAction);
 
     const removeOrphansDefinition = program
@@ -2058,7 +2072,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(removeOrphansDefinition, yesOption);
     _ = optionFrom(removeOrphansDefinition, cwdOption);
     _ = removeOrphansDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "remove-orphans"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "remove-orphans"))
         .action(state, removeOrphansAction);
 
     const repairDefinition = program
@@ -2073,7 +2087,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = repairDefinition.option("--full", "Force full verification (bypass cached hash optimization)", .{ .boolean = false });
     _ = optionFrom(repairDefinition, cwdOption);
     _ = repairDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "repair"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "repair"))
         .action(state, repairAction);
 
     const rootHashDefinition = program
@@ -2115,7 +2129,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(replicateDefinition, yesOption);
     _ = optionFrom(replicateDefinition, cwdOption);
     _ = replicateDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "replicate"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "replicate"))
         .action(state, replicateAction);
 
     const summaryDefinition = program
@@ -2128,7 +2142,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(summaryDefinition, yesOption);
     _ = optionFrom(summaryDefinition, cwdOption);
     _ = summaryDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "summary"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "summary"))
         .action(state, summaryAction);
 
     const syncDefinition = program
@@ -2145,7 +2159,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(syncDefinition, yesOption);
     _ = optionFrom(syncDefinition, cwdOption);
     _ = syncDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "sync"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "sync"))
         .action(state, syncAction);
 
     const toolsDefinition = program
@@ -2153,7 +2167,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
         .description("Shows the media processing tools built into psi (ImageMagick, ffmpeg, ffprobe) and their versions.");
     _ = optionFrom(toolsDefinition, yesOption);
     _ = toolsDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "tools"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "tools"))
         .action(state, toolsAction);
 
     const upgradeDefinition = program
@@ -2165,7 +2179,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(upgradeDefinition, yesOption);
     _ = optionFrom(upgradeDefinition, cwdOption);
     _ = upgradeDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "upgrade"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "upgrade"))
         .action(state, upgradeAction);
 
     const verifyDefinition = program
@@ -2184,13 +2198,13 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(verifyDefinition, timeoutOption);
     _ = optionFrom(verifyDefinition, cwdOption);
     _ = verifyDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "verify"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "verify"))
         .action(state, verifyAction);
 
     _ = program
         .command("version", .{})
         .description("Displays version information for psi and its dependencies.")
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "version"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "version"))
         .action(state, versionAction);
 
     const encryptDefinition = program
@@ -2203,7 +2217,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(encryptDefinition, cwdOption);
     _ = optionFrom(encryptDefinition, verboseOption);
     _ = encryptDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "encrypt"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "encrypt"))
         .action(state, encryptAction);
 
     const decryptDefinition = program
@@ -2215,7 +2229,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(decryptDefinition, cwdOption);
     _ = optionFrom(decryptDefinition, verboseOption);
     _ = decryptDefinition
-        .addHelpText(.after, try getCommandExamplesHelp(allocator, "decrypt"))
+        .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "decrypt"))
         .action(state, decryptAction);
 
     _ = program.addCommand(secretsCommand(allocator, state));
@@ -2711,8 +2725,11 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
     };
     // Where the app's config file and state file are, worked out once for every command that names them.
     const config_file_path = try ziggy.config_path.desktopAppConfigPath(allocator);
+    defer allocator.free(config_file_path);
     const state_file_path = try ziggy.state_path.desktopAppStatePath(allocator);
+    defer allocator.free(state_file_path);
     const program = try createProgram(allocator, &state);
+    defer program.deinit();
     var outcome = try parseCommandLine(program, &state, userArgs);
     try resolveDatabaseOptions(allocator, io, &outcome);
     switch (outcome) {
@@ -2721,13 +2738,13 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             // these codes, exits with 0 when there are no arguments, and rethrows any other error (like an
             // option missing its value) to main().catch.
             if (isHelpCode(failure.code)) {
-                exit(io, consoleLog, 0);
+                exit(io, allocator, consoleLog,0);
             }
             if (isQuietCommanderError(failure.code)) {
-                exit(io, consoleLog, 1);
+                exit(io, allocator, consoleLog,1);
             }
             if (userArgs.len == 0) {
-                exit(io, consoleLog, 0);
+                exit(io, allocator, consoleLog,0);
             }
             // The error rethrown is commander's CommanderError, which shows under that name.
             utils.errors.recordError("CommanderError", "{s}", .{failure.message});
@@ -3130,7 +3147,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
         },
         .versionOption => {
             console.log(config.version);
-            exit(io, consoleLog, 0);
+            exit(io, allocator, consoleLog,0);
         },
         .examples => {
             if (state.notificationsQuiet) |quiet| {
@@ -3148,7 +3165,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (helpError != error.CommanderError and helpError != error.Exit) {
                 return helpError;
             }
-            exit(io, consoleLog, program.getCommanderError().?.exitCode);
+            exit(io, allocator, consoleLog,program.getCommanderError().?.exitCode);
         },
         .secretsAdd => |parsed| {
             var options = parsed;
@@ -3277,7 +3294,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             try mcpCommand(allocator, io, consoleLog, context, &options);
         },
         .processExit => |exitCode| {
-            exit(io, consoleLog, exitCode);
+            exit(io, allocator, consoleLog,exitCode);
         },
     }
     return 0;
@@ -3288,15 +3305,26 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
 //
 pub fn handleError(allocator: std.mem.Allocator, log: utils.log.ILog, err: anyerror, errorType: ?[]const u8) void {
     if (FatalError.isInstance(err)) {
-        const red = pc.red(allocator, utils.errors.errorMessage(err)) catch utils.errors.errorMessage(err);
-        const message = std.fmt.allocPrint(allocator, "\n\n{s}", .{red}) catch red;
-        log.err(message);
+        const fatalMessage = utils.errors.errorMessage(err);
+        const redText = pc.red(allocator, fatalMessage) catch null;
+        defer if (redText) |text| {
+            allocator.free(text);
+        };
+        const red = redText orelse fatalMessage;
+        const messageText = std.fmt.allocPrint(allocator, "\n\n{s}", .{red}) catch null;
+        defer if (messageText) |text| {
+            allocator.free(text);
+        };
+        log.err(messageText orelse red);
         return;
     }
 
     if (errorType) |kind| {
-        const message = std.fmt.allocPrint(allocator, "An {s} error occurred", .{kind}) catch "An error occurred";
-        log.exception(message, err);
+        const messageText = std.fmt.allocPrint(allocator, "An {s} error occurred", .{kind}) catch null;
+        defer if (messageText) |text| {
+            allocator.free(text);
+        };
+        log.exception(messageText orelse "An error occurred", err);
     }
     else {
         log.exception("An unknown error occurred", err);
@@ -3304,7 +3332,11 @@ pub fn handleError(allocator: std.mem.Allocator, log: utils.log.ILog, err: anyer
 
     console.log("");
     console.log("If you believe this behaviour is a bug, please report it with the following command:");
-    console.log(pc.yellow(allocator, "   psi bug") catch "   psi bug");
+    const bugText = pc.yellow(allocator, "   psi bug") catch null;
+    defer if (bugText) |text| {
+        allocator.free(text);
+    };
+    console.log(bugText orelse "   psi bug");
 }
 
 //
@@ -3331,7 +3363,7 @@ pub fn main(init: std.process.Init) !void {
     var log = utils.log.ConsoleLog.init();
     const exitCode = run(allocator, io, log, &log, &mediaTools, process_argv.userArgs()) catch |err| {
         handleError(allocator, log, err, null);
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
     std.process.exit(exitCode);
 }

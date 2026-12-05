@@ -123,14 +123,15 @@ fn throwOnThread(captured: *MessageQueue) void {
 test "captureError and restoreError move an error between threads" {
     errors.clearError();
     // The restored error's names are in this arena, so the error is cleared before it is freed.
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     defer errors.clearError();
     var captured = MessageQueue.init();
     defer captured.deinit();
     const thread = try std.Thread.spawn(.{}, throwOnThread, .{&captured});
     thread.join();
-    const parts = try thread_messages.take(CapturedError, &captured, std.testing.io, arena.allocator());
+    const allocator = std.testing.allocator;
+    const parsed = try thread_messages.take(CapturedError, &captured, std.testing.io, allocator);
+    defer parsed.deinit();
+    const parts = parsed.value;
     var record: errors.ErrorRecord = .{
         .message_length = parts.message.len,
         .cause_length = parts.causes.len,
@@ -161,24 +162,34 @@ test "lastErrorCauseNames names each cause of the chain, nearest first" {
 }
 
 test "errorToString gives String(error): the name JavaScript gives the error and its message" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     errors.recordError("RangeError", "stdout maxBuffer length exceeded", .{});
-    try std.testing.expectEqualStrings("RangeError: stdout maxBuffer length exceeded", try errors.errorToString(allocator, error.Thrown));
+    const rangeErrorText = try errors.errorToString(allocator, error.Thrown);
+    defer allocator.free(rangeErrorText);
+    try std.testing.expectEqualStrings("RangeError: stdout maxBuffer length exceeded", rangeErrorText);
 
     try std.testing.expectEqual(error.FatalError, errors.throwFatalError("No database", .{}));
-    try std.testing.expectEqualStrings("FatalError: No database", try errors.errorToString(allocator, error.FatalError));
+    const databaseText = try errors.errorToString(allocator, error.FatalError);
+    defer allocator.free(databaseText);
+    try std.testing.expectEqualStrings("FatalError: No database", databaseText);
 
     // A WrappedError sets no name, so it is an Error; so is an error without a stack.
     try std.testing.expectEqual(error.Thrown, errors.throwWrappedError("Outer", .{}));
-    try std.testing.expectEqualStrings("Error: Outer: No database", try errors.errorToString(allocator, error.Thrown));
+    const outerText = try errors.errorToString(allocator, error.Thrown);
+    defer allocator.free(outerText);
+    try std.testing.expectEqualStrings("Error: Outer: No database", outerText);
     try std.testing.expectEqual(error.Thrown, errors.throwStacklessError("stream closed", .{}));
-    try std.testing.expectEqualStrings("Error: stream closed", try errors.errorToString(allocator, error.Thrown));
+    const streamText = try errors.errorToString(allocator, error.Thrown);
+    defer allocator.free(streamText);
+    try std.testing.expectEqualStrings("Error: stream closed", streamText);
 
     // A runtime error is an Error with the Zig error name as its message, and an empty message leaves the name alone.
-    try std.testing.expectEqualStrings("Error: FileNotFound", try errors.errorToString(allocator, error.FileNotFound));
+    const fileNotFoundText = try errors.errorToString(allocator, error.FileNotFound);
+    defer allocator.free(fileNotFoundText);
+    try std.testing.expectEqualStrings("Error: FileNotFound", fileNotFoundText);
     errors.recordError("TypeError", "", .{});
-    try std.testing.expectEqualStrings("TypeError", try errors.errorToString(allocator, error.Thrown));
+    const typeErrorText = try errors.errorToString(allocator, error.Thrown);
+    defer allocator.free(typeErrorText);
+    try std.testing.expectEqualStrings("TypeError", typeErrorText);
 }

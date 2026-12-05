@@ -70,14 +70,15 @@ const Call = struct {
         threaded.allocator = thread_allocator.allocator();
         defer threaded.deinit();
         const thread_io = threaded.io();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const allocator = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var outcome: ICallOutcome = .{
             .failed = false,
             .answer = "",
         };
+        var answer_owned: ?[]const u8 = null;
+        defer if (answer_owned) |answer| allocator.free(answer);
         if (post(allocator, thread_io, port, payload)) |answer| {
+            answer_owned = answer;
             outcome.answer = answer;
         }
         else |err| {
@@ -85,6 +86,7 @@ const Call = struct {
             outcome.failed = true;
         }
         const text = std.json.Stringify.valueAlloc(allocator, outcome, .{}) catch @panic("out of memory reporting the call");
+        defer allocator.free(text);
         outcomes.post(thread_io, 0, text) catch @panic("out of memory reporting the call");
     }
 
@@ -98,7 +100,9 @@ const Call = struct {
         };
         defer client.deinit();
         var body: std.Io.Writer.Allocating = .init(allocator);
+        defer body.deinit();
         const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/mcp", .{port});
+        defer allocator.free(url);
         const result = try client.fetch(.{
             .location = .{
                 .url = url,
@@ -123,7 +127,7 @@ const Call = struct {
             std.debug.print("The MCP server answered {d}\n", .{@intFromEnum(result.status)});
             return error.UnexpectedStatus;
         }
-        return body.written();
+        return try body.toOwnedSlice();
     }
 };
 

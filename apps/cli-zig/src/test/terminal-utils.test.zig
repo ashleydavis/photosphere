@@ -14,11 +14,30 @@ const ICheckSetup = struct {
     // The arguments of `psi check` on the database and the empty directory.
     arguments: []const []const u8,
 
-    // The environment variables psi runs with.
-    environment: *const std.process.Environ.Map,
+    // The environment variables psi runs with, freed by the caller.
+    environment: *std.process.Environ.Map,
 
     // The absolute path of psi.
-    psiPath: []const u8,
+    psiPath: [:0]const u8,
+
+    // The database directory `psi init` made.
+    database: []const u8,
+
+    // The empty directory `psi check` searches.
+    searched: []const u8,
+
+    //
+    // Frees everything the setup made and deletes its directory.
+    //
+    pub fn deinit(self: *ICheckSetup, allocator: std.mem.Allocator) void {
+        helpers.freeEnvironment(allocator, self.environment);
+        std.Io.Dir.cwd().deleteTree(std.testing.io, self.root) catch {};
+        allocator.free(self.root);
+        allocator.free(self.arguments);
+        allocator.free(self.psiPath);
+        allocator.free(self.database);
+        allocator.free(self.searched);
+    }
 };
 
 //
@@ -28,19 +47,29 @@ const ICheckSetup = struct {
 fn setUpCheck(allocator: std.mem.Allocator, verbose: bool) !ICheckSetup {
     const io = std.testing.io;
     const root = try helpers.makeTempDir(allocator, "terminal-utils");
+    // The caller frees the environment, because the setup is returned with it and both the spawn and the run
+    // below read it.
     const environment = try helpers.cliEnvironment(allocator, root);
     const psiPath = try helpers.absolutePsiPath(allocator);
     const database = try std.fs.path.join(allocator, &.{ root, "db" });
     const searched = try std.fs.path.join(allocator, &.{ root, "empty" });
     try std.Io.Dir.cwd().createDirPath(io, searched);
     const created = try helpers.runCli(allocator, &.{ psiPath, "init", "--db", database, "--yes" }, environment);
+    defer created.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), created.exitCode);
     var arguments: std.ArrayList([]const u8) = .empty;
     try arguments.appendSlice(allocator, &.{ "check", "--db", database, searched, "--yes" });
     if (verbose) {
         try arguments.append(allocator, "--verbose");
     }
-    return .{ .root = root, .arguments = arguments.items, .environment = environment, .psiPath = psiPath };
+    return .{
+        .root = root,
+        .arguments = try arguments.toOwnedSlice(allocator),
+        .environment = environment,
+        .psiPath = psiPath,
+        .database = database,
+        .searched = searched,
+    };
 }
 
 //
@@ -50,9 +79,10 @@ fn checkOnTerminal(allocator: std.mem.Allocator, verbose: bool) ![]const u8 {
     const io = std.testing.io;
     const terminal = try helpers.openPseudoTerminal(allocator);
     defer terminal.master.close(io);
-    const setup = try setUpCheck(allocator, verbose);
-    defer std.Io.Dir.cwd().deleteTree(io, setup.root) catch {};
+    var setup = try setUpCheck(allocator, verbose);
+    defer setup.deinit(allocator);
     var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
     try argv.append(allocator, setup.psiPath);
     try argv.appendSlice(allocator, setup.arguments);
     var child = std.process.spawn(io, .{
@@ -108,7 +138,7 @@ fn checkOnTerminal(allocator: std.mem.Allocator, verbose: bool) ![]const u8 {
     }
     waiter.join();
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try term);
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -125,26 +155,25 @@ test "writeProgress clears the line and writes the message on a TTY" {
         // A Windows console cannot be given to a child and read back by a test.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const output = try checkOnTerminal(arena.allocator(), false);
+    const output = try checkOnTerminal(std.testing.allocator, false);
+    defer std.testing.allocator.free(output);
 
     // The line is cleared, the message written, and the line cleared again.
     try std.testing.expect(std.mem.indexOf(u8, output, "\x1b[2K\x1b[1GSearching for files...\x1b[2K\x1b[1G") != null);
 }
 
 test "writeProgress writes nothing when stdout is not a TTY" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const setup = try setUpCheck(allocator, false);
-    defer std.Io.Dir.cwd().deleteTree(std.testing.io, setup.root) catch {};
+    const allocator = std.testing.allocator;
+    var setup = try setUpCheck(allocator, false);
+    defer setup.deinit(allocator);
     var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
     try argv.append(allocator, setup.psiPath);
     try argv.appendSlice(allocator, setup.arguments);
 
     const result = try helpers.runCli(allocator, argv.items, setup.environment);
+    defer result.deinit(allocator);
 
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Searching for files...") == null);
@@ -156,10 +185,9 @@ test "writeProgress writes nothing when verbose logging is enabled" {
         // A Windows console cannot be given to a child and read back by a test.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
 
-    const output = try checkOnTerminal(arena.allocator(), true);
+    const output = try checkOnTerminal(std.testing.allocator, true);
+    defer std.testing.allocator.free(output);
 
     try std.testing.expect(std.mem.indexOf(u8, output, "Searching for files...") == null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\x1b[2K") == null);

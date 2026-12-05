@@ -101,5 +101,5 @@ pub fn mcpCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: 
     //
     try server.serve(io, &stdinReader.interface);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

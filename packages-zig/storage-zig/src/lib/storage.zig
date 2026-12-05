@@ -18,6 +18,34 @@ pub const IListResult = struct {
     // If there are more assets to read the contination token is set.
     //
     next: ?[]const u8,
+
+    //
+    // True when names and each name in it were allocated for the caller, which frees them with the
+    // list. False when they are slices into memory the storage keeps.
+    //
+    ownsNames: bool = false,
+
+    //
+    // True when next was allocated for the caller, which frees it with the list.
+    //
+    ownsNext: bool = false,
+
+    //
+    // Frees the names and the continuation token when this result owns them.
+    //
+    pub fn deinit(self: IListResult, allocator: std.mem.Allocator) void {
+        if (self.ownsNames) {
+            for (self.names) |name| {
+                allocator.free(name);
+            }
+            allocator.free(self.names);
+        }
+        if (self.ownsNext) {
+            if (self.next) |next| {
+                allocator.free(next);
+            }
+        }
+    }
 };
 
 //
@@ -59,6 +87,13 @@ pub const IWriteLockInfo = struct {
     // The unix timestamp when the lock was acquired.
     //
     timestamp: i64,
+
+    //
+    // Frees the owner string this info owns.
+    //
+    pub fn deinit(self: *const IWriteLockInfo, allocator: std.mem.Allocator) void {
+        allocator.free(self.owner);
+    }
 };
 
 //
@@ -81,19 +116,20 @@ pub const LockFileContent = struct {
 //
 pub fn parseLockContent(allocator: std.mem.Allocator, lockContent: []const u8) !IWriteLockInfo {
     const trimmed = utils.js_string.trim(lockContent);
-    const lockData = std.json.parseFromSliceLeaky(LockFileContent, allocator, trimmed, .{
+    var parsed = std.json.parseFromSlice(LockFileContent, allocator, trimmed, .{
         .allocate = .alloc_always,
         .ignore_unknown_fields = true,
     }) catch |err| {
         return errors.throwError("JSON Parse error: {s}", .{@errorName(err)});
     };
-    const acquiredAt = parseISOString(lockData.acquiredAt) orelse {
-        return errors.throwError("Invalid Date: {s}", .{lockData.acquiredAt});
+    defer parsed.deinit();
+    const acquiredAt = parseISOString(parsed.value.acquiredAt) orelse {
+        return errors.throwError("Invalid Date: {s}", .{parsed.value.acquiredAt});
     };
     return .{
-        .owner = lockData.owner,
+        .owner = try allocator.dupe(u8, parsed.value.owner),
         .acquiredAt = acquiredAt,
-        .timestamp = lockData.timestamp,
+        .timestamp = parsed.value.timestamp,
     };
 }
 
@@ -173,7 +209,7 @@ pub const IReadStream = struct {
         reader: *const fn (ptr: *anyopaque) *std.Io.Reader,
 
         // Releases the stream's resources.
-        destroy: *const fn (ptr: *anyopaque, io: std.Io) void,
+        destroy: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io) void,
     };
 
     //
@@ -186,8 +222,8 @@ pub const IReadStream = struct {
     //
     // Releases the stream's resources.
     //
-    pub fn destroy(self: IReadStream, io: std.Io) void {
-        self.vtable.destroy(self.ptr, io);
+    pub fn destroy(self: IReadStream, allocator: std.mem.Allocator, io: std.Io) void {
+        self.vtable.destroy(self.ptr, allocator, io);
     }
 };
 
@@ -214,10 +250,12 @@ pub const IStorage = struct {
         // Returns true if the specified directory is empty.
         isEmpty: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8) anyerror!bool,
 
-        // List files in storage.
+        // List files in storage. The implementation sets ownsNames/ownsNext for whatever it allocates
+        // for the caller, which releases it with IListResult.deinit.
         listFiles: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult,
 
-        // List directories in storage.
+        // List directories in storage. The implementation sets ownsNames/ownsNext for whatever it
+        // allocates for the caller, which releases it with IListResult.deinit.
         listDirs: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult,
 
         // Returns true if the specified file exists.
@@ -286,14 +324,14 @@ pub const IStorage = struct {
     }
 
     //
-    // List files in storage.
+    // List files in storage. Release the result with IListResult.deinit.
     //
     pub fn listFiles(self: IStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult {
         return self.vtable.listFiles(self.ptr, allocator, io, path, max, next);
     }
 
     //
-    // List directories in storage.
+    // List directories in storage. Release the result with IListResult.deinit.
     //
     pub fn listDirs(self: IStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult {
         return self.vtable.listDirs(self.ptr, allocator, io, path, max, next);
@@ -649,8 +687,8 @@ pub fn implement(comptime Implementation: type) *const IStorage.VTable {
 }
 
 //
-// Builds the IReadStream vtable for a stream type with `reader(self) *std.Io.Reader` and `destroy(self, io) void`
-// methods.
+// Builds the IReadStream vtable for a stream type with `reader(self) *std.Io.Reader` and
+// `destroy(self, allocator, io) void` methods.
 //
 pub fn implementReadStream(comptime Implementation: type) *const IReadStream.VTable {
     //
@@ -668,9 +706,9 @@ pub fn implementReadStream(comptime Implementation: type) *const IReadStream.VTa
         //
         // Forwards destroy.
         //
-        fn destroy(ptr: *anyopaque, io: std.Io) void {
+        fn destroy(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io) void {
             const self: *Implementation = @ptrCast(@alignCast(ptr));
-            self.destroy(io);
+            self.destroy(allocator, io);
         }
 
         //

@@ -97,8 +97,18 @@ fn isSet(value: ?[]const u8) bool {
 //
 fn similarNamesList(allocator: std.mem.Allocator, similarKeyNames: []const []const u8) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (lines.items) |line| {
+            allocator.free(line);
+        }
+        lines.deinit(allocator);
+    }
     for (similarKeyNames) |similarName| {
-        try lines.append(allocator, try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{try pc.cyan(allocator, similarName)}));
+        const colored = try pc.cyan(allocator, similarName);
+        defer allocator.free(colored);
+        const line = try std.fmt.allocPrint(allocator, "  \u{2022} {s}", .{colored});
+        errdefer allocator.free(line);
+        try lines.append(allocator, line);
     }
     return std.mem.join(allocator, "\n", lines.items);
 }
@@ -108,6 +118,7 @@ fn similarNamesList(allocator: std.mem.Allocator, similarKeyNames: []const []con
 //
 fn onProgress(_: ?*anyopaque, io: std.Io, log: ILog, progress: []const u8) void {
     _ = io;
+    // The callback is given no allocator, so the arena holds the progress line and frees it at return.
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const message = std.fmt.allocPrint(arena.allocator(), "\u{1F504} {s}", .{progress}) catch @panic("out of memory writing the progress line");
@@ -125,8 +136,10 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
     const nonInteractive = options.base.yes orelse false;
 
     if ((options.partial orelse false) and (options.full orelse false)) {
-        log.err(try pc.red(allocator, "\u{2717} --partial and --full cannot be used together. Please specify only one."));
-        exit(io, log, 1);
+        const message_129_1 = try pc.red(allocator, "\u{2717} --partial and --full cannot be used together. Please specify only one.");
+        defer allocator.free(message_129_1);
+        log.err(message_129_1);
+        exit(io, allocator, log, 1);
     }
 
     // Load the source database for pre-flight validation (path resolution, encryption key check).
@@ -137,14 +150,22 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
         .verbose = options.base.verbose,
         .yes = options.base.yes,
     };
-    const loaded = try loadDatabase(allocator, io, log, options.base.db, &loadOptions, uuidGenerator, timestampProvider, sessionId, false);
+    var loaded = try loadDatabase(allocator, io, log, options.base.db, &loadOptions, uuidGenerator, timestampProvider, sessionId, false);
+    defer loaded.deinit(allocator);
     const sourceRawAssetStorage = loaded.rawAssetStorage;
     const srcDir = loaded.databaseDir;
 
+    var config: ?std.json.Parsed(std.json.Value) = null;
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     var destDirOption = options.dest;
     if (destDirOption == null) {
-        const config = try loadDatabaseConfig(allocator, io, log, sourceRawAssetStorage);
-        if (config) |configValue| {
+        config = try loadDatabaseConfig(allocator, io, log, sourceRawAssetStorage);
+        if (config) |parsed| {
+            const configValue = parsed.value;
             if (configValue == .object) {
                 if (configValue.object.get("origin")) |origin| {
                     if (origin == .string) {
@@ -187,7 +208,7 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
 
             if (isCancel(mode)) {
                 log.info("Replication cancelled.");
-                exit(io, log, 0);
+                exit(io, allocator, log, 0);
             }
 
             options.partial = std.mem.eql(u8, mode.value, "partial");
@@ -202,7 +223,9 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
     }
 
     // Check if destination database already exists (using plain metadata probe storage)
-    const destMetadataProbeStorage = (try createStorageForPath(allocator, io, destDir, null)).storage;
+    var destMetadataProbeCreated = try createStorageForPath(allocator, io, destDir, null);
+    defer destMetadataProbeCreated.deinit(allocator);
+    const destMetadataProbeStorage = destMetadataProbeCreated.storage;
 
     // Check if destination database already has a files tree
     const destDbExists = try merkleTreeExists(allocator, io, destMetadataProbeStorage);
@@ -213,17 +236,35 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
             // Database is encrypted - user must provide a key
             if (!isSet(options.destKey)) {
                 if (nonInteractive) {
-                    log.err(try pc.red(allocator, "\u{2717} The destination database is encrypted and requires a private key to access."));
-                    log.err(try pc.red(allocator, "  Please provide the private key using the --dest-key option."));
+                    const message_217_1 = try pc.red(allocator, "\u{2717} The destination database is encrypted and requires a private key to access.");
+                    defer allocator.free(message_217_1);
+                    log.err(message_217_1);
+                    const message_218_1 = try pc.red(allocator, "  Please provide the private key using the --dest-key option.");
+                    defer allocator.free(message_218_1);
+                    log.err(message_218_1);
                     log.err("");
                     log.err("Example:");
-                    log.err(try std.fmt.allocPrint(allocator, "    {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi replicate --dest-key my-photos.key --dest {s}", .{destDir}))}));
-                    log.err(try std.fmt.allocPrint(allocator, "    {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "psi replicate --dest-key <full or relative path to key> --dest {s}", .{destDir}))}));
-                    exit(io, log, 1);
+                    const message_221_1 = try std.fmt.allocPrint(allocator, "psi replicate --dest-key my-photos.key --dest {s}", .{destDir});
+                    defer allocator.free(message_221_1);
+                    const message_221_2 = try pc.cyan(allocator, message_221_1);
+                    defer allocator.free(message_221_2);
+                    const message_221_3 = try std.fmt.allocPrint(allocator, "    {s}", .{message_221_2});
+                    defer allocator.free(message_221_3);
+                    log.err(message_221_3);
+                    const message_222_1 = try std.fmt.allocPrint(allocator, "psi replicate --dest-key <full or relative path to key> --dest {s}", .{destDir});
+                    defer allocator.free(message_222_1);
+                    const message_222_2 = try pc.cyan(allocator, message_222_1);
+                    defer allocator.free(message_222_2);
+                    const message_222_3 = try std.fmt.allocPrint(allocator, "    {s}", .{message_222_2});
+                    defer allocator.free(message_222_3);
+                    log.err(message_222_3);
+                    exit(io, allocator, log, 1);
                 }
                 else {
                     // Interactive mode - show key selection menu
-                    log.info(try pc.yellow(allocator, "The destination database is encrypted and requires a private key to access."));
+                    const message_227_1 = try pc.yellow(allocator, "The destination database is encrypted and requires a private key to access.");
+                    defer allocator.free(message_227_1);
+                    log.info(message_227_1);
 
                     // Show menu of available keys
                     const selectedKey = try selectEncryptionKey(allocator, io, log, "Select the encryption key for the destination database:");
@@ -234,25 +275,49 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
             // Verify the key works by trying to load encryption keys
             const verifyKeyPems = try resolveKeyPemsWithPrompt(allocator, io, options.destKey, nonInteractive, false);
             if (verifyKeyPems.len == 0) {
-                log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey orelse "undefined"})));
+                const message_238_1 = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey orelse "undefined"});
+                defer allocator.free(message_238_1);
+                const message_238_2 = try pc.red(allocator, message_238_1);
+                defer allocator.free(message_238_2);
+                log.err(message_238_2);
                 const similarKeyNames = try findSimilarKeyNames(allocator, io, options.destKey.?);
-                if (similarKeyNames.len > 0) {
-                    log.info(try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{try similarNamesList(allocator, similarKeyNames)}));
+                defer {
+                    for (similarKeyNames) |similarKeyName| {
+                        allocator.free(similarKeyName);
+                    }
+                    allocator.free(similarKeyNames);
                 }
-                exit(io, log, 1);
+                if (similarKeyNames.len > 0) {
+                    const message_241_1 = try similarNamesList(allocator, similarKeyNames);
+                    defer allocator.free(message_241_1);
+                    const message_241_2 = try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{message_241_1});
+                    defer allocator.free(message_241_2);
+                    log.info(message_241_2);
+                }
+                exit(io, allocator, log, 1);
             }
             _ = loadEncryptionKeysFromPem(allocator, verifyKeyPems) catch |err| {
-                log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Failed to load encryption key: {s}", .{utils.errors.errorMessage(err)})));
-                log.err(try pc.red(allocator, "  Please check that the key exists. Use \"psi secrets list\" to see available keys."));
-                exit(io, log, 1);
+                const message_246_1 = try std.fmt.allocPrint(allocator, "\u{2717} Failed to load encryption key: {s}", .{utils.errors.errorMessage(err)});
+                defer allocator.free(message_246_1);
+                const message_246_2 = try pc.red(allocator, message_246_1);
+                defer allocator.free(message_246_2);
+                log.err(message_246_2);
+                const message_247_1 = try pc.red(allocator, "  Please check that the key exists. Use \"psi secrets list\" to see available keys.");
+                defer allocator.free(message_247_1);
+                log.err(message_247_1);
+                exit(io, allocator, log, 1);
             };
         }
         else {
             // Database is not encrypted
             if (isSet(options.destKey)) {
-                log.err(try pc.red(allocator, "\u{2717} You specified an encryption key, but the destination database is not encrypted."));
-                log.err(try pc.red(allocator, "  Either remove the --dest-key option, or replicate to a different location to create a new encrypted database."));
-                exit(io, log, 1);
+                const message_254_1 = try pc.red(allocator, "\u{2717} You specified an encryption key, but the destination database is not encrypted.");
+                defer allocator.free(message_254_1);
+                log.err(message_254_1);
+                const message_255_1 = try pc.red(allocator, "  Either remove the --dest-key option, or replicate to a different location to create a new encrypted database.");
+                defer allocator.free(message_255_1);
+                log.err(message_255_1);
+                exit(io, allocator, log, 1);
             }
         }
     }
@@ -288,12 +353,26 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
     if (isSet(options.destKey)) {
         const destKeyPems = try resolveKeyPemsWithPrompt(allocator, io, options.destKey, nonInteractive, true);
         if (destKeyPems.len == 0) {
-            log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey.?})));
+            const message_292_1 = try std.fmt.allocPrint(allocator, "\u{2717} Encryption key \"{s}\" not found. Use \"psi secrets list\" to see available keys.", .{options.destKey.?});
+            defer allocator.free(message_292_1);
+            const message_292_2 = try pc.red(allocator, message_292_1);
+            defer allocator.free(message_292_2);
+            log.err(message_292_2);
             const similarKeyNames = try findSimilarKeyNames(allocator, io, options.destKey.?);
-            if (similarKeyNames.len > 0) {
-                log.info(try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{try similarNamesList(allocator, similarKeyNames)}));
+            defer {
+                for (similarKeyNames) |similarKeyName| {
+                    allocator.free(similarKeyName);
+                }
+                allocator.free(similarKeyNames);
             }
-            exit(io, log, 1);
+            if (similarKeyNames.len > 0) {
+                const message_295_1 = try similarNamesList(allocator, similarKeyNames);
+                defer allocator.free(message_295_1);
+                const message_295_2 = try std.fmt.allocPrint(allocator, "Did you mean:\n{s}", .{message_295_1});
+                defer allocator.free(message_295_2);
+                log.info(message_295_2);
+            }
+            exit(io, allocator, log, 1);
         }
         _ = try loadEncryptionKeysFromPem(allocator, destKeyPems);
     }
@@ -301,14 +380,28 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
     // If destination database exists, warn user and ask for confirmation (unless --ues is used)
     if (destDbExists and !(options.base.yes orelse false)) {
         if (nonInteractive) {
-            log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} The destination database already exists at {s}.", .{destDir})));
-            log.err(try pc.red(allocator, "  Replication will overwrite any changes made to the destination database."));
-            log.err(try pc.red(allocator, "  Use the --force flag to proceed without confirmation."));
-            exit(io, log, 1);
+            const message_305_1 = try std.fmt.allocPrint(allocator, "\u{2717} The destination database already exists at {s}.", .{destDir});
+            defer allocator.free(message_305_1);
+            const message_305_2 = try pc.red(allocator, message_305_1);
+            defer allocator.free(message_305_2);
+            log.err(message_305_2);
+            const message_306_1 = try pc.red(allocator, "  Replication will overwrite any changes made to the destination database.");
+            defer allocator.free(message_306_1);
+            log.err(message_306_1);
+            const message_307_1 = try pc.red(allocator, "  Use the --force flag to proceed without confirmation.");
+            defer allocator.free(message_307_1);
+            log.err(message_307_1);
+            exit(io, allocator, log, 1);
         }
         else {
-            log.warn(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  The destination database already exists at {s}.", .{destDir})));
-            log.warn(try pc.yellow(allocator, "    Replication will overwrite any changes made to the destination database."));
+            const message_311_1 = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  The destination database already exists at {s}.", .{destDir});
+            defer allocator.free(message_311_1);
+            const message_311_2 = try pc.yellow(allocator, message_311_1);
+            defer allocator.free(message_311_2);
+            log.warn(message_311_2);
+            const message_312_1 = try pc.yellow(allocator, "    Replication will overwrite any changes made to the destination database.");
+            defer allocator.free(message_312_1);
+            log.warn(message_312_1);
             log.info("");
 
             const confirmed = try confirm(allocator, io, .{
@@ -321,15 +414,23 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
 
             if (isCancel(confirmed) or !confirmed.value) {
                 log.info("Replication cancelled.");
-                exit(io, log, 0);
+                exit(io, allocator, log, 0);
             }
         }
     }
 
     log.info("");
     log.info("Replicating database:");
-    log.info(try std.fmt.allocPrint(allocator, "  Source:         {s}", .{try pc.cyan(allocator, srcDir)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Destination:    {s}", .{try pc.cyan(allocator, destDir)}));
+    const message_332_1 = try pc.cyan(allocator, srcDir);
+    defer allocator.free(message_332_1);
+    const message_332_2 = try std.fmt.allocPrint(allocator, "  Source:         {s}", .{message_332_1});
+    defer allocator.free(message_332_2);
+    log.info(message_332_2);
+    const message_333_1 = try pc.cyan(allocator, destDir);
+    defer allocator.free(message_333_1);
+    const message_333_2 = try std.fmt.allocPrint(allocator, "  Destination:    {s}", .{message_333_1});
+    defer allocator.free(message_333_2);
+    log.info(message_333_2);
     log.info("");
 
     writeProgress(log, if (isSet(options.path))
@@ -355,46 +456,94 @@ pub fn replicateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
 
     clearProgressMessage(log); // Flush the progress message.
 
-    log.info(try pc.bold(allocator, try pc.blue(allocator, if (isSet(options.path))
+    const resultsHeading = if (isSet(options.path))
         try std.fmt.allocPrint(allocator, "\u{1F4CA} Replication Results (filtered: {s})", .{options.path.?})
     else
-        "\u{1F4CA} Replication Results")));
+        try allocator.dupe(u8, "\u{1F4CA} Replication Results");
+    defer allocator.free(resultsHeading);
+    const message_359_2 = try pc.blue(allocator, resultsHeading);
+    defer allocator.free(message_359_2);
+    const message_359_3 = try pc.bold(allocator, message_359_2);
+    defer allocator.free(message_359_3);
+    log.info(message_359_3);
     log.info("");
 
-    log.info(try std.fmt.allocPrint(allocator, "Total files imported:      {s}", .{try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "{d}", .{result.filesImported}))}));
-    log.info(try std.fmt.allocPrint(allocator, "Total files copied:        {s}", .{if (result.copiedFiles > 0) try pc.green(allocator, try std.fmt.allocPrint(allocator, "{d}", .{result.copiedFiles})) else "0"}));
+    const message_365_1 = try std.fmt.allocPrint(allocator, "{d}", .{result.filesImported});
+    defer allocator.free(message_365_1);
+    const message_365_2 = try pc.cyan(allocator, message_365_1);
+    defer allocator.free(message_365_2);
+    const message_365_3 = try std.fmt.allocPrint(allocator, "Total files imported:      {s}", .{message_365_2});
+    defer allocator.free(message_365_3);
+    log.info(message_365_3);
+    const message_366_1 = try std.fmt.allocPrint(allocator, "{d}", .{result.copiedFiles});
+    defer allocator.free(message_366_1);
+    const message_366_2 = try pc.green(allocator, message_366_1);
+    defer allocator.free(message_366_2);
+    const message_366_3 = try std.fmt.allocPrint(allocator, "Total files copied:        {s}", .{if (result.copiedFiles > 0) message_366_2 else "0"});
+    defer allocator.free(message_366_3);
+    log.info(message_366_3);
     log.info("");
-    log.info(try std.fmt.allocPrint(allocator, "Total records copied:      {s}", .{if (result.copiedRecords > 0) try pc.green(allocator, try std.fmt.allocPrint(allocator, "{d}", .{result.copiedRecords})) else "0"}));
+    const message_368_1 = try std.fmt.allocPrint(allocator, "{d}", .{result.copiedRecords});
+    defer allocator.free(message_368_1);
+    const message_368_2 = try pc.green(allocator, message_368_1);
+    defer allocator.free(message_368_2);
+    const message_368_3 = try std.fmt.allocPrint(allocator, "Total records copied:      {s}", .{if (result.copiedRecords > 0) message_368_2 else "0"});
+    defer allocator.free(message_368_3);
+    log.info(message_368_3);
 
     // Print pruned files if any
     if (result.prunedFiles.len > 0) {
         log.info("");
-        log.info(try std.fmt.allocPrint(allocator, "Files pruned from destination: {s}", .{try pc.red(allocator, try std.fmt.allocPrint(allocator, "{d}", .{result.prunedFiles.len}))}));
+        const message_373_1 = try std.fmt.allocPrint(allocator, "{d}", .{result.prunedFiles.len});
+        defer allocator.free(message_373_1);
+        const message_373_2 = try pc.red(allocator, message_373_1);
+        defer allocator.free(message_373_2);
+        const message_373_3 = try std.fmt.allocPrint(allocator, "Files pruned from destination: {s}", .{message_373_2});
+        defer allocator.free(message_373_3);
+        log.info(message_373_3);
         for (result.prunedFiles) |fileName| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{2717}"), fileName }));
+            const message_375_1 = try pc.red(allocator, "\u{2717}");
+            defer allocator.free(message_375_1);
+            const message_375_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_375_1, fileName });
+            defer allocator.free(message_375_2);
+            log.info(message_375_2);
         }
     }
 
     log.info("");
-    log.info(try pc.green(allocator, "\u{2705} Replication completed successfully"));
+    const message_380_1 = try pc.green(allocator, "\u{2705} Replication completed successfully");
+    defer allocator.free(message_380_1);
+    log.info(message_380_1);
 
     log.info("");
-    log.info(try pc.blue(allocator, "\u{1F4A1} Tip: You can run this command again anytime to update your replica when the source database changes."));
+    const message_383_1 = try pc.blue(allocator, "\u{1F4A1} Tip: You can run this command again anytime to update your replica when the source database changes.");
+    defer allocator.free(message_383_1);
+    log.info(message_383_1);
 
     // Show follow-up commands
     log.info("");
-    log.info(try pc.bold(allocator, "Next steps:"));
+    const message_387_1 = try pc.bold(allocator, "Next steps:");
+    defer allocator.free(message_387_1);
+    log.info(message_387_1);
     log.info("    # Verify the integrity of the replicated database");
-    log.info(try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{destDir}));
+    const message_389_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{destDir});
+    defer allocator.free(message_389_1);
+    log.info(message_389_1);
     log.info("");
     log.info("    # Compare source and destination databases");
-    log.info(try std.fmt.allocPrint(allocator, "    psi compare --db {s} --dest {s}", .{ srcDir, destDir }));
+    const message_392_1 = try std.fmt.allocPrint(allocator, "    psi compare --db {s} --dest {s}", .{ srcDir, destDir });
+    defer allocator.free(message_392_1);
+    log.info(message_392_1);
     log.info("");
     log.info("    # Synchronize changes between two databases that have been independently changed");
-    log.info(try std.fmt.allocPrint(allocator, "    psi sync --db {s} --dest {s}", .{ srcDir, destDir }));
+    const message_395_1 = try std.fmt.allocPrint(allocator, "    psi sync --db {s} --dest {s}", .{ srcDir, destDir });
+    defer allocator.free(message_395_1);
+    log.info(message_395_1);
     log.info("");
     log.info("    # View summary of the replicated database");
-    log.info(try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{destDir}));
+    const message_398_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{destDir});
+    defer allocator.free(message_398_1);
+    log.info(message_398_1);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

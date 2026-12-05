@@ -24,17 +24,18 @@ const LATEST_RELEASE_URL = "https://api.github.com/repos/ashleydavis/photosphere
 //
 pub fn tagName(allocator: std.mem.Allocator, body: []const u8) ?[]const u8 {
     // JSON.parse keeps the last value of a repeated key.
-    const data = std.json.parseFromSliceLeaky(std.json.Value, allocator, body, .{
+    const data = std.json.parseFromSlice(std.json.Value, allocator, body, .{
         .duplicate_field_behavior = .use_last,
     }) catch return null;
-    if (data != .object) {
+    defer data.deinit();
+    if (data.value != .object) {
         return null;
     }
-    const tag = data.object.get("tag_name") orelse return null;
+    const tag = data.value.object.get("tag_name") orelse return null;
     if (tag != .string or tag.string.len == 0) {
         return null;
     }
-    return tag.string;
+    return allocator.dupe(u8, tag.string) catch null;
 }
 
 //
@@ -42,19 +43,26 @@ pub fn tagName(allocator: std.mem.Allocator, body: []const u8) ?[]const u8 {
 //
 fn checkForUpdatesUnsafe(allocator: std.mem.Allocator, io: std.Io, log: ILog, currentVersion: []const u8) !?[]const u8 {
     const response = try fetch(allocator, io, LATEST_RELEASE_URL);
+    defer allocator.free(response.body);
     if (!response.ok) {
         return null;
     }
     const tag = tagName(allocator, response.body) orelse return null;
+    defer allocator.free(tag);
     const latestVersion = if (std.mem.startsWith(u8, tag, "v")) tag[1..] else tag;
     if (std.mem.eql(u8, latestVersion, currentVersion)) {
         return null;
     }
-    const lastShown = try getLastShownUpdateVersion(allocator, io, log, try statePath(allocator));
+    const path = try statePath(allocator);
+    defer allocator.free(path);
+    const lastShown = try getLastShownUpdateVersion(allocator, io, log, path);
+    defer if (lastShown) |version| {
+        allocator.free(version);
+    };
     if (lastShown != null and std.mem.eql(u8, lastShown.?, latestVersion)) {
         return null;
     }
-    return latestVersion;
+    return try allocator.dupe(u8, latestVersion);
 }
 
 //
@@ -81,6 +89,7 @@ pub fn checkForUpdates(allocator: std.mem.Allocator, io: std.Io, log: ILog) ?[]c
 //
 pub fn markUpdateAsShown(allocator: std.mem.Allocator, io: std.Io, latestVersion: []const u8) void {
     const path = statePath(allocator) catch return;
+    defer allocator.free(path);
     setLastShownUpdateVersion(allocator, io, path, latestVersion) catch {
         // Update persistence failures must never block the user.
     };
@@ -91,11 +100,14 @@ pub fn markUpdateAsShown(allocator: std.mem.Allocator, io: std.Io, latestVersion
 //
 fn getLatestVersionUnsafe(allocator: std.mem.Allocator, io: std.Io) !?[]const u8 {
     const response = try fetch(allocator, io, LATEST_RELEASE_URL);
+    defer allocator.free(response.body);
     if (!response.ok) {
         return null;
     }
     const tag = tagName(allocator, response.body) orelse return null;
-    return if (std.mem.startsWith(u8, tag, "v")) tag[1..] else tag;
+    defer allocator.free(tag);
+    const version = if (std.mem.startsWith(u8, tag, "v")) tag[1..] else tag;
+    return try allocator.dupe(u8, version);
 }
 
 //

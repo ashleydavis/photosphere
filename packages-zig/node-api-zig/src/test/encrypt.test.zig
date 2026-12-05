@@ -64,6 +64,7 @@ fn buildMinimalFilesTree(allocator: std.mem.Allocator, leafNames: []const []cons
             .hash = try makeHash(allocator, name),
             .length = 0,
             .lastModified = std.Io.Clock.real.now(std.testing.io).toMilliseconds(),
+            .ownsHash = true,
         });
     }
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
@@ -76,11 +77,18 @@ fn buildMinimalFilesTree(allocator: std.mem.Allocator, leafNames: []const []cons
 //
 fn collectFiles(log: ILog, allocator: std.mem.Allocator, storage: *MemoryStorage) ![]const []const u8 {
     var results: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (results.items) |fileName| {
+            allocator.free(fileName);
+        }
+        results.deinit(allocator);
+    }
     var files = try encryptableFiles(allocator, std.testing.io, storage.asStorage());
+    defer files.walker.deinit();
     while (try files.next(log)) |fileName| {
         try results.append(allocator, fileName);
     }
-    return results.items;
+    return try results.toOwnedSlice(allocator);
 }
 
 //
@@ -137,99 +145,131 @@ const ProgressMessages = struct {
 
 test "encryptableFiles yields regular files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.asStorage().write(allocator, io, "photo/img.jpg", "image/jpeg", "x");
     try storage.asStorage().write(allocator, io, ".db/bson/meta", "application/octet-stream", "x");
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expect(contains(files, "photo/img.jpg"));
     try std.testing.expect(contains(files, ".db/bson/meta"));
 }
 
 test "encryptableFiles excludes .db/files.dat" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.asStorage().write(allocator, io, ".db/files.dat", "application/octet-stream", "x");
     try storage.asStorage().write(allocator, io, "photo/img.jpg", "image/jpeg", "x");
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expect(!contains(files, ".db/files.dat"));
     try std.testing.expect(contains(files, "photo/img.jpg"));
 }
 
 test "encryptableFiles excludes .db/encryption.pub" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.asStorage().write(allocator, io, ".db/encryption.pub", "application/octet-stream", "x");
     try storage.asStorage().write(allocator, io, "photo/img.jpg", "image/jpeg", "x");
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expect(!contains(files, ".db/encryption.pub"));
 }
 
 test "encryptableFiles excludes README.md" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.asStorage().write(allocator, io, "README.md", "text/markdown", "x");
     try storage.asStorage().write(allocator, io, "photo/img.jpg", "image/jpeg", "x");
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expect(!contains(files, "README.md"));
 }
 
 test "encryptableFiles yields nothing for empty storage" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expectEqual(@as(usize, 0), files.len);
 }
 
 test "encryptableFiles excludes .db/config.json" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.asStorage().write(allocator, io, ".db/config.json", "application/json", "{}");
     try storage.asStorage().write(allocator, io, "photo/img.jpg", "image/jpeg", "x");
     const files = try collectFiles(log, allocator, &storage);
+    defer {
+        for (files) |fileName| {
+            allocator.free(fileName);
+        }
+        allocator.free(files);
+    }
     try std.testing.expect(!contains(files, ".db/config.json"));
     try std.testing.expect(contains(files, "photo/img.jpg"));
 }
 
 test "encrypt copies all files from read storage to write storage and updates merkle tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
 
     const leafFile = "some/file.dat";
-    const tree = try buildMinimalFilesTree(allocator, &.{leafFile});
+    var tree = try buildMinimalFilesTree(allocator, &.{leafFile});
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, &tree, readStorage, "FTRE");
     try readStorage.write(allocator, io, leafFile, "application/octet-stream", "file content");
 
@@ -238,33 +278,43 @@ test "encrypt copies all files from read storage to write storage and updates me
     try std.testing.expect(try writeStorage.fileExists(allocator, io, FILES_TREE_PATH));
     try std.testing.expect(try writeStorage.fileExists(allocator, io, leafFile));
     const writtenContent = try writeStorage.read(allocator, io, log, leafFile);
+    defer if (writtenContent) |content| allocator.free(content);
     try std.testing.expectEqualStrings("file content", writtenContent.?);
 
-    const loadedTree = try loadMerkleTree(allocator, io, log, writeStorage);
+    var loadedTree = try loadMerkleTree(allocator, io, log, writeStorage);
+    defer if (loadedTree) |*loaded| loaded.deinit(allocator);
     try std.testing.expect(loadedTree.?.merkle != null);
 }
 
 test "encrypt invokes progressCallback when provided" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
-    const tree = try buildMinimalFilesTree(allocator, &.{"a.dat"});
+    var tree = try buildMinimalFilesTree(allocator, &.{"a.dat"});
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, &tree, readStorage, "FTRE");
     try readStorage.write(allocator, io, "a.dat", "application/octet-stream", "a");
 
     var messages: ProgressMessages = .{
         .allocator = allocator,
     };
+    defer {
+        for (messages.messages.items) |message| {
+            allocator.free(message);
+        }
+        messages.messages.deinit(allocator);
+    }
     const progressCallback: IEncryptProgress = .{
         .context = &messages,
         .function = ProgressMessages.push,
@@ -282,16 +332,17 @@ test "encrypt invokes progressCallback when provided" {
 
 test "encrypt throws when merkle tree cannot be loaded" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     try readStorage.write(allocator, io, "asset/x", "application/octet-stream", "x");
@@ -302,20 +353,22 @@ test "encrypt throws when merkle tree cannot be loaded" {
 
 test "encrypt returns correct encrypted count for newly encrypted files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     // Use empty tree to avoid BSON leaf files being written to storage.
-    const tree = try buildMinimalFilesTree(allocator, &.{});
+    var tree = try buildMinimalFilesTree(allocator, &.{});
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, &tree, readStorage, "FTRE");
     try readStorage.write(allocator, io, "a.dat", "application/octet-stream", "a");
     try readStorage.write(allocator, io, "b.dat", "application/octet-stream", "b");
@@ -328,16 +381,17 @@ test "encrypt returns correct encrypted count for newly encrypted files" {
 
 test "encrypt skips files already encrypted with the same key and returns correct skipped count" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     const publicKeyHash = try hashPublicKey(allocator, keyPair.publicKey);
@@ -347,8 +401,10 @@ test "encrypt skips files already encrypted with the same key and returns correc
         "A2CB",
         &publicKeyHash,
     });
+    defer allocator.free(fakeHeader);
     // Use empty tree to avoid BSON leaf files being written to storage.
-    const tree = try buildMinimalFilesTree(allocator, &.{});
+    var tree = try buildMinimalFilesTree(allocator, &.{});
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, &tree, readStorage, "FTRE");
     try readStorage.write(allocator, io, "already.dat", "application/octet-stream", fakeHeader);
 
@@ -360,28 +416,31 @@ test "encrypt skips files already encrypted with the same key and returns correc
 
 test "encrypt tree entries for tree-tracked files use logical hash, length, lastModified; tree has no .db/files.dat entry" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     const logicalContent = "logical file content";
     const assetPath = "asset/f1";
     var contentReader: std.Io.Reader = .fixed(logicalContent);
     const contentHash = try computeHash(&contentReader);
-    var tree = try buildMinimalFilesTree(allocator, &.{assetPath});
+    var tree = try buildMinimalFilesTree(allocator, &.{});
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, .{
         .name = assetPath,
         .hash = try allocator.dupe(u8, &contentHash),
         .length = logicalContent.len,
         .lastModified = std.Io.Clock.real.now(io).toMilliseconds(),
+        .ownsHash = true,
     });
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
     tree.dirty = false;
@@ -390,9 +449,11 @@ test "encrypt tree entries for tree-tracked files use logical hash, length, last
 
     _ = try encrypt(allocator, io, log, readStorage, writeStorage, noProgress, keyPair.publicKey, readStorage);
 
-    const loadedTree = try loadMerkleTree(allocator, io, log, writeStorage);
+    var loadedTree = try loadMerkleTree(allocator, io, log, writeStorage);
+    defer if (loadedTree) |*loaded| loaded.deinit(allocator);
     try std.testing.expect(loadedTree.?.merkle != null);
     var leaves = merkle_tree.iterateLeaves(MerkleNode, allocator, loadedTree.?.merkle);
+    defer leaves.deinit();
     while (try leaves.next()) |leaf| {
         if (leaf.name) |name| {
             try std.testing.expect(!std.mem.eql(u8, name, ".db/files.dat"));
@@ -409,25 +470,30 @@ test "encrypt tree entries for tree-tracked files use logical hash, length, last
 // Promise.all).
 test "encrypt fails with the error of a file that cannot be written" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     const keyPair = try getEncryptKeyPair(allocator);
+    defer keyPair.deinit(allocator);
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     const readStorage = readStore.asStorage();
-    const tree = try buildMinimalFilesTree(allocator, &.{"some/file.dat"});
+    var tree = try buildMinimalFilesTree(allocator, &.{"some/file.dat"});
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, &tree, readStorage, "FTRE");
     try readStorage.write(allocator, io, "some/file.dat", "application/octet-stream", "file content");
 
     // A directory sits where the encrypted file would be written.
     const writeDir = try temp_dirs.makeTempDir(allocator, io, "encrypt-write-failure");
+    defer allocator.free(writeDir);
     defer temp_dirs.removeTempDir(io, writeDir);
-    try std.Io.Dir.cwd().createDirPath(io, try std.fmt.allocPrint(allocator, "{s}/some/file.dat", .{writeDir}));
-    const writeStorage = try test_files.directoryStorage(allocator, io, writeDir);
+    const filePath = try std.fmt.allocPrint(allocator, "{s}/some/file.dat", .{writeDir});
+    defer allocator.free(filePath);
+    try std.Io.Dir.cwd().createDirPath(io, filePath);
+    var writeCreated = try test_files.directoryStorage(allocator, io, writeDir);
+    defer writeCreated.deinit(allocator);
 
-    try std.testing.expectError(error.IsDir, encrypt(allocator, io, log, readStorage, writeStorage, noProgress, keyPair.publicKey, readStorage));
+    try std.testing.expectError(error.IsDir, encrypt(allocator, io, log, readStorage, writeCreated.storage, noProgress, keyPair.publicKey, readStorage));
 }

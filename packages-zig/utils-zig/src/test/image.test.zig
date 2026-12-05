@@ -88,9 +88,7 @@ fn withOrientation(comptime value: TestValue) ?TestDocument {
 }
 
 test "getImageTransformation needs no transformation without EXIF or orientation" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expect((try image.getImageTransformation(allocator, @as(?TestDocument, null))) == null);
     try std.testing.expect((try image.getImageTransformation(allocator, @as(?TestDocument, TestDocument{ .keys = &.{}, .values = &.{} }))) == null);
     try std.testing.expect((try image.getImageTransformation(allocator, withOrientation(.{ .array = &.{.{ .number = 1 }} }))) == null);
@@ -98,9 +96,7 @@ test "getImageTransformation needs no transformation without EXIF or orientation
 }
 
 test "getImageTransformation reads the orientation from an array or a number" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const six = (try image.getImageTransformation(allocator, withOrientation(.{ .array = &.{.{ .number = 6 }} }))).?;
     try std.testing.expectEqual(@as(?f64, 90), six.rotate);
     try std.testing.expectEqual(@as(?bool, true), six.changeOrientation);
@@ -125,9 +121,7 @@ test "getImageTransformation reads the orientation from an array or a number" {
 }
 
 test "getImageTransformation rejects an orientation it does not know" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectError(error.Thrown, image.getImageTransformation(allocator, withOrientation(.{ .number = 9 })));
     try std.testing.expectEqualStrings("Unsupported orientation: 9", utils.errors.lastErrorMessage());
     try std.testing.expectError(error.Thrown, image.getImageTransformation(allocator, withOrientation(.{ .string = "6" })));
@@ -137,17 +131,13 @@ test "getImageTransformation rejects an orientation it does not know" {
 }
 
 test "getVideoTransformation needs no transformation without streams" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expect((try image.getVideoTransformation(allocator, @as(?TestDocument, null))) == null);
     try std.testing.expect((try image.getVideoTransformation(allocator, @as(?TestDocument, TestDocument{ .keys = &.{"videoCodec"}, .values = &.{.{ .string = "h264" }} }))) == null);
 }
 
 test "getVideoTransformation reads the rotation of the first stream that has one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = TestDocument{
         .keys = &.{"streams"},
         .values = &.{.{ .array = &.{
@@ -162,9 +152,7 @@ test "getVideoTransformation reads the rotation of the first stream that has one
 }
 
 test "getImageTransformation reads an int32 orientation and needs no transformation for an orientation of 0" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // 0 is falsy as a number, but an array holding 0 is truthy, so the orientation read is 0.
     try std.testing.expect((try image.getImageTransformation(allocator, withOrientation(.{ .array = &.{.{ .number = 0 }} }))) == null);
@@ -184,9 +172,7 @@ const IUnknownOrientation = struct {
 };
 
 test "getImageTransformation renders an orientation it does not know like JavaScript" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const cases = [_]IUnknownOrientation{
         .{ .value = .{ .boolean = true }, .message = "Unsupported orientation: true" },
         .{ .value = .{ .array = &.{.{ .boolean = false }} }, .message = "Unsupported orientation: false" },
@@ -209,9 +195,7 @@ test "getImageTransformation renders an orientation it does not know like JavaSc
 }
 
 test "getVideoTransformation needs no transformation for falsy streams or rotations" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expect((try image.getVideoTransformation(allocator, @as(?TestDocument, TestDocument{ .keys = &.{"streams"}, .values = &.{.null} }))) == null);
     try std.testing.expect((try image.getVideoTransformation(allocator, @as(?TestDocument, TestDocument{ .keys = &.{"streams"}, .values = &.{.{ .string = "streams" }} }))) == null);
 
@@ -227,18 +211,14 @@ test "getVideoTransformation needs no transformation for falsy streams or rotati
 }
 
 test "getVideoTransformation throws a TypeError for truthy streams that cannot be iterated" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectError(error.Thrown, image.getVideoTransformation(allocator, @as(?TestDocument, TestDocument{ .keys = &.{"streams"}, .values = &.{.{ .number = 5 }} })));
     try std.testing.expectEqualStrings("TypeError", utils.errors.lastErrorName());
     try std.testing.expectEqualStrings("metadata.streams is not iterable", utils.errors.lastErrorMessage());
 }
 
 test "getVideoTransformation reads a rotation held as a string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = TestDocument{
         .keys = &.{"streams"},
         .values = &.{.{ .array = &.{
@@ -251,9 +231,7 @@ test "getVideoTransformation reads a rotation held as a string" {
 }
 
 test "getImageTransformation writes a large or small unknown orientation as String(number) does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectError(error.Thrown, image.getImageTransformation(allocator, withOrientation(.{ .number = 1e20 })));
     try std.testing.expectEqualStrings("Unsupported orientation: 100000000000000000000", utils.errors.lastErrorMessage());
     try std.testing.expectError(error.Thrown, image.getImageTransformation(allocator, withOrientation(.{ .number = 1e21 })));

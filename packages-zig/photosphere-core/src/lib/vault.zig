@@ -42,7 +42,14 @@ fn vaultGet(services: TaskServices, timers: Timers, io: std.Io, allocator: std.m
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
     const vault = try vault_zig.get_vault.getVaultWithHost(allocator, vault_zig.get_vault.getDefaultVaultType(), services.nativeCaller(&requester_storage));
     const secret = try vault.get(allocator, io, name);
-    return try json.stringify(allocator, secret);
+    defer {
+        if (secret) |found| {
+            allocator.free(found.name);
+            allocator.free(found.type);
+            allocator.free(found.value);
+        }
+    }
+    return try std.json.Stringify.valueAlloc(allocator, secret, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -93,7 +100,15 @@ fn vaultList(services: TaskServices, timers: Timers, io: std.Io, allocator: std.
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
     const vault = try vault_zig.get_vault.getVaultWithHost(allocator, vault_zig.get_vault.getDefaultVaultType(), services.nativeCaller(&requester_storage));
     const secrets = try vault.list(allocator, io);
-    return try json.stringify(allocator, secrets);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
+    return try std.json.Stringify.valueAlloc(allocator, secrets, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -124,14 +139,28 @@ pub const NoRequest = struct {};
 //
 // vault-get: the data is the name of a secret, answered by the vault-get task. The response is the secret, or null.
 //
-pub fn vaultGetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, name: []const u8) !ziggy.core.Response(?ISecret) {
+pub fn vaultGetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "vault-get",
-            .data = try json.stringify(allocator, name),
+        .result = .{
+            .task = .{
+                .task_type = "vault-get",
+                .data = try std.json.Stringify.valueAlloc(allocator, name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -151,14 +180,28 @@ pub const VaultSetRequest = struct {
 //
 // vault-set: answered by the vault-set task, which writes the secret. The response is null.
 //
-pub fn vaultSetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: VaultSetRequest) !ziggy.core.Response(void) {
+pub fn vaultSetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(VaultSetRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "vault-set",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "vault-set",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -166,14 +209,28 @@ pub fn vaultSetMessageHandler(services: HandlerServices, timers: Timers, io: std
 //
 // vault-delete: the data is the name of a secret, answered by the vault-delete task. The response is null.
 //
-pub fn vaultDeleteMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, name: []const u8) !ziggy.core.Response(void) {
+pub fn vaultDeleteMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const name = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "vault-delete",
-            .data = try json.stringify(allocator, name),
+        .result = .{
+            .task = .{
+                .task_type = "vault-delete",
+                .data = try std.json.Stringify.valueAlloc(allocator, name, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -181,14 +238,28 @@ pub fn vaultDeleteMessageHandler(services: HandlerServices, timers: Timers, io: 
 //
 // vault-list: answered by the vault-list task. The response is every secret in the vault.
 //
-pub fn vaultListMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response([]const ISecret) {
+pub fn vaultListMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "vault-list",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "vault-list",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

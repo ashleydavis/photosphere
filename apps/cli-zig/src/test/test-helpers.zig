@@ -25,12 +25,15 @@ fn buildPath(comptime path: []const u8) []const u8 {
 }
 
 //
-// Reads and parses a JSON fixture from src/test/fixtures (the tests run with the package directory as cwd).
+// Reads and parses a JSON fixture from src/test/fixtures (the tests run with the package directory as cwd). The caller
+// frees what it allocated by calling `deinit` on the result.
 //
-pub fn loadFixture(allocator: std.mem.Allocator, name: []const u8) !std.json.Value {
+pub fn loadFixture(allocator: std.mem.Allocator, name: []const u8) !std.json.Parsed(std.json.Value) {
     const path = try std.fs.path.join(allocator, &.{ "src/test/fixtures", name });
+    defer allocator.free(path);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .unlimited);
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, bytes, .{});
+    defer allocator.free(bytes);
+    return std.json.parseFromSlice(std.json.Value, allocator, bytes, .{});
 }
 
 //
@@ -78,10 +81,13 @@ pub fn makeTempDir(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     var random_bytes: [8]u8 = undefined;
     std.testing.io.random(&random_bytes);
     const dirName = try std.fmt.allocPrint(allocator, "cli-zig-test-{s}-{x}", .{ name, std.mem.readInt(u64, &random_bytes, .little) });
-    const path = if (builtin.os.tag == .windows)
-        try std.fs.path.join(allocator, &.{ try std.process.currentPathAlloc(std.testing.io, allocator), ".zig-cache", "tmp-tests", dirName })
-    else
-        try std.fs.path.join(allocator, &.{ "/tmp", dirName });
+    defer allocator.free(dirName);
+    const path = if (builtin.os.tag == .windows) blk: {
+        const currentPath = try std.process.currentPathAlloc(std.testing.io, allocator);
+        defer allocator.free(currentPath);
+        break :blk try std.fs.path.join(allocator, &.{ currentPath, ".zig-cache", "tmp-tests", dirName });
+    } else try std.fs.path.join(allocator, &.{ "/tmp", dirName });
+    errdefer allocator.free(path);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, path);
     return path;
 }
@@ -107,6 +113,7 @@ pub fn emptySharedVaultDir(allocator: std.mem.Allocator) ![]const u8 {
         const path = try makeTempDir(allocator, "vault");
         @memcpy(shared_vault_dir_buffer[0..path.len], path);
         shared_vault_dir_length = path.len;
+        allocator.free(path);
     }
     const vaultDir = shared_vault_dir_buffer[0..shared_vault_dir_length];
     std.Io.Dir.cwd().deleteTree(std.testing.io, vaultDir) catch {};
@@ -160,10 +167,22 @@ pub const ChunkedReader = struct {
 //
 pub fn chunkedInput(allocator: std.mem.Allocator, chunks: []const []const u8) !*@import("cli-zig").prompts.PromptInput {
     const reader = try allocator.create(ChunkedReader);
+    errdefer allocator.destroy(reader);
     reader.init(try allocator.alloc(u8, 4096), chunks);
+    errdefer allocator.free(reader.interface.buffer);
     const input = try allocator.create(@import("cli-zig").prompts.PromptInput);
     input.* = @import("cli-zig").prompts.PromptInput.init(allocator, &reader.interface, null);
     return input;
+}
+
+//
+// Frees a prompt input made by chunkedInput, and the reader and buffer it reads from.
+//
+pub fn freeChunkedInput(allocator: std.mem.Allocator, input: *@import("cli-zig").prompts.PromptInput) void {
+    const reader: *ChunkedReader = @fieldParentPtr("interface", input.reader);
+    allocator.free(reader.interface.buffer);
+    allocator.destroy(reader);
+    allocator.destroy(input);
 }
 
 //
@@ -171,13 +190,17 @@ pub fn chunkedInput(allocator: std.mem.Allocator, chunks: []const []const u8) !*
 //
 pub fn splitKeys(allocator: std.mem.Allocator, bytes: []const u8) ![]const []const u8 {
     var chunks: std.ArrayList([]const u8) = .empty;
+    errdefer chunks.deinit(allocator);
     var position: usize = 0;
     while (position < bytes.len) {
         const result = (try @import("cli-zig").readline.parseKeypress(allocator, bytes[position..], true)).?;
+        if (result.keypress) |keypress| {
+            allocator.free(keypress.key.sequence);
+        }
         try chunks.append(allocator, bytes[position .. position + result.length]);
         position += result.length;
     }
-    return chunks.items;
+    return chunks.toOwnedSlice(allocator);
 }
 
 //
@@ -214,6 +237,14 @@ pub const CliResult = struct {
 
     // What the CLI wrote to stderr.
     stderr: []const u8,
+
+    //
+    // Frees the captured output, which belongs to the test's allocator.
+    //
+    pub fn deinit(self: *const CliResult, allocator: std.mem.Allocator) void {
+        allocator.free(self.stdout);
+        allocator.free(self.stderr);
+    }
 };
 
 //
@@ -238,10 +269,15 @@ pub fn runCli(allocator: std.mem.Allocator, argv: []const []const u8, environmen
 // The test environment of the CLI tests: an isolated config dir, plaintext vault, temp dir and an empty news feed
 // (so no network is used), plus PATH and HOME.
 //
+// The test environment of the CLI tests: an isolated config dir, plaintext vault, temp dir and an empty news feed
+// (so no network is used), plus PATH and HOME. The caller frees it with freeEnvironment.
+//
 pub fn cliEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.process.Environ.Map {
     const map = try allocator.create(std.process.Environ.Map);
     map.* = std.process.Environ.Map.init(allocator);
-    const parent = try std.testing.environ.createMap(allocator);
+    errdefer freeEnvironment(allocator, map);
+    var parent = try std.testing.environ.createMap(allocator);
+    defer parent.deinit();
     try map.put("PATH", parent.get("PATH") orelse "/usr/bin:/bin");
     try map.put("HOME", parent.get("HOME") orelse "/root");
 
@@ -254,25 +290,42 @@ pub fn cliEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.proc
         }
     }
     const configDir = try std.fs.path.join(allocator, &.{ root, "config" });
+    defer allocator.free(configDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, configDir);
     try map.put("PHOTOSPHERE_CONFIG_DIR", configDir);
     try map.put("PHOTOSPHERE_STATE_DIR", configDir);
     // picocolors turns colour on for every process on Windows; the expected output of the tests has none.
     try map.put("NO_COLOR", "1");
     try map.put("PHOTOSPHERE_VAULT_TYPE", "plaintext");
-    try map.put("PHOTOSPHERE_VAULT_DIR", try std.fs.path.join(allocator, &.{ root, "vault" }));
+    const vaultDir = try std.fs.path.join(allocator, &.{ root, "vault" });
+    defer allocator.free(vaultDir);
+    try map.put("PHOTOSPHERE_VAULT_DIR", vaultDir);
     // Discovery broadcasts go to one UDP port for the whole machine, so each test has a port of its own, or its sender hears the receivers of
     // the tests and suites running beside it.
-    try map.put("PHOTOSPHERE_LAN_SHARE_PORT", try std.fmt.allocPrint(allocator, "{d}", .{try lan_share_network.socket.freeUdpPort()}));
+    const portText = try std.fmt.allocPrint(allocator, "{d}", .{try lan_share_network.socket.freeUdpPort()});
+    defer allocator.free(portText);
+    try map.put("PHOTOSPHERE_LAN_SHARE_PORT", portText);
     const tmpDir = try std.fs.path.join(allocator, &.{ root, "tmp" });
+    defer allocator.free(tmpDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, tmpDir);
     // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
     try map.put("TMPDIR", tmpDir);
     try map.put("TEMP", tmpDir);
     const feed = try std.fs.path.join(allocator, &.{ root, "news.yaml" });
+    defer allocator.free(feed);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = feed, .data = "items: []\n" });
-    try map.put("PHOTOSPHERE_NEWS_URL", try fileUrl(allocator, feed));
+    const feedUrl = try fileUrl(allocator, feed);
+    defer allocator.free(feedUrl);
+    try map.put("PHOTOSPHERE_NEWS_URL", feedUrl);
     return map;
+}
+
+//
+// Frees an environment made by cliEnvironment: its entries and the map itself.
+//
+pub fn freeEnvironment(allocator: std.mem.Allocator, environment: *std.process.Environ.Map) void {
+    environment.deinit();
+    allocator.destroy(environment);
 }
 
 //
@@ -280,6 +333,7 @@ pub fn cliEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.proc
 //
 pub fn fileUrl(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     const forwardSlashPath = try allocator.dupe(u8, path);
+    defer allocator.free(forwardSlashPath);
     std.mem.replaceScalar(u8, forwardSlashPath, '\\', '/');
     const slashBeforeDrive = if (std.mem.startsWith(u8, forwardSlashPath, "/")) "" else "/";
     return std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashPath });
@@ -369,6 +423,7 @@ pub fn runCliWithInput(allocator: std.mem.Allocator, argv: []const []const u8, i
     try multi_reader.checkAnyError();
     const term = try child.wait(io);
     const stdout = try multi_reader.toOwnedSlice(0);
+    errdefer allocator.free(stdout);
     const stderr = try multi_reader.toOwnedSlice(1);
     const exitCode: u8 = switch (term) {
         .exited => |code| code,
@@ -404,10 +459,11 @@ pub fn startCliAndWaitFor(allocator: std.mem.Allocator, argv: []const []const u8
 
     while (std.mem.indexOf(u8, multi_reader.reader(0).buffered(), waitFor) == null) {
         multi_reader.fill(64, .{ .duration = .{ .raw = .fromSeconds(prompt_wait_limit_seconds), .clock = .awake } }) catch |err| {
-            const problem = try std.fmt.allocPrint(allocator, "\"{s}\" did not appear ({t})", .{ waitFor, err });
-            printProgramOutput(argv, problem, multi_reader.reader(0).buffered(), "");
-            return error.TextDidNotAppear;
-        };
+                const problem = try std.fmt.allocPrint(allocator, "\"{s}\" did not appear ({t})", .{ waitFor, err });
+                printProgramOutput(argv, problem, multi_reader.reader(0).buffered(), "");
+                allocator.free(problem);
+                return error.TextDidNotAppear;
+            };
     }
     return child;
 }
@@ -456,7 +512,7 @@ pub fn runWithPrompts(allocator: std.mem.Allocator, argv: []const []const u8, pr
 //
 // The absolute path of the built psi binary, for a program that runs it from another working directory.
 //
-pub fn absolutePsiPath(allocator: std.mem.Allocator) ![]const u8 {
+pub fn absolutePsiPath(allocator: std.mem.Allocator) ![:0]u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, psi_path, allocator);
 }
 
@@ -466,10 +522,15 @@ pub fn absolutePsiPath(allocator: std.mem.Allocator) ![]const u8 {
 //
 pub fn runPsiWithPromptsIn(allocator: std.mem.Allocator, workingDirectory: std.process.Child.Cwd, args: []const []const u8, prompts: []const IPromptKeys) !CliResult {
     const environmentRoot = try makeTempDir(allocator, "psi-prompts");
+    defer allocator.free(environmentRoot);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, environmentRoot) catch {};
     const environment = try cliEnvironment(allocator, environmentRoot);
+    defer freeEnvironment(allocator, environment);
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try absolutePsiPath(allocator));
+    defer argv.deinit(allocator);
+    const psi = try absolutePsiPath(allocator);
+    defer allocator.free(psi);
+    try argv.append(allocator, psi);
     try argv.appendSlice(allocator, args);
     return runWithPromptsIn(allocator, workingDirectory, argv.items, prompts, environment);
 }
@@ -505,6 +566,7 @@ pub fn runWithPromptsIn(allocator: std.mem.Allocator, workingDirectory: std.proc
             multi_reader.fill(64, .{ .duration = .{ .raw = .fromSeconds(prompt_wait_limit_seconds), .clock = .awake } }) catch |err| {
                 const problem = try std.fmt.allocPrint(allocator, "the prompt \"{s}\" did not appear ({t})", .{ prompt.waitFor, err });
                 printProgramOutput(argv, problem, multi_reader.reader(0).buffered(), multi_reader.reader(1).buffered());
+                allocator.free(problem);
                 return error.PromptDidNotAppear;
             };
         }
@@ -524,6 +586,7 @@ pub fn runWithPromptsIn(allocator: std.mem.Allocator, workingDirectory: std.proc
     try multi_reader.checkAnyError();
     const term = try child.wait(io);
     const stdout = try multi_reader.toOwnedSlice(0);
+    errdefer allocator.free(stdout);
     const stderr = try multi_reader.toOwnedSlice(1);
     const exitCode: u8 = switch (term) {
         .exited => |code| code,
@@ -538,10 +601,17 @@ pub fn runWithPromptsIn(allocator: std.mem.Allocator, workingDirectory: std.proc
 //
 pub fn runPsiWithPrompts(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8, prompts: []const IPromptKeys) !CliResult {
     const terminalEnvironment = try allocator.create(std.process.Environ.Map);
-    terminalEnvironment.* = try environment.clone(allocator);
+    terminalEnvironment.* = environment.clone(allocator) catch |err| {
+        allocator.destroy(terminalEnvironment);
+        return err;
+    };
+    defer freeEnvironment(allocator, terminalEnvironment);
     try terminalEnvironment.put("TERM", "xterm-256color");
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, psi_path, allocator));
+    defer argv.deinit(allocator);
+    const psi = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, psi_path, allocator);
+    defer allocator.free(psi);
+    try argv.append(allocator, psi);
     try argv.appendSlice(allocator, args);
     return runWithPrompts(allocator, argv.items, prompts, terminalEnvironment);
 }
@@ -551,7 +621,10 @@ pub fn runPsiWithPrompts(allocator: std.mem.Allocator, environment: *const std.p
 //
 pub fn runPsi(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8) !CliResult {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, psi_path, allocator));
+    defer argv.deinit(allocator);
+    const psi = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, psi_path, allocator);
+    defer allocator.free(psi);
+    try argv.append(allocator, psi);
     try argv.appendSlice(allocator, args);
     return runCli(allocator, argv.items, environment);
 }
@@ -562,16 +635,22 @@ pub fn runPsi(allocator: std.mem.Allocator, environment: *const std.process.Envi
 //
 pub fn setupConfigAndVault(allocator: std.mem.Allocator, root: []const u8, databasesTomlText: ?[]const u8, vaultJson: []const u8) !*std.process.Environ.Map {
     const environment = try cliEnvironment(allocator, root);
+    errdefer freeEnvironment(allocator, environment);
     if (databasesTomlText) |toml| {
+        const configPath = try std.fmt.allocPrint(allocator, "{s}/config/databases.toml", .{root});
+        defer allocator.free(configPath);
         try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-            .sub_path = try std.fmt.allocPrint(allocator, "{s}/config/databases.toml", .{root}),
+            .sub_path = configPath,
             .data = toml,
         });
     }
     const vaultDir = try std.fmt.allocPrint(allocator, "{s}/vault", .{root});
+    defer allocator.free(vaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, vaultDir);
+    const vaultPath = try std.fmt.allocPrint(allocator, "{s}/vault.json", .{vaultDir});
+    defer allocator.free(vaultPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fmt.allocPrint(allocator, "{s}/vault.json", .{vaultDir}),
+        .sub_path = vaultPath,
         .data = vaultJson,
     });
     return environment;
@@ -581,7 +660,9 @@ pub fn setupConfigAndVault(allocator: std.mem.Allocator, root: []const u8, datab
 // Reads a file below a test root.
 //
 pub fn readRootFile(allocator: std.mem.Allocator, root: []const u8, relative: []const u8) ![]const u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, relative }), allocator, .unlimited);
+    const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, relative });
+    defer allocator.free(path);
+    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .unlimited);
 }
 
 //
@@ -755,7 +836,9 @@ pub fn openPseudoTerminal(allocator: std.mem.Allocator) !PseudoTerminal {
         if (linux.errno(linux.ioctl(master.handle, linux.T.IOCGPTN, @intFromPtr(&number))) != .SUCCESS) {
             return error.PseudoTerminalNumberUnavailable;
         }
-        const slave = try cwd.openFile(io, try std.fmt.allocPrint(allocator, "/dev/pts/{d}", .{number}), .{ .mode = .read_write });
+        const slavePath = try std.fmt.allocPrint(allocator, "/dev/pts/{d}", .{number});
+        defer allocator.free(slavePath);
+        const slave = try cwd.openFile(io, slavePath, .{ .mode = .read_write });
         return .{ .master = master, .slave = slave };
     }
     else {

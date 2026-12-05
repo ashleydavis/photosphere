@@ -9,6 +9,7 @@ const MAX_IMPORT_RECORD_ENTRIES = import_record.MAX_IMPORT_RECORD_ENTRIES;
 const addImportEntries = import_record.addImportEntries;
 const createImportRecord = import_record.createImportRecord;
 const parseImportRecord = import_record.parseImportRecord;
+const freeImportRecord = import_record.freeImportRecord;
 const serializeImportRecord = import_record.serializeImportRecord;
 
 //
@@ -34,6 +35,17 @@ fn makeEntries(allocator: std.mem.Allocator, count: usize) ![]const IImportRecor
         entry.* = try makeEntry(allocator, try std.fmt.allocPrint(allocator, "file-{d}", .{index}), .manual);
     }
     return entries;
+}
+
+//
+// Frees everything makeEntries allocated: each entry's asset id and logical path, then the list.
+//
+fn freeMadeEntries(allocator: std.mem.Allocator, entries: []const IImportRecordEntry) void {
+    for (entries) |entry| {
+        allocator.free(entry.assetId);
+        allocator.free(entry.logicalPath);
+    }
+    allocator.free(entries);
 }
 
 //
@@ -82,34 +94,44 @@ test "a new record has nothing in it and nothing dropped" {
 }
 
 test "imports are kept newest first" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // They arrive oldest first, in the order they happened, and are shown the other way round.
-    const record = try addImportEntries(allocator, createImportRecord(), &.{ try makeEntry(allocator, "one", .manual), try makeEntry(allocator, "two", .manual) });
+    const one = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(one.assetId);
+    const two = try makeEntry(allocator, "two", .manual);
+    defer allocator.free(two.assetId);
+    const record = try addImportEntries(allocator, createImportRecord(), &.{ one, two });
+    defer allocator.free(record.entries);
 
     try expectLogicalPaths(&.{ "two", "one" }, record.entries);
 }
 
 test "a later import goes above an earlier one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const first = try addImportEntries(allocator, createImportRecord(), &.{try makeEntry(allocator, "one", .manual)});
-    const second = try addImportEntries(allocator, first, &.{try makeEntry(allocator, "two", .manual)});
+    const allocator = std.testing.allocator;
+    const firstEntry = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(firstEntry.assetId);
+    const first = try addImportEntries(allocator, createImportRecord(), &.{firstEntry});
+    defer allocator.free(first.entries);
+    const secondEntry = try makeEntry(allocator, "two", .manual);
+    defer allocator.free(secondEntry.assetId);
+    const second = try addImportEntries(allocator, first, &.{secondEntry});
+    defer allocator.free(second.entries);
 
     try expectLogicalPaths(&.{ "two", "one" }, second.entries);
 }
 
 test "manual and automatic imports go into the same list" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    const askedFor = try makeEntry(allocator, "asked-for", .manual);
+    defer allocator.free(askedFor.assetId);
+    const arrived = try makeEntry(allocator, "arrived", .automatic);
+    defer allocator.free(arrived.assetId);
     const record = try addImportEntries(allocator, createImportRecord(), &.{
-        try makeEntry(allocator, "asked-for", .manual),
-        try makeEntry(allocator, "arrived", .automatic),
+        askedFor,
+        arrived,
     });
+    defer allocator.free(record.entries);
 
     try std.testing.expectEqual(@as(usize, 2), record.entries.len);
     try std.testing.expectEqual(ImportSource.automatic, record.entries[0].source);
@@ -117,10 +139,11 @@ test "manual and automatic imports go into the same list" {
 }
 
 test "adding nothing leaves the record alone" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const before = try addImportEntries(allocator, createImportRecord(), &.{try makeEntry(allocator, "one", .manual)});
+    const allocator = std.testing.allocator;
+    const one = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(one.assetId);
+    const before = try addImportEntries(allocator, createImportRecord(), &.{one});
+    defer allocator.free(before.entries);
     const after = try addImportEntries(allocator, before, &.{});
 
     // The same entries.
@@ -130,29 +153,31 @@ test "adding nothing leaves the record alone" {
 }
 
 test "nothing is dropped until the cap is reached" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entries = try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES);
+    defer freeMadeEntries(allocator, entries);
 
     const record = try addImportEntries(allocator, createImportRecord(), entries);
+    defer allocator.free(record.entries);
 
     try std.testing.expectEqual(@as(usize, MAX_IMPORT_RECORD_ENTRIES), record.entries.len);
     try std.testing.expectEqual(false, record.truncated);
 }
 
 test "past the cap the oldest go, and the record says so" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entries = try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES + 1);
+    defer freeMadeEntries(allocator, entries);
 
     const record = try addImportEntries(allocator, createImportRecord(), entries);
+    defer allocator.free(record.entries);
 
     try std.testing.expectEqual(@as(usize, MAX_IMPORT_RECORD_ENTRIES), record.entries.len);
 
     // The newest survives and the oldest is the one that went.
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "file-{d}", .{MAX_IMPORT_RECORD_ENTRIES}), record.entries[0].logicalPath);
+    const newestPath = try std.fmt.allocPrint(allocator, "file-{d}", .{MAX_IMPORT_RECORD_ENTRIES});
+    defer allocator.free(newestPath);
+    try std.testing.expectEqualStrings(newestPath, record.entries[0].logicalPath);
     for (record.entries) |entry| {
         try std.testing.expect(!std.mem.eql(u8, entry.logicalPath, "file-0"));
     }
@@ -162,86 +187,107 @@ test "past the cap the oldest go, and the record says so" {
 }
 
 test "once something has been dropped the record stays truncated" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const full = try addImportEntries(allocator, createImportRecord(), try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES + 1));
+    const allocator = std.testing.allocator;
+    const entries = try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES + 1);
+    defer freeMadeEntries(allocator, entries);
+    const full = try addImportEntries(allocator, createImportRecord(), entries);
+    defer allocator.free(full.entries);
 
-    const later = try addImportEntries(allocator, full, &.{try makeEntry(allocator, "newest", .manual)});
+    const newest = try makeEntry(allocator, "newest", .manual);
+    defer allocator.free(newest.assetId);
+    const later = try addImportEntries(allocator, full, &.{newest});
+    defer allocator.free(later.entries);
 
     // The hole in the history does not heal by adding more.
     try std.testing.expectEqual(true, later.truncated);
 }
 
 test "adding does not change the record it was given" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const before = try addImportEntries(allocator, createImportRecord(), &.{try makeEntry(allocator, "one", .manual)});
+    const allocator = std.testing.allocator;
+    const one = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(one.assetId);
+    const before = try addImportEntries(allocator, createImportRecord(), &.{one});
+    defer allocator.free(before.entries);
 
-    _ = try addImportEntries(allocator, before, &.{try makeEntry(allocator, "two", .manual)});
+    const two = try makeEntry(allocator, "two", .manual);
+    defer allocator.free(two.assetId);
+    const discarded = try addImportEntries(allocator, before, &.{two});
+    defer allocator.free(discarded.entries);
 
     try expectLogicalPaths(&.{"one"}, before.entries);
 }
 
 test "a record survives being written and read back" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const record = try addImportEntries(allocator, createImportRecord(), &.{ try makeEntry(allocator, "one", .manual), try makeEntry(allocator, "two", .automatic) });
+    const allocator = std.testing.allocator;
+    const one = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(one.assetId);
+    const two = try makeEntry(allocator, "two", .automatic);
+    defer allocator.free(two.assetId);
+    const record = try addImportEntries(allocator, createImportRecord(), &.{ one, two });
+    defer allocator.free(record.entries);
 
-    const readBack = try parseImportRecord(allocator, try serializeImportRecord(allocator, record));
+    const stored = try serializeImportRecord(allocator, record);
+    defer allocator.free(stored);
+    const readBack = try parseImportRecord(allocator, stored);
+    defer freeImportRecord(allocator, readBack);
 
     try expectRecord(record, readBack);
 }
 
 test "a file that is not a record reads as empty rather than throwing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqual(@as(usize, 0), (try parseImportRecord(allocator, "not json at all")).entries.len);
-    try std.testing.expectEqual(@as(usize, 0), (try parseImportRecord(allocator, "[]")).entries.len);
-    try std.testing.expectEqual(@as(usize, 0), (try parseImportRecord(allocator, "null")).entries.len);
-    try std.testing.expectEqual(@as(usize, 0), (try parseImportRecord(allocator, "{}")).entries.len);
+    const notJson = try parseImportRecord(allocator, "not json at all");
+    defer freeImportRecord(allocator, notJson);
+    const emptyArray = try parseImportRecord(allocator, "[]");
+    defer freeImportRecord(allocator, emptyArray);
+    const nullValue = try parseImportRecord(allocator, "null");
+    defer freeImportRecord(allocator, nullValue);
+    const emptyObject = try parseImportRecord(allocator, "{}");
+    defer freeImportRecord(allocator, emptyObject);
+
+    try std.testing.expectEqual(@as(usize, 0), notJson.entries.len);
+    try std.testing.expectEqual(@as(usize, 0), emptyArray.entries.len);
+    try std.testing.expectEqual(@as(usize, 0), nullValue.entries.len);
+    try std.testing.expectEqual(@as(usize, 0), emptyObject.entries.len);
 }
 
 test "a repeated key keeps its last value, as JSON.parse does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const contents =
         \\{"entries":[],"entries":[{"assetId":"asset-good","logicalPath":"good","outcome":"imported","importedAt":"2026-01-01T00:00:00.000Z","source":"manual"}],"truncated":false}
     ;
 
     const record = try parseImportRecord(allocator, contents);
+    defer freeImportRecord(allocator, record);
 
     try expectLogicalPaths(&.{"good"}, record.entries);
 }
 
 test "entries that are not imports are dropped rather than shown" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const contents =
         \\{"entries":[{"assetId":"asset-good","logicalPath":"good","outcome":"imported","importedAt":"2026-01-01T00:00:00.000Z","source":"manual","micro":"abc"},{"logicalPath":"no outcome","source":"manual"},{"outcome":"imported","source":"manual"},{"logicalPath":"bad source","outcome":"imported","source":"somewhere"},null,"not an object"],"truncated":false}
     ;
 
     const record = try parseImportRecord(allocator, contents);
+    defer freeImportRecord(allocator, record);
 
     try expectLogicalPaths(&.{"good"}, record.entries);
 }
 
 test "a stored record longer than the cap is trimmed and marked truncated" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    const entries = try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES + 5);
+    defer freeMadeEntries(allocator, entries);
     const contents = try serializeImportRecord(allocator, .{
-        .entries = try makeEntries(allocator, MAX_IMPORT_RECORD_ENTRIES + 5),
+        .entries = entries,
         .truncated = false,
     });
+    defer allocator.free(contents);
 
     const record = try parseImportRecord(allocator, contents);
+    defer freeImportRecord(allocator, record);
 
     try std.testing.expectEqual(@as(usize, MAX_IMPORT_RECORD_ENTRIES), record.entries.len);
     try std.testing.expectEqual(true, record.truncated);
@@ -251,11 +297,11 @@ test "a stored record longer than the cap is trimmed and marked truncated" {
 // The stored form is what JSON.stringify writes, so a record written by one CLI reads in the other.
 //
 test "a record is stored as JSON.stringify writes it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    const one = try makeEntry(allocator, "one", .manual);
+    defer allocator.free(one.assetId);
     const record = try addImportEntries(allocator, createImportRecord(), &.{
-        try makeEntry(allocator, "one", .manual),
+        one,
         .{
             .assetId = "",
             .logicalPath = "two",
@@ -264,29 +310,31 @@ test "a record is stored as JSON.stringify writes it" {
             .source = .automatic,
         },
     });
+    defer allocator.free(record.entries);
 
+    const stored = try serializeImportRecord(allocator, record);
+    defer allocator.free(stored);
     try std.testing.expectEqualStrings(
         "{\"entries\":[{\"assetId\":\"\",\"logicalPath\":\"two\",\"outcome\":\"failed\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"automatic\"},{\"assetId\":\"asset-one\",\"logicalPath\":\"one\",\"outcome\":\"imported\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"manual\",\"micro\":\"abc\"}],\"truncated\":false}",
-        try serializeImportRecord(allocator, record),
+        stored,
     );
 }
 
 test "entries is not a list, or an entry's text field is not text, and the record reads as empty or drops the entry" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqual(@as(usize, 0), (try parseImportRecord(allocator, "{\"entries\":5}")).entries.len);
+    const notList = try parseImportRecord(allocator, "{\"entries\":5}");
+    defer freeImportRecord(allocator, notList);
+    try std.testing.expectEqual(@as(usize, 0), notList.entries.len);
     const record = try parseImportRecord(allocator,
         \\{"entries":[{"logicalPath":7,"outcome":"imported","source":"manual"}]}
     );
+    defer freeImportRecord(allocator, record);
     try std.testing.expectEqual(@as(usize, 0), record.entries.len);
 }
 
 test "parseImportRecord passes running out of memory on instead of reading the file as empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const contents =
         \\{"entries":[{"assetId":"asset-good","logicalPath":"good","outcome":"imported","importedAt":"2026-01-01T00:00:00.000Z","source":"manual","micro":"abc"}],"truncated":false}
     ;
@@ -296,6 +344,7 @@ test "parseImportRecord passes running out of memory on instead of reading the f
     while (true) : (failIndex += 1) {
         var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = failIndex });
         if (parseImportRecord(failing.allocator(), contents)) |record| {
+            defer freeImportRecord(failing.allocator(), record);
             try std.testing.expectEqual(@as(usize, 1), record.entries.len);
             break;
         }

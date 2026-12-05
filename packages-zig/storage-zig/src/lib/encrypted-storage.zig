@@ -45,6 +45,15 @@ pub const EncryptedStorage = struct {
     }
 
     //
+    // Frees the keys this storage owns. It owns the copies storage-factory makes; a storage made by
+    // init with borrowed keys must not be deinit'd while its creator still owns those keys.
+    //
+    pub fn deinit(self: *EncryptedStorage, allocator: std.mem.Allocator) void {
+        self.encryptionPublicKey.destroy(allocator);
+        encryption.encryption_types.deinitPrivateKeyMap(allocator, &self.decryptionKeyMap);
+    }
+
+    //
     // Gets the IStorage interface of this storage.
     //
     pub fn storage(self: *EncryptedStorage) IStorage {
@@ -147,14 +156,20 @@ pub const EncryptedStorage = struct {
         };
 
         // decryptBuffer returns either newly allocated memory or `data` itself, both owned by the caller.
-        return @constCast(try decryptBuffer(log, allocator, data, &self.decryptionKeyMap));
+        const decrypted = try decryptBuffer(log, allocator, data, &self.decryptionKeyMap);
+        if (decrypted.ptr != data.ptr) {
+            allocator.free(data);
+        }
+        return @constCast(decrypted);
     }
 
     //
     // Writes a file to storage.
     //
     pub fn write(self: *EncryptedStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, data: []const u8) !void {
-        try self.wrappedStorage.write(allocator, io, filePath, contentType, try encryptBuffer(allocator, io, self.encryptionPublicKey, data));
+        const encrypted = try encryptBuffer(allocator, io, self.encryptionPublicKey, data);
+        defer allocator.free(encrypted);
+        try self.wrappedStorage.write(allocator, io, filePath, contentType, encrypted);
     }
 
     //
@@ -162,8 +177,9 @@ pub const EncryptedStorage = struct {
     //
     pub fn readStream(self: *EncryptedStorage, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !IReadStream {
         const readStreamResult = try self.wrappedStorage.readStream(allocator, io, log, filePath);
-        errdefer readStreamResult.destroy(io);
+        errdefer readStreamResult.destroy(allocator, io);
         const decryptionStream = try createDecryptionStream(allocator, &self.decryptionKeyMap, readStreamResult.reader());
+        errdefer decryptionStream.destroy(allocator);
         const decryptedStream = try allocator.create(DecryptedReadStream);
         decryptedStream.* = .{ .decryptionStream = decryptionStream, .source = readStreamResult };
         return .{ .ptr = decryptedStream, .vtable = @import("storage.zig").implementReadStream(DecryptedReadStream) };
@@ -174,6 +190,7 @@ pub const EncryptedStorage = struct {
     //
     pub fn writeStream(self: *EncryptedStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) !void {
         const encryptionStream = try createEncryptionStream(allocator, io, self.encryptionPublicKey, inputStream);
+        defer encryptionStream.destroy(allocator);
         var encryptedLength: ?u64 = null;
         if (contentLength) |length| {
             encryptedLength = computeEncryptedLength(length);
@@ -251,9 +268,11 @@ const DecryptedReadStream = struct {
     }
 
     //
-    // Destroys the source stream.
+    // Destroys the source stream and the decryption stream.
     //
-    pub fn destroy(self: *DecryptedReadStream, io: std.Io) void {
-        self.source.destroy(io);
+    pub fn destroy(self: *DecryptedReadStream, allocator: std.mem.Allocator, io: std.Io) void {
+        self.decryptionStream.destroy(allocator);
+        self.source.destroy(allocator, io);
+        allocator.destroy(self);
     }
 };

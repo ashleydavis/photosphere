@@ -10,6 +10,27 @@ const crypto = @import("node-crypto.zig");
 pub const IPrivateKeyMap = std.StringArrayHashMapUnmanaged(*const crypto.PrivateKey);
 
 //
+// Frees a key map's keys and the private keys it holds, once each, then the map itself.
+//
+pub fn deinitPrivateKeyMap(allocator: std.mem.Allocator, keyMap: *IPrivateKeyMap) void {
+    for (keyMap.keys()) |key| {
+        allocator.free(key);
+    }
+    for (keyMap.values(), 0..) |privateKey, index| {
+        var alreadyFreed = false;
+        for (keyMap.values()[0..index]) |earlier| {
+            if (earlier == privateKey) {
+                alreadyFreed = true;
+            }
+        }
+        if (!alreadyFreed) {
+            privateKey.destroy(allocator);
+        }
+    }
+    keyMap.deinit(allocator);
+}
+
+//
 // Options for creating storage with encryption.
 //
 pub const IStorageOptions = struct {
@@ -24,4 +45,17 @@ pub const IStorageOptions = struct {
     // The "default" entry is used for old-format files (no header).
     //
     decryptionKeyMap: ?IPrivateKeyMap = null,
+
+    //
+    // Frees the keys and the map this options value owns. The public key must be a key of its own,
+    // not the public half of one of the private keys.
+    //
+    pub fn deinit(self: *IStorageOptions, allocator: std.mem.Allocator) void {
+        if (self.encryptionPublicKey) |publicKey| {
+            publicKey.destroy(allocator);
+        }
+        if (self.decryptionKeyMap) |*keyMap| {
+            deinitPrivateKeyMap(allocator, keyMap);
+        }
+    }
 };

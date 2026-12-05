@@ -33,16 +33,15 @@ const dbId = "6f1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d";
 
 test "the file arrives at the target under its own name" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     const photo = "the same photo imported twice";
     var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, &.{
         .{
             .name = "asset/first-import",
@@ -54,6 +53,7 @@ test "the file arrives at the target under its own name" {
         },
     }, &.{});
     var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{
         .{
             .name = "asset/second-import",
@@ -61,9 +61,12 @@ test "the file arrives at the target under its own name" {
         },
     }, &.{});
 
-    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), try sync_helpers.makeBsonDatabase(allocator, target.asStorage()), throughTheDatabases(source.asStorage(), target.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
     try std.testing.expect(try target.asStorage().fileExists(allocator, io, "asset/first-import"));
-    const targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;
+    var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;
+    defer targetTree.deinit(allocator);
     try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, "asset/first-import")) != null);
 }

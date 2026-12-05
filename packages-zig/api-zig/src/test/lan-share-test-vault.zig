@@ -40,7 +40,16 @@ pub fn useRealEnvironment() void {
 //
 pub fn clearTestVault(allocator: std.mem.Allocator, io: std.Io) !void {
     const vault = try vault_zig.get_vault.getVault("plaintext");
-    for (try vault.list(allocator, io)) |secret| {
+    const secrets = try vault.list(allocator, io);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
+    for (secrets) |secret| {
         try vault.delete(allocator, io, secret.name);
     }
 }

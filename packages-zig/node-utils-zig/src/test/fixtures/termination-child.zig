@@ -67,7 +67,7 @@ var callbackCalls: usize = 0;
 //
 // The termination callback: reports its exit code on stdout and throws as the mode says.
 //
-fn reportExitCode(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
+fn reportExitCode(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
     _ = context;
     callbackCalls += 1;
     var buffer: [32]u8 = undefined;
@@ -115,7 +115,7 @@ pub fn main(init: std.process.Init) !void {
         });
     }
     if (std.mem.eql(u8, callbackMode, "exit-verbose") or std.mem.eql(u8, callbackMode, "exit-fail")) {
-        termination.exit(io, log, 7);
+        termination.exit(io, init.arena.allocator(), log, 7);
     }
     if (std.mem.eql(u8, callbackMode, "uncaught") or std.mem.eql(u8, callbackMode, "uncaught-fail")) {
         termination.shutdownOnUncaughtException(io, log, utils.errors.throwError("Boom", .{}));

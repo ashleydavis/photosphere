@@ -35,6 +35,16 @@ pub const AssetInfo = struct {
 
     // Raw metadata (EXIF for images, format tags for videos), a JavaScript object.
     metadata: ?BsonValue = null,
+
+    //
+    // Frees the metadata the information owns, which getFileInfo built from the parsed tool output.
+    //
+    pub fn deinit(self: *AssetInfo, allocator: std.mem.Allocator) void {
+        if (self.metadata) |*metadata| {
+            metadata.deinit(allocator);
+        }
+        self.metadata = null;
+    }
 };
 
 //

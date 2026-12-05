@@ -80,14 +80,14 @@ test "parseWatchInterval refuses an interval of zero or less" {
 
 test "runSyncWatch keeps syncing until it is stopped" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var counter: ISyncCounter = .{ .stopAfter = 3 };
-    var capture = Capture{ .stdout = .init(arena.allocator()), .stderr = .init(arena.allocator()) };
+    var capture = Capture{ .stdout = .init(std.testing.allocator), .stderr = .init(std.testing.allocator) };
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     defer utils.console.setCapture(null, null);
 
-    try runSyncWatch(arena.allocator(), std.testing.io, log, .{
+    try runSyncWatch(std.testing.allocator, std.testing.io, log, .{
         .intervalSeconds = 0.001,
         .context = &counter,
         .syncOnce = countSync,
@@ -100,9 +100,7 @@ test "runSyncWatch keeps syncing until it is stopped" {
 test "runSyncWatch a sync that failed does not stop the watch" {
     // A network that is down now may be up in thirty seconds. Stopping would mean nothing syncs
     // again until someone notices.
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const memory = try utils.memory_log.MemoryLog.init(arena.allocator(), .{
+    const memory = try utils.memory_log.MemoryLog.init(std.testing.allocator, .{
         .verbose = false,
         .debug = false,
         .tools = false,
@@ -110,7 +108,7 @@ test "runSyncWatch a sync that failed does not stop the watch" {
     defer memory.deinit();
     var counter: ISyncCounter = .{ .stopAfter = 3, .failFirst = true };
 
-    try runSyncWatch(arena.allocator(), std.testing.io, memory.log, .{
+    try runSyncWatch(std.testing.allocator, std.testing.io, memory.log, .{
         .intervalSeconds = 0.001,
         .context = &counter,
         .syncOnce = countSync,
@@ -124,14 +122,14 @@ test "runSyncWatch a sync that failed does not stop the watch" {
 
 test "runSyncWatch does not sync at all when it is stopped before it starts" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var counter: ISyncCounter = .{ .stopAfter = 0 };
-    var capture = Capture{ .stdout = .init(arena.allocator()), .stderr = .init(arena.allocator()) };
+    var capture = Capture{ .stdout = .init(std.testing.allocator), .stderr = .init(std.testing.allocator) };
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     defer utils.console.setCapture(null, null);
 
-    try runSyncWatch(arena.allocator(), std.testing.io, log, .{
+    try runSyncWatch(std.testing.allocator, std.testing.io, log, .{
         .intervalSeconds = 0.001,
         .context = &counter,
         .syncOnce = countSync,
@@ -142,9 +140,7 @@ test "runSyncWatch does not sync at all when it is stopped before it starts" {
 }
 
 test "runSyncWatch writes the interval as a number is written in a message and waits as a timer does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const memory = try utils.memory_log.MemoryLog.init(arena.allocator(), .{
+    const memory = try utils.memory_log.MemoryLog.init(std.testing.allocator, .{
         .verbose = false,
         .debug = false,
         .tools = false,
@@ -156,14 +152,14 @@ test "runSyncWatch writes the interval as a number is written in a message and w
 
     // The timer waits 1 ms for a delay under 1 ms or past 2147483647 ms.
     var tiny: ISyncCounter = .{ .stopAfter = 2 };
-    try runSyncWatch(arena.allocator(), std.testing.io, memory.log, .{
+    try runSyncWatch(std.testing.allocator, std.testing.io, memory.log, .{
         .intervalSeconds = 1e-7,
         .context = &tiny,
         .syncOnce = countSync,
         .isStopped = stoppedAfterEnough,
     });
     var huge: ISyncCounter = .{ .stopAfter = 2 };
-    try runSyncWatch(arena.allocator(), std.testing.io, memory.log, .{
+    try runSyncWatch(std.testing.allocator, std.testing.io, memory.log, .{
         .intervalSeconds = 1e21,
         .context = &huge,
         .syncOnce = countSync,

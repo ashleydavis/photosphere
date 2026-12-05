@@ -18,7 +18,6 @@ const io = std.testing.io;
 //
 const Fixture = struct {
     // Allocates everything the test creates.
-    arena: std.heap.ArenaAllocator,
 
     // The temporary directory holding the file.
     tempDir: []const u8,
@@ -33,8 +32,7 @@ const Fixture = struct {
     // Creates the temporary directory and storage of a test.
     //
     fn init(self: *Fixture) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         self.tempDir = try test_files.makeTempDir(allocator, io, "read-encryption-header");
         self.fileStorage = FileStorage.init("fs:");
         self.filePath = try std.fs.path.join(allocator, &.{ self.tempDir, "some", "file.dat" });
@@ -45,14 +43,15 @@ const Fixture = struct {
     //
     fn deinit(self: *Fixture) void {
         test_files.removeTempDir(io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.filePath);
+        std.testing.allocator.free(self.tempDir);
     }
 
     //
     // Writes the file.
     //
     fn write(self: *Fixture, data: []const u8) !void {
-        try self.fileStorage.storage().write(self.arena.allocator(), io, self.filePath, null, data);
+        try self.fileStorage.storage().write(std.testing.allocator, io, self.filePath, null, data);
     }
 };
 
@@ -61,7 +60,7 @@ test "readFirstBytes returns undefined when file does not exist" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    try std.testing.expect((try readFirstBytes(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath, 10)) == null);
+    try std.testing.expect((try readFirstBytes(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath, 10)) == null);
 }
 
 test "readFirstBytes returns undefined when file is empty" {
@@ -70,7 +69,7 @@ test "readFirstBytes returns undefined when file is empty" {
     try fixture.init();
     defer fixture.deinit();
     try fixture.write("");
-    try std.testing.expect((try readFirstBytes(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath, 10)) == null);
+    try std.testing.expect((try readFirstBytes(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath, 10)) == null);
 }
 
 test "readFirstBytes returns full buffer when file is shorter than requested length" {
@@ -80,8 +79,9 @@ test "readFirstBytes returns full buffer when file is shorter than requested len
     defer fixture.deinit();
     const data = [_]u8{ 1, 2, 3 };
     try fixture.write(&data);
-    const result = try readFirstBytes(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath, 10);
+    const result = try readFirstBytes(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath, 10);
     try std.testing.expect(result != null);
+    defer std.testing.allocator.free(result.?);
     try std.testing.expectEqualSlices(u8, &data, result.?);
 }
 
@@ -92,8 +92,9 @@ test "readFirstBytes returns exactly length bytes when file is larger than reque
     defer fixture.deinit();
     const data = [_]u8{0xab} ** 1000;
     try fixture.write(&data);
-    const result = try readFirstBytes(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath, 10);
+    const result = try readFirstBytes(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath, 10);
     try std.testing.expect(result != null);
+    defer std.testing.allocator.free(result.?);
     try std.testing.expectEqual(@as(usize, 10), result.?.len);
     try std.testing.expectEqualSlices(u8, data[0..10], result.?);
 }
@@ -105,8 +106,9 @@ test "readFirstBytes returns exactly length bytes for a large file" {
     defer fixture.deinit();
     const data = [_]u8{0xcd} ** 10_000;
     try fixture.write(&data);
-    const result = try readFirstBytes(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath, NEW_FORMAT_HEADER_LENGTH);
+    const result = try readFirstBytes(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath, NEW_FORMAT_HEADER_LENGTH);
     try std.testing.expect(result != null);
+    defer std.testing.allocator.free(result.?);
     try std.testing.expectEqual(@as(usize, NEW_FORMAT_HEADER_LENGTH), result.?.len);
     try std.testing.expectEqualSlices(u8, data[0..NEW_FORMAT_HEADER_LENGTH], result.?);
 }
@@ -116,7 +118,7 @@ test "readEncryptionHeader returns undefined when file does not exist" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    try std.testing.expect((try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
+    try std.testing.expect((try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
 }
 
 test "readEncryptionHeader returns undefined when file is empty" {
@@ -125,7 +127,7 @@ test "readEncryptionHeader returns undefined when file is empty" {
     try fixture.init();
     defer fixture.deinit();
     try fixture.write("");
-    try std.testing.expect((try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
+    try std.testing.expect((try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
 }
 
 test "readEncryptionHeader returns undefined when file has fewer than 4 bytes" {
@@ -134,7 +136,7 @@ test "readEncryptionHeader returns undefined when file has fewer than 4 bytes" {
     try fixture.init();
     defer fixture.deinit();
     try fixture.write("PSE");
-    try std.testing.expect((try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
+    try std.testing.expect((try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
 }
 
 test "readEncryptionHeader returns undefined when file does not start with encryption tag" {
@@ -145,7 +147,7 @@ test "readEncryptionHeader returns undefined when file does not start with encry
     var buf = [_]u8{0} ** NEW_FORMAT_HEADER_LENGTH;
     @memcpy(buf[0..4], "XXXX");
     try fixture.write(&buf);
-    try std.testing.expect((try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
+    try std.testing.expect((try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
 }
 
 test "readEncryptionHeader returns undefined when file has correct tag but length less than header length" {
@@ -156,7 +158,7 @@ test "readEncryptionHeader returns undefined when file has correct tag but lengt
     var buf = [_]u8{0} ** 20;
     @memcpy(buf[0..4], ENCRYPTION_TAG);
     try fixture.write(&buf);
-    try std.testing.expect((try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
+    try std.testing.expect((try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath)) == null);
 }
 
 test "readEncryptionHeader returns key hash buffer when file has valid new-format header" {
@@ -170,8 +172,9 @@ test "readEncryptionHeader returns key hash buffer when file has valid new-forma
     @memcpy(header[12 .. 12 + PUBLIC_KEY_HASH_LENGTH], &keyHash);
     try fixture.write(&header);
 
-    const result = try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath);
+    const result = try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath);
     try std.testing.expect(result != null);
+    defer std.testing.allocator.free(result.?);
     try std.testing.expectEqual(@as(usize, PUBLIC_KEY_HASH_LENGTH), result.?.len);
     try std.testing.expectEqualSlices(u8, &keyHash, result.?);
 }
@@ -187,8 +190,9 @@ test "readEncryptionHeader returns key hash when file is longer than header" {
     @memcpy(fullFile[12 .. 12 + PUBLIC_KEY_HASH_LENGTH], &keyHash);
     try fixture.write(&fullFile);
 
-    const result = try readEncryptionHeader(fixture.arena.allocator(), io, log, fixture.fileStorage.storage(), fixture.filePath);
+    const result = try readEncryptionHeader(std.testing.allocator, io, log, fixture.fileStorage.storage(), fixture.filePath);
     try std.testing.expect(result != null);
+    defer std.testing.allocator.free(result.?);
     try std.testing.expectEqual(@as(usize, PUBLIC_KEY_HASH_LENGTH), result.?.len);
     try std.testing.expectEqualSlices(u8, &keyHash, result.?);
 }

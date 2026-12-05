@@ -33,14 +33,14 @@ pub fn BatchGenerator(comptime T: type, comptime SourceT: type) type {
                 try batch.append(self.allocator, item);
 
                 if (batch.items.len >= self.batchSize) {
-                    return batch.items;
+                    return try batch.toOwnedSlice(self.allocator);
                 }
             }
 
             self.done = true;
 
             if (batch.items.len > 0) {
-                return batch.items;
+                return try batch.toOwnedSlice(self.allocator);
             }
 
             return null;

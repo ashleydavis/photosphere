@@ -19,10 +19,10 @@ const Capture = struct {
 };
 
 test "the CLI's console log writes each kind of message to the right stream" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var capture = Capture{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
     defer utils.console.setCapture(null, null);
 
@@ -63,14 +63,15 @@ test "the CLI's console log writes each kind of message to the right stream" {
 }
 
 test "the CLI's console log writes a long tool output, event and error chain whole, as the template strings do" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var capture = Capture{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
     defer utils.console.setCapture(null, null);
 
     const longText = try allocator.alloc(u8, 20000);
+    defer allocator.free(longText);
     @memset(longText, 'x');
     const loudLog = ConsoleLog.initWith(.{
         .verbose = false,
@@ -80,23 +81,27 @@ test "the CLI's console log writes a long tool output, event and error chain who
     const loud = loudLog;
     loud.tool("ffprobe", .{ .stdout = longText, .stderr = null });
     loud.event(longText);
-    try std.testing.expectEqualStrings(try std.mem.concat(allocator, u8, &.{ "== ffprobe stdout ==\n", longText, "\n[EVENT] ", longText, "\n" }), capture.stdout.written());
+    const expectedStdout = try std.mem.concat(allocator, u8, &.{ "== ffprobe stdout ==\n", longText, "\n[EVENT] ", longText, "\n" });
+    defer allocator.free(expectedStdout);
+    try std.testing.expectEqualStrings(expectedStdout, capture.stdout.written());
 
     // An error whose message and cause together run past 16 KB.
     utils.errors.recordError("Error", "{s}", .{longText[0..12000]});
     loud.exception("Something failed", utils.errors.throwErrorWithCause("{s}", .{longText[0..12000]}));
-    try std.testing.expectEqualStrings(try std.mem.concat(allocator, u8, &.{ "Something failed\nError: ", longText[0..12000], "\nCaused by:\nError: ", longText[0..12000], "\n" }), capture.stderr.written());
+    const expectedStderr = try std.mem.concat(allocator, u8, &.{ "Something failed\nError: ", longText[0..12000], "\nCaused by:\nError: ", longText[0..12000], "\n" });
+    defer allocator.free(expectedStderr);
+    try std.testing.expectEqualStrings(expectedStderr, capture.stderr.written());
 }
 
 test "configureLog gives the file logger unless file logging is disabled" {
     const console_log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tmpDir = try helpers.makeTempDir(allocator, "configure-log");
+    defer allocator.free(tmpDir);
     defer std.Io.Dir.cwd().deleteTree(io, tmpDir) catch {};
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
     try environ_map.put("TMPDIR", tmpDir);
     try environ_map.put("TEMP", tmpDir);
@@ -105,6 +110,8 @@ test "configureLog gives the file logger unless file logging is disabled" {
     defer node_utils.termination.clearTerminationCallbacks();
 
     var capture = Capture{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
     defer utils.console.setCapture(null, null);
 
@@ -120,9 +127,12 @@ test "configureLog gives the file logger unless file logging is disabled" {
     try std.testing.expect(log.verboseEnabled());
     const logFilePath = log.logFilePath().?;
     // The CLI closes its log file as the process ends, through the termination callbacks.
-    try node_utils.termination.invokeTerminationCallbacks(io, log, 0);
+    try node_utils.termination.invokeTerminationCallbacks(io, allocator, log, 0);
+    const fileLogger: *utils.file_log.FileLog = @ptrCast(@alignCast(log.ptr));
+    defer fileLogger.stop(allocator, io);
     try std.testing.expect(std.mem.startsWith(u8, std.fs.path.basename(logFilePath), "psi-"));
     const content = try std.Io.Dir.cwd().readFileAlloc(io, logFilePath, allocator, .unlimited);
+    defer allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "\nCommand: unknown\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, content, "] [INFO] to both\n") != null);
     // (With verbose logging the tool checks of the header also print verbose messages.)
@@ -130,10 +140,10 @@ test "configureLog gives the file logger unless file logging is disabled" {
 }
 
 test "writeOutputLine writes a line to stdout and writeErrorLine a line to stderr" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var capture = Capture{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     utils.console.setCapture(&capture.stdout.writer, &capture.stderr.writer);
     defer utils.console.setCapture(null, null);
 

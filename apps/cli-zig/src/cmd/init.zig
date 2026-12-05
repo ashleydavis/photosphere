@@ -39,48 +39,108 @@ pub fn initCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     const displayPath = if (isCurrentDir) "the current directory" else databaseDir;
 
     log.info("");
-    log.info(try pc.green(allocator, try text(allocator, "\u{2713}  Created new media file database in {s}", .{displayPath})));
-    log.info(try pc.yellow(allocator, "\u{26A0}\u{FE0F} Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!"));
+    const message_42_1 = try text(allocator, "\u{2713}  Created new media file database in {s}", .{displayPath});
+    defer allocator.free(message_42_1);
+    const message_42_2 = try pc.green(allocator, message_42_1);
+    defer allocator.free(message_42_2);
+    log.info(message_42_2);
+    const message_43_1 = try pc.yellow(allocator, "\u{26A0}\u{FE0F} Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!");
+    defer allocator.free(message_43_1);
+    log.info(message_43_1);
 
     const hasKey = options.base.key != null and options.base.key.?.len > 0;
     if ((options.generateKey orelse false) and hasKey) {
         log.info("");
-        log.info(try pc.green(allocator, try text(allocator, "\u{2713}  Encryption key \"{s}\" stored.", .{options.base.key.?})));
-        log.info(try pc.yellow(allocator, "\u{26A0}\u{FE0F} Keep this key safe! You will need it to access your encrypted database."));
+        const message_48_1 = try text(allocator, "\u{2713}  Encryption key \"{s}\" stored.", .{options.base.key.?});
+        defer allocator.free(message_48_1);
+        const message_48_2 = try pc.green(allocator, message_48_1);
+        defer allocator.free(message_48_2);
+        log.info(message_48_2);
+        const message_49_1 = try pc.yellow(allocator, "\u{26A0}\u{FE0F} Keep this key safe! You will need it to access your encrypted database.");
+        defer allocator.free(message_49_1);
+        log.info(message_49_1);
     }
 
     log.info("");
     log.info("");
-    log.info(try pc.bold(allocator, "Add media files:"));
+    const message_54_1 = try pc.bold(allocator, "Add media files:");
+    defer allocator.free(message_54_1);
+    log.info(message_54_1);
     if (isCurrentDir) {
-        log.info(try text(allocator, "    {s}", .{try pc.cyan(allocator, "psi add <file or directory>")}));
+        const message_56_1 = try pc.cyan(allocator, "psi add <file or directory>");
+        defer allocator.free(message_56_1);
+        const message_56_2 = try text(allocator, "    {s}", .{message_56_1});
+        defer allocator.free(message_56_2);
+        log.info(message_56_2);
     }
     else {
-        log.info(try text(allocator, "    {s}", .{try pc.cyan(allocator, try text(allocator, "cd {s}", .{databaseDir}))}));
-        log.info(try text(allocator, "    {s}", .{try pc.cyan(allocator, "psi add <file or directory>")}));
+        const message_59_1 = try text(allocator, "cd {s}", .{databaseDir});
+        defer allocator.free(message_59_1);
+        const message_59_2 = try pc.cyan(allocator, message_59_1);
+        defer allocator.free(message_59_2);
+        const message_59_3 = try text(allocator, "    {s}", .{message_59_2});
+        defer allocator.free(message_59_3);
+        log.info(message_59_3);
+        const message_60_1 = try pc.cyan(allocator, "psi add <file or directory>");
+        defer allocator.free(message_60_1);
+        const message_60_2 = try text(allocator, "    {s}", .{message_60_1});
+        defer allocator.free(message_60_2);
+        log.info(message_60_2);
     }
     log.info("");
     if (!isCurrentDir) {
         log.info("Or specify the path:");
-        log.info(try text(allocator, "    {s}", .{try pc.cyan(allocator, try text(allocator, "psi add --db {s} <file or directory>", .{databaseDir}))}));
+        const message_65_1 = try text(allocator, "psi add --db {s} <file or directory>", .{databaseDir});
+        defer allocator.free(message_65_1);
+        const message_65_2 = try pc.cyan(allocator, message_65_1);
+        defer allocator.free(message_65_2);
+        const message_65_3 = try text(allocator, "    {s}", .{message_65_2});
+        defer allocator.free(message_65_3);
+        log.info(message_65_3);
     }
 
     if (hasKey) {
         log.info("");
         log.info("When using your encrypted database, specify the key name:");
-        log.info(try text(allocator, "    {s}", .{try pc.cyan(allocator, try text(allocator, "psi add --key {s} <file or directory>", .{options.base.key.?}))}));
+        const message_71_1 = try text(allocator, "psi add --key {s} <file or directory>", .{options.base.key.?});
+        defer allocator.free(message_71_1);
+        const message_71_2 = try pc.cyan(allocator, message_71_1);
+        defer allocator.free(message_71_2);
+        const message_71_3 = try text(allocator, "    {s}", .{message_71_2});
+        defer allocator.free(message_71_3);
+        log.info(message_71_3);
     }
 
     // Show follow-up commands
     log.info("");
-    log.info(try pc.bold(allocator, "Examples:"));
+    const message_76_1 = try pc.bold(allocator, "Examples:");
+    defer allocator.free(message_76_1);
+    log.info(message_76_1);
     const dbFlag = if (isCurrentDir) "" else try text(allocator, " --db {s}", .{databaseDir});
     const keyFlag = if (hasKey) try text(allocator, " --key {s}", .{options.base.key.?}) else "";
     const flags = try text(allocator, "{s}{s}", .{ dbFlag, keyFlag });
-    log.info(try text(allocator, "    {s}   - Adds a single photo to the database", .{try pc.cyan(allocator, try text(allocator, "psi add{s} photo.jpg", .{flags}))}));
-    log.info(try text(allocator, "    {s}   - Adds a single video to the database", .{try pc.cyan(allocator, try text(allocator, "psi add{s} video.mp4", .{flags}))}));
-    log.info(try text(allocator, "    {s}  - Adds all media files in a directory", .{try pc.cyan(allocator, try text(allocator, "psi add{s} directory/", .{flags}))}));
+    const message_80_1 = try text(allocator, "psi add{s} photo.jpg", .{flags});
+    defer allocator.free(message_80_1);
+    const message_80_2 = try pc.cyan(allocator, message_80_1);
+    defer allocator.free(message_80_2);
+    const message_80_3 = try text(allocator, "    {s}   - Adds a single photo to the database", .{message_80_2});
+    defer allocator.free(message_80_3);
+    log.info(message_80_3);
+    const message_81_1 = try text(allocator, "psi add{s} video.mp4", .{flags});
+    defer allocator.free(message_81_1);
+    const message_81_2 = try pc.cyan(allocator, message_81_1);
+    defer allocator.free(message_81_2);
+    const message_81_3 = try text(allocator, "    {s}   - Adds a single video to the database", .{message_81_2});
+    defer allocator.free(message_81_3);
+    log.info(message_81_3);
+    const message_82_1 = try text(allocator, "psi add{s} directory/", .{flags});
+    defer allocator.free(message_82_1);
+    const message_82_2 = try pc.cyan(allocator, message_82_1);
+    defer allocator.free(message_82_2);
+    const message_82_3 = try text(allocator, "    {s}  - Adds all media files in a directory", .{message_82_2});
+    defer allocator.free(message_82_3);
+    log.info(message_82_3);
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

@@ -31,7 +31,9 @@ const WRITE_LOCK_TIMEOUT_MS = 10000;
 //
 fn temporaryWritePath(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) ![]const u8 {
     var uuidGenerator: RandomUuidGenerator = .{};
-    return std.mem.concat(allocator, u8, &.{ filePath, ".", try uuidGenerator.generate(allocator, io), ".tmp" });
+    const uuid = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(uuid);
+    return std.mem.concat(allocator, u8, &.{ filePath, ".", uuid, ".tmp" });
 }
 
 //
@@ -80,7 +82,7 @@ pub const FileStorage = struct {
     }
 
     //
-    // List files in storage.
+    // List files in storage. The names are allocated for the caller, which releases them with IListResult.deinit.
     //
     pub fn listFiles(self: *FileStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         _ = self;
@@ -105,11 +107,12 @@ pub const FileStorage = struct {
         return .{
             .names = names,
             .next = null,
+            .ownsNames = true,
         };
     }
 
     //
-    // List files in storage.
+    // List directories in storage. The names are allocated for the caller, which releases them with IListResult.deinit.
     //
     pub fn listDirs(self: *FileStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         _ = self;
@@ -134,6 +137,7 @@ pub const FileStorage = struct {
         return .{
             .names = names,
             .next = null,
+            .ownsNames = true,
         };
     }
 
@@ -243,6 +247,7 @@ pub const FileStorage = struct {
 
         try ensureDir(io, dirname(filePath));
         const tmpPath = try temporaryWritePath(allocator, io, filePath);
+        defer allocator.free(tmpPath);
         const cwd = std.Io.Dir.cwd();
         try cwd.writeFile(io, .{ .sub_path = tmpPath, .data = data });
         try cwd.rename(tmpPath, cwd, filePath, io);
@@ -276,6 +281,7 @@ pub const FileStorage = struct {
         _ = _contentType;
         _ = contentLength;
         const tmpPath = try temporaryWritePath(allocator, io, filePath);
+        defer allocator.free(tmpPath);
         try ensureDir(io, dirname(filePath));
         try pipeline(allocator, io, inputStream, tmpPath);
         const cwd = std.Io.Dir.cwd();
@@ -330,11 +336,23 @@ pub const FileStorage = struct {
             const lockContent = std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited) catch {
                 return null;
             };
+            defer allocator.free(lockContent);
             return parseLockContent(allocator, lockContent) catch {
                 return null;
             };
         }
         return null;
+    }
+
+    //
+    // Returns true when a lock file is present and readable, freeing what it parsed to answer.
+    //
+    fn hasWriteLock(self: *FileStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !bool {
+        const lock = try self.checkWriteLock(allocator, io, filePath) orelse {
+            return false;
+        };
+        allocator.free(lock.owner);
+        return true;
     }
 
     //
@@ -347,7 +365,7 @@ pub const FileStorage = struct {
         const processId = @import("storage.zig").processId();
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
 
         // Check if lock already exists
@@ -355,18 +373,19 @@ pub const FileStorage = struct {
             // Check if existing lock has timed out (10 seconds = 10000ms)
             const existingLock = try self.checkWriteLock(allocator, io, filePath);
             if (existingLock) |lock| {
+                defer allocator.free(lock.owner);
                 const lockAge = timestamp - lock.timestamp;
                 if (lockAge > WRITE_LOCK_TIMEOUT_MS) {
                     // Lock has timed out, remove it and proceed to acquire new lock
                     if (log.verboseEnabled()) {
-                        log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_TIMEOUT_BREAK,{d},{s},{s},age:{d}ms,oldOwner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner }));
+                        logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_TIMEOUT_BREAK,{d},{s},{s},age:{d}ms,oldOwner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner });
                     }
                     try logAcquireError(log, allocator, timestamp, processId, owner, filePath, remove(io, filePath));
                 }
                 else {
                     // Lock is still valid
                     if (log.verboseEnabled()) {
-                        log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s},age:{d}ms,owner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner }));
+                        logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s},age:{d}ms,owner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner });
                     }
                     return false;
                 }
@@ -378,23 +397,23 @@ pub const FileStorage = struct {
                 // must refuse it and not break it as corrupt, or both would hold the lock. The unit test "should handle
                 // race conditions properly" failed on macOS CI with the race.
                 if (log.verboseEnabled()) {
-                    log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_BEING_WRITTEN,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                    logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_BEING_WRITTEN,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                 }
                 return false;
             }
-            else if (try self.checkWriteLock(allocator, io, filePath) != null) {
+            else if (try self.hasWriteLock(allocator, io, filePath)) {
                 // The owner wrote the lock file after it was read empty above and before it was
                 // stat'ed, so it is a freshly acquired lock, not a corrupt one. Breaking it here
                 // let two owners hold the lock at once.
                 if (log.verboseEnabled()) {
-                    log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                    logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                 }
                 return false;
             }
             else {
                 // Corrupted lock file, remove it
                 if (log.verboseEnabled()) {
-                    log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_CORRUPTED_BREAK,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                    logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_CORRUPTED_BREAK,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                 }
                 try logAcquireError(log, allocator, timestamp, processId, owner, filePath, remove(io, filePath));
             }
@@ -404,19 +423,22 @@ pub const FileStorage = struct {
         try logAcquireError(log, allocator, timestamp, processId, owner, filePath, ensureDir(io, dirname(filePath)));
 
         // Create lock file with owner and timestamp information
+        const acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator);
+        defer allocator.free(acquiredAt);
         const lockInfo: LockFileContent = .{
             .owner = owner,
-            .acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator),
+            .acquiredAt = acquiredAt,
             .timestamp = timestamp,
         };
         const lockText = try std.json.Stringify.valueAlloc(allocator, lockInfo, .{});
+        defer allocator.free(lockText);
 
         // 'wx' flag fails if file exists
         const lockFile = std.Io.Dir.cwd().createFile(io, filePath, .{ .exclusive = true }) catch |err| {
             // If file already exists (EEXIST), return false
             if (err == error.PathAlreadyExists) {
                 if (log.verboseEnabled()) {
-                    log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_RACE,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                    logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_RACE,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                 }
                 return false;
             }
@@ -426,7 +448,7 @@ pub const FileStorage = struct {
         try logAcquireError(log, allocator, timestamp, processId, owner, filePath, lockFile.writeStreamingAll(io, lockText));
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
         return true;
     }
@@ -442,7 +464,7 @@ pub const FileStorage = struct {
         };
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},RELEASE_SUCCESS,{d},unknown,{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},RELEASE_SUCCESS,{d},unknown,{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath });
         }
     }
 
@@ -456,18 +478,18 @@ pub const FileStorage = struct {
         const processId = @import("storage.zig").processId();
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},REFRESH_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
 
         self.refreshWriteLockUnlogged(allocator, io, filePath, owner, timestamp) catch |err| {
             if (log.verboseEnabled()) {
-                log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_FAILED,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) }));
+                logVerbose(log, allocator, "[LOCK] {d},REFRESH_FAILED,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) });
             }
             return err;
         };
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},REFRESH_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
     }
 
@@ -479,18 +501,22 @@ pub const FileStorage = struct {
         const existingLock = try self.checkWriteLock(allocator, io, filePath) orelse {
             return errors.throwError("Cannot refresh write lock: lock does not exist for {s}", .{filePath});
         };
+        defer allocator.free(existingLock.owner);
 
         if (!std.mem.eql(u8, existingLock.owner, owner)) {
             return errors.throwError("Cannot refresh write lock: lock is owned by {s}, not {s} for {s}", .{ existingLock.owner, owner, filePath });
         }
 
         // Update the lock with new timestamp
+        const acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator);
+        defer allocator.free(acquiredAt);
         const lockInfo: LockFileContent = .{
             .owner = owner,
-            .acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator),
+            .acquiredAt = acquiredAt,
             .timestamp = timestamp,
         };
         const lockText = try std.json.Stringify.valueAlloc(allocator, lockInfo, .{});
+        defer allocator.free(lockText);
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = filePath, .data = lockText });
     }
 };
@@ -512,6 +538,15 @@ fn lockFileBeingWritten(io: std.Io, filePath: []const u8, timestamp: i64) !bool 
 }
 
 //
+// Writes one verbose log line, formatting it into memory that is freed straight afterwards.
+//
+fn logVerbose(log: ILog, allocator: std.mem.Allocator, comptime format: []const u8, args: anytype) void {
+    const message = std.fmt.allocPrint(allocator, format, args) catch return;
+    defer allocator.free(message);
+    log.verbose(message);
+}
+
+//
 // The catch block of FileStorage.acquireWriteLock for errors other than EEXIST: logs the error and rethrows it.
 // Each fallible step of acquireWriteLock passes its result through this.
 //
@@ -527,25 +562,35 @@ fn logAcquireError(log: ILog, allocator: std.mem.Allocator, timestamp: i64, proc
 //
 fn failAcquire(log: ILog, allocator: std.mem.Allocator, timestamp: i64, processId: i64, owner: []const u8, filePath: []const u8, err: anyerror) anyerror {
     if (log.verboseEnabled()) {
-        log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_ERROR,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) }));
+        logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_ERROR,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) });
     }
     return err;
 }
 
 //
 // Reads the names of the entries of a directory that are (or are not) directories.
+// The names and the slice holding them are allocated for the caller, which frees them with
+// IListResult.deinit. Nothing stays allocated when this fails.
 //
 fn readDirNames(allocator: std.mem.Allocator, io: std.Io, path: []const u8, directories: bool) ![][]const u8 {
     var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
     defer dir.close(io);
     var names: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (names.items) |name| {
+            allocator.free(name);
+        }
+        names.deinit(allocator);
+    }
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
         const isDirectory = entry.kind == .directory;
         if (isDirectory != directories) {
             continue;
         }
-        try names.append(allocator, try allocator.dupe(u8, entry.name));
+        const name = try allocator.dupe(u8, entry.name);
+        errdefer allocator.free(name);
+        try names.append(allocator, name);
     }
     return names.toOwnedSlice(allocator);
 }
@@ -576,9 +621,6 @@ fn pipeline(allocator: std.mem.Allocator, io: std.Io, inputStream: *std.Io.Reade
 // (a copy onto its own path renames over it) before the stream is destroyed. Windows refuses to replace an open file.
 //
 pub const FileReadStream = struct {
-    // The allocator that allocated this stream.
-    allocator: std.mem.Allocator,
-
     // The open file (closed once the end is read).
     file: std.Io.File,
 
@@ -633,10 +675,9 @@ pub const FileReadStream = struct {
     //
     // Closes the file if the end was not read, and frees the stream.
     //
-    pub fn destroy(self: *FileReadStream, io: std.Io) void {
+    pub fn destroy(self: *FileReadStream, allocator: std.mem.Allocator, io: std.Io) void {
         self.io = io;
         self.close();
-        const allocator = self.allocator;
         allocator.free(self.buffer);
         allocator.destroy(self);
     }
@@ -664,7 +705,6 @@ fn createReadStream(allocator: std.mem.Allocator, io: std.Io, filePath: []const 
     errdefer allocator.destroy(self);
     const buffer = try allocator.alloc(u8, stream_buffer_length);
     self.* = .{
-        .allocator = allocator,
         .file = file,
         .io = io,
         .closed = false,

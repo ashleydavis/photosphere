@@ -19,9 +19,8 @@ test "get-log-details replies with the path of the log file and its header" {
     try app.start();
     defer app.stop();
     const allocator = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const log_file_path = try app.onMainThreadWith(arena_state.allocator(), @as(u8, 0), logFilePath);
+    const log_file_path = try app.onMainThreadWith(std.testing.allocator, @as(u8, 0), logFilePath);
+    defer log_file_path.deinit();
     try app.onState(@as(u8, 0), struct {
         fn check(_: u8, _: *main_state.MainState, services: ziggy.core.HandlerServices, _: ziggy.timers.Timers, _: std.Io) anyerror!void {
             services.log.info("logged after the header");
@@ -31,7 +30,7 @@ test "get-log-details replies with the path of the log file and its header" {
     defer allocator.free(reply);
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, reply, .{});
     defer parsed.deinit();
-    try std.testing.expectEqualStrings(log_file_path, parsed.value.object.get("logFilePath").?.string);
+    try std.testing.expectEqualStrings(log_file_path.value, parsed.value.object.get("logFilePath").?.string);
     const header = parsed.value.object.get("logHeader").?.string;
     try std.testing.expect(std.mem.startsWith(u8, header, "=" ** 80 ++ "\nPhotosphere\n"));
     try std.testing.expect(std.mem.indexOf(u8, header, "\nVersion: ") != null);
@@ -43,33 +42,41 @@ test "get-log-details with the console log replies with a null path and the plac
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    const allocator = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
     // The handler is given the app's services with a mute log, which has no file, in place of the file log Ziggy started, and gives the
     // data of the task it queues.
-    const data = try app.onMainThreadWith(arena_state.allocator(), @as(u8, 0), struct {
-        fn run(_: u8, services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, run_allocator: std.mem.Allocator) anyerror![]const u8 {
+    const data = try app.onMainThreadWith(std.testing.allocator, @as(u8, 0), struct {
+        fn run(_: u8, services: ziggy.core.HandlerServices, timers: ziggy.timers.Timers, io: std.Io, run_allocator: std.mem.Allocator) anyerror![]u8 {
             var console_services = services;
             console_services.log = utils.mute_log.MuteLog.init();
-            const response = try logging.getLogDetailsMessageHandler(console_services, timers, io, run_allocator, .{});
-            try std.testing.expectEqualStrings("get-log-details", response.task.task_type);
-            return response.task.data;
+            const message: ziggy.core.Message = .{
+                .id = null,
+                .name = "get-log-details",
+                .data = .{
+                    .object = .empty,
+                },
+            };
+            const outcome = try logging.getLogDetailsMessageHandler(console_services, timers, io, run_allocator, message, null);
+            const result = switch (outcome) {
+                .result => |value| value,
+                .invalid_data => return error.UnexpectedInvalidData,
+            };
+            try std.testing.expectEqualStrings("get-log-details", result.task.task_type);
+            return @constCast(result.task.data);
         }
     }.run);
+    defer data.deinit();
     // The JSON writer leaves out a null field, so the task is given no path.
-    try std.testing.expectEqualStrings("{}", data);
-    try app.queueTaskExpecting("get-log-details", data, "\"outputs\":{\"logFilePath\":null,\"logHeader\":\"No log file available\"}");
+    try std.testing.expectEqualStrings("{}", data.value);
+    try app.queueTaskExpecting("get-log-details", data.value, "\"outputs\":{\"logFilePath\":null,\"logHeader\":\"No log file available\"}");
 }
 
 test "get-log-details is an error reply when the log file cannot be read" {
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const log_file_path = try app.onMainThreadWith(arena_state.allocator(), @as(u8, 0), logFilePath);
-    try std.Io.Dir.cwd().deleteFile(std.testing.io, log_file_path);
+    const log_file_path = try app.onMainThreadWith(std.testing.allocator, @as(u8, 0), logFilePath);
+    defer log_file_path.deinit();
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, log_file_path.value);
     const reply = try app.requestError("get-log-details", "null");
     defer std.testing.allocator.free(reply);
     try std.testing.expectEqualStrings("A file or folder the request needs was not found.", reply);

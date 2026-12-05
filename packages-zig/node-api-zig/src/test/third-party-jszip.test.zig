@@ -13,12 +13,11 @@ const errors = utils.errors;
 //
 
 test "lists the entries of a zip in the order they were stored, folders included" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
 
-    const loaded = try zip.loadAsync(try buildZip(allocator, &.{
+    const archived = try buildZip(allocator, &.{
         .{
             .name = "b.png",
             .data = "second",
@@ -27,7 +26,9 @@ test "lists the entries of a zip in the order they were stored, folders included
             .name = "folder/a.png",
             .data = "first",
         },
-    }));
+    });
+    defer allocator.free(archived);
+    const loaded = try zip.loadAsync(archived);
 
     const names = loaded.files.names.items;
     try std.testing.expectEqual(@as(usize, 3), names.len);
@@ -39,42 +40,47 @@ test "lists the entries of a zip in the order they were stored, folders included
 }
 
 test "reads the contents of a stored entry" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
 
-    const loaded = try zip.loadAsync(try buildZip(allocator, &.{.{
+    const archived = try buildZip(allocator, &.{.{
         .name = "photo.png",
         .data = "the bytes of a photo",
-    }}));
+    }});
+    defer allocator.free(archived);
+    const loaded = try zip.loadAsync(archived);
 
-    try std.testing.expectEqualStrings("the bytes of a photo", try loaded.files.get("photo.png").?.asyncNodeBuffer(allocator));
+    const contents = try loaded.files.get("photo.png").?.asyncNodeBuffer(allocator);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("the bytes of a photo", contents);
 }
 
 test "reads the date of an entry from its DOS date and time" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
 
-    const loaded = try zip.loadAsync(try buildZip(allocator, &.{.{
+    const archived = try buildZip(allocator, &.{.{
         .name = "photo.png",
         .data = "x",
-    }}));
+    }});
+    defer allocator.free(archived);
+    const loaded = try zip.loadAsync(archived);
 
     // The fixture stamps every entry 2020-01-01 00:00:00, which JSZip reads as UTC.
     try std.testing.expectEqual(@as(i64, 1577836800000), loaded.files.get("photo.png").?.date);
 }
 
 test "inflates the entries of a compressed zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
 
-    const loaded = try zip.loadAsync(try test_files.readFile(allocator, io, "../test/multiple-files/test-archive.zip"));
+    const archive = try test_files.readFile(allocator, io, "../test/multiple-files/test-archive.zip");
+    defer allocator.free(archive);
+    const loaded = try zip.loadAsync(archive);
 
     var filesRead: usize = 0;
     for (loaded.files.names.items) |name| {
@@ -83,6 +89,7 @@ test "inflates the entries of a compressed zip" {
             continue;
         }
         const contents = try entry.asyncNodeBuffer(allocator);
+        defer allocator.free(contents);
         try std.testing.expect(contents.len > 0);
         filesRead += 1;
     }
@@ -90,21 +97,20 @@ test "inflates the entries of a compressed zip" {
 }
 
 test "refuses data that is not a zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var zip = JSZip.init(arena.allocator());
+    var zip = JSZip.init(std.testing.allocator);
 
     try std.testing.expectError(error.Thrown, zip.loadAsync("This is not a valid zip file"));
     try std.testing.expectEqualStrings("Can't find end of central directory : is this a zip file ? If it is, see https://stuk.github.io/jszip/documentation/howto/read_zip.html", errors.lastErrorMessage());
 }
 
 test "an empty zip has no entries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
 
-    const loaded = try zip.loadAsync(try buildZip(allocator, &.{}));
+    const archived = try buildZip(allocator, &.{});
+    defer allocator.free(archived);
+    const loaded = try zip.loadAsync(archived);
 
     try std.testing.expectEqual(@as(usize, 0), loaded.files.names.items.len);
 }
@@ -203,6 +209,7 @@ fn buildRawZip(allocator: std.mem.Allocator, entries: []const IRawEntry, layout:
     var output: std.ArrayList(u8) = .empty;
     try output.appendSlice(allocator, layout.prefix);
     var central: std.ArrayList(u8) = .empty;
+    defer central.deinit(allocator);
     var length: u32 = 0;
     for (entries) |entry| {
         const size: u32 = entry.uncompressedSize orelse @intCast(entry.data.len);
@@ -224,6 +231,7 @@ fn buildRawZip(allocator: std.mem.Allocator, entries: []const IRawEntry, layout:
         length += @intCast(output.items.len - localStart);
 
         var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(allocator);
         if (entry.zip64Sizes) {
             try appendInt(allocator, &extra, u16, 1);
             try appendInt(allocator, &extra, u16, 28);
@@ -296,7 +304,7 @@ fn buildRawZip(allocator: std.mem.Allocator, entries: []const IRawEntry, layout:
     }
     try appendInt(allocator, &output, u16, @intCast(layout.comment.len));
     try output.appendSlice(allocator, layout.comment);
-    return output.items;
+    return output.toOwnedSlice(allocator);
 }
 
 //
@@ -310,7 +318,7 @@ fn unicodeExtraField(allocator: std.mem.Allocator, id: u16, version: u8, crcOf: 
     try field.append(allocator, version);
     try appendInt(allocator, &field, u32, std.hash.Crc32.hash(crcOf));
     try field.appendSlice(allocator, text);
-    return field.items;
+    return field.toOwnedSlice(allocator);
 }
 
 //
@@ -318,9 +326,12 @@ fn unicodeExtraField(allocator: std.mem.Allocator, id: u16, version: u8, crcOf: 
 //
 fn loadOnlyName(allocator: std.mem.Allocator, entries: []const IRawEntry, layout: IRawZip) ![]const u8 {
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, entries, layout));
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, entries, layout);
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
     try std.testing.expectEqual(@as(usize, 1), loaded.files.names.items.len);
-    return loaded.files.names.items[0];
+    return try allocator.dupe(u8, loaded.files.names.items[0]);
 }
 
 //
@@ -328,14 +339,15 @@ fn loadOnlyName(allocator: std.mem.Allocator, entries: []const IRawEntry, layout
 //
 fn loadError(allocator: std.mem.Allocator, entries: []const IRawEntry, layout: IRawZip) ![]const u8 {
     var zip = JSZip.init(allocator);
-    try std.testing.expectError(error.Thrown, zip.loadAsync(try buildRawZip(allocator, entries, layout)));
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, entries, layout);
+    defer allocator.free(data);
+    try std.testing.expectError(error.Thrown, zip.loadAsync(data));
     return errors.lastErrorMessage();
 }
 
 test "decodes UTF-8 names, one replacement character per maximal subpart of an ill-formed sequence" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const name = try loadOnlyName(allocator, &.{.{
         .name = "caf\xC3\xA9 \xE0\x80 \xF0\x90\x80 \xED\xA0\x80 \xF4\x90 \xFF \xC3",
@@ -343,58 +355,86 @@ test "decodes UTF-8 names, one replacement character per maximal subpart of an i
         .bitFlag = 0x0800,
         .comment = "\xFE",
     }}, .{});
+    defer allocator.free(name);
 
     try std.testing.expectEqualStrings("caf\u{E9} \u{FFFD}\u{FFFD} \u{FFFD} \u{FFFD}\u{FFFD}\u{FFFD} \u{FFFD}\u{FFFD} \u{FFFD} \u{FFFD}", name);
 }
 
 test "decodes names without the UTF-8 flag as UTF-8 too, and the comment of the zip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("caf\u{FFFD}", try loadOnlyName(allocator, &.{.{ .name = "caf\xE9", .data = "x" }}, .{ .comment = "zip \xC3\xA9" }));
+    const name = try loadOnlyName(allocator, &.{.{ .name = "caf\xE9", .data = "x" }}, .{ .comment = "zip \xC3\xA9" });
+    defer allocator.free(name);
+    try std.testing.expectEqualStrings("caf\u{FFFD}", name);
 }
 
 test "takes the name from a Unicode path extra field that is current" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("n\u{E9}w", try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .comment = "c", .extra = try unicodeExtraField(allocator, 0x7075, 1, "old", "n\u{E9}w") }}, .{}));
+    const currentExtra = try unicodeExtraField(allocator, 0x7075, 1, "old", "n\u{E9}w");
+    defer allocator.free(currentExtra);
+    const currentName = try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .comment = "c", .extra = currentExtra }}, .{});
+    defer allocator.free(currentName);
+    try std.testing.expectEqualStrings("n\u{E9}w", currentName);
 
     // A version other than 1, or the CRC-32 of another name, leaves the stored name.
-    try std.testing.expectEqualStrings("old", try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .extra = try unicodeExtraField(allocator, 0x7075, 2, "old", "n\u{E9}w") }}, .{}));
-    try std.testing.expectEqualStrings("old", try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .extra = try unicodeExtraField(allocator, 0x7075, 1, "other", "n\u{E9}w") }}, .{}));
+    const wrongVersionExtra = try unicodeExtraField(allocator, 0x7075, 2, "old", "n\u{E9}w");
+    defer allocator.free(wrongVersionExtra);
+    const wrongVersionName = try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .extra = wrongVersionExtra }}, .{});
+    defer allocator.free(wrongVersionName);
+    try std.testing.expectEqualStrings("old", wrongVersionName);
+
+    const wrongCrcExtra = try unicodeExtraField(allocator, 0x7075, 1, "other", "n\u{E9}w");
+    defer allocator.free(wrongCrcExtra);
+    const wrongCrcName = try loadOnlyName(allocator, &.{.{ .name = "old", .data = "x", .extra = wrongCrcExtra }}, .{});
+    defer allocator.free(wrongCrcName);
+    try std.testing.expectEqualStrings("old", wrongCrcName);
 }
 
 test "reads a Unicode comment extra field, current or not" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const commentField = try unicodeExtraField(allocator, 0x6375, 1, "c", "\u{E7}");
+    defer allocator.free(commentField);
+    const doubledCommentField = try std.mem.concat(allocator, u8, &.{ commentField, commentField });
+    defer allocator.free(doubledCommentField);
 
     // (The comment of an entry is not part of what Photosphere reads; the entry loads either way.)
-    try std.testing.expectEqualStrings("a", try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = try std.mem.concat(allocator, u8, &.{ commentField, commentField }) }}, .{}));
-    try std.testing.expectEqualStrings("a", try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = try unicodeExtraField(allocator, 0x6375, 3, "c", "\u{E7}") }}, .{}));
-    try std.testing.expectEqualStrings("a", try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = try unicodeExtraField(allocator, 0x6375, 1, "d", "\u{E7}") }}, .{}));
+    const doubledName = try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = doubledCommentField }}, .{});
+    defer allocator.free(doubledName);
+    try std.testing.expectEqualStrings("a", doubledName);
+
+    const wrongVersionExtra = try unicodeExtraField(allocator, 0x6375, 3, "c", "\u{E7}");
+    defer allocator.free(wrongVersionExtra);
+    const wrongVersionName = try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = wrongVersionExtra }}, .{});
+    defer allocator.free(wrongVersionName);
+    try std.testing.expectEqualStrings("a", wrongVersionName);
+
+    const wrongCrcExtra = try unicodeExtraField(allocator, 0x6375, 1, "d", "\u{E7}");
+    defer allocator.free(wrongCrcExtra);
+    const wrongCrcName = try loadOnlyName(allocator, &.{.{ .name = "a", .data = "x", .comment = "c", .extra = wrongCrcExtra }}, .{});
+    defer allocator.free(wrongCrcName);
+    try std.testing.expectEqualStrings("a", wrongCrcName);
 }
 
 test "reads a ZIP64 zip, finding its end of central directory where the locator does not point" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{.{ .name = "a.txt", .data = "sixty-four", .zip64Sizes = true }}, .{ .zip64 = true }));
-    try std.testing.expectEqualStrings("sixty-four", try loaded.files.get("a.txt").?.asyncNodeBuffer(allocator));
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{.{ .name = "a.txt", .data = "sixty-four", .zip64Sizes = true }}, .{ .zip64 = true });
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
+    const contents = try loaded.files.get("a.txt").?.asyncNodeBuffer(allocator);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("sixty-four", contents);
 
-    try std.testing.expectEqualStrings("a.txt", try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x", .zip64Sizes = true }}, .{ .zip64 = true, .zip64LocatorOffsetShift = 3 }));
+    const name = try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x", .zip64Sizes = true }}, .{ .zip64 = true, .zip64LocatorOffsetShift = 3 });
+    defer allocator.free(name);
+    try std.testing.expectEqualStrings("a.txt", name);
 }
 
 test "refuses ZIP64 zips that span disks or lack their ZIP64 records" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entries: []const IRawEntry = &.{.{ .name = "a.txt", .data = "x" }};
 
     try std.testing.expectEqualStrings("Multi-volumes zip are not supported", try loadError(allocator, entries, .{ .zip64 = true, .zip64Disks = 2 }));
@@ -406,19 +446,20 @@ test "refuses ZIP64 zips that span disks or lack their ZIP64 records" {
 }
 
 test "reads a zip that has bytes before it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{.{ .name = "a.txt", .data = "after a prefix" }}, .{ .prefix = "Cr24 header" }));
-    try std.testing.expectEqualStrings("after a prefix", try loaded.files.get("a.txt").?.asyncNodeBuffer(allocator));
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{.{ .name = "a.txt", .data = "after a prefix" }}, .{ .prefix = "Cr24 header" });
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
+    const contents = try loaded.files.get("a.txt").?.asyncNodeBuffer(allocator);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("after a prefix", contents);
 }
 
 test "refuses corrupted zips as JSZip does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entries: []const IRawEntry = &.{.{ .name = "a.txt", .data = "x" }};
 
     try std.testing.expectEqualStrings("Corrupted zip: missing 7 bytes.", try loadError(allocator, entries, .{ .centralSizeExtra = 7 }));
@@ -430,30 +471,36 @@ test "refuses corrupted zips as JSZip does" {
 
     // A zip without its end of central directory.
     const whole = try buildRawZip(allocator, entries, .{});
+    defer allocator.free(whole);
     var zip = JSZip.init(allocator);
+    defer zip.deinit();
     try std.testing.expectError(error.Thrown, zip.loadAsync(whole[0 .. whole.len - 22]));
     try std.testing.expectEqualStrings("Corrupted zip: can't find end of central directory", errors.lastErrorMessage());
 }
 
 test "loads the records it finds when the central directory has fewer than it says" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("a.txt", try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x" }}, .{ .records = 3 }));
-    try std.testing.expectEqualStrings("a.txt", try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x" }}, .{ .records = 0 }));
+    const partlyListed = try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x" }}, .{ .records = 3 });
+    defer allocator.free(partlyListed);
+    try std.testing.expectEqualStrings("a.txt", partlyListed);
+
+    const unlisted = try loadOnlyName(allocator, &.{.{ .name = "a.txt", .data = "x" }}, .{ .records = 0 });
+    defer allocator.free(unlisted);
+    try std.testing.expectEqualStrings("a.txt", unlisted);
 }
 
 test "reading an entry whose data does not give its size fails" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{
         .{ .name = "short.txt", .data = "abc", .uncompressedSize = 5 },
         .{ .name = "bad-deflate.txt", .data = "\xFF\xFF\xFF\xFF", .method = 8, .uncompressedSize = 4 },
-    }, .{}));
+    }, .{});
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
 
     try std.testing.expectError(error.Thrown, loaded.files.get("short.txt").?.asyncNodeBuffer(allocator));
     try std.testing.expectEqualStrings("Bug : uncompressed data size mismatch", errors.lastErrorMessage());
@@ -462,53 +509,64 @@ test "reading an entry whose data does not give its size fails" {
 }
 
 test "folders come from the DOS directory attribute, and an empty entry reads as nothing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{
         .{ .name = "dos", .externalAttributes = 0x10 },
         .{ .name = "dosfile", .data = "d", .externalAttributes = 0x20 },
         .{ .name = "unixfile", .data = "u", .versionMadeBy = 0x0314, .externalAttributes = 0o100644 << 16 },
         .{ .name = "empty.txt" },
-    }, .{}));
+    }, .{});
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
 
     const names = loaded.files.names.items;
     try std.testing.expectEqual(@as(usize, 4), names.len);
     try std.testing.expectEqualStrings("dos/", names[0]);
     try std.testing.expect(loaded.files.get("dos/").?.dir);
-    try std.testing.expectEqualStrings("d", try loaded.files.get("dosfile").?.asyncNodeBuffer(allocator));
-    try std.testing.expectEqualStrings("u", try loaded.files.get("unixfile").?.asyncNodeBuffer(allocator));
-    try std.testing.expectEqualStrings("", try loaded.files.get("empty.txt").?.asyncNodeBuffer(allocator));
+    const dosContents = try loaded.files.get("dosfile").?.asyncNodeBuffer(allocator);
+    defer allocator.free(dosContents);
+    try std.testing.expectEqualStrings("d", dosContents);
+    const unixContents = try loaded.files.get("unixfile").?.asyncNodeBuffer(allocator);
+    defer allocator.free(unixContents);
+    try std.testing.expectEqualStrings("u", unixContents);
+    const emptyContents = try loaded.files.get("empty.txt").?.asyncNodeBuffer(allocator);
+    defer allocator.free(emptyContents);
+    try std.testing.expectEqualStrings("", emptyContents);
 
     // DOS permissions with the directory bit make a folder of an entry whose attributes also say so.
-    try std.testing.expectEqualStrings("dos2/", try loadOnlyName(allocator, &.{.{ .name = "dos2", .externalAttributes = 0x30 }}, .{}));
-    try std.testing.expectEqualStrings("unix/", try loadOnlyName(allocator, &.{.{ .name = "unix/", .versionMadeBy = 0x0314, .externalAttributes = 0o40755 << 16 }}, .{}));
+    const dosFolderName = try loadOnlyName(allocator, &.{.{ .name = "dos2", .externalAttributes = 0x30 }}, .{});
+    defer allocator.free(dosFolderName);
+    try std.testing.expectEqualStrings("dos2/", dosFolderName);
+
+    const unixFolderName = try loadOnlyName(allocator, &.{.{ .name = "unix/", .versionMadeBy = 0x0314, .externalAttributes = 0o40755 << 16 }}, .{});
+    defer allocator.free(unixFolderName);
+    try std.testing.expectEqualStrings("unix/", unixFolderName);
 }
 
 test "an entry that only its unix permissions make a folder fails to load, as in JSZip" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expectEqualStrings("TypeError: Cannot set properties of null (setting 'unsafeOriginalName')", try loadError(allocator, &.{.{ .name = "unix", .versionMadeBy = 0x0314, .externalAttributes = 0o40755 << 16 }}, .{}));
 }
 
 test "names that are array indexes come first, in order, and a repeated name keeps its place" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{
         .{ .name = "b", .data = "1" },
         .{ .name = "10", .data = "2" },
         .{ .name = "2", .data = "3" },
         .{ .name = "b", .data = "4" },
         .{ .name = "0", .data = "5" },
         .{ .name = "01", .data = "6" },
-    }, .{}));
+    }, .{});
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
 
     const names = loaded.files.names.items;
     try std.testing.expectEqual(@as(usize, 5), names.len);
@@ -516,22 +574,25 @@ test "names that are array indexes come first, in order, and a repeated name kee
     for (expectedNames, names) |expected, actual| {
         try std.testing.expectEqualStrings(expected, actual);
     }
-    try std.testing.expectEqualStrings("4", try loaded.files.get("b").?.asyncNodeBuffer(allocator));
+    const contents = try loaded.files.get("b").?.asyncNodeBuffer(allocator);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("4", contents);
 }
 
 test "resolves dot segments and doubled slashes in names" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var zip = JSZip.init(allocator);
-    const loaded = try zip.loadAsync(try buildRawZip(allocator, &.{
+    defer zip.deinit();
+    const data = try buildRawZip(allocator, &.{
         .{ .name = "a/../b.txt", .data = "1" },
         .{ .name = "./c.txt", .data = "2" },
         .{ .name = "d//e.txt", .data = "3" },
         .{ .name = "/f.txt", .data = "4" },
         .{ .name = "../../g.txt", .data = "5" },
-    }, .{}));
+    }, .{});
+    defer allocator.free(data);
+    const loaded = try zip.loadAsync(data);
 
     const names = loaded.files.names.items;
     const expectedNames = [_][]const u8{ "b.txt", "c.txt", "d/e.txt", "/f.txt", "g.txt" };

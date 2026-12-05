@@ -8,6 +8,7 @@ const media_file_database = @import("media-file-database.zig");
 const import_assets_worker = @import("import-assets.worker.zig");
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const registerTerminationCallback = node_utils.termination.registerTerminationCallback;
+const unregisterTerminationCallback = node_utils.termination.unregisterTerminationCallback;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
 const Timers = @import("ziggy").timers.Timers;
@@ -24,8 +25,8 @@ pub const AddPathsProgressCallback = struct {
     // The state of the callback, passed to function.
     context: ?*anyopaque,
 
-    // The callback function.
-    function: *const fn (context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void,
+    // The callback function. The allocator is the caller's own, and is only valid during the call.
+    function: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void,
 };
 
 //
@@ -85,6 +86,10 @@ const AddPathsState = struct {
         }
         else if (std.mem.eql(u8, messageType, "scan-progress")) {
             const currentPath = message.get("currentPath") orelse std.json.Value.null;
+            if (self.currentlyScanning) |previousPath| {
+                self.allocator.free(previousPath);
+                self.currentlyScanning = null;
+            }
             self.currentlyScanning = if (currentPath == .string) try self.allocator.dupe(u8, currentPath.string) else null;
         }
         else if (std.mem.eql(u8, messageType, "import-pending")) {
@@ -93,14 +98,14 @@ const AddPathsState = struct {
         }
 
         if (self.onProgress) |onProgress| {
-            onProgress.function(onProgress.context, log, self.currentlyScanning, &self.summary);
+            onProgress.function(onProgress.context, self.allocator, log, self.currentlyScanning, &self.summary);
         }
     }
 
     //
     // Ctrl-C has to reach the task, not just this process.
     //
-    fn shutdownOnTermination(context: ?*anyopaque, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
+    fn shutdownOnTermination(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
         _ = exitCode;
         const self: *AddPathsState = @ptrCast(@alignCast(context.?));
         self.queue.shutdown(io, self.allocator, log);
@@ -134,8 +139,10 @@ pub fn addPaths(
     options: ?IImportOptions,
 ) !IAddSummary {
     const queue = try TaskQueue.init(allocator, uuidGenerator, storageDescriptor.databasePath);
+    defer queue.deinit(io, allocator, log);
 
     const state = try allocator.create(AddPathsState);
+    defer allocator.destroy(state);
     state.* = .{
         .allocator = allocator,
         .summary = .{
@@ -151,6 +158,7 @@ pub fn addPaths(
         .onProgress = onProgress,
         .queue = queue,
     };
+    defer if (state.currentlyScanning) |text| allocator.free(text);
 
     _ = try queue.onAnyTaskEvent(allocator, .{
         .context = state,
@@ -174,8 +182,10 @@ pub fn addPaths(
     }
     try taskData.put(allocator, "sessionId", .{ .string = sessionId });
     try taskData.put(allocator, "dryRun", .{ .bool = dryRun });
+    var optionsValue: ?std.json.Value = null;
     if (options) |importOptions| {
-        try taskData.put(allocator, "options", try importOptions.toJson(allocator));
+        optionsValue = try importOptions.toJson(allocator);
+        try taskData.put(allocator, "options", optionsValue.?);
     }
     // Tagged even though the CLI has no job list to show it in, so that the rule holds
     // everywhere: work a user would want to watch carries a job tag, and whatever is watching
@@ -187,6 +197,16 @@ pub fn addPaths(
     try taskData.put(allocator, "job", .{ .object = job });
 
     const taskId = try queue.addTask(io, allocator, log, "import-assets", .{ .object = taskData }, null, null);
+    defer allocator.free(taskId);
+    if (optionsValue) |*value| {
+        if (value.* == .object) {
+            value.object.deinit(allocator);
+        }
+    }
+    pathValues.deinit();
+    descriptor.deinit(allocator);
+    job.deinit(allocator);
+    taskData.deinit(allocator);
 
     // Ctrl-C has to reach the task, not just this process: the task is what holds the temporary
     // directory, and shutting the queue down is what tells it to stop. An automatic import only ends
@@ -195,8 +215,14 @@ pub fn addPaths(
         .context = state,
         .function = AddPathsState.shutdownOnTermination,
     });
+    defer unregisterTerminationCallback(state);
 
-    _ = try queue.awaitTask(io, allocator, timers, log, taskId);
+    var completion_parsed = try queue.awaitTask(io, allocator, timers, log, taskId);
+    defer {
+        if (completion_parsed) |*parsed| {
+            parsed.deinit();
+        }
+    }
 
     queue.shutdown(io, allocator, log);
 

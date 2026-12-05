@@ -26,9 +26,12 @@ fn assetServerStatus(allocator: std.mem.Allocator, port: u16) !std.http.Status {
     };
     defer client.deinit();
     var body: std.Io.Writer.Allocating = .init(allocator);
+    defer body.deinit();
+    const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/asset?type=thumb&db=%2Fdb", .{port});
+    defer allocator.free(url);
     const result = try client.fetch(.{
         .location = .{
-            .url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/asset?type=thumb&db=%2Fdb", .{port}),
+            .url = url,
         },
         .response_writer = &body.writer,
         .keep_alive = false,
@@ -37,9 +40,7 @@ fn assetServerStatus(allocator: std.mem.Allocator, port: u16) !std.http.Status {
 }
 
 test "the page's query holds the address of a running asset server" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
@@ -68,12 +69,12 @@ test "asking for the query again does not start another asset server" {
 }
 
 test "test mode adds testMode=1 to the query" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const without = try page_query.buildQuery(allocator, 4321, false);
+    defer allocator.free(without);
     const with = try page_query.buildQuery(allocator, 4321, true);
+    defer allocator.free(with);
 
     try std.testing.expectEqualStrings("restApiUrl=http%3A%2F%2Flocalhost%3A4321", without);
     try std.testing.expectEqualStrings("restApiUrl=http%3A%2F%2Flocalhost%3A4321&testMode=1", with);

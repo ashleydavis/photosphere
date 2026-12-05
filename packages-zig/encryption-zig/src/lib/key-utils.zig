@@ -19,6 +19,14 @@ pub const IKeyPair = struct {
 
     // The private key.
     privateKey: *const crypto.PrivateKey,
+
+    //
+    // Frees both keys.
+    //
+    pub fn deinit(self: *const IKeyPair, allocator: std.mem.Allocator) void {
+        self.publicKey.destroy(allocator);
+        self.privateKey.destroy(allocator);
+    }
 };
 
 //
@@ -41,6 +49,13 @@ pub const ILoadedEncryptionKeys = struct {
 
     // True when at least one key was loaded.
     isEncrypted: bool,
+
+    //
+    // Frees the keys the options own.
+    //
+    pub fn deinit(self: *ILoadedEncryptionKeys, allocator: std.mem.Allocator) void {
+        self.options.deinit(allocator);
+    }
 };
 
 //
@@ -50,9 +65,12 @@ pub const ILoadedEncryptionKeys = struct {
 //
 pub fn generateKeyPair(allocator: std.mem.Allocator, io: std.Io) !IKeyPair {
     const generated = try crypto.generateKeyPairSync(allocator, io, 4096);
+    defer generated.deinit(allocator);
+    const publicKey = try crypto.createPublicKey(allocator, generated.publicKey);
+    errdefer publicKey.destroy(allocator);
 
     return IKeyPair{
-        .publicKey = try crypto.createPublicKey(allocator, generated.publicKey),
+        .publicKey = publicKey,
         .privateKey = try crypto.createPrivateKey(allocator, generated.privateKey),
     };
 }
@@ -65,13 +83,16 @@ pub fn generateKeyPair(allocator: std.mem.Allocator, io: std.Io) !IKeyPair {
 //
 pub fn saveKeyPair(allocator: std.mem.Allocator, io: std.Io, keyPair: IKeyPair, keyFilePath: []const u8) !void {
     const privateKeyPem = try crypto.exportPrivateKey(allocator, keyPair.privateKey, .pem);
+    defer allocator.free(privateKeyPem);
     const publicKeyPem = try crypto.exportPublicKey(allocator, keyPair.publicKey, .pem);
+    defer allocator.free(publicKeyPem);
 
     try node_utils.fs.ensureFileDir(io, keyFilePath);
 
     try node_utils.node_fs.writeFile(io, keyFilePath, privateKeyPem);
 
     const publicKeyPath = try std.mem.concat(allocator, u8, &.{ keyFilePath, ".pub" });
+    defer allocator.free(publicKeyPath);
     try node_utils.node_fs.writeFile(io, publicKeyPath, publicKeyPem);
 }
 
@@ -90,6 +111,7 @@ pub fn loadPrivateKey(allocator: std.mem.Allocator, io: std.Io, keyFilePath: []c
         utils.console.errorFormat("Error loading private key from {s}: {s}: {s}", .{ keyFilePath, utils.errors.errorName(err), utils.errors.errorMessage(err) });
         return null;
     };
+    defer allocator.free(privateKeyPem);
     return crypto.createPrivateKey(allocator, privateKeyPem) catch |err| {
         utils.console.errorFormat("Error loading private key from {s}: {s}: {s}", .{ keyFilePath, utils.errors.errorName(err), utils.errors.errorMessage(err) });
         return null;
@@ -111,6 +133,7 @@ pub fn loadPublicKey(allocator: std.mem.Allocator, io: std.Io, keyFilePath: []co
         utils.console.errorFormat("Error loading public key from {s}: {s}: {s}", .{ keyFilePath, utils.errors.errorName(err), utils.errors.errorMessage(err) });
         return null;
     };
+    defer allocator.free(publicKeyPem);
     return crypto.createPublicKey(allocator, publicKeyPem) catch |err| {
         utils.console.errorFormat("Error loading public key from {s}: {s}: {s}", .{ keyFilePath, utils.errors.errorName(err), utils.errors.errorMessage(err) });
         return null;
@@ -127,6 +150,7 @@ pub fn loadPublicKey(allocator: std.mem.Allocator, io: std.Io, keyFilePath: []co
 pub fn loadOrGenerateKeyPair(allocator: std.mem.Allocator, io: std.Io, keyFilePath: []const u8, generate: bool) !?IKeyPair {
     const privateKey = loadPrivateKey(allocator, io, keyFilePath);
     const publicKeyPath = try std.mem.concat(allocator, u8, &.{ keyFilePath, ".pub" });
+    defer allocator.free(publicKeyPath);
     const publicKey = loadPublicKey(allocator, io, publicKeyPath);
 
     if (privateKey != null and publicKey != null) {
@@ -136,8 +160,17 @@ pub fn loadOrGenerateKeyPair(allocator: std.mem.Allocator, io: std.Io, keyFilePa
         };
     }
 
+    // A half pair is not usable, and the half that loaded still owns memory.
+    if (privateKey) |key| {
+        key.destroy(allocator);
+    }
+    if (publicKey) |key| {
+        key.destroy(allocator);
+    }
+
     if (generate) {
         const keyPair = try generateKeyPair(allocator, io);
+        errdefer keyPair.deinit(allocator);
         try saveKeyPair(allocator, io, keyPair, keyFilePath);
         return keyPair;
     }
@@ -158,6 +191,7 @@ pub fn exportPublicKeyToPem(allocator: std.mem.Allocator, publicKey: *const cryp
 //
 pub fn hashPublicKey(allocator: std.mem.Allocator, publicKey: *const crypto.PublicKey) ![32]u8 {
     const spki = try crypto.exportPublicKey(allocator, publicKey, .der);
+    defer allocator.free(spki);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(spki, &digest, .{});
     return digest;
@@ -181,18 +215,50 @@ pub fn loadEncryptionKeysFromPem(allocator: std.mem.Allocator, keyPems: []const 
 
     var decryptionKeyMap: IPrivateKeyMap = .empty;
     var encryptionPublicKey: ?*const crypto.PublicKey = null;
+    var pendingPrivateKey: ?*const crypto.PrivateKey = null;
+    var pendingPublicKey: ?*const crypto.PublicKey = null;
+    var pendingKeyName: ?[]u8 = null;
+    var built = false;
+    defer if (!built) {
+        if (pendingKeyName) |name| {
+            allocator.free(name);
+        }
+        if (pendingPrivateKey) |key| {
+            key.destroy(allocator);
+        }
+        if (pendingPublicKey) |key| {
+            key.destroy(allocator);
+        }
+        if (encryptionPublicKey) |key| {
+            key.destroy(allocator);
+        }
+        encryption_types.deinitPrivateKeyMap(allocator, &decryptionKeyMap);
+    };
 
     for (keyPems, 0..) |keyPem, index| {
         const privateKey = try crypto.createPrivateKey(allocator, keyPem.privateKeyPem);
+        pendingPrivateKey = privateKey;
         const publicKey = try crypto.createPublicKey(allocator, keyPem.publicKeyPem);
+        pendingPublicKey = publicKey;
 
         const keyHash = try hashPublicKey(allocator, publicKey);
         const keyHashHex = try allocator.dupe(u8, &std.fmt.bytesToHex(keyHash, .lower));
+        pendingKeyName = keyHashHex;
         try decryptionKeyMap.put(allocator, keyHashHex, privateKey);
+        pendingKeyName = null;
+        pendingPrivateKey = null;
 
         if (index == 0) {
-            try decryptionKeyMap.put(allocator, "default", privateKey);
+            const defaultKeyName = try allocator.dupe(u8, "default");
+            pendingKeyName = defaultKeyName;
+            try decryptionKeyMap.put(allocator, defaultKeyName, privateKey);
+            pendingKeyName = null;
             encryptionPublicKey = publicKey;
+            pendingPublicKey = null;
+        }
+        else {
+            publicKey.destroy(allocator);
+            pendingPublicKey = null;
         }
     }
 
@@ -203,6 +269,7 @@ pub fn loadEncryptionKeysFromPem(allocator: std.mem.Allocator, keyPems: []const 
         };
     }
 
+    built = true;
     return ILoadedEncryptionKeys{
         .options = .{
             .decryptionKeyMap = decryptionKeyMap,
@@ -229,37 +296,93 @@ pub fn loadEncryptionKeys(allocator: std.mem.Allocator, io: std.Io, keyPaths: []
 
     var decryptionKeyMap: IPrivateKeyMap = .empty;
     var encryptionPublicKey: ?*const crypto.PublicKey = null;
+    var pendingPrivateKey: ?*const crypto.PrivateKey = null;
+    var pendingPublicKey: ?*const crypto.PublicKey = null;
+    var pendingKeyName: ?[]u8 = null;
+    var built = false;
+    defer if (!built) {
+        if (pendingKeyName) |name| {
+            allocator.free(name);
+        }
+        if (pendingPrivateKey) |key| {
+            key.destroy(allocator);
+        }
+        if (pendingPublicKey) |key| {
+            key.destroy(allocator);
+        }
+        if (encryptionPublicKey) |key| {
+            key.destroy(allocator);
+        }
+        encryption_types.deinitPrivateKeyMap(allocator, &decryptionKeyMap);
+    };
 
     for (keyPaths, 0..) |keyPath, index| {
         if (generateKey) {
             const keyPair = (try loadOrGenerateKeyPair(allocator, io, keyPath, true)) orelse {
                 return utils.errors.throwError("Failed to generate key pair at {s}", .{keyPath});
             };
+            pendingPrivateKey = keyPair.privateKey;
+            pendingPublicKey = keyPair.publicKey;
 
             const keyHash = try hashPublicKey(allocator, keyPair.publicKey);
             const keyHashHex = try allocator.dupe(u8, &std.fmt.bytesToHex(keyHash, .lower));
+            pendingKeyName = keyHashHex;
             try decryptionKeyMap.put(allocator, keyHashHex, keyPair.privateKey);
+            pendingKeyName = null;
+            pendingPrivateKey = null;
 
             if (index == 0) {
-                try decryptionKeyMap.put(allocator, "default", keyPair.privateKey);
+                const defaultKeyName = try allocator.dupe(u8, "default");
+                pendingKeyName = defaultKeyName;
+                try decryptionKeyMap.put(allocator, defaultKeyName, keyPair.privateKey);
+                pendingKeyName = null;
                 encryptionPublicKey = keyPair.publicKey;
+                pendingPublicKey = null;
+            }
+            else {
+                keyPair.publicKey.destroy(allocator);
+                pendingPublicKey = null;
             }
         }
         else {
             const privateKey = loadPrivateKey(allocator, io, keyPath) orelse {
                 return utils.errors.throwFatalError("Private key not found: {s}\nUse --generate-key to create a new key or specify an existing key file either in the current directory or in the ~/.config/photosphere/keys directory.", .{keyPath});
             };
+            pendingPrivateKey = privateKey;
 
             const publicKeyPath = try std.mem.concat(allocator, u8, &.{ keyPath, ".pub" });
-            const publicKey = loadPublicKey(allocator, io, publicKeyPath) orelse crypto.createPublicKeyFromPrivateKey(privateKey);
+            const loadedPublicKey = loadPublicKey(allocator, io, publicKeyPath);
+            allocator.free(publicKeyPath);
+            const publicKey = loadedPublicKey orelse blk: {
+                const copied = try allocator.create(crypto.PublicKey);
+                errdefer allocator.destroy(copied);
+                copied.* = .{
+                    .spki = try allocator.dupe(u8, privateKey.public_key.spki),
+                    .is_rsa = privateKey.public_key.is_rsa,
+                    .modulus_length = privateKey.public_key.modulus_length,
+                };
+                break :blk copied;
+            };
+            pendingPublicKey = publicKey;
 
             const keyHash = try hashPublicKey(allocator, publicKey);
             const keyHashHex = try allocator.dupe(u8, &std.fmt.bytesToHex(keyHash, .lower));
+            pendingKeyName = keyHashHex;
             try decryptionKeyMap.put(allocator, keyHashHex, privateKey);
+            pendingKeyName = null;
+            pendingPrivateKey = null;
 
             if (index == 0) {
-                try decryptionKeyMap.put(allocator, "default", privateKey);
+                const defaultKeyName = try allocator.dupe(u8, "default");
+                pendingKeyName = defaultKeyName;
+                try decryptionKeyMap.put(allocator, defaultKeyName, privateKey);
+                pendingKeyName = null;
                 encryptionPublicKey = publicKey;
+                pendingPublicKey = null;
+            }
+            else {
+                publicKey.destroy(allocator);
+                pendingPublicKey = null;
             }
         }
     }
@@ -271,6 +394,7 @@ pub fn loadEncryptionKeys(allocator: std.mem.Allocator, io: std.Io, keyPaths: []
         };
     }
 
+    built = true;
     return ILoadedEncryptionKeys{
         .options = .{
             .decryptionKeyMap = decryptionKeyMap,

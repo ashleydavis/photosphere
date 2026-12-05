@@ -39,8 +39,10 @@ pub const IHashCommandOptions = struct {
 //
 pub fn hashCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8, options: *const IHashCommandOptions) !void {
     if (filePath.len == 0) {
-        log.err(try pc.red(allocator, "File path is required."));
-        exit(io, log, 1);
+        const message_42_1 = try pc.red(allocator, "File path is required.");
+        defer allocator.free(message_42_1);
+        log.err(message_42_1);
+        exit(io, allocator, log, 1);
     }
 
     if (std.mem.startsWith(u8, filePath, "s3:")) {
@@ -52,29 +54,58 @@ pub fn hashCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath
 
     const dirPath = path.dirname(filePath);
     const fileName = path.basename(filePath);
-    const created = try createStorageForPath(allocator, io, dirPath, storageOptions);
+    var created = try createStorageForPath(allocator, io, dirPath, storageOptions);
+    defer created.deinit(allocator);
     const storage = created.storage;
 
     if (options.verbose orelse false) {
-        log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "Storage type: {s}", .{created.type})));
-        log.info(try pc.cyan(allocator, try std.fmt.allocPrint(allocator, "Path for storage operations: {s}", .{created.normalizedPath})));
+        const message_59_1 = try std.fmt.allocPrint(allocator, "Storage type: {s}", .{created.type});
+        defer allocator.free(message_59_1);
+        const message_59_2 = try pc.cyan(allocator, message_59_1);
+        defer allocator.free(message_59_2);
+        log.info(message_59_2);
+        const message_60_1 = try std.fmt.allocPrint(allocator, "Path for storage operations: {s}", .{created.normalizedPath});
+        defer allocator.free(message_60_1);
+        const message_60_2 = try pc.cyan(allocator, message_60_1);
+        defer allocator.free(message_60_2);
+        log.info(message_60_2);
     }
 
     const fileInfo = try storage.info(allocator, io, fileName) orelse {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "File not found: {s}", .{filePath})));
-        exit(io, log, 1);
+        const message_64_1 = try std.fmt.allocPrint(allocator, "File not found: {s}", .{filePath});
+        defer allocator.free(message_64_1);
+        const message_64_2 = try pc.red(allocator, message_64_1);
+        defer allocator.free(message_64_2);
+        log.err(message_64_2);
+        exit(io, allocator, log, 1);
     };
 
     const stream = try storage.readStream(allocator, io, log, fileName);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     const hashBuffer = try computeHash(stream.reader());
     const hashHex = std.fmt.bytesToHex(hashBuffer, .lower);
 
     // Print results
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "File: {s}", .{filePath})));
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Hash: {s}", .{&hashHex})));
+    const message_74_1 = try std.fmt.allocPrint(allocator, "File: {s}", .{filePath});
+    defer allocator.free(message_74_1);
+    const message_74_2 = try pc.green(allocator, message_74_1);
+    defer allocator.free(message_74_2);
+    log.info(message_74_2);
+    const message_75_1 = try std.fmt.allocPrint(allocator, "Hash: {s}", .{&hashHex});
+    defer allocator.free(message_75_1);
+    const message_75_2 = try pc.green(allocator, message_75_1);
+    defer allocator.free(message_75_2);
+    log.info(message_75_2);
     const isoDate = try allocator.dupe(u8, try (Date{ .epochMilliseconds = fileInfo.lastModified }).toISOString(allocator));
     std.mem.replaceScalar(u8, isoDate, 'T', ' ');
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Date: {s}", .{isoDate[0..19]})));
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Size: {d} bytes", .{fileInfo.length})));
+    const message_78_1 = try std.fmt.allocPrint(allocator, "Date: {s}", .{isoDate[0..19]});
+    defer allocator.free(message_78_1);
+    const message_78_2 = try pc.green(allocator, message_78_1);
+    defer allocator.free(message_78_2);
+    log.info(message_78_2);
+    const message_79_1 = try std.fmt.allocPrint(allocator, "Size: {d} bytes", .{fileInfo.length});
+    defer allocator.free(message_79_1);
+    const message_79_2 = try pc.green(allocator, message_79_1);
+    defer allocator.free(message_79_2);
+    log.info(message_79_2);
 }

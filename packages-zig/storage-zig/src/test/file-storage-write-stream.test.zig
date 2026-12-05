@@ -15,37 +15,39 @@ const FileStorage = storage_zig.file_storage.FileStorage;
 
 test "a file-backed stream is written byte for byte" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-write-stream");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
     const contents = try allocator.alloc(u8, 3 * 1024 * 1024);
+    defer allocator.free(contents);
     for (contents, 0..) |*byte, index| {
         byte.* = @intCast(index % 251);
     }
     const sourcePath = try std.fs.path.join(allocator, &.{ tempDir, "source.bin" });
+    defer allocator.free(sourcePath);
     const copiedPath = try std.fs.path.join(allocator, &.{ tempDir, "copied.bin" });
+    defer allocator.free(copiedPath);
     try test_files.writeFile(io, sourcePath, contents);
 
     const stream = try storage.readStream(allocator, io, log, sourcePath);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     try storage.writeStream(allocator, io, copiedPath, "application/octet-stream", stream.reader(), null);
 
     const written = (try storage.read(allocator, io, log, copiedPath)).?;
+    defer allocator.free(written);
     try std.testing.expectEqualSlices(u8, contents, written);
 }
 
 test "a stream with no path behind it is still piped through" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-write-stream");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
@@ -53,31 +55,35 @@ test "a stream with no path behind it is still piped through" {
     // Taking the copy path for it would write the wrong bytes.
     const contents = "not backed by any file";
     const pipedPath = try std.fs.path.join(allocator, &.{ tempDir, "piped.bin" });
+    defer allocator.free(pipedPath);
     var input = std.Io.Reader.fixed(contents);
     try storage.writeStream(allocator, io, pipedPath, "application/octet-stream", &input, null);
 
     const written = (try storage.read(allocator, io, log, pipedPath)).?;
+    defer allocator.free(written);
     try std.testing.expectEqualSlices(u8, contents, written);
 }
 
 test "an empty file-backed stream produces an empty file, not a missing one" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-write-stream");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
     const sourcePath = try std.fs.path.join(allocator, &.{ tempDir, "empty-source.bin" });
+    defer allocator.free(sourcePath);
     const copyPath = try std.fs.path.join(allocator, &.{ tempDir, "empty-copy.bin" });
+    defer allocator.free(copyPath);
     try test_files.writeFile(io, sourcePath, "");
 
     const stream = try storage.readStream(allocator, io, log, sourcePath);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     try storage.writeStream(allocator, io, copyPath, "application/octet-stream", stream.reader(), null);
 
     const written = (try storage.read(allocator, io, log, copyPath)).?;
+    defer allocator.free(written);
     try std.testing.expectEqual(@as(usize, 0), written.len);
 }

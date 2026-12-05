@@ -80,6 +80,35 @@ pub const IConfigFile = struct {
     // The two syncing toggles, the database the background loop pushes, and how often it runs.
     //
     sync: ISyncFile,
+
+    //
+    // Frees everything the configuration owns: the saved searches, the two database paths, each watched place's path
+    // or album id, and the sources slice itself.
+    //
+    // The strings are the ones the settings were read into, and a watched place's path or album id is one of them.
+    // The pauses are numbers, so nothing else is owned.
+    //
+    pub fn deinit(self: IConfigFile, allocator: std.mem.Allocator) void {
+        if (self.savedSearches) |savedSearches| {
+            for (savedSearches) |savedSearch| {
+                allocator.free(savedSearch);
+            }
+            allocator.free(savedSearches);
+        }
+        if (self.autoImport.defaultDatabasePath) |defaultDatabasePath| {
+            allocator.free(defaultDatabasePath);
+        }
+        if (self.sync.databasePath) |databasePath| {
+            allocator.free(databasePath);
+        }
+        for (self.autoImport.settings.sources) |source| {
+            switch (source) {
+                .folder => |folder| allocator.free(folder.path),
+                .@"device-album" => |album| allocator.free(album.albumId),
+            }
+        }
+        allocator.free(self.autoImport.settings.sources);
+    }
 };
 
 //
@@ -326,6 +355,8 @@ pub fn pauseValue(pause: f64) std.json.Value {
 pub fn syncFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredSyncSection) ISyncFile {
     const section = stored orelse IStoredSyncSection{};
     var raw: std.json.ObjectMap = .empty;
+    // The normaliser reads the map and returns plain values, so the map is only a temporary.
+    defer raw.deinit(allocator);
     if (section.enabled) |enabled| {
         raw.put(allocator, "enabled", .{ .bool = enabled }) catch @panic("out of memory reading the sync settings");
     }
@@ -346,13 +377,25 @@ pub fn syncFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredSyncSect
 pub fn autoImportFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredAutoImportSection) !IAutoImportFile {
     const section = stored orelse IStoredAutoImportSection{};
     var raw: std.json.ObjectMap = .empty;
+    // The normaliser reads the map and the source maps inside it, and the returned settings keep only the strings
+    // the stored section owns, so the maps and the array holding them are temporaries.
+    defer raw.deinit(allocator);
+    var sources: std.json.Array = .init(allocator);
+    defer {
+        for (sources.items) |*sourceValue| {
+            if (sourceValue.* == .object) {
+                sourceValue.object.deinit(allocator);
+            }
+        }
+        sources.deinit();
+    }
     if (section.enabled) |enabled| {
         try raw.put(allocator, "enabled", .{ .bool = enabled });
     }
-    var sources: std.json.Array = .init(allocator);
     if (section.sources) |storedSources| {
         for (storedSources) |source| {
             var rawSource: std.json.ObjectMap = .empty;
+            errdefer rawSource.deinit(allocator);
             if (source.@"type") |sourceType| {
                 try rawSource.put(allocator, "type", .{ .string = sourceType });
             }
@@ -419,7 +462,7 @@ pub fn autoImportSourcesToStored(allocator: std.mem.Allocator, sources: ?[]const
             .@"device-album" => |album| try stored.append(allocator, .{ .@"type" = "device-album", .album_id = album.albumId }),
         }
     }
-    return stored.items;
+    return try stored.toOwnedSlice(allocator);
 }
 
 //
@@ -430,6 +473,7 @@ pub fn autoImportSourcesFromStored(allocator: std.mem.Allocator, sources: ?[]con
     var normalised: std.ArrayList(IAutoImportSource) = .empty;
     for (present) |source| {
         var raw: std.json.ObjectMap = .empty;
+        defer raw.deinit(allocator);
         if (source.@"type") |sourceType| {
             try raw.put(allocator, "type", .{ .string = sourceType });
         }
@@ -446,18 +490,18 @@ pub fn autoImportSourcesFromStored(allocator: std.mem.Allocator, sources: ?[]con
             try normalised.append(allocator, found);
         }
     }
-    return normalised.items;
+    return try normalised.toOwnedSlice(allocator);
 }
 
 //
 // Writes a pause, already the file's kind of value, at a key path. An integer writes as an integer, a float as a float, and a null
 // removes the key.
 //
-pub fn setPause(values: config_state.config.Values, key_path: []const u8, pause: std.json.Value) !void {
+pub fn setPause(allocator: std.mem.Allocator, values: config_state.config.Values, key_path: []const u8, pause: std.json.Value) !void {
     switch (pause) {
-        .integer => |integer| try values.set(key_path, integer),
-        .float => |float| try values.set(key_path, float),
-        .null => try values.set(key_path, @as(?i64, null)),
+        .integer => |integer| try values.set(allocator, key_path, integer),
+        .float => |float| try values.set(allocator, key_path, float),
+        .null => try values.set(allocator, key_path, @as(?i64, null)),
         else => return errors.throwError("The pause at \"{s}\" must be a whole number, a number or null.", .{key_path}),
     }
 }

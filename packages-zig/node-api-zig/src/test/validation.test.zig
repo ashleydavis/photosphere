@@ -17,8 +17,6 @@ const InProcessRunner = node_utils.in_process_tools.InProcessRunner;
 
 test "a zero-byte file is not valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
@@ -28,7 +26,7 @@ test "a zero-byte file is not valid" {
 
     // The validation logs the failure; a passing test must write nothing to stderr, so the log is muted.
 
-    try std.testing.expectEqual(false, try validateFile(arena.allocator(), io, log, runner, "../test/test.png", "image/png", .{
+    try std.testing.expectEqual(false, try validateFile(std.testing.allocator, io, log, runner, "../test/test.png", "image/png", .{
         .length = 0,
         .lastModified = 0,
     }));
@@ -36,8 +34,6 @@ test "a zero-byte file is not valid" {
 
 test "an image the media tools can measure is valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
@@ -45,7 +41,7 @@ test "an image the media tools can measure is valid" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
-    try std.testing.expectEqual(true, try validateFile(arena.allocator(), io, log, runner, "../test/test.png", "image/png", .{
+    try std.testing.expectEqual(true, try validateFile(std.testing.allocator, io, log, runner, "../test/test.png", "image/png", .{
         .length = 100,
         .lastModified = 0,
     }));
@@ -53,8 +49,6 @@ test "an image the media tools can measure is valid" {
 
 test "a HEIC the bundled media tools can measure is valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -63,7 +57,7 @@ test "a HEIC the bundled media tools can measure is valid" {
     var mediaTools = try media_tools.MediaTools.init();
     defer mediaTools.deinit();
 
-    try std.testing.expectEqual(true, try validateFile(arena.allocator(), io, log, mediaTools.runner(), "../test/heic/tiled.heic", "image/heic", .{
+    try std.testing.expectEqual(true, try validateFile(std.testing.allocator, io, log, mediaTools.runner(), "../test/heic/tiled.heic", "image/heic", .{
         .length = 38956,
         .lastModified = 0,
     }));
@@ -71,18 +65,18 @@ test "a HEIC the bundled media tools can measure is valid" {
 
 test "an image the media tools cannot read is not valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const dir = try temp_dirs.makeTempDir(allocator, io, "validation");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const filePath = try std.fs.path.join(allocator, &.{ dir, "broken.png" });
+    defer allocator.free(filePath);
     try test_files.writeFile(io, filePath, "not a png");
 
     // The validation logs the failure; a passing test must write nothing to stderr, so the log is muted.
@@ -95,8 +89,6 @@ test "an image the media tools cannot read is not valid" {
 
 test "a video the media tools can measure is valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
@@ -104,7 +96,7 @@ test "a video the media tools can measure is valid" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
-    try std.testing.expectEqual(true, try validateFile(arena.allocator(), io, log, runner, "../test/multiple-files/test.mp4", "video/mp4", .{
+    try std.testing.expectEqual(true, try validateFile(std.testing.allocator, io, log, runner, "../test/multiple-files/test.mp4", "video/mp4", .{
         .length = 100,
         .lastModified = 0,
     }));
@@ -112,8 +104,6 @@ test "a video the media tools can measure is valid" {
 
 test "a Photoshop file is let through without being checked" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
@@ -121,7 +111,7 @@ test "a Photoshop file is let through without being checked" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
-    try std.testing.expectEqual(true, try validateFile(arena.allocator(), io, log, runner, "no-such-file.psd", "image/vnd.adobe.photoshop", .{
+    try std.testing.expectEqual(true, try validateFile(std.testing.allocator, io, log, runner, "no-such-file.psd", "image/vnd.adobe.photoshop", .{
         .length = 10,
         .lastModified = 0,
     }));
@@ -129,8 +119,6 @@ test "a Photoshop file is let through without being checked" {
 
 test "a file that is neither an image nor a video is valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
@@ -138,7 +126,7 @@ test "a file that is neither an image nor a video is valid" {
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
-    try std.testing.expectEqual(true, try validateFile(arena.allocator(), io, log, runner, "no-such-file.bin", "application/octet-stream", .{
+    try std.testing.expectEqual(true, try validateFile(std.testing.allocator, io, log, runner, "no-such-file.bin", "application/octet-stream", .{
         .length = 10,
         .lastModified = 0,
     }));
@@ -159,7 +147,7 @@ const IValidationOutcome = struct {
 // Validates the file with a memory log of its own, keeping what it logged to stderr.
 //
 fn validateCapturing(allocator: std.mem.Allocator, io: std.Io, runner: InProcessRunner, filePath: []const u8, contentType: []const u8) !IValidationOutcome {
-    const memory = try MemoryLog.init(std.testing.allocator, .{
+    const memory = try MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
         .tools = false,
@@ -177,45 +165,48 @@ fn validateCapturing(allocator: std.mem.Allocator, io: std.Io, runner: InProcess
 
 test "a content type that only starts with image or video gets no file info and is not valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
     // getFileInfo only knows "image/" and "video/" types.
     const image = try validateCapturing(allocator, io, runner, "../test/test.png", "imagery");
+    defer allocator.free(image.logged);
     try std.testing.expectEqual(false, image.valid);
     try std.testing.expect(std.mem.indexOf(u8, image.logged, "Invalid image ../test/test.png - failed to get file info") != null);
 
     const video = try validateCapturing(allocator, io, runner, "../test/multiple-files/test.mp4", "videotape");
+    defer allocator.free(video.logged);
     try std.testing.expectEqual(false, video.valid);
     try std.testing.expect(std.mem.indexOf(u8, video.logged, "Invalid video ../test/multiple-files/test.mp4 - failed to get file info") != null);
 }
 
 test "a video the media tools cannot read is not valid" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
 
     const dir = try temp_dirs.makeTempDir(allocator, io, "validation-video");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const filePath = try std.fs.path.join(allocator, &.{ dir, "broken.mp4" });
+    defer allocator.free(filePath);
     try test_files.writeFile(io, filePath, "not a video");
 
     const outcome = try validateCapturing(allocator, io, runner, filePath, "video/mp4");
+    defer allocator.free(outcome.logged);
 
     try std.testing.expectEqual(false, outcome.valid);
-    try std.testing.expect(std.mem.indexOf(u8, outcome.logged, try std.fmt.allocPrint(allocator, "Invalid video {s} - analysis failed", .{filePath})) != null);
+    const expected = try std.fmt.allocPrint(allocator, "Invalid video {s} - analysis failed", .{filePath});
+    defer allocator.free(expected);
+    try std.testing.expect(std.mem.indexOf(u8, outcome.logged, expected) != null);
 }

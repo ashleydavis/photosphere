@@ -87,6 +87,23 @@ pub const BsonDatabase = struct {
     }
 
     //
+    // Frees the database, its collections and everything they hold in memory. Changes that were not committed are dropped.
+    //
+    pub fn deinit(self: *BsonDatabase) void {
+        const allocator = self.allocator;
+        for (self._collections.keys(), self._collections.values()) |name, cachedCollection| {
+            allocator.free(name);
+            cachedCollection.deinit();
+        }
+        self._collections.deinit(allocator);
+        if (self._merkleRef) |merkleRef| {
+            merkleRef.deinit();
+            allocator.destroy(merkleRef);
+        }
+        allocator.destroy(self);
+    }
+
+    //
     // Marks the database as having uncommitted changes.
     //
     fn markDirty(self: *BsonDatabase) void {
@@ -110,32 +127,69 @@ pub const BsonDatabase = struct {
 
     //
     // Gets the names of all collections in the database.
+    // The caller frees the returned slice and each name in it with the database's allocator.
     //
     pub fn collections(self: *BsonDatabase, io: std.Io) ![]const []const u8 {
 
         var uniqueSet: std.StringArrayHashMapUnmanaged(void) = .empty;
+        // The set's backing arrays are freed here; its keys are copies the caller frees.
+        defer uniqueSet.deinit(self.allocator);
+        errdefer {
+            for (uniqueSet.keys()) |name| {
+                self.allocator.free(name);
+            }
+        }
 
         const collectionsPath = try pathJoin(self.allocator, &.{ self.bsonDbPath, "collections" });
+        defer self.allocator.free(collectionsPath);
         if (try self.storage.dirExists(self.allocator, io, collectionsPath)) {
             var next: ?[]const u8 = null;
+            // The token is this loop's copy, not the caller's, so an error frees the one it holds.
+            errdefer {
+                if (next) |token| {
+                    self.allocator.free(token);
+                }
+            }
             while (true) {
                 const storageResult = try self.storage.listDirs(self.allocator, io, collectionsPath, 1000, next);
+                // The listing owns its names and token, so everything kept is copied before it is freed.
+                errdefer storageResult.deinit(self.allocator);
                 for (storageResult.names) |name| {
-                    try uniqueSet.put(self.allocator, name, {});
+                    if (uniqueSet.contains(name)) {
+                        continue;
+                    }
+                    const copiedName = try self.allocator.dupe(u8, name);
+                    errdefer self.allocator.free(copiedName);
+                    try uniqueSet.put(self.allocator, copiedName, {});
                 }
-                next = storageResult.next;
+                const copiedNext: ?[]const u8 = if (storageResult.next) |token| try self.allocator.dupe(u8, token) else null;
+                storageResult.deinit(self.allocator);
+                if (next) |previousToken| {
+                    self.allocator.free(previousToken);
+                }
+                next = copiedNext;
                 // `while (next)`: an empty token ends the listing like a missing one.
                 if (!utils.js_string.isTruthy(next)) {
                     break;
                 }
             }
+            if (next) |lastToken| {
+                self.allocator.free(lastToken);
+            }
+            next = null;
         }
 
         for (self._collections.keys()) |name| {
-            try uniqueSet.put(self.allocator, name, {});
+            if (uniqueSet.contains(name)) {
+                continue;
+            }
+            const copiedName = try self.allocator.dupe(u8, name);
+            errdefer self.allocator.free(copiedName);
+            try uniqueSet.put(self.allocator, copiedName, {});
         }
 
-        return uniqueSet.keys();
+        // The set is freed by the defer above, so the caller gets its own slice of the keys it frees.
+        return try self.allocator.dupe([]const u8, uniqueSet.keys());
     }
 
     //
@@ -199,25 +253,6 @@ pub const BsonDatabase = struct {
     }
 
     //
-    // Drops every cached collection's shards, sort indexes and merkle trees, and the database merkle tree, so the
-    // next access reloads them from storage. Throws when the database has uncommitted changes.
-    //
-    pub fn flush(self: *BsonDatabase) !void {
-        if (self.dirty) {
-            return errors.throwError("Cannot flush: database has uncommitted changes. Call commit() first.", .{});
-        }
-
-        for (self._collections.values()) |coll| {
-            try coll.flush();
-        }
-
-        if (self._merkleRef) |merkleRef| {
-            try merkleRef.flush();
-        }
-        self._merkleRef = null;
-    }
-
-    //
     // Returns the database-level merkle ref, creating it on first use.
     //
     pub fn merkleTree(self: *BsonDatabase) !*MerkleRef {
@@ -258,6 +293,9 @@ pub const BsonDatabase = struct {
     //
     fn merkleCreator(context: *anyopaque, allocator: std.mem.Allocator, io: std.Io) anyerror!IMerkleTree {
         const self: *BsonDatabase = @ptrCast(@alignCast(context));
-        return merkle_tree_zig.merkle_tree.createTree(try self.uuidGenerator.generate(allocator, io));
+        var tree = merkle_tree_zig.merkle_tree.createTree(try self.uuidGenerator.generate(allocator, io));
+        // The generated id belongs to the tree, which frees it when it is destroyed.
+        tree.ownsId = true;
+        return tree;
     }
 };

@@ -62,7 +62,18 @@ fn scanFiles(log: ILog, allocator: std.mem.Allocator, paths: []const []const u8,
         .context = null,
         .function = ignoreProgress,
     });
-    return pushed.files.items;
+    return pushed.files.toOwnedSlice(allocator);
+}
+
+//
+// Frees the copies of every file a scan pushed and the list of them.
+//
+fn freePushed(allocator: std.mem.Allocator, files: []IScannedImportFile) void {
+    for (files) |file| {
+        allocator.free(file.filePath);
+        allocator.free(file.logicalPath);
+    }
+    allocator.free(files);
 }
 
 //
@@ -70,7 +81,6 @@ fn scanFiles(log: ILog, allocator: std.mem.Allocator, paths: []const []const u8,
 //
 const ScannerTest = struct {
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -82,8 +92,7 @@ const ScannerTest = struct {
     // Makes the directories.
     //
     fn init(self: *ScannerTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         self.tempDir = try temp_dirs.makeTempDir(allocator, std.testing.io, "manual-import-scanner");
         self.photosDir = try path.join(allocator, &.{ self.tempDir, "photos" });
         try std.Io.Dir.cwd().createDirPath(std.testing.io, self.photosDir);
@@ -94,14 +103,15 @@ const ScannerTest = struct {
     //
     fn deinit(self: *ScannerTest) void {
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.photosDir);
     }
 
     //
     // Writes a file the scanner will recognise as media.
     //
     fn writePhoto(self: *ScannerTest, fileName: []const u8, contents: []const u8) ![]const u8 {
-        const filePath = try path.join(self.arena.allocator(), &.{ self.photosDir, fileName });
+        const filePath = try path.join(std.testing.allocator, &.{ self.photosDir, fileName });
         try test_files.writeFile(std.testing.io, filePath, contents);
         return filePath;
     }
@@ -112,13 +122,15 @@ test "pushes every file the scan finds and then returns" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
-    _ = try context.writePhoto("a.jpg", "one");
-    _ = try context.writePhoto("b.jpg", "two");
+    const allocator = std.testing.allocator;
+    allocator.free(try context.writePhoto("a.jpg", "one"));
+    allocator.free(try context.writePhoto("b.jpg", "two"));
 
     const pushed = try scanFiles(log, allocator, &.{context.photosDir}, context.tempDir);
+    defer freePushed(allocator, pushed);
 
     const names = try allocator.alloc([]const u8, pushed.len);
+    defer allocator.free(names);
     for (pushed, 0..) |file, index| {
         names[index] = path.basename(file.filePath);
     }
@@ -134,7 +146,8 @@ test "returns without pushing anything when there is nothing to import" {
     try context.init();
     defer context.deinit();
 
-    const pushed = try scanFiles(log, context.arena.allocator(), &.{context.photosDir}, context.tempDir);
+    const pushed = try scanFiles(log, std.testing.allocator, &.{context.photosDir}, context.tempDir);
+    defer freePushed(std.testing.allocator, pushed);
 
     try std.testing.expectEqual(@as(usize, 0), pushed.len);
 }
@@ -145,7 +158,8 @@ test "returns without pushing anything when given no paths at all" {
     try context.init();
     defer context.deinit();
 
-    const pushed = try scanFiles(log, context.arena.allocator(), &.{}, context.tempDir);
+    const pushed = try scanFiles(log, std.testing.allocator, &.{}, context.tempDir);
+    defer freePushed(std.testing.allocator, pushed);
 
     try std.testing.expectEqual(@as(usize, 0), pushed.len);
 }
@@ -156,9 +170,11 @@ test "gives every file the size and modified time it actually has" {
     try context.init();
     defer context.deinit();
     const filePath = try context.writePhoto("a.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     const fileStat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
 
-    const pushed = try scanFiles(log, context.arena.allocator(), &.{context.photosDir}, context.tempDir);
+    const pushed = try scanFiles(log, std.testing.allocator, &.{context.photosDir}, context.tempDir);
+    defer freePushed(std.testing.allocator, pushed);
 
     try std.testing.expectEqual(fileStat.size, pushed[0].fileStat.length);
     try std.testing.expectEqual(@as(i64, @intCast(@divFloor(fileStat.mtime.nanoseconds, std.time.ns_per_ms))), pushed[0].fileStat.lastModified);
@@ -171,9 +187,10 @@ test "identifies a file the user picked by nothing but its own path" {
     defer context.deinit();
     // A file the user asked to import is a file: its path is what it is, and there is nothing
     // else to file its hash under. Only a photo library item needs an identity of its own.
-    _ = try context.writePhoto("a.jpg", "one");
+    std.testing.allocator.free(try context.writePhoto("a.jpg", "one"));
 
-    const pushed = try scanFiles(log, context.arena.allocator(), &.{context.photosDir}, context.tempDir);
+    const pushed = try scanFiles(log, std.testing.allocator, &.{context.photosDir}, context.tempDir);
+    defer freePushed(std.testing.allocator, pushed);
 
     try std.testing.expect(pushed[0].cacheIdentity == null);
 }
@@ -183,12 +200,13 @@ test "has nothing to release, because it materialised nothing" {
     try context.init();
     defer context.deinit();
     const filePath = try context.writePhoto("a.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     var generator: RandomUuidGenerator = .{};
     var scanner = ManualImportScanner.init(&.{context.photosDir}, .{
         .ignorePatterns = &.{".db"},
     }, context.tempDir, generator.uuidGenerator());
 
-    try scanner.importScanner().release(context.arena.allocator(), std.testing.io, filePath);
+    try scanner.importScanner().release(std.testing.allocator, std.testing.io, filePath);
 
     // The file the user asked to import is still there. Releasing it must never mean deleting it.
     try std.testing.expect(test_files.fileExists(std.testing.io, filePath));

@@ -5,8 +5,11 @@
 
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
+const TaskServices = ziggy.task_runner.TaskServices;
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
+const media_tools = @import("media-tools-zig");
 const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
 const storage_zig = @import("storage-zig");
@@ -40,8 +43,8 @@ const BsonDocument = bson.BsonDocument;
 const BsonValue = bson.BsonValue;
 const jsonParse = serialization_zig.json_parse.jsonParse;
 const js_date = serialization_zig.js_date;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const openStorage = open_storage.openStorage;
+const closeStorage = open_storage.closeStorage;
 const computeFileHash = @import("hash.zig").computeFileHash;
 const getNativeFileHasher = @import("hash.zig").getNativeFileHasher;
 const IFileStat = file_scanner.IFileStat;
@@ -194,6 +197,7 @@ pub const IUploadAssetResult = struct {
 //
 pub fn encodeAssetRecord(allocator: std.mem.Allocator, assetRecord: BsonDocument) ![]const u8 {
     const serialized = try bson.serialize(allocator, assetRecord);
+    defer allocator.free(serialized);
     const encoder = std.base64.standard.Encoder;
     const encoded = try allocator.alloc(u8, encoder.calcSize(serialized.len));
     return encoder.encode(encoded, serialized);
@@ -205,6 +209,7 @@ pub fn encodeAssetRecord(allocator: std.mem.Allocator, assetRecord: BsonDocument
 pub fn decodeAssetRecord(allocator: std.mem.Allocator, encoded: []const u8) !BsonDocument {
     const decoder = std.base64.standard.Decoder;
     const serialized = try allocator.alloc(u8, try decoder.calcSizeForSlice(encoded));
+    defer allocator.free(serialized);
     try decoder.decode(serialized, encoded);
     return bson.deserialize(allocator, serialized);
 }
@@ -221,8 +226,9 @@ fn dateNow(io: std.Io) f64 {
 //
 fn toISOString(allocator: std.mem.Allocator, time: i64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try js_date.writeIsoString(&output.writer, time);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -232,9 +238,6 @@ fn WriteFileStreamOperation(comptime sourceText: []const u8) type {
     return struct {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
-
-        // Allocates the storage implementation's temporary data.
-        allocator: std.mem.Allocator,
 
         // The storage to write to.
         storage: IStorage,
@@ -254,7 +257,7 @@ fn WriteFileStreamOperation(comptime sourceText: []const u8) type {
         //
         // Streams the local file into storage.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) !void {
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
             const file = std.Io.Dir.cwd().openFile(io, self.localPath, .{}) catch |err| {
                 if (err == error.FileNotFound) {
                     return errors.throwError("ENOENT: no such file or directory, open '{s}'", .{self.localPath});
@@ -264,7 +267,7 @@ fn WriteFileStreamOperation(comptime sourceText: []const u8) type {
             defer file.close(io);
             var readBuffer: [64 * 1024]u8 = undefined;
             var fileReader = file.reader(io, &readBuffer);
-            try self.storage.writeStream(self.allocator, io, self.filePath, self.contentType, &fileReader.interface, self.contentLength);
+            try self.storage.writeStream(allocator, io, self.filePath, self.contentType, &fileReader.interface, self.contentLength);
         }
     };
 }
@@ -277,17 +280,14 @@ fn ComputeFileHashOperation(comptime sourceText: []const u8) type {
         // The text retryOnce puts in its timeout message.
         pub const source = sourceText;
 
-        // Allocates the hash.
-        allocator: std.mem.Allocator,
-
         // The file to hash.
         localPath: []const u8,
 
         //
         // Hashes the file.
         //
-        pub fn run(self: *@This(), io: std.Io, _: ILog) ![]const u8 {
-            return computeFileHash(self.allocator, io, self.localPath, getNativeFileHasher());
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
+            return computeFileHash(allocator, io, self.localPath, getNativeFileHasher());
         }
     };
 }
@@ -299,9 +299,6 @@ const ReverseGeocodeOperation = struct {
     // The text retryOnce puts in its timeout message.
     pub const source = "() => reverseGeocode(assetDetails.coordinates, googleApiKey)";
 
-    // Allocates the result.
-    allocator: std.mem.Allocator,
-
     // Where the asset was taken.
     coordinates: ILocation,
 
@@ -311,8 +308,8 @@ const ReverseGeocodeOperation = struct {
     //
     // Looks the location up.
     //
-    pub fn run(self: *@This(), io: std.Io, _: ILog) !?IReverseGeocodeResult {
-        return reverseGeocode(self.allocator, io, self.coordinates, self.googleApiKey);
+    pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !?IReverseGeocodeResult {
+        return reverseGeocode(allocator, io, self.coordinates, self.googleApiKey);
     }
 };
 
@@ -323,17 +320,14 @@ const ReadMicroOperation = struct {
     // The text retryOnce puts in its timeout message.
     pub const source = "() => fs.readFile(assetDetails.microPath)";
 
-    // Allocates the contents.
-    allocator: std.mem.Allocator,
-
     // The file to read.
     localPath: []const u8,
 
     //
     // Reads the file.
     //
-    pub fn run(self: *@This(), io: std.Io, _: ILog) ![]u8 {
-        return std.Io.Dir.cwd().readFileAlloc(io, self.localPath, self.allocator, .unlimited);
+    pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) ![]u8 {
+        return std.Io.Dir.cwd().readFileAlloc(io, self.localPath, allocator, .unlimited);
     }
 };
 
@@ -354,19 +348,29 @@ const RemoveDirOperation = struct {
 
 //
 // The labels of an asset: the task's own followed by every part of the directory the file is in.
+// Every label and the list are allocated for the caller, which frees each label and then the list.
 //
 fn buildLabels(allocator: std.mem.Allocator, labels: []const []const u8, fileDir: []const u8) ![]const []const u8 {
     var result: std.ArrayList([]const u8) = .empty;
-    try result.appendSlice(allocator, labels);
+    errdefer {
+        for (result.items) |label| {
+            allocator.free(label);
+        }
+        result.deinit(allocator);
+    }
+    for (labels) |label| {
+        try result.append(allocator, try allocator.dupe(u8, label));
+    }
     const normalized = try allocator.dupe(u8, fileDir);
+    defer allocator.free(normalized);
     std.mem.replaceScalar(u8, normalized, '\\', '/');
     var parts = std.mem.splitScalar(u8, normalized, '/');
     while (parts.next()) |label| {
         if (label.len > 0) {
-            try result.append(allocator, label);
+            try result.append(allocator, try allocator.dupe(u8, label));
         }
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -387,18 +391,25 @@ fn stringArray(allocator: std.mem.Allocator, strings: []const []const u8) ![]Bso
 // The task data and output are JSON values holding IUploadAssetData and IUploadAssetResult; undefined is
 // JSON null.
 //
-pub fn uploadAssetHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log: utils.log.ILog, taskData: std.json.Value, context: ITaskContext, tools: ?node_utils.in_process_tools.InProcessRunner) anyerror!std.json.Value {
-    if (context.isCancelled(io, allocator)) {
-        return .null;
+pub fn uploadAssetHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, taskData: std.json.Value) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    if (services.isCancelled(io, allocator)) {
+        return try allocator.dupe(u8, "null");
     }
 
-    const data = try std.json.parseFromValueLeaky(IUploadAssetData, allocator, taskData, .{ .ignore_unknown_fields = true });
+    const parsed = try std.json.parseFromValue(IUploadAssetData, allocator, taskData, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    const data = parsed.value;
 
     var pendingMessage: std.json.ObjectMap = .empty;
+    defer pendingMessage.deinit(allocator);
     try pendingMessage.put(allocator, "type", .{ .string = "import-pending" });
     try pendingMessage.put(allocator, "assetId", .{ .string = data.assetId });
     try pendingMessage.put(allocator, "logicalPath", .{ .string = data.logicalPath });
-    context.sendEvent(io, allocator, log, .{ .object = pendingMessage });
+    try services.sendEvent(io, allocator, std.json.Value{ .object = pendingMessage });
 
     // When this task started, so the import can report what the work other than hashing cost.
     const taskStartedAt = dateNow(io);
@@ -415,25 +426,36 @@ pub fn uploadAssetHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, l
     const googleApiKey = data.googleApiKey;
     const dryRun = data.dryRun orelse false;
 
-    // ImageMagick and FFmpeg are built into the program and run in its process through `tools`, made on the task's thread. A task run with
-    // no runner fails here rather than starting an installed program.
-    const toolRunner = tools orelse {
-        return utils.errors.throwError("ImageMagick and FFmpeg are built into the program, and this task was run with no runner for them", .{});
-    };
-    const uuidGenerator = context.uuidGenerator;
+    // ImageMagick and FFmpeg are built into the program and run in its process through the runner made on the task's thread.
+    var tools = media_tools.ThreadTools.init();
+    const toolRunner = tools.runner();
+    const uuidGenerator = services.task.worker.uuid_generator;
 
     const assetId = data.assetId;
-    log.verbose(try std.fmt.allocPrint(allocator, "Importing file {s} to asset database with asset id {s}", .{ data.logicalPath, assetId }));
+    const importMessage = try std.fmt.allocPrint(allocator, "Importing file {s} to asset database with asset id {s}", .{ data.logicalPath, assetId });
+    defer allocator.free(importMessage);
+    log.verbose(importMessage);
 
     const expectedHashBuffer = try allocator.alloc(u8, data.expectedHash.len / 2);
+    defer allocator.free(expectedHashBuffer);
     _ = try std.fmt.hexToBytes(expectedHashBuffer, data.expectedHash);
 
     const openStorageStartedAt = dateNow(io);
-    const opened = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), storageDescriptor.databasePath, storageDescriptor.encryptionKey, null, context.nativeCaller);
+    const baseDir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(baseDir);
+    var opened = try openStorage(allocator, io, log, baseDir, storageDescriptor.databasePath, storageDescriptor.encryptionKey, null, native_caller);
+    // Each upload task opens its own storage; the result owns the storage objects, the encryption keys and the S3
+    // client, and deinit releases all of them.
+    defer opened.deinit(allocator);
     const storage = opened.storage;
     const openStorageMs = dateNow(io) - openStorageStartedAt;
 
-    const assetTempDir = try path.join(allocator, &.{ try getProcessTmpDir(allocator, io), "photosphere", "assets", try uuidGenerator.generate(allocator, io) });
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    const assetTempDirUuid = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(assetTempDirUuid);
+    const assetTempDir = try path.join(allocator, &.{ processTmpDir, "photosphere", "assets", assetTempDirUuid });
+    defer allocator.free(assetTempDir);
     try ensureDir(io, assetTempDir);
 
     const fileDisplayPath = data.logicalPath;
@@ -455,10 +477,29 @@ pub fn uploadAssetHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, l
     else if (std.mem.startsWith(u8, contentType, "image")) {
         assetDetails = try getImageDetails(allocator, io, log, toolRunner, filePath, assetTempDir, contentType, uuidGenerator, data.logicalPath);
     }
+    // The derivative paths, the photo date and the EXIF document are allocated by getVideoDetails and
+    // getImageDetails; the caller frees them.
+    defer if (assetDetails) |details| {
+        allocator.free(details.microPath);
+        allocator.free(details.thumbnailPath);
+        if (details.displayPath) |detailsDisplayPath| {
+            allocator.free(detailsDisplayPath);
+        }
+        if (details.photoDate) |photoDateText| {
+            allocator.free(photoDateText);
+        }
+        if (details.metadata) |metadataValue| {
+            var ownedMetadata = metadataValue;
+            ownedMetadata.deinit(allocator);
+        }
+    };
 
     const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId });
+    defer allocator.free(assetPath);
     const thumbPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "thumb", assetId });
+    defer allocator.free(thumbPath);
     const displayPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "display", assetId });
+    defer allocator.free(displayPath);
 
     if (getEnv("SIMULATE_FAILURE")) |simulateFailure| {
         if (std.mem.eql(u8, simulateFailure, "add-file") and mathRandom(io) < 0.1) {
@@ -466,44 +507,50 @@ pub fn uploadAssetHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, l
         }
     }
 
-    const uploaded = uploadAndDescribe(allocator, io, log, data, context, toolRunner, assetDetails, storage, expectedHashBuffer, assetPath, thumbPath, displayPath, dryRun, googleApiKey, &uploadMs, &geocodeMs, &dominantColorMs) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Error importing file {s} ({s})", .{ filePath, assetId }), err);
+    const uploaded = uploadAndDescribe(allocator, io, log, data, services, toolRunner, assetDetails, storage, expectedHashBuffer, assetPath, thumbPath, displayPath, dryRun, googleApiKey, &uploadMs, &geocodeMs, &dominantColorMs) catch |err| {
+        const exceptionMessage = try std.fmt.allocPrint(allocator, "Error importing file {s} ({s})", .{ filePath, assetId });
+        defer allocator.free(exceptionMessage);
+        log.exception(exceptionMessage, err);
         var failedMessage: std.json.ObjectMap = .empty;
+        defer failedMessage.deinit(allocator);
         try failedMessage.put(allocator, "type", .{ .string = "import-failed" });
         try failedMessage.put(allocator, "assetId", .{ .string = data.assetId });
         try failedMessage.put(allocator, "logicalPath", .{ .string = data.logicalPath });
-        context.sendEvent(io, allocator, log, .{ .object = failedMessage });
+        try services.sendEvent(io, allocator, std.json.Value{ .object = failedMessage });
 
         // Clean up uploaded files on error, then let exception propagate to task queue
         var deleteAssetOperation: DeleteFileOperation("() => storage.deleteFile(assetPath)") = .{
-            .allocator = allocator,
             .storage = storage,
             .filePath = assetPath,
         };
-        try retry(io, log, &deleteAssetOperation, 3, 1_000, 2, 30_000, null);
+        try retry(allocator, io, log, &deleteAssetOperation, 3, 1_000, 2, 30_000, null);
         var deleteThumbOperation: DeleteFileOperation("() => storage.deleteFile(thumbPath)") = .{
-            .allocator = allocator,
             .storage = storage,
             .filePath = thumbPath,
         };
-        try retry(io, log, &deleteThumbOperation, 3, 1_000, 2, 30_000, null);
+        try retry(allocator, io, log, &deleteThumbOperation, 3, 1_000, 2, 30_000, null);
         var deleteDisplayOperation: DeleteFileOperation("() => storage.deleteFile(displayPath)") = .{
-            .allocator = allocator,
             .storage = storage,
             .filePath = displayPath,
         };
-        try retry(io, log, &deleteDisplayOperation, 3, 1_000, 2, 30_000, null);
+        try retry(allocator, io, log, &deleteDisplayOperation, 3, 1_000, 2, 30_000, null);
         return err;
     };
 
     const assetData = uploaded orelse {
-        return .null;
+        return try allocator.dupe(u8, "null");
     };
+    defer allocator.free(assetData.assetRecord);
+    defer allocator.free(assetData.assetHash);
+    defer if (assetData.thumbHash) |hash| allocator.free(hash);
+    defer if (assetData.displayHash) |hash| allocator.free(hash);
 
-    log.verbose(if (dryRun)
+    const verboseMessage = if (dryRun)
         try std.fmt.allocPrint(allocator, "[DRY RUN] Would add file \"{s}\" to the database with ID \"{s}\".", .{ data.logicalPath, assetId })
     else
-        try std.fmt.allocPrint(allocator, "Uploaded file \"{s}\" with ID \"{s}\".", .{ data.logicalPath, assetId }));
+        try std.fmt.allocPrint(allocator, "Uploaded file \"{s}\" with ID \"{s}\".", .{ data.logicalPath, assetId });
+    defer allocator.free(verboseMessage);
+    log.verbose(verboseMessage);
 
     const timings = if (assetDetails) |details| details.detailTimings else media_file_database.IAssetDetailTimings{};
     const totalSize = assetData.assetLength + (assetData.thumbLength orelse 0) + (assetData.displayLength orelse 0);
@@ -523,8 +570,7 @@ pub fn uploadAssetHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, l
         .otherMs = @max(0, (dateNow(io) - taskStartedAt) - (timings.probeMs + timings.metadataMs + timings.microMs + timings.thumbnailMs + timings.displayMs + uploadMs + geocodeMs + dominantColorMs + openStorageMs)),
         .isVideo = std.mem.startsWith(u8, contentType, "video"),
     };
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{ .emit_null_optional_fields = false });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return try std.json.Stringify.valueAlloc(allocator, result, .{ .emit_null_optional_fields = false });
 }
 
 //
@@ -537,7 +583,7 @@ fn uploadAndDescribe(
     io: std.Io,
     log: utils.log.ILog,
     data: IUploadAssetData,
-    context: ITaskContext,
+    services: TaskServices,
     toolRunner: node_utils.in_process_tools.InProcessRunner,
     assetDetails: ?IAssetDetails,
     storage: IStorage,
@@ -569,22 +615,20 @@ fn uploadAndDescribe(
     else {
         const assetUploadStartedAt = dateNow(io);
         var writeOperation: WriteFileStreamOperation("() => storage.writeStream(assetPath, contentType, createReadStream(filePath), fileStat.length)") = .{
-            .allocator = allocator,
             .storage = storage,
             .filePath = assetPath,
             .contentType = contentType,
             .localPath = filePath,
             .contentLength = fileStat.length,
         };
-        try retry(io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+        try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
         uploadMs.* += dateNow(io) - assetUploadStartedAt;
 
         var infoOperation: InfoOperation("() => storage.info(assetPath)") = .{
-            .allocator = allocator,
             .storage = storage,
             .fileName = assetPath,
         };
-        const assetInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+        const assetInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwError("Failed to get info for file {s} ({s})", .{ assetPath, assetId });
         };
 
@@ -611,11 +655,12 @@ fn uploadAndDescribe(
         hashedAssetLastModified = assetInfo.lastModified;
     }
 
-    if (context.isCancelled(io, allocator)) {
+    if (services.isCancelled(io, allocator)) {
         return null;
     }
 
     var thumbHash: ?[]const u8 = null;
+    var thumbHashOwned = false;
     var thumbLength: ?u64 = null;
     var thumbLastModified: ?i64 = null;
 
@@ -629,41 +674,41 @@ fn uploadAndDescribe(
         else {
             const thumbUploadStartedAt = dateNow(io);
             var writeOperation: WriteFileStreamOperation("() => storage.writeStream(thumbPath, assetDetails.thumbnailContentType, createReadStream(assetDetails.thumbnailPath))") = .{
-                .allocator = allocator,
                 .storage = storage,
                 .filePath = thumbPath,
                 .contentType = details.thumbnailContentType,
                 .localPath = details.thumbnailPath,
                 .contentLength = null,
             };
-            try retry(io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
             uploadMs.* += dateNow(io) - thumbUploadStartedAt;
 
             var infoOperation: InfoOperation("() => storage.info(thumbPath)") = .{
-                .allocator = allocator,
                 .storage = storage,
                 .fileName = thumbPath,
             };
-            const thumbInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+            const thumbInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
                 return errors.throwError("Failed to get info for thumbnail {s} ({s})", .{ thumbPath, assetId });
             };
             // Hashed from the file it was made into, natively where there is a native
             // hasher, rather than read back out of the store: see the asset above.
             var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.thumbnailPath, getNativeFileHasher())") = .{
-                .allocator = allocator,
                 .localPath = details.thumbnailPath,
             };
-            thumbHash = try retry(io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            thumbHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            thumbHashOwned = true;
             thumbLength = thumbInfo.length;
             thumbLastModified = thumbInfo.lastModified;
         }
     }
+    defer if (thumbHashOwned) allocator.free(thumbHash.?);
 
-    if (context.isCancelled(io, allocator)) {
+    if (services.isCancelled(io, allocator)) {
         return null;
     }
 
     var displayHash: ?[]const u8 = null;
+    var displayHashOwned = false;
     var displayLength: ?u64 = null;
     var displayLastModified: ?i64 = null;
 
@@ -678,37 +723,37 @@ fn uploadAndDescribe(
         else {
             const displayUploadStartedAt = dateNow(io);
             var writeOperation: WriteFileStreamOperation("() => storage.writeStream(displayPath, assetDetails.displayContentType, createReadStream(assetDetails.displayPath))") = .{
-                .allocator = allocator,
                 .storage = storage,
                 .filePath = displayPath,
                 .contentType = details.displayContentType,
                 .localPath = details.displayPath.?,
                 .contentLength = null,
             };
-            try retry(io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
             uploadMs.* += dateNow(io) - displayUploadStartedAt;
 
             var infoOperation: InfoOperation("() => storage.info(displayPath)") = .{
-                .allocator = allocator,
                 .storage = storage,
                 .fileName = displayPath,
             };
-            const displayInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+            const displayInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
                 return errors.throwError("Failed to get info for display {s} ({s})", .{ displayPath, assetId });
             };
             // Hashed from the file it was made into, for the same reason as the thumbnail.
             var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.displayPath, getNativeFileHasher())") = .{
-                .allocator = allocator,
                 .localPath = details.displayPath.?,
             };
-            displayHash = try retry(io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            displayHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+            displayHashOwned = true;
             displayLength = displayInfo.length;
             displayLastModified = displayInfo.lastModified;
         }
     }
+    defer if (displayHashOwned) allocator.free(displayHash.?);
 
     // Prepare metadata for database insert (done in main thread)
     var properties: BsonDocument = .empty;
+    defer properties.deinitFields(allocator);
     if (assetDetails != null and assetDetails.?.metadata != null) {
         try properties.put(allocator, "metadata", assetDetails.?.metadata.?);
     }
@@ -719,37 +764,49 @@ fn uploadAndDescribe(
         .number = @floatFromInt(fileStat.length),
     });
 
-    if (context.isCancelled(io, allocator)) {
+    if (services.isCancelled(io, allocator)) {
         return null;
     }
 
     var coordinates: ?ILocation = null;
     var location: ?[]const u8 = null;
+    var locationOwned = false;
+    var geocodedFullResult: ?std.json.Value = null;
+    var geocodedFullResultParsed: ?BsonValue = null;
+    var reverseGeocodingDocument: ?BsonDocument = null;
+    defer if (locationOwned) allocator.free(location.?);
+    defer if (geocodedFullResult) |*value| node_utils.fs.deinitJsonValue(allocator, value);
+    defer if (geocodedFullResultParsed) |*value| value.deinit(allocator);
+    defer if (reverseGeocodingDocument) |*document| document.deinitFields(allocator);
     if (assetDetails != null and assetDetails.?.coordinates != null) {
         coordinates = assetDetails.?.coordinates;
         if (googleApiKey != null and googleApiKey.?.len > 0) {
             const geocodeStartedAt = dateNow(io);
             var geocodeOperation: ReverseGeocodeOperation = .{
-                .allocator = allocator,
                 .coordinates = assetDetails.?.coordinates.?,
                 .googleApiKey = googleApiKey.?,
             };
-            const reverseGeocodingResult = try retry(io, log, &geocodeOperation, 3, 1500, 2, 30_000, null);
+            const reverseGeocodingResult = try retry(allocator, io, log, &geocodeOperation, 3, 1500, 2, 30_000, null);
             geocodeMs.* += dateNow(io) - geocodeStartedAt;
             if (reverseGeocodingResult) |geocoded| {
                 location = geocoded.location;
-                const fullResult = try jsonParse(allocator, try std.json.Stringify.valueAlloc(allocator, geocoded.fullResult, .{}));
+                locationOwned = true;
+                geocodedFullResult = geocoded.fullResult;
+                const fullResultJson = try std.json.Stringify.valueAlloc(allocator, geocoded.fullResult, .{});
+                defer allocator.free(fullResultJson);
+                geocodedFullResultParsed = try jsonParse(allocator, fullResultJson);
+                reverseGeocodingDocument = try BsonDocument.fromFields(allocator, &.{
+                    .{
+                        .key = "type",
+                        .value = .{ .string = geocoded.type },
+                    },
+                    .{
+                        .key = "fullResult",
+                        .value = geocodedFullResultParsed.?,
+                    },
+                });
                 try properties.put(allocator, "reverseGeocoding", .{
-                    .document = try BsonDocument.fromFields(allocator, &.{
-                        .{
-                            .key = "type",
-                            .value = .{ .string = geocoded.type },
-                        },
-                        .{
-                            .key = "fullResult",
-                            .value = fullResult,
-                        },
-                    }),
+                    .document = reverseGeocodingDocument.?,
                 });
             }
         }
@@ -762,21 +819,30 @@ fn uploadAndDescribe(
     //
     const fileDir = path.dirname(data.logicalPath);
     const labels = try buildLabels(allocator, data.labels, fileDir);
+    defer {
+        for (labels) |label| {
+            allocator.free(label);
+        }
+        allocator.free(labels);
+    }
 
-    if (context.isCancelled(io, allocator)) {
+    if (services.isCancelled(io, allocator)) {
         return null;
     }
 
     const description = "";
     var micro: ?[]const u8 = null;
+    var microEncoded: ?[]u8 = null;
+    defer if (microEncoded) |buffer| allocator.free(buffer);
     if (assetDetails) |details| {
         var readOperation: ReadMicroOperation = .{
-            .allocator = allocator,
             .localPath = details.microPath,
         };
-        const microBytes = try retry(io, log, &readOperation, 3, 1_000, 2, 30_000, null);
+        const microBytes = try retry(allocator, io, log, &readOperation, 3, 1_000, 2, 30_000, null);
+        defer allocator.free(microBytes);
         const encoder = std.base64.standard.Encoder;
         const encoded = try allocator.alloc(u8, encoder.calcSize(microBytes.len));
+        microEncoded = encoded;
         micro = encoder.encode(encoded, microBytes);
     }
 
@@ -788,36 +854,46 @@ fn uploadAndDescribe(
     dominantColorMs.* = dateNow(io) - dominantColorStartedAt;
 
     const colorValues = try allocator.alloc(BsonValue, 3);
+    defer allocator.free(colorValues);
     const resolvedColor = color orelse [3]f64{ 0, 0, 0 };
     for (resolvedColor, 0..) |component, index| {
         colorValues[index] = .{ .number = component };
     }
 
     const fileDate = try toISOString(allocator, fileStat.lastModified);
+    defer allocator.free(fileDate);
     const photoDate: []const u8 = if (assetDetails != null and assetDetails.?.photoDate != null and assetDetails.?.photoDate.?.len > 0)
         assetDetails.?.photoDate.?
     else
         fileDate;
 
-    const coordinatesValue: BsonValue = if (coordinates) |coordinate|
-        .{
-            .document = try BsonDocument.fromFields(allocator, &.{
-                .{
-                    .key = "lat",
-                    .value = .{ .number = coordinate.lat },
-                },
-                .{
-                    .key = "lng",
-                    .value = .{ .number = coordinate.lng },
-                },
-            }),
-        }
-    else
-        .undefined;
+    var coordinatesDocument: ?BsonDocument = null;
+    defer if (coordinatesDocument) |*document| document.deinitFields(allocator);
+    var coordinatesValue: BsonValue = .undefined;
+    if (coordinates) |coordinate| {
+        coordinatesDocument = try BsonDocument.fromFields(allocator, &.{
+            .{
+                .key = "lat",
+                .value = .{ .number = coordinate.lat },
+            },
+            .{
+                .key = "lng",
+                .value = .{ .number = coordinate.lng },
+            },
+        });
+        coordinatesValue = .{ .document = coordinatesDocument.? };
+    }
 
     const durationValue: BsonValue = if (assetDetails != null and assetDetails.?.duration != null) .{ .number = assetDetails.?.duration.? } else .undefined;
 
-    const assetRecord = try BsonDocument.fromFields(allocator, &.{
+    const hashHex = try std.fmt.allocPrint(allocator, "{x}", .{expectedHashBuffer});
+    defer allocator.free(hashHex);
+    const uploadDate = try toISOString(allocator, services.task.worker.timestamp_provider.dateNow(io).epochMilliseconds);
+    defer allocator.free(uploadDate);
+    const labelValues = try stringArray(allocator, labels);
+    defer allocator.free(labelValues);
+
+    var assetRecord = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "_id",
             .value = .{ .string = assetId },
@@ -844,7 +920,7 @@ fn uploadAndDescribe(
         },
         .{
             .key = "hash",
-            .value = .{ .string = try std.fmt.allocPrint(allocator, "{x}", .{expectedHashBuffer}) },
+            .value = .{ .string = hashHex },
         },
         .{
             .key = "coordinates",
@@ -868,7 +944,7 @@ fn uploadAndDescribe(
         },
         .{
             .key = "uploadDate",
-            .value = .{ .string = try toISOString(allocator, context.timestampProvider.dateNow(io).epochMilliseconds) },
+            .value = .{ .string = uploadDate },
         },
         .{
             .key = "properties",
@@ -876,7 +952,7 @@ fn uploadAndDescribe(
         },
         .{
             .key = "labels",
-            .value = .{ .array = try stringArray(allocator, labels) },
+            .value = .{ .array = labelValues },
         },
         .{
             .key = "description",
@@ -891,6 +967,7 @@ fn uploadAndDescribe(
             .value = .{ .array = colorValues },
         },
     });
+    defer assetRecord.deinitFields(allocator);
 
     return .{
         .assetId = assetId,

@@ -27,11 +27,9 @@
 //
 
 const std = @import("std");
-const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const getConfigDir = node_utils.fs.getConfigDir;
 const getCacheDir = node_utils.fs.getCacheDir;
 const pathExists = node_utils.fs.pathExists;
@@ -84,8 +82,11 @@ fn clearDirectory(allocator: std.mem.Allocator, io: std.Io, directoryPath: []con
     }
 
     const entryNames = try readdir(allocator, io, directoryPath);
+    defer node_utils.node_fs.deinitReaddir(allocator, entryNames);
     for (entryNames) |entryName| {
-        try remove(io, try node_utils.path.join(allocator, &.{ directoryPath, entryName }));
+        const entryPath = try node_utils.path.join(allocator, &.{ directoryPath, entryName });
+        defer allocator.free(entryPath);
+        try remove(io, entryPath);
     }
     return entryNames.len;
 }
@@ -98,9 +99,14 @@ fn clearDirectory(allocator: std.mem.Allocator, io: std.Io, directoryPath: []con
 // user's photos and must survive a reset.
 //
 pub fn resetAppStorage(allocator: std.mem.Allocator, io: std.Io, deviceDataDir: ?[]const u8, files: IAppFilePaths) !IResetAppStorageResult {
+    const config_dir = try getConfigDir(allocator);
+    defer allocator.free(config_dir);
+    const cache_dir = try getCacheDir(allocator);
+    defer allocator.free(cache_dir);
     var candidatePaths: std.ArrayList([]const u8) = .empty;
-    try candidatePaths.append(allocator, try getConfigDir(allocator));
-    try candidatePaths.append(allocator, try getCacheDir(allocator));
+    defer candidatePaths.deinit(allocator);
+    try candidatePaths.append(allocator, config_dir);
+    try candidatePaths.append(allocator, cache_dir);
     if (deviceDataDir) |dataDir| {
         try candidatePaths.append(allocator, dataDir);
     }
@@ -109,8 +115,15 @@ pub fn resetAppStorage(allocator: std.mem.Allocator, io: std.Io, deviceDataDir: 
     // storage sandbox root. Emptying the same directory twice would count everything in it once and
     // then find nothing, reporting a number that does not match what went.
     var directoryPaths: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (directoryPaths.items) |directoryPath| {
+            allocator.free(directoryPath);
+        }
+        directoryPaths.deinit(allocator);
+    }
     for (candidatePaths.items) |directoryPath| {
         const normalized = try node_utils.path.normalize(allocator, directoryPath);
+        errdefer allocator.free(normalized);
         var alreadyIncluded = false;
         for (directoryPaths.items) |includedPath| {
             if (std.mem.eql(u8, includedPath, normalized)) {
@@ -119,6 +132,9 @@ pub fn resetAppStorage(allocator: std.mem.Allocator, io: std.Io, deviceDataDir: 
         }
         if (!alreadyIncluded) {
             try directoryPaths.append(allocator, normalized);
+        }
+        else {
+            allocator.free(normalized);
         }
     }
 
@@ -132,8 +148,9 @@ pub fn resetAppStorage(allocator: std.mem.Allocator, io: std.Io, deviceDataDir: 
         entriesRemoved += try clearDirectory(allocator, io, directoryPath);
     }
 
+    const directoriesCleared = try directoryPaths.toOwnedSlice(allocator);
     return .{
-        .directoriesCleared = directoryPaths.items,
+        .directoriesCleared = directoriesCleared,
         .entriesRemoved = entriesRemoved,
         .configFileDeleted = config_file_deleted,
         .stateFileDeleted = state_file_deleted,
@@ -159,17 +176,23 @@ fn deleteFileIfPresent(io: std.Io, path: []const u8) !bool {
 // The context is ignored.)
 //
 pub fn resetAppStorageHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    _ = log;
+) anyerror!?[]const u8 {
+    _ = services;
+    _ = timers;
     _ = taskData;
 
-    const result = try resetAppStorage(allocator, io, null, .{ .configPath = context.configPath, .statePath = context.statePath });
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    const result = try resetAppStorage(allocator, io, null, .{ .configPath = context.config_path, .statePath = context.state_path });
+    defer {
+        for (result.directoriesCleared) |directoryPath| {
+            allocator.free(directoryPath);
+        }
+        allocator.free(result.directoriesCleared);
+    }
+    return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }

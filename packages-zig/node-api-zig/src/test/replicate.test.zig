@@ -57,16 +57,21 @@ fn buildTree(allocator: std.mem.Allocator, uuid: []const u8, items: []const Hash
 fn makeItems(allocator: std.mem.Allocator, leafNames: []const []const u8) ![]HashedItem {
     const items = try allocator.alloc(HashedItem, leafNames.len);
     for (leafNames, 0..) |name, index| {
-        items[index] = .{ .name = name, .hash = try makeHash(allocator, name), .length = 0, .lastModified = 1_700_000_000_000 };
+        items[index] = .{ .name = name, .hash = try makeHash(allocator, name), .length = 0, .lastModified = 1_700_000_000_000, .ownsHash = true };
     }
     return items;
 }
 
 //
-// Builds a tree whose leaves are the given names and saves it.
+// Builds a tree whose leaves are the given names and saves it. It takes ownership of the path it is given.
 //
 fn buildAndSaveTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, filePath: []const u8, uuid: []const u8, leafNames: []const []const u8, typeCode: []const u8) !void {
-    const tree = try buildTree(allocator, uuid, try makeItems(allocator, leafNames));
+    defer allocator.free(filePath);
+    const items = try makeItems(allocator, leafNames);
+    // The tree takes the hashes, which its deinit frees; the item list itself is this helper's.
+    defer allocator.free(items);
+    var tree = try buildTree(allocator, uuid, items);
+    defer tree.deinit(allocator);
     try merkle_tree.saveTree(allocator, io, log, filePath, &tree, storage, typeCode);
 }
 
@@ -82,22 +87,46 @@ fn saveTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []con
 //
 fn collectLeaves(allocator: std.mem.Allocator, nodes: []const *MerkleNode) ![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
+    errdefer names.deinit(allocator);
     var iterator = replicate.iterateLeaves(allocator, nodes);
     while (try iterator.next()) |name| {
         try names.append(allocator, name);
     }
-    return names.items;
+    return names.toOwnedSlice(allocator);
 }
 
 //
-// Collects the records yielded by a difference iterator.
+// Collects the records yielded by a difference iterator, owning a copy of every name, and frees the iterator
+// (whose trees the yielded names borrow).
 //
 fn collectRecords(allocator: std.mem.Allocator, log: ILog, iterator: anytype) ![]ICollectionRecord {
     var records: std.ArrayList(ICollectionRecord) = .empty;
-    while (try iterator.next(log)) |record| {
-        try records.append(allocator, record);
+    errdefer {
+        for (records.items) |record| {
+            allocator.free(record.recordId);
+            allocator.free(record.collectionName);
+        }
+        records.deinit(allocator);
     }
-    return records.items;
+    while (try iterator.next(log)) |record| {
+        try records.append(allocator, .{
+            .collectionName = try allocator.dupe(u8, record.collectionName),
+            .recordId = try allocator.dupe(u8, record.recordId),
+        });
+    }
+    iterator.deinit();
+    return records.toOwnedSlice(allocator);
+}
+
+//
+// Frees the records collectRecords returned.
+//
+fn freeRecords(allocator: std.mem.Allocator, records: []ICollectionRecord) void {
+    for (records) |record| {
+        allocator.free(record.recordId);
+        allocator.free(record.collectionName);
+    }
+    allocator.free(records);
 }
 
 //
@@ -127,7 +156,7 @@ fn expectStrings(expected: []const []const u8, actual: []const []const u8) !void
 //
 fn makeNode(allocator: std.mem.Allocator, seed: []const u8, nodeCount: u32, name: ?[]const u8, left: ?*MerkleNode, right: ?*MerkleNode) !*MerkleNode {
     const node = try allocator.create(MerkleNode);
-    node.* = .{ .hash = try makeHash(allocator, seed), .nodeCount = nodeCount, .name = name, .left = left, .right = right };
+    node.* = .{ .hash = try makeHash(allocator, seed), .nodeCount = nodeCount, .name = name, .left = left, .right = right, .ownsHash = true };
     return node;
 }
 
@@ -143,6 +172,20 @@ const StoragePair = struct {
 
     // The second storage.
     storage2: IStorage,
+
+    // What the first storage was created with, freed by deinit.
+    created1: storage_zig.storage_factory.ICreateStorageResult,
+
+    // What the second storage was created with, freed by deinit.
+    created2: storage_zig.storage_factory.ICreateStorageResult,
+
+    //
+    // Frees the storage objects the pair holds.
+    //
+    fn deinit(self: *StoragePair, allocator: std.mem.Allocator) void {
+        self.created1.deinit(allocator);
+        self.created2.deinit(allocator);
+    }
 };
 
 //
@@ -150,18 +193,29 @@ const StoragePair = struct {
 //
 fn makeStorages(allocator: std.mem.Allocator, io: std.Io) !StoragePair {
     const dir = try temp_dirs.makeTempDir(allocator, io, "replicate-storages");
-    return .{
+    const oneDir = try std.fs.path.join(allocator, &.{ dir, "one" });
+    defer allocator.free(oneDir);
+    const twoDir = try std.fs.path.join(allocator, &.{ dir, "two" });
+    defer allocator.free(twoDir);
+    var storages: StoragePair = .{
         .dir = dir,
-        .storage1 = try test_files.directoryStorage(allocator, io, try std.fs.path.join(allocator, &.{ dir, "one" })),
-        .storage2 = try test_files.directoryStorage(allocator, io, try std.fs.path.join(allocator, &.{ dir, "two" })),
+        .storage1 = undefined,
+        .storage2 = undefined,
+        .created1 = try test_files.directoryStorage(allocator, io, oneDir),
+        .created2 = try test_files.directoryStorage(allocator, io, twoDir),
     };
+    storages.storage1 = storages.created1.storage;
+    storages.storage2 = storages.created2.storage;
+    return storages;
 }
 
 //
 // The path of a shard tree.
 //
 fn shardPath(allocator: std.mem.Allocator, collection: []const u8, shardId: []const u8) ![]const u8 {
-    return storage_zig.storage_factory.pathJoin(allocator, &.{ ".db", "bson", "collections", collection, "shards", try std.mem.concat(allocator, u8, &.{ shardId, ".dat" }) });
+    const shardFileName = try std.mem.concat(allocator, u8, &.{ shardId, ".dat" });
+    defer allocator.free(shardFileName);
+    return storage_zig.storage_factory.pathJoin(allocator, &.{ ".db", "bson", "collections", collection, "shards", shardFileName });
 }
 
 //
@@ -175,9 +229,8 @@ test "returns empty array for empty nodes" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try collectLeaves(arena.allocator(), &.{});
+    const result = try collectLeaves(std.testing.allocator, &.{});
+    defer std.testing.allocator.free(result);
     try std.testing.expectEqual(@as(usize, 0), result.len);
 }
 
@@ -185,21 +238,21 @@ test "yields name of a single leaf node" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const leaf = try makeNode(allocator, "a", 1, "leaf1", null, null);
-    try expectStrings(&.{"leaf1"}, try collectLeaves(allocator, &.{leaf}));
+    defer merkle_tree.freeMerkleNode(allocator, leaf);
+    const names = try collectLeaves(allocator, &.{leaf});
+    defer allocator.free(names);
+    try expectStrings(&.{"leaf1"}, names);
 }
 
 test "throws if leaf has no name" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const leaf = try makeNode(allocator, "a", 1, null, null, null);
+    defer merkle_tree.freeMerkleNode(allocator, leaf);
     try std.testing.expectError(error.Thrown, collectLeaves(allocator, &.{leaf}));
     try std.testing.expectEqualStrings("Leaf node has no name", errors.lastErrorMessage());
 }
@@ -211,15 +264,14 @@ test "throws if leaf has an empty name" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const emptyName = try makeNode(allocator, "a", 1, "", null, null);
     try std.testing.expectError(error.Thrown, collectLeaves(allocator, &.{emptyName}));
     try std.testing.expectEqualStrings("Leaf node has no name", errors.lastErrorMessage());
 
     // The same check applies to a leaf nested under an internal node, which is where a diff walks it.
     const parent = try makeNode(allocator, "b", 3, null, emptyName, null);
+    defer merkle_tree.freeMerkleNode(allocator, parent);
     try std.testing.expectError(error.Thrown, collectLeaves(allocator, &.{parent}));
 }
 
@@ -227,63 +279,72 @@ test "yields names from multiple leaf nodes" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const leaves = [_]*MerkleNode{ try makeNode(allocator, "a", 1, "a", null, null), try makeNode(allocator, "b", 1, "b", null, null) };
-    try expectStrings(&.{ "a", "b" }, try collectLeaves(allocator, &leaves));
+    defer {
+        for (leaves) |leaf| {
+            merkle_tree.freeMerkleNode(allocator, leaf);
+        }
+    }
+    const names = try collectLeaves(allocator, &leaves);
+    defer allocator.free(names);
+    try expectStrings(&.{ "a", "b" }, names);
 }
 
 test "recurses into left child" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const inner = try makeNode(allocator, "inner", 1, "inner", null, null);
     const root = try makeNode(allocator, "root", 2, null, inner, null);
-    try expectStrings(&.{"inner"}, try collectLeaves(allocator, &.{root}));
+    defer merkle_tree.freeMerkleNode(allocator, root);
+    const names = try collectLeaves(allocator, &.{root});
+    defer allocator.free(names);
+    try expectStrings(&.{"inner"}, names);
 }
 
 test "recurses into right child" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const inner = try makeNode(allocator, "inner", 1, "inner", null, null);
     const root = try makeNode(allocator, "root", 2, null, null, inner);
-    try expectStrings(&.{"inner"}, try collectLeaves(allocator, &.{root}));
+    defer merkle_tree.freeMerkleNode(allocator, root);
+    const names = try collectLeaves(allocator, &.{root});
+    defer allocator.free(names);
+    try expectStrings(&.{"inner"}, names);
 }
 
 test "recurses into both left and right children" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const leftLeaf = try makeNode(allocator, "l", 1, "left", null, null);
     const rightLeaf = try makeNode(allocator, "r", 1, "right", null, null);
     const root = try makeNode(allocator, "root", 3, null, leftLeaf, rightLeaf);
-    try expectStrings(&.{ "left", "right" }, try collectLeaves(allocator, &.{root}));
+    defer merkle_tree.freeMerkleNode(allocator, root);
+    const names = try collectLeaves(allocator, &.{root});
+    defer allocator.free(names);
+    try expectStrings(&.{ "left", "right" }, names);
 }
 
 test "yields nothing when tree1 does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage2, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{"rec1"}, "COLT");
     var iterator = try replicate.iterateShardDifferences(allocator, io, log, "coll", "s1", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
@@ -291,17 +352,20 @@ test "yields all record ids from tree1 when tree2 does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{ "rec1", "rec2" }, "COLT");
     var iterator = try replicate.iterateShardDifferences(allocator, io, log, "coll", "s1", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 2), results.len);
-    try expectStrings(&.{ "rec1", "rec2" }, try sortedRecordIds(allocator, results));
+    const sortedIds = try sortedRecordIds(allocator, results);
+    defer allocator.free(sortedIds);
+    try expectStrings(&.{ "rec1", "rec2" }, sortedIds);
     for (results) |result| {
         try std.testing.expectEqualStrings("coll", result.collectionName);
     }
@@ -311,17 +375,20 @@ test "yields differing record ids when both trees exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{ "rec1", "rec2", "rec3" }, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage2, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{"rec1"}, "COLT");
     var iterator = try replicate.iterateShardDifferences(allocator, io, log, "coll", "s1", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
-    try expectStrings(&.{ "rec2", "rec3" }, try sortedRecordIds(allocator, results));
+    defer freeRecords(allocator, results);
+    const sortedIds = try sortedRecordIds(allocator, results);
+    defer allocator.free(sortedIds);
+    try expectStrings(&.{ "rec2", "rec3" }, sortedIds);
     for (results) |result| {
         try std.testing.expectEqualStrings("coll", result.collectionName);
     }
@@ -331,16 +398,17 @@ test "yields nothing when both trees are identical" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{ "rec1", "rec2" }, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage2, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{ "rec1", "rec2" }, "COLT");
     var iterator = try replicate.iterateShardDifferences(allocator, io, log, "coll", "s1", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
@@ -348,15 +416,16 @@ test "yields nothing when tree1 collection does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage2, try collCollectionPath(allocator, "coll"), VALID_UUID, &.{"s1"}, "COLT");
     var iterator = try replicate.iterateCollectionDifferences(allocator, io, log, "coll", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
@@ -364,18 +433,21 @@ test "yields record ids from all shards when tree2 collection does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
     try buildAndSaveTree(allocator, io, log, storages.storage1, try collCollectionPath(allocator, "coll"), VALID_UUID, &.{ "s1", "s2" }, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "coll", "s1"), VALID_UUID, &.{"rec1"}, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "coll", "s2"), VALID_UUID, &.{ "rec2", "rec3" }, "COLT");
     var iterator = try replicate.iterateCollectionDifferences(allocator, io, log, "coll", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
-    try expectStrings(&.{ "rec1", "rec2", "rec3" }, try sortedRecordIds(allocator, results));
+    defer freeRecords(allocator, results);
+    const sortedIds = try sortedRecordIds(allocator, results);
+    defer allocator.free(sortedIds);
+    try expectStrings(&.{ "rec1", "rec2", "rec3" }, sortedIds);
     for (results) |result| {
         try std.testing.expectEqualStrings("coll", result.collectionName);
     }
@@ -385,23 +457,42 @@ test "yields differing record ids when both collections exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
-    const shardTree1 = try buildTree(allocator, VALID_UUID, try makeItems(allocator, &.{ "a", "b", "c" }));
-    const shardTree2 = try buildTree(allocator, VALID_UUID, try makeItems(allocator, &.{"a"}));
-    try saveTree(allocator, io, log, try shardPath(allocator, "coll", "s1"), shardTree1, storages.storage1, "COLT");
-    try saveTree(allocator, io, log, try shardPath(allocator, "coll", "s1"), shardTree2, storages.storage2, "COLT");
-    const collTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
-    const collTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
-    try saveTree(allocator, io, log, try collCollectionPath(allocator, "coll"), collTree1, storages.storage1, "COLT");
-    try saveTree(allocator, io, log, try collCollectionPath(allocator, "coll"), collTree2, storages.storage2, "COLT");
+    const shardItems1 = try makeItems(allocator, &.{ "a", "b", "c" });
+    defer allocator.free(shardItems1);
+    var shardTree1 = try buildTree(allocator, VALID_UUID, shardItems1);
+    defer shardTree1.deinit(allocator);
+    const shardItems2 = try makeItems(allocator, &.{"a"});
+    defer allocator.free(shardItems2);
+    var shardTree2 = try buildTree(allocator, VALID_UUID, shardItems2);
+    defer shardTree2.deinit(allocator);
+    const shardTreePath1 = try shardPath(allocator, "coll", "s1");
+    defer allocator.free(shardTreePath1);
+    const shardTreePath2 = try shardPath(allocator, "coll", "s1");
+    defer allocator.free(shardTreePath2);
+    try saveTree(allocator, io, log, shardTreePath1, shardTree1, storages.storage1, "COLT");
+    try saveTree(allocator, io, log, shardTreePath2, shardTree2, storages.storage2, "COLT");
+    var collTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer collTree1.deinit(allocator);
+    var collTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer collTree2.deinit(allocator);
+    const collTreePath1 = try collCollectionPath(allocator, "coll");
+    defer allocator.free(collTreePath1);
+    const collTreePath2 = try collCollectionPath(allocator, "coll");
+    defer allocator.free(collTreePath2);
+    try saveTree(allocator, io, log, collTreePath1, collTree1, storages.storage1, "COLT");
+    try saveTree(allocator, io, log, collTreePath2, collTree2, storages.storage2, "COLT");
     var iterator = try replicate.iterateCollectionDifferences(allocator, io, log, "coll", storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
-    try expectStrings(&.{ "b", "c" }, try sortedRecordIds(allocator, results));
+    defer freeRecords(allocator, results);
+    const sortedIds = try sortedRecordIds(allocator, results);
+    defer allocator.free(sortedIds);
+    try expectStrings(&.{ "b", "c" }, sortedIds);
     for (results) |result| {
         try std.testing.expectEqualStrings("coll", result.collectionName);
     }
@@ -411,15 +502,16 @@ test "yields nothing when tree1 database does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
-    try buildAndSaveTree(allocator, io, log, storages.storage2, ".db/bson/db.dat", VALID_UUID, &.{"coll"}, "BDBT");
+    try buildAndSaveTree(allocator, io, log, storages.storage2, try allocator.dupe(u8, ".db/bson/db.dat"), VALID_UUID, &.{"coll"}, "BDBT");
     var iterator = try replicate.iterateDatabaseDifferences(allocator, io, log, storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
@@ -427,19 +519,20 @@ test "yields record ids from all collections when tree2 database does not exist"
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
-    try buildAndSaveTree(allocator, io, log, storages.storage1, ".db/bson/db.dat", VALID_UUID, &.{ "c1", "c2" }, "BDBT");
+    try buildAndSaveTree(allocator, io, log, storages.storage1, try allocator.dupe(u8, ".db/bson/db.dat"), VALID_UUID, &.{ "c1", "c2" }, "BDBT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try collCollectionPath(allocator, "c1"), VALID_UUID, &.{"s1"}, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "c1", "s1"), VALID_UUID, &.{"r1"}, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try collCollectionPath(allocator, "c2"), VALID_UUID, &.{"s1"}, "COLT");
     try buildAndSaveTree(allocator, io, log, storages.storage1, try shardPath(allocator, "c2", "s1"), VALID_UUID, &.{"r2"}, "COLT");
     var iterator = try replicate.iterateDatabaseDifferences(allocator, io, log, storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
+    defer freeRecords(allocator, results);
     try std.testing.expectEqual(@as(usize, 2), results.len);
     for (results) |result| {
         if (std.mem.eql(u8, result.collectionName, "c1")) {
@@ -456,27 +549,48 @@ test "yields differing record ids when both databases exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const storages = try makeStorages(allocator, io);
+    var storages = try makeStorages(allocator, io);
+    defer storages.deinit(allocator);
+    defer allocator.free(storages.dir);
     defer temp_dirs.removeTempDir(io, storages.dir);
-    const shardTree1 = try buildTree(allocator, VALID_UUID, try makeItems(allocator, &.{ "id1", "id2" }));
-    const shardTree2 = try buildTree(allocator, VALID_UUID, try makeItems(allocator, &.{"id1"}));
-    try saveTree(allocator, io, log, try shardPath(allocator, "coll", "s1"), shardTree1, storages.storage1, "COLT");
-    try saveTree(allocator, io, log, try shardPath(allocator, "coll", "s1"), shardTree2, storages.storage2, "COLT");
-    const collTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
-    const collTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
-    try saveTree(allocator, io, log, try collCollectionPath(allocator, "coll"), collTree1, storages.storage1, "COLT");
-    try saveTree(allocator, io, log, try collCollectionPath(allocator, "coll"), collTree2, storages.storage2, "COLT");
-    const dbTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "coll", .hash = collTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
-    const dbTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "coll", .hash = collTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    const shardItems1 = try makeItems(allocator, &.{ "id1", "id2" });
+    defer allocator.free(shardItems1);
+    var shardTree1 = try buildTree(allocator, VALID_UUID, shardItems1);
+    defer shardTree1.deinit(allocator);
+    const shardItems2 = try makeItems(allocator, &.{"id1"});
+    defer allocator.free(shardItems2);
+    var shardTree2 = try buildTree(allocator, VALID_UUID, shardItems2);
+    defer shardTree2.deinit(allocator);
+    const shardTreePath1 = try shardPath(allocator, "coll", "s1");
+    defer allocator.free(shardTreePath1);
+    const shardTreePath2 = try shardPath(allocator, "coll", "s1");
+    defer allocator.free(shardTreePath2);
+    try saveTree(allocator, io, log, shardTreePath1, shardTree1, storages.storage1, "COLT");
+    try saveTree(allocator, io, log, shardTreePath2, shardTree2, storages.storage2, "COLT");
+    var collTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer collTree1.deinit(allocator);
+    var collTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "s1", .hash = shardTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer collTree2.deinit(allocator);
+    const collTreePath1 = try collCollectionPath(allocator, "coll");
+    defer allocator.free(collTreePath1);
+    const collTreePath2 = try collCollectionPath(allocator, "coll");
+    defer allocator.free(collTreePath2);
+    try saveTree(allocator, io, log, collTreePath1, collTree1, storages.storage1, "COLT");
+    try saveTree(allocator, io, log, collTreePath2, collTree2, storages.storage2, "COLT");
+    var dbTree1 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "coll", .hash = collTree1.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer dbTree1.deinit(allocator);
+    var dbTree2 = try buildTree(allocator, VALID_UUID, &.{.{ .name = "coll", .hash = collTree2.merkle.?.hash, .length = 0, .lastModified = 0 }});
+    defer dbTree2.deinit(allocator);
     try saveTree(allocator, io, log, ".db/bson/db.dat", dbTree1, storages.storage1, "BDBT");
     try saveTree(allocator, io, log, ".db/bson/db.dat", dbTree2, storages.storage2, "BDBT");
     var iterator = try replicate.iterateDatabaseDifferences(allocator, io, log, storages.storage1, storages.storage2);
     const results = try collectRecords(allocator, log, &iterator);
-    try expectStrings(&.{"id2"}, try sortedRecordIds(allocator, results));
+    defer freeRecords(allocator, results);
+    const sortedIds = try sortedRecordIds(allocator, results);
+    defer allocator.free(sortedIds);
+    try expectStrings(&.{"id2"}, sortedIds);
     try std.testing.expectEqualStrings("coll", results[0].collectionName);
 }
 
@@ -501,6 +615,27 @@ const ReplicateFixture = struct {
 
     // The source BSON database (in an empty storage, like `new BsonDatabase(new MockStorage(), "", ...)`).
     sourceBdb: *bdb.database.BsonDatabase,
+
+    // What the source storage was created with, freed by deinit.
+    sourceCreated: storage_zig.storage_factory.ICreateStorageResult,
+
+    // What the destination storage was created with, freed by deinit.
+    destCreated: storage_zig.storage_factory.ICreateStorageResult,
+
+    // What the BSON database's storage was created with, freed by deinit.
+    bdbCreated: storage_zig.storage_factory.ICreateStorageResult,
+
+    //
+    // Frees the database and storage objects the fixture holds, and its own memory.
+    //
+    fn deinit(self: *ReplicateFixture, allocator: std.mem.Allocator) void {
+        self.sourceBdb.deinit();
+        self.bdbCreated.deinit(allocator);
+        self.destCreated.deinit(allocator);
+        self.sourceCreated.deinit(allocator);
+        self.uuidGenerator.deinit(allocator);
+        allocator.destroy(self);
+    }
 };
 
 //
@@ -508,13 +643,22 @@ const ReplicateFixture = struct {
 //
 fn makeReplicateFixture(allocator: std.mem.Allocator, io: std.Io) !*ReplicateFixture {
     const fixture = try allocator.create(ReplicateFixture);
+    errdefer allocator.destroy(fixture);
     fixture.dir = try temp_dirs.makeTempDir(allocator, io, "replicate");
     fixture.uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
     fixture.timestampProvider = .{};
-    fixture.sourceAsset = try test_files.directoryStorage(allocator, io, try std.fs.path.join(allocator, &.{ fixture.dir, "source" }));
-    fixture.destAsset = try test_files.directoryStorage(allocator, io, try std.fs.path.join(allocator, &.{ fixture.dir, "dest" }));
-    const bdbStorage = try test_files.directoryStorage(allocator, io, try std.fs.path.join(allocator, &.{ fixture.dir, "bdb" }));
-    fixture.sourceBdb = try bdb.database.BsonDatabase.init(allocator, bdbStorage, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    const sourceDirPath = try std.fs.path.join(allocator, &.{ fixture.dir, "source" });
+    defer allocator.free(sourceDirPath);
+    fixture.sourceCreated = try test_files.directoryStorage(allocator, io, sourceDirPath);
+    fixture.sourceAsset = fixture.sourceCreated.storage;
+    const destDirPath = try std.fs.path.join(allocator, &.{ fixture.dir, "dest" });
+    defer allocator.free(destDirPath);
+    fixture.destCreated = try test_files.directoryStorage(allocator, io, destDirPath);
+    fixture.destAsset = fixture.destCreated.storage;
+    const bdbDirPath = try std.fs.path.join(allocator, &.{ fixture.dir, "bdb" });
+    defer allocator.free(bdbDirPath);
+    fixture.bdbCreated = try test_files.directoryStorage(allocator, io, bdbDirPath);
+    fixture.sourceBdb = try bdb.database.BsonDatabase.init(allocator, fixture.bdbCreated.storage, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
     return fixture;
 }
 
@@ -523,6 +667,7 @@ fn makeReplicateFixture(allocator: std.mem.Allocator, io: std.Io) !*ReplicateFix
 //
 fn saveEmptyFilesTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, id: []const u8) !void {
     var tree = merkle_tree.createTree(id);
+    defer tree.deinit(allocator);
     tree.databaseMetadata = try node_api.media_file_database.emptyDatabaseMetadata(allocator);
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
     tree.dirty = false;
@@ -533,11 +678,11 @@ test "throws when source merkle tree fails to load" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     try std.testing.expectError(error.Thrown, replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, null, null));
     try std.testing.expectEqualStrings("Failed to load merkle tree", errors.lastErrorMessage());
@@ -547,18 +692,21 @@ test "throws when dest has different database ID and force is not set" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
     try saveEmptyFilesTree(allocator, io, log, fixture.sourceAsset, dbId);
     const destDbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(destDbId);
     try saveEmptyFilesTree(allocator, io, log, fixture.destAsset, destDbId);
     try std.testing.expectError(error.FatalError, replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, null, null));
     const expected = try std.fmt.allocPrint(allocator, "You are trying to replicate to a database that has a different ID than the source database.\nSource database ID: {s}\nDestination database ID: {s}\nThe destination database is not related to the source database.\nUse the --force flag to proceed anyway.", .{ dbId, destDbId });
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, errors.lastErrorMessage());
 }
 
@@ -566,16 +714,20 @@ test "succeeds when force is true and database IDs differ" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
     try saveEmptyFilesTree(allocator, io, log, fixture.sourceAsset, dbId);
-    try saveEmptyFilesTree(allocator, io, log, fixture.destAsset, try fixture.uuidGenerator.generate(allocator, io));
+    const destOnlyId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(destOnlyId);
+    try saveEmptyFilesTree(allocator, io, log, fixture.destAsset, destOnlyId);
     const result = try replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, .{ .force = true }, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
     try std.testing.expectEqual(@as(u64, 0), result.filesImported);
     try std.testing.expectEqual(@as(u64, 0), result.copiedFiles);
     try std.testing.expectEqual(@as(u64, 0), result.copiedRecords);
@@ -588,12 +740,14 @@ test "succeeds when force is true and database IDs differ" {
 //
 fn saveSourceTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, id: []const u8, fileNames: []const []const u8, filesImported: f64, isPartial: bool) !void {
     var tree = merkle_tree.createTree(id);
+    defer tree.deinit(allocator);
     for (fileNames) |fileName| {
         tree = try merkle_tree.addItem(allocator, &tree, .{
             .name = fileName,
             .hash = try makeHash(allocator, fileName),
             .length = fileName.len,
             .lastModified = 1_700_000_000_000,
+            .ownsHash = true,
         });
     }
     var metadata = try node_api.media_file_database.emptyDatabaseMetadata(allocator);
@@ -628,13 +782,14 @@ test "stops copying files once the caller says the replication has been cancelle
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
 
     // A source tree with files in it, so the copy loop has something to walk. Without files the
     // loop never runs and a cancelled run would look identical to a finished one.
@@ -678,16 +833,17 @@ test "copies a file that takes longer than the default retry timeout to read" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
 
     const fileName = "asset/slow.jpg";
     try writeSourceFiles(allocator, io, fixture.sourceAsset, &.{fileName});
@@ -704,6 +860,7 @@ test "copies a file that takes longer than the default retry timeout to read" {
     try saveSourceTree(allocator, io, log, sourceAsset, dbId, &.{fileName}, 1, false);
 
     const result = try replicate.replicate(allocator, io, log, "mock://source", sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
 
     try std.testing.expectEqual(@as(u64, 1), result.copiedFiles);
     try std.testing.expect(try fixture.destAsset.fileExists(allocator, io, fileName));
@@ -713,13 +870,14 @@ test "replicates from a partial replica, leaving out the files it does not hold"
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
 
     // A partial replica's merkle tree is the whole origin's, so it describes files the replica
     // does not have: that is what makes it partial, and it is what every mobile holds. Treating
@@ -731,6 +889,7 @@ test "replicates from a partial replica, leaving out the files it does not hold"
     try saveSourceTree(allocator, io, log, fixture.sourceAsset, dbId, &.{ presentFile, absentFile }, 2, true);
 
     const result = try replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
 
     try std.testing.expectEqual(@as(u64, 1), result.copiedFiles);
     try expectStrings(&.{absentFile}, result.missingFromSource);
@@ -768,21 +927,35 @@ test "a run of leaves that copy nothing after the hundredth file does not save t
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
 
     // A hundred files the source holds, named so they sort first, then a long run it does not.
     var present: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (present.items) |name| {
+            allocator.free(name);
+        }
+        present.deinit(allocator);
+    }
     var index: usize = 0;
     while (index < 100) : (index += 1) {
         try present.append(allocator, try std.fmt.allocPrint(allocator, "asset/a-{d:0>3}.jpg", .{index}));
     }
     var allNames: std.ArrayList([]const u8) = .empty;
+    defer {
+        // The first hundred names are the ones in present, freed by the defer above.
+        for (allNames.items[present.items.len..]) |name| {
+            allocator.free(name);
+        }
+        allNames.deinit(allocator);
+    }
     try allNames.appendSlice(allocator, present.items);
     index = 0;
     while (index < 50) : (index += 1) {
@@ -800,6 +973,7 @@ test "a run of leaves that copy nothing after the hundredth file does not save t
     treeWrites = 0;
 
     const result = try replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), destAsset, destAsset, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
 
     try std.testing.expectEqual(@as(u64, 100), result.copiedFiles);
     try std.testing.expectEqual(@as(usize, 50), result.missingFromSource.len);
@@ -812,16 +986,17 @@ test "a file missing from a source that is not partial is still fatal" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(dbId);
 
     // There the tree and the files are supposed to agree, so a gap between them is damage and
     // must not be quietly copied around.
@@ -830,6 +1005,7 @@ test "a file missing from a source that is not partial is still fatal" {
 
     // The retries warn on the console; captured so nothing reaches the test program's stderr.
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     console_capture.captureStderr(&stderr_capture.writer);
     defer console_capture.endConsoleCapture();
 
@@ -841,14 +1017,17 @@ test "returns result shape with zero counts when source has no files and empty d
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
-    try saveEmptyFilesTree(allocator, io, log, fixture.sourceAsset, try fixture.uuidGenerator.generate(allocator, io));
+    const emptyTreeId = try fixture.uuidGenerator.generate(allocator, io);
+    defer allocator.free(emptyTreeId);
+    try saveEmptyFilesTree(allocator, io, log, fixture.sourceAsset, emptyTreeId);
     const result = try replicate.replicate(allocator, io, log, "mock://source", fixture.sourceAsset, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), fixture.destAsset, fixture.destAsset, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
     try std.testing.expectEqual(@as(u64, 0), result.filesImported);
     try std.testing.expectEqual(@as(u64, 0), result.copiedFiles);
     try std.testing.expectEqual(@as(u64, 0), result.copiedRecords);
@@ -862,20 +1041,26 @@ test "replicate copies a v6 database, reports progress, and a second replicate c
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const sourceDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(sourceDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(sourceDir).?);
     const destDir = try std.fs.path.join(allocator, &.{ fixture.dir, "replica" });
-    const source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
-    const dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
-    const sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer allocator.free(destDir);
+    var source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
+    defer source.deinit(allocator);
+    var dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
+    defer dest.deinit(allocator);
+    var sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer sourceDb.deinit();
 
     var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
     const Record = struct {
         fn call(context: ?*anyopaque, _: std.Io, _: ILog, message: ?[]const u8) void {
             const self: *progress_recorder.ProgressRecorder = @ptrCast(@alignCast(context.?));
@@ -885,6 +1070,7 @@ test "replicate copies a v6 database, reports progress, and a second replicate c
     const progressCallback: node_api.media_file_database.ProgressCallback = .{ .context = &recorder, .function = Record.call };
 
     const result = try replicate.replicate(allocator, io, log, sourceDir, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, null, progressCallback);
+    defer replicate.deinitReplicationResult(allocator, &result);
     try std.testing.expectEqual(@as(u64, 1), result.filesImported);
     try std.testing.expectEqual(@as(u64, 3), result.copiedFiles);
     try std.testing.expectEqual(@as(u64, 1), result.copiedRecords);
@@ -892,19 +1078,29 @@ test "replicate copies a v6 database, reports progress, and a second replicate c
     try std.testing.expectEqualStrings("Copied 1", recorder.messages.items[0]);
     try std.testing.expectEqualStrings("Copied 3 files, 1 records", recorder.messages.items[recorder.messages.items.len - 1]);
 
-    const config = (try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null)).rawStorage;
+    var configOpened = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
+    defer configOpened.deinit(allocator);
+    const config = configOpened.rawStorage;
     const configData = (try config.read(allocator, io, log, ".db/config.json")).?;
-    try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(allocator, .{
+    defer allocator.free(configData);
+    const expectedConfig = try std.json.Stringify.valueAlloc(allocator, .{
         .origin = sourceDir,
-    }, .{ .whitespace = .indent_2 }), configData);
+    }, .{ .whitespace = .indent_2 });
+    defer allocator.free(expectedConfig);
+    try std.testing.expectEqualStrings(expectedConfig, configData);
 
     // The replication time and the content hash are in the state file.
-    const state = (try api.database_state.loadDatabaseState(allocator, io, log, config)).?;
+    var state = (try api.database_state.loadDatabaseState(allocator, io, log, config)).?;
+    defer api.database_state.deinitDatabaseState(allocator, &state);
     try std.testing.expectEqualStrings("2022-01-01T00:00:00.000Z", state.lastReplicatedAt.?);
-    try std.testing.expectEqualSlices(u8, (try node_api.tree.getDatabaseContentHash(allocator, io, log, dest.storage)).?, state.contentHash.?);
+    const contentHash = (try node_api.tree.getDatabaseContentHash(allocator, io, log, dest.storage)).?;
+    defer allocator.free(contentHash);
+    try std.testing.expectEqualSlices(u8, contentHash, state.contentHash.?);
 
-    const secondSourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    var secondSourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer secondSourceDb.deinit();
     const secondResult = try replicate.replicate(allocator, io, log, sourceDir, source.storage, secondSourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, null, null);
+    defer replicate.deinitReplicationResult(allocator, &secondResult);
     try std.testing.expectEqual(@as(u64, 0), secondResult.copiedFiles);
     try std.testing.expectEqual(@as(u64, 0), secondResult.copiedRecords);
 }
@@ -913,23 +1109,33 @@ test "replicate with a path filter only copies the matching files" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const sourceDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(sourceDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(sourceDir).?);
     const destDir = try std.fs.path.join(allocator, &.{ fixture.dir, "replica" });
-    const source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
-    const dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
-    const sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer allocator.free(destDir);
+    var source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
+    defer source.deinit(allocator);
+    var dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
+    defer dest.deinit(allocator);
+    var sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer sourceDb.deinit();
 
     const result = try replicate.replicate(allocator, io, log, sourceDir, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, .{ .pathFilter = "thumb" }, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
     try std.testing.expectEqual(@as(u64, 1), result.copiedFiles);
-    try std.testing.expect(test_files.fileExists(io, try std.fs.path.join(allocator, &.{ destDir, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" })));
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ destDir, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" })));
+    const thumbPath = try std.fs.path.join(allocator, &.{ destDir, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(thumbPath);
+    const assetPath = try std.fs.path.join(allocator, &.{ destDir, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(assetPath);
+    try std.testing.expect(test_files.fileExists(io, thumbPath));
+    try std.testing.expect(!test_files.fileExists(io, assetPath));
 }
 
 //
@@ -944,11 +1150,16 @@ const IFileToStore = struct {
 };
 
 //
-// Builds a storage holding the given files and a merkle tree describing exactly them.
+// Builds a storage holding the given files and a merkle tree describing exactly them. It takes ownership of the
+// directory path it is given.
 //
-fn makeDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, dir: []const u8, id: []const u8, files: []const IFileToStore) !IStorage {
-    const storage = try test_files.directoryStorage(allocator, io, dir);
+fn makeDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, dir: []const u8, id: []const u8, files: []const IFileToStore) !storage_zig.storage_factory.ICreateStorageResult {
+    defer allocator.free(dir);
+    var created = try test_files.directoryStorage(allocator, io, dir);
+    errdefer created.deinit(allocator);
+    const storage = created.storage;
     var tree = merkle_tree.createTree(id);
+    defer tree.deinit(allocator);
     for (files) |file| {
         try storage.write(allocator, io, file.name, "image/jpeg", file.contents);
         tree = try merkle_tree.addItem(allocator, &tree, .{
@@ -956,6 +1167,7 @@ fn makeDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, dir: []cons
             .hash = try makeHash(allocator, file.contents),
             .length = file.contents.len,
             .lastModified = 1_767_225_600_000,
+            .ownsHash = true,
         });
     }
     var metadata = try node_api.media_file_database.emptyDatabaseMetadata(allocator);
@@ -964,7 +1176,7 @@ fn makeDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, dir: []cons
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
     tree.dirty = false;
     try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &tree, storage, "FTRE");
-    return storage;
+    return created;
 }
 
 //
@@ -976,25 +1188,30 @@ test "a file the destination lacks arrives under its own name" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
-    const source = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-source" }), dbId, &.{
+    defer allocator.free(dbId);
+    var sourceCreated = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-source" }), dbId, &.{
         .{ .name = "asset/first-import", .contents = PHOTO },
         .{ .name = "asset/second-import", .contents = PHOTO },
     });
-    const destination = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-dest" }), dbId, &.{
+    defer sourceCreated.deinit(allocator);
+    var destinationCreated = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-dest" }), dbId, &.{
         .{ .name = "asset/second-import", .contents = PHOTO },
     });
+    defer destinationCreated.deinit(allocator);
 
-    _ = try replicate.replicate(allocator, io, log, "mock://source", source, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), destination, destination, null, null);
+    const discardedResult = try replicate.replicate(allocator, io, log, "mock://source", sourceCreated.storage, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), destinationCreated.storage, destinationCreated.storage, null, null);
+    defer replicate.deinitReplicationResult(allocator, &discardedResult);
 
-    try std.testing.expect(try destination.fileExists(allocator, io, "asset/first-import"));
-    const destinationTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", destination, "FTRE")).?;
+    try std.testing.expect(try destinationCreated.storage.fileExists(allocator, io, "asset/first-import"));
+    var destinationTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", destinationCreated.storage, "FTRE")).?;
+    defer destinationTree.deinit(allocator);
     try std.testing.expect(try merkle_tree.getItemInfo(&destinationTree, "asset/first-import") != null);
 }
 
@@ -1002,25 +1219,30 @@ test "a name only the destination has is the one pruned from its tree" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const dbId = try fixture.uuidGenerator.generate(allocator, io);
-    const source = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-source" }), dbId, &.{
+    defer allocator.free(dbId);
+    var sourceCreated = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-source" }), dbId, &.{
         .{ .name = "asset/second-import", .contents = PHOTO },
     });
-    const destination = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-dest" }), dbId, &.{
+    defer sourceCreated.deinit(allocator);
+    var destinationCreated = try makeDatabase(allocator, io, log, try std.fs.path.join(allocator, &.{ fixture.dir, "dup-dest" }), dbId, &.{
         .{ .name = "asset/first-import", .contents = PHOTO },
         .{ .name = "asset/second-import", .contents = PHOTO },
     });
+    defer destinationCreated.deinit(allocator);
 
-    const result = try replicate.replicate(allocator, io, log, "mock://source", source, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), destination, destination, null, null);
+    const result = try replicate.replicate(allocator, io, log, "mock://source", sourceCreated.storage, fixture.sourceBdb, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), destinationCreated.storage, destinationCreated.storage, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
 
     try expectStrings(&.{"asset/first-import"}, result.prunedFiles);
-    const destinationTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", destination, "FTRE")).?;
+    var destinationTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", destinationCreated.storage, "FTRE")).?;
+    defer destinationTree.deinit(allocator);
     try std.testing.expect(try merkle_tree.getItemInfo(&destinationTree, "asset/first-import") == null);
     try std.testing.expect(try merkle_tree.getItemInfo(&destinationTree, "asset/second-import") != null);
 }
@@ -1029,10 +1251,14 @@ test "a name only the destination has is the one pruned from its tree" {
 // Replicates from one path to another in the given mode, and returns the destination's files tree.
 //
 fn replicateTo(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: *ReplicateFixture, sourcePath: []const u8, destPath: []const u8, partial: bool) !IMerkleTree {
-    const source = try node_api.open_storage.openStorage(allocator, io, log, "", sourcePath, null, null, null);
-    const sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
-    const dest = try node_api.open_storage.openStorage(allocator, io, log, "", destPath, null, null, null);
-    _ = try replicate.replicate(allocator, io, log, sourcePath, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, .{ .partial = partial }, null);
+    var source = try node_api.open_storage.openStorage(allocator, io, log, "", sourcePath, null, null, null);
+    defer source.deinit(allocator);
+    var sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer sourceDb.deinit();
+    var dest = try node_api.open_storage.openStorage(allocator, io, log, "", destPath, null, null, null);
+    defer dest.deinit(allocator);
+    const discardedResult = try replicate.replicate(allocator, io, log, sourcePath, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, .{ .partial = partial }, null);
+    defer replicate.deinitReplicationResult(allocator, &discardedResult);
     return (try node_api.tree.loadMerkleTree(allocator, io, log, dest.storage)).?;
 }
 
@@ -1040,22 +1266,28 @@ test "is not marked partial" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const originPath = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(originPath);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(originPath).?);
 
     // The mobile's replica: partial, and marked so.
     const partialPath = try std.fs.path.join(allocator, &.{ fixture.dir, "partial" });
-    const partialTree = try replicateTo(allocator, io, log, fixture, originPath, partialPath, true);
+    defer allocator.free(partialPath);
+    var partialTree = try replicateTo(allocator, io, log, fixture, originPath, partialPath, true);
+    defer partialTree.deinit(allocator);
     try std.testing.expect(node_api.media_file_database.isPartialDatabase(partialTree.databaseMetadata));
 
     // A lost origin rebuilt from it, in full.
-    const rebuiltTree = try replicateTo(allocator, io, log, fixture, partialPath, try std.fs.path.join(allocator, &.{ fixture.dir, "rebuilt" }), false);
+    const rebuiltPath = try std.fs.path.join(allocator, &.{ fixture.dir, "rebuilt" });
+    defer allocator.free(rebuiltPath);
+    var rebuiltTree = try replicateTo(allocator, io, log, fixture, partialPath, rebuiltPath, false);
+    defer rebuiltTree.deinit(allocator);
 
     try std.testing.expect(rebuiltTree.databaseMetadata.?.get("isPartial").?.boolean == false);
 }
@@ -1064,18 +1296,24 @@ test "keeps the rest of the source's metadata" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const originPath = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(originPath);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(originPath).?);
     const partialPath = try std.fs.path.join(allocator, &.{ fixture.dir, "partial" });
-    const partialTree = try replicateTo(allocator, io, log, fixture, originPath, partialPath, true);
+    defer allocator.free(partialPath);
+    var partialTree = try replicateTo(allocator, io, log, fixture, originPath, partialPath, true);
+    defer partialTree.deinit(allocator);
 
-    const rebuiltTree = try replicateTo(allocator, io, log, fixture, partialPath, try std.fs.path.join(allocator, &.{ fixture.dir, "rebuilt" }), false);
+    const rebuiltPath = try std.fs.path.join(allocator, &.{ fixture.dir, "rebuilt" });
+    defer allocator.free(rebuiltPath);
+    var rebuiltTree = try replicateTo(allocator, io, log, fixture, partialPath, rebuiltPath, false);
+    defer rebuiltTree.deinit(allocator);
 
     try std.testing.expectEqual(node_api.media_file_database.getFilesImported(partialTree.databaseMetadata), node_api.media_file_database.getFilesImported(rebuiltTree.databaseMetadata));
 }
@@ -1084,23 +1322,30 @@ test "replicate deletes a record the destination holds and the source does not" 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const fixture = try makeReplicateFixture(allocator, io);
+    defer fixture.deinit(allocator);
+    defer allocator.free(fixture.dir);
     defer temp_dirs.removeTempDir(io, fixture.dir);
     const sourceDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(sourceDir);
     defer temp_dirs.removeTempDir(io, std.fs.path.dirname(sourceDir).?);
     const destDir = try std.fs.path.join(allocator, &.{ fixture.dir, "replica" });
-    const source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
-    const dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
-    const sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
-    _ = try replicate.replicate(allocator, io, log, sourceDir, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, null, null);
+    defer allocator.free(destDir);
+    var source = try node_api.open_storage.openStorage(allocator, io, log, "", sourceDir, null, null, null);
+    defer source.deinit(allocator);
+    var dest = try node_api.open_storage.openStorage(allocator, io, log, "", destDir, null, null, null);
+    defer dest.deinit(allocator);
+    var sourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer sourceDb.deinit();
+    const firstResult = try replicate.replicate(allocator, io, log, sourceDir, source.storage, sourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, null, null);
+    defer replicate.deinitReplicationResult(allocator, &firstResult);
 
     // The replica gains a record the source never had.
     const extraId = "00000000-0000-4000-8000-0000000000ee";
-    const destDb = try node_api.media_file_database.createMediaFileDatabase(allocator, dest.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    var destDb = try node_api.media_file_database.createMediaFileDatabase(allocator, dest.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer destDb.deinit();
     var extraRecord = try @import("serialization-zig").bson.BsonDocument.fromFields(allocator, &.{
         .{
             .key = "_id",
@@ -1111,15 +1356,18 @@ test "replicate deletes a record the destination holds and the source does not" 
             .value = .{ .string = "extra.jpg" },
         },
     });
+    // The document is built from string literals, so only its field list is freed.
+    defer extraRecord.deinitFields(allocator);
     try destDb.metadataCollection.insertOne(io, log, &extraRecord, null);
     try destDb.bsonDatabase.commit(io, log);
-    try destDb.bsonDatabase.flush();
 
-    const secondSourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    var secondSourceDb = try node_api.media_file_database.createMediaFileDatabase(allocator, source.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer secondSourceDb.deinit();
     const result = try replicate.replicate(allocator, io, log, sourceDir, source.storage, secondSourceDb.bsonDatabase, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), dest.storage, dest.rawStorage, null, null);
+    defer replicate.deinitReplicationResult(allocator, &result);
 
     try std.testing.expectEqual(@as(u64, 1), result.copiedRecords);
-    const checkDb = try node_api.media_file_database.createMediaFileDatabase(allocator, dest.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    var checkDb = try node_api.media_file_database.createMediaFileDatabase(allocator, dest.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer checkDb.deinit();
     try std.testing.expect((try checkDb.metadataCollection.getOne(io, log, extraId)) == null);
-    try checkDb.bsonDatabase.flush();
 }

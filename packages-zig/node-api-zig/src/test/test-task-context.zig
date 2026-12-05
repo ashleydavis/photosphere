@@ -1,38 +1,51 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
-const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
-const TaskContext = task_queue_zig.task_context.TaskContext;
-const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
+const ILog = utils.log.ILog;
+const recording_task_context = @import("recording-task-context.zig");
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 
 //
-// A task context whose events go nowhere, for the tests of handlers that use only the generators, the session id
-// and the cancel flag of their context.
-// The context must not move while it is used.
+// The task a handler test runs with, for a test that needs only what the task hands out: it wraps the recorder, and the ids the
+// handler makes come from the test's own generator.
 //
 pub const TestTaskContext = struct {
-    // Deterministic time.
-    timestampProvider: TestTimestampProvider,
-
-    // The task context.
-    context: TaskContext,
+    // The task the handler is run as, and the queue its events go to.
+    recording: RecordingTaskContext,
 
     //
-    // Drops a message.
+    // Fills in the task. It must not move afterwards, because the worker, the task and the generator point into it.
     //
-    fn ignoreMessage(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-        _ = context;
-        _ = message;
+    pub fn init(self: *TestTaskContext, allocator: std.mem.Allocator, uuidGenerator: utils.uuid_generator.IUuidGenerator) !void {
+        try self.recording.init(allocator, null, null);
+        self.recording.useUuidGenerator(uuidGenerator);
     }
 
     //
-    // Fills in the context. The session id is "test-session" and the task id "test-task".
+    // Frees what the recorder holds.
     //
-    pub fn init(self: *TestTaskContext, uuidGenerator: utils.uuid_generator.IUuidGenerator) void {
-        self.timestampProvider = .{};
-        self.context = TaskContext.init(uuidGenerator, self.timestampProvider.timestampProvider(), "test-session", "test-task", .{
-            .context = null,
-            .function = ignoreMessage,
-        }, 10, "", "");
+    pub fn deinit(self: *TestTaskContext) void {
+        self.recording.deinit();
+    }
+
+    //
+    // Gets the services the handler under test is run with.
+    //
+    pub fn services(self: *TestTaskContext, log: ILog) ziggy.task_runner.TaskServices {
+        return self.recording.services(log);
+    }
+
+    //
+    // Gets the context the handler under test is run with.
+    //
+    pub fn context(self: *TestTaskContext) ziggy.task_runner.TaskContext {
+        return self.recording.context();
+    }
+
+    //
+    // Cancels the task, as the main thread does: the handler's next look for a cancel finds it.
+    //
+    pub fn cancel(self: *TestTaskContext) void {
+        self.recording.cancel();
     }
 };

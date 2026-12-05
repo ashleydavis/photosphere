@@ -37,6 +37,10 @@ pub fn setOriginCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, con
     const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
     try updateDatabaseConfig(allocator, io, log, loaded.rawAssetStorage, .{ .origin = originPath });
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Origin set to: {s}", .{originPath})));
-    exit(io, log, 0);
+    const message_40_1 = try std.fmt.allocPrint(allocator, "\u{2713} Origin set to: {s}", .{originPath});
+    defer allocator.free(message_40_1);
+    const message_40_2 = try pc.green(allocator, message_40_1);
+    defer allocator.free(message_40_2);
+    log.info(message_40_2);
+    exit(io, allocator, log, 0);
 }

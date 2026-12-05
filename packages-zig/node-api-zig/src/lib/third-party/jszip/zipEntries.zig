@@ -72,7 +72,11 @@ pub const ZipEntries = struct {
         if (!try self.reader.readAndCheckSignature(expectedSignature)) {
             self.reader.index -= 4;
             const signature = try self.reader.readString(4);
-            return errors.throwError("Corrupted zip or bug: unexpected signature ({s}, expected {s})", .{ try utils.pretty(self.allocator, signature), try utils.pretty(self.allocator, expectedSignature) });
+            const prettySignature = try utils.pretty(self.allocator, signature);
+            defer self.allocator.free(prettySignature);
+            const prettyExpected = try utils.pretty(self.allocator, expectedSignature);
+            defer self.allocator.free(prettyExpected);
+            return errors.throwError("Corrupted zip or bug: unexpected signature ({s}, expected {s})", .{ prettySignature, prettyExpected });
         }
     }
 
@@ -296,5 +300,17 @@ pub const ZipEntries = struct {
         try self.readEndOfCentral();
         try self.readCentralDir();
         try self.readLocalFiles();
+    }
+
+    //
+    // Frees the decoded comment and the entries.
+    //
+    pub fn deinit(self: *ZipEntries) void {
+        for (self.files.items) |*entry| {
+            entry.deinit();
+        }
+        self.files.deinit(self.allocator);
+        self.allocator.free(self.zipComment);
+        self.zipComment = "";
     }
 };

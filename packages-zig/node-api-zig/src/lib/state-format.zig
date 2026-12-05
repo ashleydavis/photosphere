@@ -215,7 +215,7 @@ pub fn newsFeedToStored(allocator: std.mem.Allocator, feed: []const INewsFeedIte
             .link = item.link,
         });
     }
-    return stored.items;
+    return try stored.toOwnedSlice(allocator);
 }
 
 //
@@ -229,13 +229,13 @@ pub fn newsFeedFromStored(allocator: std.mem.Allocator, stored: ?[]const IStored
         const id = item.id orelse continue;
         const message = item.message orelse continue;
         var feedItem: INewsFeedItem = .{
-            .id = id,
-            .message = message,
+            .id = try allocator.dupe(u8, id),
+            .message = try allocator.dupe(u8, message),
         };
         if (item.color) |color| {
             for (ALLOWED_NEWS_COLORS) |allowedColor| {
                 if (std.mem.eql(u8, color, allowedColor)) {
-                    feedItem.color = color;
+                    feedItem.color = try allocator.dupe(u8, color);
                 }
             }
         }
@@ -247,10 +247,12 @@ pub fn newsFeedFromStored(allocator: std.mem.Allocator, stored: ?[]const IStored
                     .{ .float = duration };
             }
         }
-        feedItem.link = item.link;
+        if (item.link) |link| {
+            feedItem.link = try allocator.dupe(u8, link);
+        }
         try feed.append(allocator, feedItem);
     }
-    return feed.items;
+    return try feed.toOwnedSlice(allocator);
 }
 
 //
@@ -263,6 +265,52 @@ pub fn defaultStateFile(allocator: std.mem.Allocator) !IStateFile {
         .news = .{ .shownNewsIds = &.{}, .feed = &.{} },
         .databases = .{},
     };
+}
+
+//
+// Frees the strings and lists a loaded state file holds. An empty list is the static empty slice, which freeing does nothing to.
+//
+pub fn freeStateFile(allocator: std.mem.Allocator, state: *const IStateFile) void {
+    if (state.desktop.lastFolder) |text| {
+        allocator.free(text);
+    }
+    if (state.desktop.lastDownloadFolder) |text| {
+        allocator.free(text);
+    }
+    if (state.searches.recentSearches) |searches| {
+        for (searches) |text| {
+            allocator.free(text);
+        }
+        allocator.free(searches);
+    }
+    if (state.gallery.sort) |text| {
+        allocator.free(text);
+    }
+    for (state.news.shownNewsIds) |text| {
+        allocator.free(text);
+    }
+    allocator.free(state.news.shownNewsIds);
+    if (state.news.lastShownUpdateVersion) |text| {
+        allocator.free(text);
+    }
+    for (state.news.feed) |item| {
+        allocator.free(item.id);
+        allocator.free(item.message);
+        if (item.color) |text| {
+            allocator.free(text);
+        }
+        if (item.link) |text| {
+            allocator.free(text);
+        }
+    }
+    allocator.free(state.news.feed);
+    for (state.databases.recentNames) |text| {
+        allocator.free(text);
+    }
+    allocator.free(state.databases.recentNames);
+    if (state.databases.lastOpenedPath) |text| {
+        allocator.free(text);
+    }
 }
 
 //

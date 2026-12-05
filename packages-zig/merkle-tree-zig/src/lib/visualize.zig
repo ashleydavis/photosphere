@@ -56,6 +56,7 @@ pub fn visualizeSortTree(allocator: std.mem.Allocator, writer: *std.Io.Writer, n
 
     // Add children
     const newPrefix = try std.mem.concat(allocator, u8, &.{ prefix, if (isLast) "    " else "│   " });
+    defer allocator.free(newPrefix);
 
     if (current.left) |left| {
         try visualizeSortTree(allocator, writer, left, newPrefix, current.right == null);
@@ -94,6 +95,7 @@ pub fn visualizeMerkleTree(allocator: std.mem.Allocator, writer: *std.Io.Writer,
 
     // Add children
     const newPrefix = try std.mem.concat(allocator, u8, &.{ prefix, if (isLast) "    " else "│   " });
+    defer allocator.free(newPrefix);
 
     if (current.left) |left| {
         try visualizeMerkleTree(allocator, writer, left, newPrefix, current.right == null);
@@ -153,6 +155,7 @@ pub fn visualizeTree(allocator: std.mem.Allocator, merkleTree: ?*const IMerkleTr
     }
 
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     const writer = &output.writer;
 
     // Add metadata
@@ -204,6 +207,7 @@ pub fn visualizeTree(allocator: std.mem.Allocator, merkleTree: ?*const IMerkleTr
         try writer.writeAll("Leaf Nodes:\n");
         try writeRule(writer);
         var leaves = iterateLeaves(MerkleNode, allocator, merkle);
+        defer leaves.deinit();
         while (try leaves.next()) |leaf| {
             if (leaf.name != null and leaf.name.?.len > 0) {
                 try writer.print("{s} ({x})\n", .{ leaf.name.?, leaf.hash });
@@ -212,5 +216,5 @@ pub fn visualizeTree(allocator: std.mem.Allocator, merkleTree: ?*const IMerkleTr
         try writeRule(writer);
     }
 
-    return output.written();
+    return try output.toOwnedSlice();
 }

@@ -15,6 +15,7 @@ const std = @import("std");
 //
 pub fn utf8decode(allocator: std.mem.Allocator, buf: []const u8) ![]const u8 {
     var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     var index: usize = 0;
     while (index < buf.len) {
         const sequenceLength = wellFormedSequenceLength(buf[index..]);
@@ -26,7 +27,7 @@ pub fn utf8decode(allocator: std.mem.Allocator, buf: []const u8) ![]const u8 {
         try output.appendSlice(allocator, "\u{FFFD}");
         index += maximalSubpartLength(buf[index..]);
     }
-    return output.items;
+    return try output.toOwnedSlice(allocator);
 }
 
 //

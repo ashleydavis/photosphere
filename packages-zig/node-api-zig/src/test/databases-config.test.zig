@@ -21,14 +21,18 @@ fn useNewConfigDir(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
 // Writes databases.toml in the config dir.
 //
 fn writeToml(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8, text: []const u8) !void {
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" }), text);
+    const filePath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(filePath);
+    try test_files.writeFile(io, filePath, text);
 }
 
 //
 // Reads databases.toml from the config dir.
 //
 fn readToml(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8) ![]const u8 {
-    return test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" }));
+    const filePath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(filePath);
+    return test_files.readFile(allocator, io, filePath);
 }
 
 //
@@ -36,16 +40,22 @@ fn readToml(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8) ![]
 // itself is JSON, which is what the app reads.
 //
 fn writeState(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8, text: []const u8) !void {
-    const document = try node_utils.yaml.load(allocator, text);
+    var document = try node_utils.yaml.load(allocator, text);
+    defer node_utils.yaml.deinit(allocator, &document);
     const json = try std.json.Stringify.valueAlloc(allocator, document, .{});
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ configDir, "state.json" }), json);
+    defer allocator.free(json);
+    const filePath = try std.fs.path.join(allocator, &.{ configDir, "state.json" });
+    defer allocator.free(filePath);
+    try test_files.writeFile(io, filePath, json);
 }
 
 //
 // Reads the state file from the config dir.
 //
 fn readState(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8) ![]const u8 {
-    return test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ configDir, "state.json" }));
+    const filePath = try std.fs.path.join(allocator, &.{ configDir, "state.json" });
+    defer allocator.free(filePath);
+    return test_files.readFile(allocator, io, filePath);
 }
 
 //
@@ -57,13 +67,24 @@ fn statePath(allocator: std.mem.Allocator) ![]const u8 {
 }
 
 //
+// Frees the entries findDatabase and getRecentDatabases copy into the caller's allocator.
+//
+fn freeDatabaseEntries(allocator: std.mem.Allocator, entries: []const databases_config.IDatabaseEntry) void {
+    const config = databases_config.IDatabasesConfig{ .databases = entries };
+    databases_config.deinitDatabasesConfig(allocator, &config);
+}
+
+//
 // Fails unless the state file holds the document the YAML text describes.
 //
 fn expectStateMatchesYaml(allocator: std.mem.Allocator, io: std.Io, configDir: []const u8, yamlText: []const u8) !void {
-    const expected = try node_utils.yaml.load(allocator, yamlText);
+    var expected = try node_utils.yaml.load(allocator, yamlText);
+    defer node_utils.yaml.deinit(allocator, &expected);
     const actualText = try readState(allocator, io, configDir);
-    const actual = try std.json.parseFromSliceLeaky(std.json.Value, allocator, actualText, .{});
-    try std.testing.expect(jsonEqual(expected, actual));
+    defer allocator.free(actualText);
+    const actual = try std.json.parseFromSlice(std.json.Value, allocator, actualText, .{});
+    defer actual.deinit();
+    try std.testing.expect(jsonEqual(expected, actual.value));
 }
 
 //
@@ -101,25 +122,28 @@ fn jsonEqual(a: std.json.Value, b: std.json.Value) bool {
 // The recents the state file holds, read straight from it without checking them against the database records.
 //
 fn recentNamesInState(allocator: std.mem.Allocator, io: std.Io) ![]const []const u8 {
-    const log = utils.mute_log.MuteLog.init();
-    return (try node_api.state_file.loadStateFile(allocator, io, log, try statePath(allocator))).databases.recentNames;
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    return databases_config.getRecentDatabaseNames(allocator, io, state_path);
 }
 
 test "the paths of databases.toml and state.json are joined and normalized as path.join does" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const unnormalized = try std.mem.concat(allocator, u8, &.{ configDir, "/./sub/..//" });
+    defer allocator.free(unnormalized);
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", unnormalized);
 
     const expectedDatabases = try node_utils.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(expectedDatabases);
     const expectedState = try node_utils.path.join(allocator, &.{ configDir, "state.json" });
+    defer allocator.free(expectedState);
     try std.testing.expect(std.mem.indexOf(u8, expectedDatabases, "..") == null);
     try node_api.databases_config.addDatabaseEntry(allocator, io, .{
         .name = "alpha",
@@ -128,39 +152,43 @@ test "the paths of databases.toml and state.json are joined and normalized as pa
     });
     try std.testing.expect(test_files.fileExists(io, expectedDatabases));
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", configDir);
-    try std.testing.expectEqualStrings(expectedState, try statePath(allocator));
+    const actualStatePath = try statePath(allocator);
+    defer allocator.free(actualStatePath);
+    try std.testing.expectEqualStrings(expectedState, actualStatePath);
 }
 
 test "returns default config when no file exists" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 0), config.databases.len);
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" })));
+    const missingTomlPath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(missingTomlPath);
+    try std.testing.expect(!test_files.fileExists(io, missingTomlPath));
 }
 
 test "returns config from TOML when file exists" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 1), config.databases.len);
     try std.testing.expectEqualStrings("/a", config.databases[0].path);
@@ -170,15 +198,15 @@ test "coerces missing databases to []" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "recent_database_names = [ \"alpha\" ]\n");
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 0), config.databases.len);
 }
@@ -187,15 +215,15 @@ test "converts snake_case TOML fields to camelCase fields" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"test\"\ndescription = \"\"\npath = \"/a\"\ns3_key = \"myKey\"\nencryption_key = \"encKey\"\ngeocoding_key = \"geoKey\"\n");
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqualStrings("myKey", config.databases[0].s3Key.?);
     try std.testing.expectEqualStrings("encKey", config.databases[0].encryptionKey.?);
@@ -207,56 +235,61 @@ test "reads the file without writing to it" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const text = "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n";
     try writeToml(allocator, io, configDir, text);
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 1), config.databases.len);
-    try std.testing.expectEqualStrings(text, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(text, writtenToml);
 }
 
 test "an unrecognised key is ignored and still writes nothing" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const text = "recent_database_paths = [ \"/a\" ]\n\n[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n";
     try writeToml(allocator, io, configDir, text);
 
     const config = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 1), config.databases.len);
-    try std.testing.expectEqualStrings(text, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(text, writtenToml);
 }
 
 //
 // Parses a TOML text into the object tomlToDatabasesConfig takes.
 //
-fn parseToml(allocator: std.mem.Allocator, text: []const u8) !std.json.ObjectMap {
-    return (try node_utils.toml.parse(allocator, text)).object;
+fn parseToml(allocator: std.mem.Allocator, text: []const u8) !std.json.Value {
+    return node_utils.toml.parse(allocator, text);
 }
 
 test "converts snake_case fields to camelCase" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const config = try databases_config.tomlToDatabasesConfig(allocator, try parseToml(allocator, "[[databases]]\nname = \"test\"\ndescription = \"\"\npath = \"/a\"\ns3_key = \"myKey\"\nencryption_key = \"encKey\"\ngeocoding_key = \"geoKey\"\n"));
+    var parsed = try parseToml(allocator, "[[databases]]\nname = \"test\"\ndescription = \"\"\npath = \"/a\"\ns3_key = \"myKey\"\nencryption_key = \"encKey\"\ngeocoding_key = \"geoKey\"\n");
+    defer node_utils.toml.deinit(allocator, &parsed);
+    const config = try databases_config.tomlToDatabasesConfig(allocator, parsed.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqualStrings("myKey", config.databases[0].s3Key.?);
     try std.testing.expectEqualStrings("encKey", config.databases[0].encryptionKey.?);
@@ -267,11 +300,12 @@ test "coerces missing lists to empty ones" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const config = try databases_config.tomlToDatabasesConfig(allocator, try parseToml(allocator, ""));
+    var parsed = try parseToml(allocator, "");
+    defer node_utils.toml.deinit(allocator, &parsed);
+    const config = try databases_config.tomlToDatabasesConfig(allocator, parsed.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 0), config.databases.len);
 }
@@ -280,13 +314,14 @@ test "coerces lists that are not arrays to empty ones" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A hand-edited file can put a table where the list belongs. `[databases]` written as a TOML
     // table parses to an object, which reads as an empty databases list.
-    const config = try databases_config.tomlToDatabasesConfig(allocator, try parseToml(allocator, "[databases]\n"));
+    var parsed = try parseToml(allocator, "[databases]\n");
+    defer node_utils.toml.deinit(allocator, &parsed);
+    const config = try databases_config.tomlToDatabasesConfig(allocator, parsed.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
 
     try std.testing.expectEqual(@as(usize, 0), config.databases.len);
 }
@@ -295,15 +330,15 @@ test "returns the databases array from config" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"/b\"\n");
 
     const result = try databases_config.getDatabases(allocator, io);
+    defer freeDatabaseEntries(allocator, result);
 
     try std.testing.expectEqual(@as(usize, 2), result.len);
     try std.testing.expectEqualStrings("/a", result[0].path);
@@ -315,11 +350,10 @@ test "loadDatabasesConfig reads a databases.toml as the desktop app writes it" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
 
     // The config that is written: every optional field on the first entry, none on
@@ -349,18 +383,19 @@ test "loadDatabasesConfig reads a databases.toml as the desktop app writes it" {
 
     // loadDatabasesConfig reads back the config that was written.
     const loaded = try databases_config.loadDatabasesConfig(allocator, io);
-    try std.testing.expectEqualStrings(configJson, try std.json.Stringify.valueAlloc(allocator, loaded, .{
+    defer databases_config.deinitDatabasesConfig(allocator, &loaded);
+    const loadedJson = try std.json.Stringify.valueAlloc(allocator, loaded, .{
         .emit_null_optional_fields = false,
-    }));
+    });
+    defer allocator.free(loadedJson);
+    try std.testing.expectEqualStrings(configJson, loadedJson);
 }
 
 test "converts camelCase fields to snake_case" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const entry: databases_config.IDatabaseEntry = .{
         .name = "test",
         .description = "",
@@ -370,9 +405,10 @@ test "converts camelCase fields to snake_case" {
         .geocodingKey = "geoKey",
     };
 
-    const toml = try databases_config.databasesConfigToToml(allocator, .{
+    var toml = try databases_config.databasesConfigToToml(allocator, .{
         .databases = &.{entry},
     });
+    defer test_environment.freeBuiltContainers(allocator, &toml);
 
     const tomlEntry = toml.object.get("databases").?.array.items[0].object;
     try std.testing.expectEqualStrings("myKey", tomlEntry.get("s3_key").?.string);
@@ -386,9 +422,7 @@ test "round trips a config through TOML and back unchanged" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const original: databases_config.IDatabasesConfig = .{
         .databases = &.{
             .{
@@ -404,9 +438,16 @@ test "round trips a config through TOML and back unchanged" {
         },
     };
 
-    const roundTripped = try databases_config.tomlToDatabasesConfig(allocator, (try databases_config.databasesConfigToToml(allocator, original)).object);
+    var toml = try databases_config.databasesConfigToToml(allocator, original);
+    defer test_environment.freeBuiltContainers(allocator, &toml);
+    const roundTripped = try databases_config.tomlToDatabasesConfig(allocator, toml.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &roundTripped);
 
-    try std.testing.expectEqualStrings(try configAsJson(allocator, original), try configAsJson(allocator, roundTripped));
+    const originalJson = try configAsJson(allocator, original);
+    defer allocator.free(originalJson);
+    const roundTrippedJson = try configAsJson(allocator, roundTripped);
+    defer allocator.free(roundTrippedJson);
+    try std.testing.expectEqualStrings(originalJson, roundTrippedJson);
 }
 
 //
@@ -439,8 +480,12 @@ test "does not match different names" {
 // it was handed when `result` is null, or throws when `fail` is set.
 //
 const RecordingMutator = struct {
-    // The config the mutator was handed.
-    seen: ?databases_config.IDatabasesConfig = null,
+    // How many databases the config the mutator was handed held.
+    seenCount: usize = 0,
+
+    // The first name the config the mutator was handed held, copied because the update frees the config, or null when
+    // it held none. The test frees it.
+    seenFirstName: ?[]const u8 = null,
 
     // What the mutator returns, or null to return what it was handed.
     result: ?databases_config.IDatabasesConfig = null,
@@ -449,11 +494,17 @@ const RecordingMutator = struct {
     fail: bool = false,
 
     //
-    // Records the config and returns the result.
+    // Records what the config held and returns the result.
     //
     pub fn run(self: *RecordingMutator, allocator: std.mem.Allocator, config: databases_config.IDatabasesConfig) !databases_config.IDatabasesConfig {
-        _ = allocator;
-        self.seen = config;
+        if (self.seenFirstName) |firstName| {
+            allocator.free(firstName);
+        }
+        self.seenFirstName = null;
+        self.seenCount = config.databases.len;
+        if (config.databases.len > 0) {
+            self.seenFirstName = try allocator.dupe(u8, config.databases[0].name);
+        }
         if (self.fail) {
             return utils.errors.throwError("no", .{});
         }
@@ -465,64 +516,64 @@ test "hands the mutator the current contents of the file" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
     var mutator: RecordingMutator = .{};
 
     try databases_config.updateDatabasesConfig(allocator, io, &mutator);
+    defer if (mutator.seenFirstName) |firstName| allocator.free(firstName);
 
-    try std.testing.expectEqual(@as(usize, 1), mutator.seen.?.databases.len);
-    try std.testing.expectEqualStrings("alpha", mutator.seen.?.databases[0].name);
+    try std.testing.expectEqual(@as(usize, 1), mutator.seenCount);
+    try std.testing.expectEqualStrings("alpha", mutator.seenFirstName.?);
 }
 
 test "hands the mutator an empty config when the file does not exist" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     var mutator: RecordingMutator = .{};
 
     try databases_config.updateDatabasesConfig(allocator, io, &mutator);
 
-    try std.testing.expectEqualStrings("{\"databases\":[]}", try configAsJson(allocator, mutator.seen.?));
+    try std.testing.expectEqual(@as(usize, 0), mutator.seenCount);
 }
 
 test "writes what the mutator returns, converted to TOML" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "databases = []\n");
+    // The update takes ownership of the list the mutator returns, so it is allocated rather than a literal.
+    const resultDatabases = try allocator.alloc(databases_config.IDatabaseEntry, 1);
+    resultDatabases[0] = .{
+        .name = "alpha",
+        .description = "",
+        .path = "/a",
+    };
     var mutator: RecordingMutator = .{
         .result = .{
-            .databases = &.{
-                .{
-                    .name = "alpha",
-                    .description = "",
-                    .path = "/a",
-                },
-            },
+            .databases = resultDatabases,
         },
     };
 
     try databases_config.updateDatabasesConfig(allocator, io, &mutator);
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqualStrings("/a", written.databases[0].path);
 }
 
@@ -530,11 +581,10 @@ test "lets a throwing mutator through, writing nothing" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const text = "databases = []\n";
     try writeToml(allocator, io, configDir, text);
@@ -545,18 +595,19 @@ test "lets a throwing mutator through, writing nothing" {
     try std.testing.expectError(error.Thrown, databases_config.updateDatabasesConfig(allocator, io, &mutator));
 
     try std.testing.expectEqualStrings("no", utils.errors.lastErrorMessage());
-    try std.testing.expectEqualStrings(text, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(text, writtenToml);
 }
 
 test "returns undefined when no entry matches" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
@@ -567,15 +618,25 @@ test "returns entry on case-insensitive match" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"Alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
     const result = try databases_config.findDatabase(allocator, io, "ALPHA");
+    defer {
+        if (result) |entry| {
+            allocator.free(entry.name);
+            allocator.free(entry.description);
+            allocator.free(entry.path);
+            if (entry.origin) |origin| allocator.free(origin);
+            if (entry.s3Key) |s3Key| allocator.free(s3Key);
+            if (entry.encryptionKey) |encryptionKey| allocator.free(encryptionKey);
+            if (entry.geocodingKey) |geocodingKey| allocator.free(geocodingKey);
+        }
+    }
 
     try std.testing.expectEqualStrings("Alpha", result.?.name);
 }
@@ -584,11 +645,10 @@ test "appends entry and saves" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
@@ -599,6 +659,7 @@ test "appends entry and saves" {
     });
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqual(@as(usize, 2), written.databases.len);
     try std.testing.expectEqualStrings("/b", written.databases[1].path);
 }
@@ -607,11 +668,10 @@ test "throws on case-insensitive name collision" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const text = "[[databases]]\nname = \"Alpha\"\ndescription = \"\"\npath = \"/a\"\n";
     try writeToml(allocator, io, configDir, text);
@@ -624,28 +684,32 @@ test "throws on case-insensitive name collision" {
 
     try std.testing.expectEqualStrings("A database named \"ALPHA\" already exists.", utils.errors.lastErrorMessage());
     // The mutator throws inside the lock, so nothing is written.
-    try std.testing.expectEqualStrings(text, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(text, writtenToml);
 }
 
 test "replaces matched entry by originalName and saves" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
-    try databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "alpha", .{
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.updateDatabaseEntry(allocator, io, state_path, "alpha", .{
         .name = "alpha",
         .description = "changed",
         .path = "/a",
     });
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqualStrings("changed", written.databases[0].description);
 }
 
@@ -653,25 +717,30 @@ test "rewrites the matching recent slot when renaming" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"beta\"\ndescription = \"\"\npath = \"/b\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - beta\n    - alpha\n  last_opened_path: /a\n");
 
-    try databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "alpha", .{
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.updateDatabaseEntry(allocator, io, state_path, "alpha", .{
         .name = "gamma",
         .description = "",
         .path = "/a",
     });
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqualStrings("gamma", written.databases[0].name);
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - beta\n    - gamma\n  last_opened_path: /a\n");
-    const recent = try databases_config.getRecentDatabases(allocator, io, try statePath(allocator));
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
     try std.testing.expectEqual(@as(usize, 2), recent.len);
     try std.testing.expectEqualStrings("gamma", recent[1].name);
 }
@@ -680,37 +749,41 @@ test "an edit that keeps the name leaves state.json unwritten" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
 
-    try databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "alpha", .{
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.updateDatabaseEntry(allocator, io, state_path, "alpha", .{
         .name = "ALPHA",
         .description = "changed",
         .path = "/a",
     });
 
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ configDir, "state.json" })));
+    const unwrittenStatePath = try std.fs.path.join(allocator, &.{ configDir, "state.json" });
+    defer allocator.free(unwrittenStatePath);
+    try std.testing.expect(!test_files.fileExists(io, unwrittenStatePath));
 }
 
 test "throws when rename collides with another entry" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     const text = "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"beta\"\ndescription = \"\"\npath = \"/b\"\n";
     try writeToml(allocator, io, configDir, text);
 
-    try std.testing.expectError(error.Thrown, databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "alpha", .{
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expectError(error.Thrown, databases_config.updateDatabaseEntry(allocator, io, state_path, "alpha", .{
         .name = "BETA",
         .description = "",
         .path = "/a",
@@ -718,22 +791,25 @@ test "throws when rename collides with another entry" {
 
     try std.testing.expectEqualStrings("A database named \"BETA\" already exists.", utils.errors.lastErrorMessage());
     // The mutator throws inside the lock, so nothing is written.
-    try std.testing.expectEqualStrings(text, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(text, writtenToml);
 }
 
 test "throws when no entry matches originalName" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "databases = []\n");
 
-    try std.testing.expectError(error.Thrown, databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "missing", .{
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expectError(error.Thrown, databases_config.updateDatabaseEntry(allocator, io, state_path, "missing", .{
         .name = "missing",
         .description = "",
         .path = "/x",
@@ -746,17 +822,19 @@ test "removes only the first matching entry by name and saves" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"dup\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"dup\"\ndescription = \"\"\npath = \"/b\"\n\n[[databases]]\nname = \"unique\"\ndescription = \"\"\npath = \"/c\"\n");
 
-    try databases_config.removeDatabaseEntry(allocator, io, try statePath(allocator), "dup");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeDatabaseEntry(allocator, io, state_path, "dup");
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqual(@as(usize, 2), written.databases.len);
     try std.testing.expectEqualStrings("/b", written.databases[0].path);
     try std.testing.expectEqualStrings("/c", written.databases[1].path);
@@ -766,18 +844,20 @@ test "also removes the name from recents" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"beta\"\ndescription = \"\"\npath = \"/b\"\n");
     try writeState(allocator, io, configDir, "gallery:\n  sort: date\ndatabases:\n  recent_names:\n    - ALPHA\n    - beta\n");
 
-    try databases_config.removeDatabaseEntry(allocator, io, try statePath(allocator), "alpha");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeDatabaseEntry(allocator, io, state_path, "alpha");
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqual(@as(usize, 1), written.databases.len);
     try expectStateMatchesYaml(allocator, io, configDir, "gallery:\n  sort: date\ndatabases:\n  recent_names:\n    - beta\n");
 }
@@ -786,19 +866,21 @@ test "idempotent when name not found and recents already clean" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 
-    try databases_config.removeDatabaseEntry(allocator, io, try statePath(allocator), "missing");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeDatabaseEntry(allocator, io, state_path, "missing");
 
     // Nothing to remove, so the contents come back unchanged.
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqual(@as(usize, 1), written.databases.len);
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 }
@@ -807,18 +889,25 @@ test "removing a database whose record has already gone still drops it from the 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - gone\n    - alpha\n");
 
-    try databases_config.removeDatabaseEntry(allocator, io, try statePath(allocator), "gone");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeDatabaseEntry(allocator, io, state_path, "gone");
 
     const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 1), recentNames.len);
     try std.testing.expectEqualStrings("alpha", recentNames[0]);
 }
@@ -827,11 +916,10 @@ test "addDatabaseEntry writes databases.toml as the desktop app writes it" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"b\"\ndescription = \"\"\npath = \"C:\\\\data\\\\b\"\n");
 
@@ -847,6 +935,8 @@ test "addDatabaseEntry writes databases.toml as the desktop app writes it" {
 
     // What addDatabaseEntry writes for the same file and entry: each entry as a `[[databases]]` block,
     // in a fixed key order, as the only content of the file.
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
     try std.testing.expectEqualStrings(
         \\[[databases]]
         \\name = "b"
@@ -862,7 +952,7 @@ test "addDatabaseEntry writes databases.toml as the desktop app writes it" {
         \\encryption_key = "enc"
         \\geocoding_key = "geo"
         \\
-    , try readToml(allocator, io, configDir));
+    , writtenToml);
 }
 
 //
@@ -873,13 +963,13 @@ test "tomlEntryToDatabaseEntry carries the three required keys and the optional 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const full = databases_config_format.tomlEntryToDatabaseEntry(try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+    const fullParsed = try std.json.parseFromSlice(std.json.Value, allocator,
         \\{"name":"Photos","description":"My photos","path":"/a","origin":"s3:bucket:/x","s3_key":"s3","encryption_key":"enc","geocoding_key":"geo"}
-    , .{}));
+    , .{});
+    defer fullParsed.deinit();
+    const full = databases_config_format.tomlEntryToDatabaseEntry(fullParsed.value);
     try std.testing.expectEqualStrings("Photos", full.name);
     try std.testing.expectEqualStrings("My photos", full.description);
     try std.testing.expectEqualStrings("/a", full.path);
@@ -888,9 +978,11 @@ test "tomlEntryToDatabaseEntry carries the three required keys and the optional 
     try std.testing.expectEqualStrings("enc", full.encryptionKey.?);
     try std.testing.expectEqualStrings("geo", full.geocodingKey.?);
 
-    const bare = databases_config_format.tomlEntryToDatabaseEntry(try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+    const bareParsed = try std.json.parseFromSlice(std.json.Value, allocator,
         \\{"name":"Photos","description":"","path":"/a"}
-    , .{}));
+    , .{});
+    defer bareParsed.deinit();
+    const bare = databases_config_format.tomlEntryToDatabaseEntry(bareParsed.value);
     try std.testing.expectEqualStrings("Photos", bare.name);
     try std.testing.expectEqualStrings("", bare.description);
     try std.testing.expect(bare.origin == null);
@@ -907,13 +999,13 @@ test "tomlEntryToDatabaseEntry drops an optional key that is not text, and reads
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const withNumber = databases_config_format.tomlEntryToDatabaseEntry(try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+    const withNumberParsed = try std.json.parseFromSlice(std.json.Value, allocator,
         \\{"name":"Photos","description":"","path":"/a","origin":7}
-    , .{}));
+    , .{});
+    defer withNumberParsed.deinit();
+    const withNumber = databases_config_format.tomlEntryToDatabaseEntry(withNumberParsed.value);
     try std.testing.expect(withNumber.origin == null);
 
     const notAnObject = databases_config_format.tomlEntryToDatabaseEntry(.null);
@@ -931,20 +1023,21 @@ test "databaseEntryToToml leaves out every optional key the entry does not have"
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const bare = try databases_config_format.databaseEntryToToml(allocator, .{
+    var bare = try databases_config_format.databaseEntryToToml(allocator, .{
         .name = "Photos",
         .description = "",
         .path = "/a",
     });
+    defer test_environment.freeBuiltContainers(allocator, &bare);
+    const bareJson = try std.json.Stringify.valueAlloc(allocator, bare, .{});
+    defer allocator.free(bareJson);
     try std.testing.expectEqualStrings(
         \\{"name":"Photos","description":"","path":"/a"}
-    , try std.json.Stringify.valueAlloc(allocator, bare, .{}));
+    , bareJson);
 
-    const full = try databases_config_format.databaseEntryToToml(allocator, .{
+    var full = try databases_config_format.databaseEntryToToml(allocator, .{
         .name = "Photos",
         .description = "My photos",
         .path = "/a",
@@ -953,9 +1046,12 @@ test "databaseEntryToToml leaves out every optional key the entry does not have"
         .encryptionKey = "enc",
         .geocodingKey = "geo",
     });
+    defer test_environment.freeBuiltContainers(allocator, &full);
+    const fullJson = try std.json.Stringify.valueAlloc(allocator, full, .{});
+    defer allocator.free(fullJson);
     try std.testing.expectEqualStrings(
         \\{"name":"Photos","description":"My photos","path":"/a","origin":"s3:bucket:/x","s3_key":"s3","encryption_key":"enc","geocoding_key":"geo"}
-    , try std.json.Stringify.valueAlloc(allocator, full, .{}));
+    , fullJson);
 
     // Reading it back gives the same entry, so the two conversions are inverses.
     const roundTripped = databases_config_format.tomlEntryToDatabaseEntry(full);
@@ -977,39 +1073,52 @@ test "getRecentDatabases returns the entries named by the recents in recents ord
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - BETA\n    - gone\n    - alpha\n");
 
-    const recent = try databases_config.getRecentDatabases(allocator, io, try statePath(allocator));
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
 
     try std.testing.expectEqual(@as(usize, 2), recent.len);
     try std.testing.expectEqualStrings("/b", recent[0].path);
     try std.testing.expectEqualStrings("/a", recent[1].path);
 
     // The dropped name is dropped on reading only: state.json still holds it.
-    try std.testing.expectEqual(@as(usize, 3), (try databases_config.getRecentDatabaseNames(allocator, io, try statePath(allocator))).len);
+    const namesPath = try statePath(allocator);
+    defer allocator.free(namesPath);
+    const recentNames = try databases_config.getRecentDatabaseNames(allocator, io, namesPath);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
+    try std.testing.expectEqual(@as(usize, 3), recentNames.len);
 }
 
 test "getRecentDatabases returns at most MAX_RECENT_DATABASES entries" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"d1\"\ndescription = \"\"\npath = \"/1\"\n\n[[databases]]\nname = \"d2\"\ndescription = \"\"\npath = \"/2\"\n\n[[databases]]\nname = \"d3\"\ndescription = \"\"\npath = \"/3\"\n\n[[databases]]\nname = \"d4\"\ndescription = \"\"\npath = \"/4\"\n\n[[databases]]\nname = \"d5\"\ndescription = \"\"\npath = \"/5\"\n\n[[databases]]\nname = \"d6\"\ndescription = \"\"\npath = \"/6\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names: [d1, d2, d3, d4, d5, d6]\n");
 
-    const recent = try databases_config.getRecentDatabases(allocator, io, try statePath(allocator));
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
 
     try std.testing.expectEqual(@as(usize, databases_config.MAX_RECENT_DATABASES), recent.len);
     try std.testing.expectEqualStrings("/1", recent[0].path);
@@ -1020,14 +1129,16 @@ test "getRecentDatabases returns nothing when there is no file" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
 
-    const recent = try databases_config.getRecentDatabases(allocator, io, try statePath(allocator));
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
 
     try std.testing.expectEqual(@as(usize, 0), recent.len);
 }
@@ -1036,36 +1147,43 @@ test "the recents are read from state.json, not from databases.toml" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "recent_database_names = [ \"alpha\" ]\nlast_database = \"/a\"\n\n" ++ ALPHA_AND_BETA_TOML);
 
-    try std.testing.expectEqual(@as(usize, 0), (try databases_config.getRecentDatabases(allocator, io, try statePath(allocator))).len);
-    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, try statePath(allocator))) == null);
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
+    try std.testing.expectEqual(@as(usize, 0), recent.len);
+    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, recentPath)) == null);
 }
 
 test "removeRecentDatabaseName removes only the name from the recents and keeps the entry" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n    - beta\n  last_opened_path: /b\n");
 
-    try databases_config.removeRecentDatabaseName(allocator, io, try statePath(allocator), "ALPHA");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeRecentDatabaseName(allocator, io, state_path, "ALPHA");
 
     const written = try databases_config.loadDatabasesConfig(allocator, io);
+    defer databases_config.deinitDatabasesConfig(allocator, &written);
     try std.testing.expectEqual(@as(usize, 2), written.databases.len);
-    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, writtenToml);
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - beta\n  last_opened_path: /b\n");
 }
 
@@ -1073,18 +1191,25 @@ test "removeRecentDatabaseName leaves the recents alone when the name is not the
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 
-    try databases_config.removeRecentDatabaseName(allocator, io, try statePath(allocator), "missing");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.removeRecentDatabaseName(allocator, io, state_path, "missing");
 
     const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 1), recentNames.len);
     try std.testing.expectEqualStrings("alpha", recentNames[0]);
 }
@@ -1093,19 +1218,26 @@ test "markDatabaseOpened moves the entry's own name to the front without repeati
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"Alpha\"\ndescription = \"\"\npath = \"/a\"\n\n[[databases]]\nname = \"beta\"\ndescription = \"\"\npath = \"/b\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n    - beta\n");
 
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "BETA");
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "alpha");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "BETA");
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "alpha");
 
     const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 2), recentNames.len);
     try std.testing.expectEqualStrings("Alpha", recentNames[0]);
     try std.testing.expectEqualStrings("beta", recentNames[1]);
@@ -1115,18 +1247,25 @@ test "markDatabaseOpened keeps at most MAX_RECENT_DATABASES names, dropping the 
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"d1\"\ndescription = \"\"\npath = \"/1\"\n\n[[databases]]\nname = \"d2\"\ndescription = \"\"\npath = \"/2\"\n\n[[databases]]\nname = \"d3\"\ndescription = \"\"\npath = \"/3\"\n\n[[databases]]\nname = \"d4\"\ndescription = \"\"\npath = \"/4\"\n\n[[databases]]\nname = \"d5\"\ndescription = \"\"\npath = \"/5\"\n\n[[databases]]\nname = \"d6\"\ndescription = \"\"\npath = \"/6\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names: [d1, d2, d3, d4, d5]\n");
 
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "d6");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "d6");
 
     const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 5), recentNames.len);
     try std.testing.expectEqualStrings("d6", recentNames[0]);
     try std.testing.expectEqualStrings("d4", recentNames[4]);
@@ -1136,16 +1275,17 @@ test "markDatabaseOpened does nothing when no entry matches" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "missing");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "missing");
 
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 }
@@ -1154,35 +1294,40 @@ test "markDatabaseOpened leaves the rest of state.json as it was" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "searches:\n  recent:\n    - dogs\nnews:\n  shown_news_ids:\n    - n1\nui:\n  sidebar-collapsed: true\n");
 
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "alpha");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "alpha");
 
     try expectStateMatchesYaml(allocator, io, configDir, "searches:\n  recent:\n    - dogs\nnews:\n  shown_news_ids:\n    - n1\ndatabases:\n  recent_names:\n    - alpha\nui:\n  sidebar-collapsed: true\n");
-    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, writtenToml);
 }
 
 test "getLastDatabase is null when none is recorded and the path when one is" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
-    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, try statePath(allocator))) == null);
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, state_path)) == null);
     try writeState(allocator, io, configDir, "databases:\n  last_opened_path: /some/db\n");
 
-    const last = try databases_config.getLastDatabase(allocator, io, try statePath(allocator));
+    const last = try databases_config.getLastDatabase(allocator, io, state_path);
+    defer if (last) |lastPath| allocator.free(lastPath);
 
     try std.testing.expectEqualStrings("/some/db", last.?);
 }
@@ -1191,42 +1336,48 @@ test "setLastDatabase records the path in state.json, carries the recents throug
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 
-    try databases_config.setLastDatabase(allocator, io, try statePath(allocator), "/a");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.setLastDatabase(allocator, io, state_path, "/a");
 
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n  last_opened_path: /a\n");
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
-    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, try readToml(allocator, io, configDir));
+    const lastAfterSet = try databases_config.getLastDatabase(allocator, io, state_path);
+    defer if (lastAfterSet) |lastPath| allocator.free(lastPath);
+    try std.testing.expectEqualStrings("/a", lastAfterSet.?);
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, writtenToml);
 
-    try databases_config.setLastDatabase(allocator, io, try statePath(allocator), null);
+    try databases_config.setLastDatabase(allocator, io, state_path, null);
 
     // An empty string would send the app looking for a database at an empty path, where an absent key is what
     // "the last database was closed" means on disk.
     try expectStateMatchesYaml(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
-    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, try statePath(allocator))) == null);
+    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, state_path)) == null);
 }
 
 test "clearing the last database when it is the only thing in the section leaves no empty section" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeState(allocator, io, configDir, "gallery:\n  sort: date\ndatabases:\n  last_opened_path: /a\n");
 
-    try databases_config.setLastDatabase(allocator, io, try statePath(allocator), null);
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.setLastDatabase(allocator, io, state_path, null);
 
     try expectStateMatchesYaml(allocator, io, configDir, "gallery:\n  sort: date\n");
 }
@@ -1235,72 +1386,100 @@ test "the last database survives every other edit to either file" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, "[[databases]]\nname = \"alpha\"\ndescription = \"\"\npath = \"/a\"\n");
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n  last_opened_path: /a\n");
 
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
     try databases_config.addDatabaseEntry(allocator, io, .{
         .name = "beta",
         .description = "",
         .path = "/b",
     });
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
+    const lastAfterAdd = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(lastAfterAdd);
+    try std.testing.expectEqualStrings("/a", lastAfterAdd);
 
-    try databases_config.updateDatabaseEntry(allocator, io, try statePath(allocator), "beta", .{
+    try databases_config.updateDatabaseEntry(allocator, io, state_path, "beta", .{
         .name = "gamma",
         .description = "",
         .path = "/b",
     });
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
+    const lastAfterUpdate = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(lastAfterUpdate);
+    try std.testing.expectEqualStrings("/a", lastAfterUpdate);
 
-    try databases_config.markDatabaseOpened(allocator, io, try statePath(allocator), "gamma");
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
+    try databases_config.markDatabaseOpened(allocator, io, state_path, "gamma");
+    const lastAfterOpen = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(lastAfterOpen);
+    try std.testing.expectEqualStrings("/a", lastAfterOpen);
 
-    try databases_config.removeRecentDatabaseName(allocator, io, try statePath(allocator), "alpha");
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
+    try databases_config.removeRecentDatabaseName(allocator, io, state_path, "alpha");
+    const lastAfterRemoveRecent = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(lastAfterRemoveRecent);
+    try std.testing.expectEqualStrings("/a", lastAfterRemoveRecent);
 
-    try databases_config.removeDatabaseEntry(allocator, io, try statePath(allocator), "gamma");
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
-    try std.testing.expectEqual(@as(usize, 0), (try recentNamesInState(allocator, io)).len);
+    try databases_config.removeDatabaseEntry(allocator, io, state_path, "gamma");
+    const lastAfterRemoveEntry = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(lastAfterRemoveEntry);
+    try std.testing.expectEqualStrings("/a", lastAfterRemoveEntry);
+    const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
+    try std.testing.expectEqual(@as(usize, 0), recentNames.len);
 }
 
 test "the last opened database is undefined when state.json names none" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n");
 
-    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, try statePath(allocator))) == null);
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, state_path)) == null);
 }
 
 test "setting the last opened database leaves the databases and recents lists exactly as they were" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - beta\n    - alpha\n");
 
-    try databases_config.setLastDatabase(allocator, io, try statePath(allocator), "/b");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try databases_config.setLastDatabase(allocator, io, state_path, "/b");
 
-    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, try readToml(allocator, io, configDir));
+    const writtenToml = try readToml(allocator, io, configDir);
+    defer allocator.free(writtenToml);
+    try std.testing.expectEqualStrings(ALPHA_AND_BETA_TOML, writtenToml);
     const recentNames = try recentNamesInState(allocator, io);
+    defer {
+        for (recentNames) |recentName| {
+            allocator.free(recentName);
+        }
+        allocator.free(recentNames);
+    }
     try std.testing.expectEqual(@as(usize, 2), recentNames.len);
     try std.testing.expectEqualStrings("beta", recentNames[0]);
     try std.testing.expectEqualStrings("alpha", recentNames[1]);
@@ -1310,31 +1489,39 @@ test "the last opened database is undefined when there is no file at all" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
 
-    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, try statePath(allocator))) == null);
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try std.testing.expect((try databases_config.getLastDatabase(allocator, io, state_path)) == null);
 }
 
 test "a write of the interface's own state keeps the recents and the last database" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const configDir = try useNewConfigDir(allocator, io);
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     try writeToml(allocator, io, configDir, ALPHA_AND_BETA_TOML);
     try writeState(allocator, io, configDir, "databases:\n  recent_names:\n    - alpha\n  last_opened_path: /a\n");
 
-    try node_api.app_state.updateLastFolder(allocator, io, try statePath(allocator), "/photos");
+    const state_path = try statePath(allocator);
+    defer allocator.free(state_path);
+    try node_api.app_state.updateLastFolder(allocator, io, state_path, "/photos");
 
-    try std.testing.expectEqualStrings("alpha", (try databases_config.getRecentDatabases(allocator, io, try statePath(allocator)))[0].name);
-    try std.testing.expectEqualStrings("/a", (try databases_config.getLastDatabase(allocator, io, try statePath(allocator))).?);
+    const recentPath = try statePath(allocator);
+    defer allocator.free(recentPath);
+    const recent = try databases_config.getRecentDatabases(allocator, io, recentPath);
+    defer freeDatabaseEntries(allocator, recent);
+    try std.testing.expectEqualStrings("alpha", recent[0].name);
+    const last = (try databases_config.getLastDatabase(allocator, io, state_path)).?;
+    defer allocator.free(last);
+    try std.testing.expectEqualStrings("/a", last);
 }

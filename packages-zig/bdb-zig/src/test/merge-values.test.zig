@@ -38,10 +38,21 @@ fn fieldTimestamps(allocator: std.mem.Allocator, key: []const u8, timestamp: f64
     return (try objectValue(allocator, &.{property(key, try objectValue(allocator, &.{property("timestamp", numberValue(timestamp))}))})).document;
 }
 
+//
+// Frees the documents a test built for a merge value: the value's document tree and its metadata tree, both with
+// borrowed keys and leaf values.
+//
+fn deinitMergeValue(allocator: std.mem.Allocator, mergeValue: MergeValue) void {
+    if (mergeValue.value == .document) {
+        js_object_builders.deinitDocumentTree(allocator, mergeValue.value.document);
+    }
+    if (mergeValue.metadata.fields) |fields| {
+        js_object_builders.deinitDocumentTree(allocator, fields);
+    }
+}
+
 test "should return value1 when it has newer timestamp and both are primitives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("hello"), 2000);
     const value2 = plain(stringValue("world"), 1000);
 
@@ -52,9 +63,7 @@ test "should return value1 when it has newer timestamp and both are primitives" 
 }
 
 test "should return value2 when it has newer timestamp and both are primitives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("hello"), 1000);
     const value2 = plain(stringValue("world"), 2000);
 
@@ -65,9 +74,7 @@ test "should return value2 when it has newer timestamp and both are primitives" 
 }
 
 test "with equal timestamps the value whose JSON sorts higher wins" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("hello"), 1000);
     const value2 = plain(stringValue("world"), 1000);
 
@@ -78,9 +85,7 @@ test "with equal timestamps the value whose JSON sorts higher wins" {
 }
 
 test "with equal timestamps the same value wins whichever side it is on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const first = plain(stringValue("3bd80331-2254-4f27-b900-7f1d207ec53c"), 1000);
     const second = plain(stringValue("a4989637-cfdb-461b-ac77-16c1130d982a"), 1000);
 
@@ -92,9 +97,7 @@ test "with equal timestamps the same value wins whichever side it is on" {
 }
 
 test "should handle number primitives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(numberValue(42), 2000);
     const value2 = plain(numberValue(100), 1000);
 
@@ -105,9 +108,7 @@ test "should handle number primitives" {
 }
 
 test "should handle boolean primitives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(.{ .boolean = true }, 1000);
     const value2 = plain(.{ .boolean = false }, 2000);
 
@@ -118,9 +119,7 @@ test "should handle boolean primitives" {
 }
 
 test "should handle null as primitive" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(.null, 2000);
     const value2 = plain(stringValue("not null"), 1000);
 
@@ -131,9 +130,7 @@ test "should handle null as primitive" {
 }
 
 test "should handle undefined as primitive" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(.undefined, 2000);
     const value2 = plain(stringValue("defined"), 1000);
 
@@ -145,106 +142,125 @@ test "should handle undefined as primitive" {
 }
 
 test "should merge objects when both are objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) }), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("name", stringValue("Jane")),
         property("age", numberValue(30)),
         property("email", stringValue("jane@example.com")),
-    })));
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
     try std.testing.expectEqual(@as(f64, 1000), result.metadata.timestamp); // Math.min from mergeFields
     try std.testing.expect(result.metadata.fields != null);
 }
 
 test "should return primitive when one side is primitive and other is object" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("string"), 1000);
     const value2 = plain(try objectValue(allocator, &.{property("complex", stringValue("object"))}), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeValues(allocator, value1, value2);
 
     // value1 is primitive, value2 is object (both are primitives or one is primitive)
     // value2 has newer timestamp (2000 > 1000), so value2 wins
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{property("complex", stringValue("object"))})));
+    const expected = try objectValue(allocator, &.{property("complex", stringValue("object"))});
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
     try std.testing.expectEqual(@as(f64, 2000), result.metadata.timestamp);
 }
 
 test "should return primitive when other side is primitive and one is object" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{property("complex", stringValue("object"))}), 2000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(stringValue("string"), 1000);
 
     const result = try mergeValues(allocator, value1, value2);
 
     // value1 has newer timestamp, so it wins (even though it's an object)
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{property("complex", stringValue("object"))})));
+    const expected = try objectValue(allocator, &.{property("complex", stringValue("object"))});
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
     try std.testing.expectEqual(@as(f64, 2000), result.metadata.timestamp);
 }
 
 test "should handle arrays as primitives (winner-takes-all by timestamp)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const value1 = plain(.{ .array = try allocator.dupe(BsonValue, &.{ numberValue(1), numberValue(2), numberValue(3) }) }, 1000);
-    const value2 = plain(.{ .array = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) }) }, 2000);
+    const allocator = std.testing.allocator;
+    const items1 = try allocator.dupe(BsonValue, &.{ numberValue(1), numberValue(2), numberValue(3) });
+    defer allocator.free(items1);
+    const items2 = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) });
+    defer allocator.free(items2);
+    const value1 = plain(.{ .array = items1 }, 1000);
+    const value2 = plain(.{ .array = items2 }, 2000);
 
     // Arrays are treated as primitives: the newer timestamp wins entirely
     const result = try mergeValues(allocator, value1, value2);
 
-    try std.testing.expect(toEqual(result.value, .{ .array = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) }) }));
+    const expectedItems = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) });
+    defer allocator.free(expectedItems);
+    try std.testing.expect(toEqual(result.value, .{ .array = expectedItems }));
     try std.testing.expectEqual(@as(f64, 2000), result.metadata.timestamp);
 }
 
 test "should preserve array type when merging labels fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const value1 = plain(.{ .array = try allocator.dupe(BsonValue, &.{stringValue("starred")}) }, 1000);
-    const value2 = plain(.{ .array = try allocator.dupe(BsonValue, &.{stringValue("starred")}) }, 2000);
+    const allocator = std.testing.allocator;
+    const items1 = try allocator.dupe(BsonValue, &.{stringValue("starred")});
+    defer allocator.free(items1);
+    const items2 = try allocator.dupe(BsonValue, &.{stringValue("starred")});
+    defer allocator.free(items2);
+    const value1 = plain(.{ .array = items1 }, 1000);
+    const value2 = plain(.{ .array = items2 }, 2000);
 
     const result = try mergeValues(allocator, value1, value2);
 
     // Result must remain an array, not become a plain object with numeric keys
     try std.testing.expect(result.value == .array);
-    try std.testing.expect(toEqual(result.value, .{ .array = try allocator.dupe(BsonValue, &.{stringValue("starred")}) }));
+    const expectedItems = try allocator.dupe(BsonValue, &.{stringValue("starred")});
+    defer allocator.free(expectedItems);
+    try std.testing.expect(toEqual(result.value, .{ .array = expectedItems }));
 }
 
 test "should handle empty objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{}), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{}), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{})));
+    const expectedValue = try objectValue(allocator, &.{});
+    defer js_object_builders.deinitDocumentTree(allocator, expectedValue.document);
+    const expectedFields = try objectValue(allocator, &.{});
+    defer js_object_builders.deinitDocumentTree(allocator, expectedFields.document);
+    try std.testing.expect(toEqual(result.value, expectedValue));
     try std.testing.expectEqual(@as(f64, 1000), result.metadata.timestamp);
-    try std.testing.expect(toEqual(.{ .document = result.metadata.fields.? }, try objectValue(allocator, &.{})));
+    try std.testing.expect(toEqual(.{ .document = result.metadata.fields.? }, expectedFields));
 }
 
 test "should merge deeply nested objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{property("level1", try objectValue(allocator, &.{
         property("level2", try objectValue(allocator, &.{property("value", stringValue("deep1"))})),
     }))}), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{property("level1", try objectValue(allocator, &.{
         property("level2", try objectValue(allocator, &.{ property("value", stringValue("deep2")), property("other", stringValue("field")) })),
     }))}), 2000);
+    defer deinitMergeValue(allocator, value2);
 
-    const result = try mergeValues(allocator, value1, value2);
+    var result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     const level2 = result.value.document.get("level1").?.document.get("level2").?;
     try std.testing.expect(level2.document.get("value").?.eql(stringValue("deep2")));
@@ -253,9 +269,7 @@ test "should merge deeply nested objects" {
 }
 
 test "should handle primitive string vs number" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("text"), 2000);
     const value2 = plain(numberValue(123), 1000);
 
@@ -266,9 +280,7 @@ test "should handle primitive string vs number" {
 }
 
 test "should handle primitive boolean vs string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(.{ .boolean = true }, 1000);
     const value2 = plain(stringValue("false"), 2000);
 
@@ -279,9 +291,7 @@ test "should handle primitive boolean vs string" {
 }
 
 test "should merge objects with nested primitives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1: MergeValue = .{
         .value = try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }),
         .metadata = .{
@@ -289,6 +299,7 @@ test "should merge objects with nested primitives" {
             .fields = try fieldTimestamps(allocator, "name", 1500),
         },
     };
+    defer deinitMergeValue(allocator, value1);
     const value2: MergeValue = .{
         .value = try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("age", numberValue(25)) }),
         .metadata = .{
@@ -296,8 +307,10 @@ test "should merge objects with nested primitives" {
             .fields = try fieldTimestamps(allocator, "age", 1800),
         },
     };
+    defer deinitMergeValue(allocator, value2);
 
-    const result = try mergeValues(allocator, value1, value2);
+    var result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // value1.name has explicit timestamp 1500, value2.name uses root timestamp 2000
     // value2.name wins (2000 > 1500)
@@ -308,24 +321,21 @@ test "should merge objects with nested primitives" {
 }
 
 test "should handle Date objects as objects (not primitives)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // new Date('2023-01-01') and new Date('2023-12-31').
     const value1 = plain(.{ .date = 1672531200000 }, 1000);
     const value2 = plain(.{ .date = 1703980800000 }, 2000);
 
     // Date objects are objects (not primitives), so they should be merged
     const result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     try std.testing.expect(result.value != .undefined);
     try std.testing.expect(result.metadata.fields != null);
 }
 
 test "should handle mixed primitive types with equal timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(numberValue(42), 1000);
     const value2 = plain(stringValue("forty-two"), 1000);
 
@@ -337,13 +347,14 @@ test "should handle mixed primitive types with equal timestamps" {
 }
 
 test "should handle object with null nested value vs object with defined nested value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{property("field", .null)}), 2000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{property("field", stringValue("value"))}), 1000);
+    defer deinitMergeValue(allocator, value2);
 
-    const result = try mergeValues(allocator, value1, value2);
+    var result = try mergeValues(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // Both are objects, so merge fields
     // value1.field has timestamp 2000, value2.field has timestamp 1000
@@ -352,9 +363,7 @@ test "should handle object with null nested value vs object with defined nested 
 }
 
 test "should handle very large timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const maxSafeInteger: f64 = 9007199254740991;
     const value1 = plain(stringValue("value1"), maxSafeInteger);
     const value2 = plain(stringValue("value2"), maxSafeInteger - 1);
@@ -366,9 +375,7 @@ test "should handle very large timestamps" {
 }
 
 test "should handle zero timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("value1"), 0);
     const value2 = plain(stringValue("value2"), 1);
 
@@ -379,9 +386,7 @@ test "should handle zero timestamps" {
 }
 
 test "should handle negative timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(stringValue("value1"), -100);
     const value2 = plain(stringValue("value2"), -200);
 
@@ -397,9 +402,7 @@ test "should handle negative timestamps" {
 // all, went on passing.
 
 test "an absent value loses to a present one whichever side it is on and whatever the timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const absentIsNewer = try mergeValues(allocator, plain(.undefined, 9000), plain(stringValue("present"), 1000));
     try std.testing.expect(absentIsNewer.value.eql(stringValue("present")));
@@ -409,9 +412,7 @@ test "an absent value loses to a present one whichever side it is on and whateve
 }
 
 test "an empty string is a value rather than an absence, so it competes on its timestamp" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const emptyIsNewer = try mergeValues(allocator, plain(stringValue(""), 9000), plain(stringValue("present"), 1000));
     try std.testing.expect(emptyIsNewer.value.eql(stringValue("")));

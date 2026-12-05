@@ -19,6 +19,7 @@ const media_file_database = node_api.media_file_database;
 //
 fn makePartialCopy(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: *DatabaseFixture, origin: ?[]const u8) !void {
     var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    defer filesTree.deinit(allocator);
     var metadata = filesTree.databaseMetadata orelse try media_file_database.emptyDatabaseMetadata(allocator);
     try metadata.put(allocator, "isPartial", .{ .boolean = true });
     filesTree.databaseMetadata = metadata;
@@ -32,9 +33,7 @@ fn makePartialCopy(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture:
 
 test "isDatabasePartial is false for a full database" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -48,9 +47,7 @@ test "isDatabasePartial is false for a full database" {
 
 test "isDatabasePartial is true when the files tree says the database is a partial copy" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -65,9 +62,7 @@ test "isDatabasePartial is true when the files tree says the database is a parti
 
 test "isDatabasePartial is false where there is no database" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -77,14 +72,13 @@ test "isDatabasePartial is false where there is no database" {
     defer fixture.deinit(io, log);
 
     const nowhere = try std.fs.path.join(allocator, &.{ fixture.dir, "not-a-database" });
+    defer allocator.free(nowhere);
     try std.testing.expect(!try media_file_database.isDatabasePartial(allocator, io, log, "", nowhere, null, null));
 }
 
 test "createLazyDatabaseStorage returns the plain storage of a database with no origin" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -94,18 +88,20 @@ test "createLazyDatabaseStorage returns the plain storage of a database with no 
     defer fixture.deinit(io, log);
     try makePartialCopy(allocator, io, log, &fixture, null);
 
-    const lazy = try media_file_database.createLazyDatabaseStorage(allocator, io, log, "", fixture.dir, null, null, null);
+    var lazy = try media_file_database.createLazyDatabaseStorageOwned(allocator, io, log, "", fixture.dir, null, null, null);
+    defer lazy.deinit(allocator);
 
     // It reads the database, and a file that is not there is not there.
-    try std.testing.expect((try node_api.tree.loadMerkleTree(allocator, io, log, lazy)) != null);
-    try std.testing.expect(try lazy.read(allocator, io, log, "thumb/only-at-origin") == null);
+    var tree = (try node_api.tree.loadMerkleTree(allocator, io, log, lazy.storage)).?;
+    defer tree.deinit(allocator);
+    const missing = try lazy.storage.read(allocator, io, log, "thumb/only-at-origin");
+    defer if (missing) |bytes| allocator.free(bytes);
+    try std.testing.expect(missing == null);
 }
 
 test "createLazyDatabaseStorage returns the plain storage of a full database that names an origin" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -113,7 +109,9 @@ test "createLazyDatabaseStorage returns the plain storage of a full database tha
     var origin: DatabaseFixture = undefined;
     try origin.init(allocator, io, log, "lazy-full-origin");
     defer origin.deinit(io, log);
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ origin.dir, "thumb", "only-at-origin" }), "from the origin");
+    const originThumbPath = try std.fs.path.join(allocator, &.{ origin.dir, "thumb", "only-at-origin" });
+    defer allocator.free(originThumbPath);
+    try test_files.writeFile(io, originThumbPath, "from the origin");
     var fixture: DatabaseFixture = undefined;
     try fixture.init(allocator, io, log, "lazy-full");
     defer fixture.deinit(io, log);
@@ -121,16 +119,17 @@ test "createLazyDatabaseStorage returns the plain storage of a full database tha
         .origin = origin.dir,
     });
 
-    const lazy = try media_file_database.createLazyDatabaseStorage(allocator, io, log, "", fixture.dir, null, null, null);
+    var lazy = try media_file_database.createLazyDatabaseStorageOwned(allocator, io, log, "", fixture.dir, null, null, null);
+    defer lazy.deinit(allocator);
 
-    try std.testing.expect(try lazy.read(allocator, io, log, "thumb/only-at-origin") == null);
+    const missing = try lazy.storage.read(allocator, io, log, "thumb/only-at-origin");
+    defer if (missing) |bytes| allocator.free(bytes);
+    try std.testing.expect(missing == null);
 }
 
 test "createLazyDatabaseStorage fetches a file a partial copy does not hold from its origin" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -138,14 +137,18 @@ test "createLazyDatabaseStorage fetches a file a partial copy does not hold from
     var origin: DatabaseFixture = undefined;
     try origin.init(allocator, io, log, "lazy-partial-origin");
     defer origin.deinit(io, log);
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ origin.dir, "thumb", "only-at-origin" }), "from the origin");
+    const originThumbPath = try std.fs.path.join(allocator, &.{ origin.dir, "thumb", "only-at-origin" });
+    defer allocator.free(originThumbPath);
+    try test_files.writeFile(io, originThumbPath, "from the origin");
     var fixture: DatabaseFixture = undefined;
     try fixture.init(allocator, io, log, "lazy-partial");
     defer fixture.deinit(io, log);
     try makePartialCopy(allocator, io, log, &fixture, origin.dir);
 
-    const lazy = try media_file_database.createLazyDatabaseStorage(allocator, io, log, "", fixture.dir, null, null, null);
+    var lazy = try media_file_database.createLazyDatabaseStorageOwned(allocator, io, log, "", fixture.dir, null, null, null);
+    defer lazy.deinit(allocator);
 
-    const fetched = (try lazy.read(allocator, io, log, "thumb/only-at-origin")).?;
+    const fetched = (try lazy.storage.read(allocator, io, log, "thumb/only-at-origin")).?;
+    defer allocator.free(fetched);
     try std.testing.expectEqualStrings("from the origin", fetched);
 }

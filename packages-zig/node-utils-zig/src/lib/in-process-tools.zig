@@ -16,7 +16,8 @@ pub const ToolOutput = struct {
     // The exit code; 0 is success.
     exit_code: i32,
 
-    // What the tool printed.
+    // What the tool printed. A non-empty output is allocated with the allocator the runner was given, so the caller owns it
+    // (runTool frees it when the tool fails). An empty output may be a literal.
     output: []const u8,
 };
 
@@ -24,7 +25,7 @@ pub const ToolOutput = struct {
 // What a tool run with runTool or runToolLogged printed.
 //
 pub const ToolResult = struct {
-    // Everything the tool printed, which is all the runner reports.
+    // Everything the tool printed, which is all the runner reports. The caller owns it when it is not empty.
     stdout: []const u8,
 
     // Always empty: the runner reports what the tool printed as one text, which is in stdout.
@@ -59,6 +60,7 @@ pub const InProcessRunner = struct {
 //
 fn describeCommand(allocator: std.mem.Allocator, tool: []const u8, arguments: []const []const u8) ![]const u8 {
     var description: std.ArrayList(u8) = .empty;
+    errdefer description.deinit(allocator);
     try description.appendSlice(allocator, tool);
     for (arguments) |argument| {
         try description.append(allocator, ' ');
@@ -75,7 +77,10 @@ fn describeCommand(allocator: std.mem.Allocator, tool: []const u8, arguments: []
 pub fn runTool(allocator: std.mem.Allocator, io: std.Io, log: ILog, runner: InProcessRunner, tool: []const u8, arguments: []const []const u8) !ToolResult {
     const result = try runner.run(runner.context, io, log, allocator, tool, arguments);
     if (result.exit_code != 0) {
-        return errors.throwError("Command failed: {s}\n{s}", .{ try describeCommand(allocator, tool, arguments), result.output });
+        defer if (result.output.len > 0) allocator.free(result.output);
+        const description = try describeCommand(allocator, tool, arguments);
+        defer allocator.free(description);
+        return errors.throwError("Command failed: {s}\n{s}", .{ description, result.output });
     }
     return .{
         .stdout = result.output,
@@ -88,9 +93,15 @@ pub fn runTool(allocator: std.mem.Allocator, io: std.Io, log: ILog, runner: InPr
 //
 pub fn runToolLogged(allocator: std.mem.Allocator, io: std.Io, log: ILog, runner: InProcessRunner, tool: []const u8, arguments: []const []const u8, validate: ?IValidate) !ToolResult {
     const description = try describeCommand(allocator, tool, arguments);
-    log.verbose(try std.fmt.allocPrint(allocator, "Executing {s} with command: \"{s}\"", .{ tool, description }));
+    defer allocator.free(description);
+
+    const executingMessage = try std.fmt.allocPrint(allocator, "Executing {s} with command: \"{s}\"", .{ tool, description });
+    defer allocator.free(executingMessage);
+    log.verbose(executingMessage);
+
     return runToolLoggedInner(allocator, io, log, runner, tool, arguments, description, validate) catch |err| {
         const msg = try std.fmt.allocPrint(allocator, "Failed to execute command: {s}", .{description});
+        defer allocator.free(msg);
         log.exception(msg, err);
         return errors.throwError("{s}", .{msg});
     };
@@ -105,13 +116,19 @@ fn runToolLoggedInner(allocator: std.mem.Allocator, io: std.Io, log: ILog, runne
     if (validate) |check| {
         const validationFailedReason = try check.function(check.context, allocator, io);
         if (validationFailedReason) |reason| {
+            defer if (result.stdout.len > 0) allocator.free(result.stdout);
             const msg = try std.fmt.allocPrint(allocator, "Validation failed for command: {s}\nReason: {s}", .{ description, reason });
+            defer allocator.free(msg);
             log.err(msg);
-            log.info(try std.fmt.allocPrint(allocator, "===\nCommand: {s}\nCommand stdout:\n{s}\nCommand stderr:\n{s}\n===", .{
+
+            const details = try std.fmt.allocPrint(allocator, "===\nCommand: {s}\nCommand stdout:\n{s}\nCommand stderr:\n{s}\n===", .{
                 description,
                 if (result.stdout.len > 0) result.stdout else "No output",
                 if (result.stderr.len > 0) result.stderr else "No error",
-            }));
+            });
+            defer allocator.free(details);
+            log.info(details);
+
             return errors.throwError("{s}", .{msg});
         }
     }

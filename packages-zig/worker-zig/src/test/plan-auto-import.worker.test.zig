@@ -62,7 +62,7 @@ fn writeSettingsFile(sandbox: *Sandbox, log: ILog, enabled: bool, defaultDatabas
             .text = sourcesJson,
         },
     };
-    const settingsJson = try json.stringify(allocator, settings);
+    const settingsJson = try std.json.Stringify.valueAlloc(allocator, settings, .{ .emit_null_optional_fields = false });
     config.autoImport = .{
         .settings = try api.auto_import_settings.normaliseAutoImportSettings(allocator, try sandbox.json(settingsJson)),
         .defaultDatabasePath = defaultDatabasePath,

@@ -38,18 +38,17 @@ const IPipeReaderOrder = struct {
 fn readPipeSlowly(orders: *MessageQueue, results: *MessageQueue) void {
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
-    var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    const allocator = std.testing.allocator;
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
     const io = threaded.io();
-    const order = thread_messages.take(IPipeReaderOrder, orders, io, arena) catch |err| {
+    const order = thread_messages.take(IPipeReaderOrder, orders, io, allocator) catch |err| {
         std.debug.panic("The reader got no order: {s}", .{@errorName(err)});
     };
+    defer order.deinit();
     const readEnd: std.Io.File = .{
-        .handle = @ptrFromInt(order.handle),
+        .handle = @ptrFromInt(order.value.handle),
         .flags = .{
             .nonblocking = false,
         },
@@ -66,7 +65,7 @@ fn readPipeSlowly(orders: *MessageQueue, results: *MessageQueue) void {
     else |err| {
         result.readError = @errorName(err);
     }
-    thread_messages.post(results, io, arena, result) catch @panic("out of memory posting the reader's result");
+    thread_messages.post(results, io, allocator, result) catch @panic("out of memory posting the reader's result");
 }
 
 test "the standard streams are the process's own handles" {
@@ -129,13 +128,11 @@ test "a slow reader of an asynchronous pipe gets every byte written to it" {
     });
     try std.testing.expect(writeEnd.flags.nonblocking);
 
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var orders = MessageQueue.init();
     defer orders.deinit();
     var results = MessageQueue.init();
     defer results.deinit();
-    try thread_messages.post(&orders, io, arena.allocator(), IPipeReaderOrder{
+    try thread_messages.post(&orders, io, std.testing.allocator, IPipeReaderOrder{
         .handle = @intFromPtr(readEnd.handle),
     });
     const reader = try std.Thread.spawn(.{}, readPipeSlowly, .{
@@ -152,7 +149,9 @@ test "a slow reader of an asynchronous pipe gets every byte written to it" {
     const flushResult = fileWriter.interface.flush();
     windows.CloseHandle(writeEnd.handle);
     reader.join();
-    const result = try thread_messages.take(IPipeReaderResult, &results, io, arena.allocator());
+    const parsed_result = try thread_messages.take(IPipeReaderResult, &results, io, std.testing.allocator);
+    defer parsed_result.deinit();
+    const result = parsed_result.value;
 
     try writeResult;
     try flushResult;

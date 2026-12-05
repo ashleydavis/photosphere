@@ -26,10 +26,9 @@ const RecordingRunner = struct {
         self.tool = tool;
         self.arguments = arguments;
         self.calls += 1;
-        _ = allocator;
         return .{
             .exit_code = self.exit_code,
-            .output = self.output,
+            .output = try allocator.dupe(u8, self.output),
         };
     }
 
@@ -55,12 +54,11 @@ test "runTool passes the tool and the arguments to the runner unchanged and retu
     // The goal is to show that no argument is quoted, split or changed on its way to the runner. The method is to pass arguments
     // holding a space, `$`, a backtick and `"` to a recording runner and compare what it was given byte for byte.
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var runner = newRunner(0, "800 600");
     const arguments = [_][]const u8{ "identify", "-format", "%w %h", "a $b `c` \"d\".jpg" };
 
-    const result = try in_process_tools.runTool(arena.allocator(), std.testing.io, log, runner.runner(), "magick", &arguments);
+    const result = try in_process_tools.runTool(std.testing.allocator, std.testing.io, log, runner.runner(), "magick", &arguments);
+    defer std.testing.allocator.free(result.stdout);
     try std.testing.expectEqualStrings("800 600", result.stdout);
     try std.testing.expectEqual(@as(u32, 1), runner.calls);
     try std.testing.expectEqualStrings("magick", runner.tool);
@@ -74,11 +72,9 @@ test "runTool fails with the tool, its arguments and the output when the tool en
     // The goal is to show that a failing tool is reported loudly with what was run and what it printed. The method is a runner
     // that exits with 1 and a check of the error message.
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var runner = newRunner(1, "no decode delegate");
 
-    try std.testing.expectError(error.Thrown, in_process_tools.runTool(arena.allocator(), std.testing.io, log, runner.runner(), "magick", &.{ "x.heic", "-resize", "10x10", "y.jpg" }));
+    try std.testing.expectError(error.Thrown, in_process_tools.runTool(std.testing.allocator, std.testing.io, log, runner.runner(), "magick", &.{ "x.heic", "-resize", "10x10", "y.jpg" }));
     try std.testing.expectEqualStrings("Command failed: magick x.heic -resize 10x10 y.jpg\nno decode delegate", utils.errors.lastErrorMessage());
 }
 
@@ -101,11 +97,10 @@ test "runToolLogged logs the command at verbose and returns the output when the 
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var runner = newRunner(0, "800 600");
 
-    const result = try in_process_tools.runToolLogged(arena.allocator(), std.testing.io, memory.log, runner.runner(), "magick", &.{ "identify", "-format", "%w %h", "a.jpg" }, null);
+    const result = try in_process_tools.runToolLogged(std.testing.allocator, std.testing.io, memory.log, runner.runner(), "magick", &.{ "identify", "-format", "%w %h", "a.jpg" }, null);
+    defer std.testing.allocator.free(result.stdout);
     try std.testing.expectEqualStrings("800 600", result.stdout);
     try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Executing magick with command: \"magick identify -format %w %h a.jpg\"") != null);
 }
@@ -119,13 +114,11 @@ test "runToolLogged reports a failed validation as a failure to execute the comm
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var runner = newRunner(0, "");
     var unused: u8 = 0;
     const description = "magick a.jpg b.jpg";
 
-    try std.testing.expectError(error.Thrown, in_process_tools.runToolLogged(arena.allocator(), std.testing.io, memory.log, runner.runner(), "magick", &.{ "a.jpg", "b.jpg" }, .{
+    try std.testing.expectError(error.Thrown, in_process_tools.runToolLogged(std.testing.allocator, std.testing.io, memory.log, runner.runner(), "magick", &.{ "a.jpg", "b.jpg" }, .{
         .context = &unused,
         .function = failValidation,
     }));
@@ -142,12 +135,10 @@ test "runToolLogged reports a tool that fails as a failure to execute the comman
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var runner = newRunner(1, "no decode delegate");
     const description = "magick x.heic y.jpg";
 
-    try std.testing.expectError(error.Thrown, in_process_tools.runToolLogged(arena.allocator(), std.testing.io, memory.log, runner.runner(), "magick", &.{ "x.heic", "y.jpg" }, null));
+    try std.testing.expectError(error.Thrown, in_process_tools.runToolLogged(std.testing.allocator, std.testing.io, memory.log, runner.runner(), "magick", &.{ "x.heic", "y.jpg" }, null));
     try std.testing.expectEqualStrings("Failed to execute command: " ++ description, utils.errors.lastErrorMessage());
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to execute command: " ++ description) != null);
 }

@@ -91,10 +91,14 @@ pub const TransformStream = struct {
         transform_function: *const fn (stream: *TransformStream, chunk: []const u8) anyerror!void,
         flush_function: *const fn (stream: *TransformStream) anyerror!void,
     ) !TransformStream {
+        const buffer = try allocator.alloc(u8, reader_buffer_length);
+        errdefer allocator.free(buffer);
+        const chunk = try allocator.alloc(u8, chunk_length);
+        errdefer allocator.free(chunk);
         return TransformStream{
             .interface = .{
                 .vtable = &.{ .stream = streamFunction },
-                .buffer = try allocator.alloc(u8, reader_buffer_length),
+                .buffer = buffer,
                 .seek = 0,
                 .end = 0,
             },
@@ -102,12 +106,21 @@ pub const TransformStream = struct {
             .allocator = allocator,
             .pending = .empty,
             .pending_offset = 0,
-            .chunk = try allocator.alloc(u8, chunk_length),
+            .chunk = chunk,
             .finished = false,
             .err = null,
             .transform_function = transform_function,
             .flush_function = flush_function,
         };
+    }
+
+    //
+    // Frees the buffers the stream owns.
+    //
+    pub fn deinit(self: *TransformStream) void {
+        self.allocator.free(self.interface.buffer);
+        self.allocator.free(self.chunk);
+        self.pending.deinit(self.allocator);
     }
 
     //
@@ -201,12 +214,22 @@ pub const EncryptionStream = struct {
     }
 
     //
+    // Frees the stream and everything it owns.
+    //
+    pub fn destroy(self: *EncryptionStream, allocator: std.mem.Allocator) void {
+        self.cipher.deinit();
+        self.transform.deinit();
+        allocator.destroy(self);
+    }
+
+    //
     // Writes the header, the wrapped key and the iv, once, refusing a key the readers could not
     // slice back out. Both entry points below have to do it, because a stream that is flushed with
     // nothing written still produces a file.
     //
     fn sendHeader(self: *EncryptionStream, stream: *TransformStream) !void {
         const encryptedKey = try crypto.publicEncrypt(stream.allocator, self.io, self.publicKey, &self.key);
+        defer stream.allocator.free(encryptedKey);
         try requireWrappableKey(encryptedKey.len);
         try stream.push(&self.header);
         try stream.push(encryptedKey);
@@ -244,11 +267,13 @@ pub const EncryptionStream = struct {
 //
 pub fn createEncryptionStream(allocator: std.mem.Allocator, io: std.Io, publicKey: *const crypto.PublicKey, inputStream: *std.Io.Reader) !*EncryptionStream {
     const self = try allocator.create(EncryptionStream);
+    errdefer allocator.destroy(self);
     self.io = io;
     self.publicKey = publicKey;
     crypto.randomBytes(io, &self.key);
     crypto.randomBytes(io, &self.iv);
     self.cipher = try crypto.createCipheriv("aes-256-cbc", &self.key, &self.iv);
+    errdefer self.cipher.deinit();
     const keyHash = try hashPublicKey(allocator, publicKey);
 
     @memcpy(self.header[0..4], ENCRYPTION_TAG);
@@ -289,6 +314,17 @@ pub const DecryptionStream = struct {
     //
     pub fn reader(self: *DecryptionStream) *std.Io.Reader {
         return &self.transform.interface;
+    }
+
+    //
+    // Frees the stream and everything it owns.
+    //
+    pub fn destroy(self: *DecryptionStream, allocator: std.mem.Allocator) void {
+        if (self.decipher) |*decipher| {
+            decipher.deinit();
+        }
+        self.transform.deinit();
+        allocator.destroy(self);
     }
 
     //
@@ -340,6 +376,7 @@ pub const DecryptionStream = struct {
                     }
                     break :legacy false;
                 };
+                defer allocator.free(key);
                 self.decipher = crypto.createDecipheriv("aes-256-cbc", key, iv) catch {
                     break :legacy false;
                 };
@@ -390,6 +427,7 @@ pub const DecryptionStream = struct {
         const encryptedKey = self.headerBuffer[NEW_FORMAT_HEADER_LENGTH .. NEW_FORMAT_HEADER_LENGTH + 512];
         const iv = self.headerBuffer[NEW_FORMAT_HEADER_LENGTH + 512 .. NEW_FORMAT_HEADER_LENGTH + 512 + 16];
         const symKey = try crypto.privateDecrypt(allocator, privateKey, encryptedKey);
+        defer allocator.free(symKey);
         self.decipher = try crypto.createDecipheriv("aes-256-cbc", symKey, iv);
         if (remainder.len > 0) {
             try self.decipher.?.updateInto(allocator, &stream.pending, remainder);
@@ -420,6 +458,7 @@ pub const DecryptionStream = struct {
 //
 pub fn createDecryptionStream(allocator: std.mem.Allocator, privateKeyMap: *const IPrivateKeyMap, inputStream: *std.Io.Reader) !*DecryptionStream {
     const self = try allocator.create(DecryptionStream);
+    errdefer allocator.destroy(self);
     self.privateKeyMap = privateKeyMap;
     self.decipher = null;
     self.passThrough = false;

@@ -31,8 +31,9 @@ pub const ICheckCommandOptions = struct {
 //
 // Writes the progress line to the log.
 //
-fn onProgress(_: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+fn onProgress(_: ?*anyopaque, allocator: std.mem.Allocator, log: ILog, currentlyScanning: ?[]const u8, summary: *const IAddSummary) void {
+    // The arena holds every piece of the progress line and frees them when the callback returns.
+    var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const message = buildProgressMessage(arena.allocator(), currentlyScanning, summary) catch |err| {
         log.exception("Failed to write the progress message", err);
@@ -101,37 +102,69 @@ pub fn checkCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context
     clearProgressMessage(log); // Flush the progress message.
 
     const totalChecked = addSummary.filesAdded + addSummary.filesAlreadyAdded + addSummary.filesIgnored;
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "Checked {d} files.\n", .{totalChecked})));
+    const message_105_1 = try std.fmt.allocPrint(allocator, "Checked {d} files.\n", .{totalChecked});
+    defer allocator.free(message_105_1);
+    const message_105_2 = try pc.green(allocator, message_105_1);
+    defer allocator.free(message_105_2);
+    log.info(message_105_2);
 
-    log.info(try pc.bold(allocator, "Summary:"));
-    log.info(try std.fmt.allocPrint(allocator, "Files considered: {d}", .{addSummary.filesProcessed}));
-    log.info(try std.fmt.allocPrint(allocator, "Files to add:     {d}", .{addSummary.filesAdded}));
-    log.info(try std.fmt.allocPrint(allocator, "Files ignored:    {d}", .{addSummary.filesIgnored}));
-    log.info(try std.fmt.allocPrint(allocator, "Files failed:     {d}", .{addSummary.filesFailed}));
-    log.info(try std.fmt.allocPrint(allocator, "Already added:    {d}", .{addSummary.filesAlreadyAdded}));
+    const message_107_1 = try pc.bold(allocator, "Summary:");
+    defer allocator.free(message_107_1);
+    log.info(message_107_1);
+    const message_108_1 = try std.fmt.allocPrint(allocator, "Files considered: {d}", .{addSummary.filesProcessed});
+    defer allocator.free(message_108_1);
+    log.info(message_108_1);
+    const message_109_1 = try std.fmt.allocPrint(allocator, "Files to add:     {d}", .{addSummary.filesAdded});
+    defer allocator.free(message_109_1);
+    log.info(message_109_1);
+    const message_110_1 = try std.fmt.allocPrint(allocator, "Files ignored:    {d}", .{addSummary.filesIgnored});
+    defer allocator.free(message_110_1);
+    log.info(message_110_1);
+    const message_111_1 = try std.fmt.allocPrint(allocator, "Files failed:     {d}", .{addSummary.filesFailed});
+    defer allocator.free(message_111_1);
+    log.info(message_111_1);
+    const message_112_1 = try std.fmt.allocPrint(allocator, "Already added:    {d}", .{addSummary.filesAlreadyAdded});
+    defer allocator.free(message_112_1);
+    log.info(message_112_1);
 
     // If there were failures, tell the user to check the log file
     if (addSummary.filesFailed > 0) {
         if (log.logFilePath()) |logFilePath| {
             log.info("");
-            log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  {d} file{s} failed. Check the log file for details:", .{ addSummary.filesFailed, if (addSummary.filesFailed == 1) "" else "s" })));
-            log.info(try std.fmt.allocPrint(allocator, "    {s}", .{try pc.cyan(allocator, logFilePath)}));
+            const message_118_1 = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  {d} file{s} failed. Check the log file for details:", .{ addSummary.filesFailed, if (addSummary.filesFailed == 1) "" else "s" });
+            defer allocator.free(message_118_1);
+            const message_118_2 = try pc.yellow(allocator, message_118_1);
+            defer allocator.free(message_118_2);
+            log.info(message_118_2);
+            const message_119_1 = try pc.cyan(allocator, logFilePath);
+            defer allocator.free(message_119_1);
+            const message_119_2 = try std.fmt.allocPrint(allocator, "    {s}", .{message_119_1});
+            defer allocator.free(message_119_2);
+            log.info(message_119_2);
         }
     }
 
     // Show follow-up commands
     log.info("");
-    log.info(try pc.bold(allocator, "Next steps:"));
+    const message_125_1 = try pc.bold(allocator, "Next steps:");
+    defer allocator.free(message_125_1);
+    log.info(message_125_1);
     if (addSummary.filesAdded > 0) {
         log.info("    # Add the new files found to your database");
-        log.info(try std.fmt.allocPrint(allocator, "    psi add <paths> --db {s}", .{databaseDir}));
+        const message_128_1 = try std.fmt.allocPrint(allocator, "    psi add <paths> --db {s}", .{databaseDir});
+        defer allocator.free(message_128_1);
+        log.info(message_128_1);
         log.info("");
     }
     log.info("    # Verify the integrity of all files in the database");
-    log.info(try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{databaseDir}));
+    const message_132_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{databaseDir});
+    defer allocator.free(message_132_1);
+    log.info(message_132_1);
     log.info("");
     log.info("    # View database summary and statistics");
-    log.info(try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{databaseDir}));
+    const message_135_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{databaseDir});
+    defer allocator.free(message_135_1);
+    log.info(message_135_1);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

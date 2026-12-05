@@ -540,8 +540,13 @@ pub const MAIN_EXAMPLES = [_]ICommandExample{
 //
 pub fn formatExamplesForHelp(allocator: std.mem.Allocator, examples: []const ICommandExample) ![]const u8 {
     var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(allocator);
+    defer for (lines.items) |line| {
+        allocator.free(line);
+    };
     for (examples) |example| {
         var line: std.ArrayList(u8) = .empty;
+        errdefer line.deinit(allocator);
         try line.appendSlice(allocator, "  ");
         try line.appendSlice(allocator, example.command);
         const length = commander.jsLength(example.command);
@@ -550,7 +555,7 @@ pub fn formatExamplesForHelp(allocator: std.mem.Allocator, examples: []const ICo
         }
         try line.append(allocator, ' ');
         try line.appendSlice(allocator, example.description);
-        try lines.append(allocator, line.items);
+        try lines.append(allocator, try line.toOwnedSlice(allocator));
     }
     return std.mem.join(allocator, "\n", lines.items);
 }
@@ -562,10 +567,13 @@ pub fn getCommandExamplesHelp(allocator: std.mem.Allocator, commandName: []const
     for (COMMAND_EXAMPLES) |entry| {
         if (std.mem.eql(u8, entry.commandName, commandName)) {
             if (entry.examples.len == 0) {
-                return "";
+                // The command owns every help text it adds, so even the empty text is an allocation it frees.
+                return allocator.dupe(u8, "");
             }
-            return std.fmt.allocPrint(allocator, "\nExamples:\n{s}", .{try formatExamplesForHelp(allocator, entry.examples)});
+            const formatted = try formatExamplesForHelp(allocator, entry.examples);
+            defer allocator.free(formatted);
+            return std.fmt.allocPrint(allocator, "\nExamples:\n{s}", .{formatted});
         }
     }
-    return "";
+    return allocator.dupe(u8, "");
 }

@@ -9,7 +9,11 @@ const S_BAR_END = common.S_BAR_END;
 //
 pub fn cancel(allocator: std.mem.Allocator, io: std.Io, message: []const u8, opts: CommonOptions) !void {
     const output = common.resolveOutput(io, opts);
-    try output.print("{s}  {s}\n\n", .{ try color.gray(allocator, S_BAR_END()), try color.red(allocator, message) });
+    const barEnd = try color.gray(allocator, S_BAR_END());
+    defer allocator.free(barEnd);
+    const redMessage = try color.red(allocator, message);
+    defer allocator.free(redMessage);
+    try output.print("{s}  {s}\n\n", .{ barEnd, redMessage });
     try output.flush();
 }
 

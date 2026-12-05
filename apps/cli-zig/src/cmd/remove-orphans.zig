@@ -53,46 +53,72 @@ pub fn removeOrphansCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog,
 
     log.info("");
     log.info("Finding orphaned files in database:");
-    log.info(try std.fmt.allocPrint(allocator, "  Database: {s}", .{try pc.cyan(allocator, loaded.databaseDir)}));
+    const cyanDatabaseDir = try pc.cyan(allocator, loaded.databaseDir);
+    defer allocator.free(cyanDatabaseDir);
+    const databaseLine = try std.fmt.allocPrint(allocator, "  Database: {s}", .{cyanDatabaseDir});
+    defer allocator.free(databaseLine);
+    log.info(databaseLine);
     log.info("");
 
     // Load merkle tree
     writeProgress(log, "Loading merkle tree...");
     const merkleTree = try loadMerkleTree(allocator, io, log, assetStorage) orelse {
         clearProgressMessage(log);
-        log.info(try pc.red(allocator, "Error: Failed to load merkle tree"));
-        exit(io, log, 1);
+        const errorLine = try pc.red(allocator, "Error: Failed to load merkle tree");
+        defer allocator.free(errorLine);
+        log.info(errorLine);
+        exit(io, allocator, log, 1);
     };
 
     // Find orphans
     writeProgress(log, "Scanning for orphaned files...");
     const orphans = try findOrphans(allocator, io, log, assetStorage, &merkleTree);
+    defer {
+        for (orphans) |orphan| {
+            allocator.free(orphan);
+        }
+        allocator.free(orphans);
+    }
     clearProgressMessage(log);
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, "\u{1F5D1}\u{FE0F}  Remove Orphaned Files")));
+    const blueHeading = try pc.blue(allocator, "\u{1F5D1}\u{FE0F}  Remove Orphaned Files");
+    defer allocator.free(blueHeading);
+    const boldHeading = try pc.bold(allocator, blueHeading);
+    defer allocator.free(boldHeading);
+    log.info(boldHeading);
     log.info("");
 
     if (orphans.len == 0) {
-        log.info(try pc.green(allocator, "\u{2713} No orphaned files found"));
-        exit(io, log, 0);
+        const noOrphans = try pc.green(allocator, "\u{2713} No orphaned files found");
+        defer allocator.free(noOrphans);
+        log.info(noOrphans);
+        exit(io, allocator, log, 0);
     }
 
     for (orphans) |file| {
-        log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{2717}"), file }));
+        const redCross = try pc.red(allocator, "\u{2717}");
+        defer allocator.free(redCross);
+        const fileLine = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ redCross, file });
+        defer allocator.free(fileLine);
+        log.info(fileLine);
     }
     log.info("");
 
     // Confirm deletion
     if (!nonInteractive) {
+        const confirmMessage = try std.fmt.allocPrint(allocator, "Delete {d} orphaned file(s)?", .{orphans.len});
+        defer allocator.free(confirmMessage);
         const shouldDelete = try confirm(allocator, io, .{
-            .message = try std.fmt.allocPrint(allocator, "Delete {d} orphaned file(s)?", .{orphans.len}),
+            .message = confirmMessage,
             .initialValue = false,
         });
 
         if (isCancel(shouldDelete) or !shouldDelete.value) {
-            log.info(try pc.yellow(allocator, "Cancelled. No files were deleted."));
-            exit(io, log, 0);
+            const cancelled = try pc.yellow(allocator, "Cancelled. No files were deleted.");
+            defer allocator.free(cancelled);
+            log.info(cancelled);
+            exit(io, allocator, log, 0);
         }
     }
 
@@ -105,12 +131,16 @@ pub fn removeOrphansCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog,
         if (assetStorage.deleteFile(allocator, io, file)) {
             deletedCount += 1;
             if (options.base.verbose orelse false) {
-                log.verbose(try std.fmt.allocPrint(allocator, "Deleted: {s}", .{file}));
+                const deletedLine = try std.fmt.allocPrint(allocator, "Deleted: {s}", .{file});
+                defer allocator.free(deletedLine);
+                log.verbose(deletedLine);
             }
         }
         else |err| {
             errorCount += 1;
-            log.err(try std.fmt.allocPrint(allocator, "Failed to delete {s}: {s}", .{ file, errorMessage(err) }));
+            const failedLine = try std.fmt.allocPrint(allocator, "Failed to delete {s}: {s}", .{ file, errorMessage(err) });
+            defer allocator.free(failedLine);
+            log.err(failedLine);
         }
     }
 
@@ -118,11 +148,19 @@ pub fn removeOrphansCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog,
 
     log.info("");
     if (errorCount == 0) {
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Successfully deleted {d} orphaned file(s)", .{deletedCount})));
+        const successText = try std.fmt.allocPrint(allocator, "\u{2713} Successfully deleted {d} orphaned file(s)", .{deletedCount});
+        defer allocator.free(successText);
+        const greenSuccess = try pc.green(allocator, successText);
+        defer allocator.free(greenSuccess);
+        log.info(greenSuccess);
     }
     else {
-        log.info(try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  Deleted {d} file(s), {d} error(s)", .{ deletedCount, errorCount })));
+        const summaryText = try std.fmt.allocPrint(allocator, "\u{26A0}\u{FE0F}  Deleted {d} file(s), {d} error(s)", .{ deletedCount, errorCount });
+        defer allocator.free(summaryText);
+        const yellowSummary = try pc.yellow(allocator, summaryText);
+        defer allocator.free(yellowSummary);
+        log.info(yellowSummary);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

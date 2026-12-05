@@ -127,6 +127,7 @@ pub const app = withNodeApiTasks(ziggy.core.App(.{
     },
     .ui_files = &page.files,
     .ui_query = core.page_query.pageQuery,
+    .on_worker_end = core.forgetWorkerThreadHashCaches,
     .on_create = core.main_state.onCreate,
     .on_destroy = core.main_state.onDestroy,
     .on_task_end = core.main_process.onTaskEnd,

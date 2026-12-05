@@ -148,6 +148,7 @@ fn spawnChildProcess(allocator: std.mem.Allocator, io: std.Io, args: []const []c
 
     const term = try child.wait(io);
     const stdout = try multi_reader.toOwnedSlice(0);
+    errdefer allocator.free(stdout);
     const stderr = try multi_reader.toOwnedSlice(1);
     const code: ?u8 = switch (term) {
         .exited => |exit_code| exit_code,
@@ -162,14 +163,19 @@ fn spawnChildProcess(allocator: std.mem.Allocator, io: std.Io, args: []const []c
 //
 pub fn runCommand(allocator: std.mem.Allocator, io: std.Io, args: []const []const u8) ![]const u8 {
     const result = try spawn(allocator, io, args, null);
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
     const stdout = utils.js_string.trim(result.stdout);
     const stderr = utils.js_string.trim(result.stderr);
     if (result.code) |code| {
         if (code == 0) {
-            return stdout;
+            return try allocator.dupe(u8, stdout);
         }
     }
     const joined_args = try std.mem.join(allocator, " ", args);
-    const code_text = if (result.code) |code| try std.fmt.allocPrint(allocator, "{d}", .{code}) else "null";
-    return errors.throwError("Command \"{s}\" exited with code {s}. stderr: {s}", .{ joined_args, code_text, stderr });
+    defer allocator.free(joined_args);
+    if (result.code) |code| {
+        return errors.throwError("Command \"{s}\" exited with code {d}. stderr: {s}", .{ joined_args, code, stderr });
+    }
+    return errors.throwError("Command \"{s}\" exited with code null. stderr: {s}", .{ joined_args, stderr });
 }

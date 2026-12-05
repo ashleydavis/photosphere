@@ -12,9 +12,9 @@ Every command is a `package.json` script in `apps/photosphere`, run with `bun ru
 
 | Command | What it does | Runs on |
 |---|---|---|
-| `setup` | Runs `setup:android` and `setup:ios` where they apply, `setup:windows` under Git Bash on Windows, and skips them where they do not. This is the script the root `bun run setup` fans out to | Any |
-| `setup:android`, `setup:ios`, `setup:windows` | Installs what the platform build needs. `setup:ios` only checks Xcode and `simctl` and installs nothing. `setup:windows` fetches the WebView2 SDK and the WiX Toolset and installs Microsoft's C++ toolchain when it is missing. Linux needs only `mise install` | Android: Linux, MacOS. iOS: MacOS. Windows: Windows |
-| `fetch:webview2`, `fetch:wix` | Downloads the pinned WebView2 SDK and the WiX Toolset into `apps/photosphere` (gitignored), which `setup:windows` runs. `fetch:webview2` is also what a Linux machine runs before checking that the Windows native app compiles | Any |
+| `setup` | Runs `setup:android` and `setup:ios` where they apply, `setup:windows` under Git Bash on Windows, and skips them where they do not. It also fetches the WebView2 SDK on every platform, which `zig build compile` needs to check the Windows native app. This is the script the root `bun run setup` fans out to | Any |
+| `setup:android`, `setup:ios`, `setup:windows` | Installs what the platform build needs. `setup:ios` only checks Xcode and `simctl` and installs nothing. `setup:windows` fetches the WiX Toolset and installs Microsoft's C++ toolchain when it is missing | Android: Linux, MacOS. iOS: MacOS. Windows: Windows |
+| `fetch:webview2`, `fetch:wix` | Downloads the pinned WebView2 SDK and the WiX Toolset into `apps/photosphere` (gitignored). `setup` runs `fetch:webview2` on every platform and `setup:windows` runs `fetch:wix` | Any |
 | `bundle:ui` | Builds the frontend into `apps/photosphere-frontend/dist` | Any |
 | `bundle:core -- <target>` | `zig build` of the core for one target, from the root of the repository. Every build has Ziggy's remote control code, which does nothing unless the app is started with `--remote-control` | Linux, Windows and MacOS, except the MacOS and iOS targets, which build on MacOS only (iOS needs Xcode's SDK) |
 | `sync:android`, `sync:ios`, `sync:macos`, `sync:windows`, `sync:linux` | Builds the core and the frontend for the platform and copies them into its native project, so the project is current when opened or built | Android: Linux, MacOS. Linux: Linux. Windows: Windows. iOS and MacOS: MacOS |

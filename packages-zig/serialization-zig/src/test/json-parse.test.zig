@@ -3,9 +3,8 @@ const serialization = @import("serialization-zig");
 const jsonParse = serialization.json_parse.jsonParse;
 
 test "jsonParse gives numbers, strings, booleans, null, arrays and objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const value = try jsonParse(arena.allocator(), "{\"a\":1,\"b\":2.5,\"c\":\"x\",\"d\":true,\"e\":null,\"f\":[1,\"y\"],\"g\":123456789012345678901234567890}");
+    var value = try jsonParse(std.testing.allocator, "{\"a\":1,\"b\":2.5,\"c\":\"x\",\"d\":true,\"e\":null,\"f\":[1,\"y\"],\"g\":123456789012345678901234567890}");
+    defer value.deinit(std.testing.allocator);
     const document = value.document;
     try std.testing.expectEqual(@as(f64, 1), document.get("a").?.number);
     try std.testing.expectEqual(@as(f64, 2.5), document.get("b").?.number);
@@ -17,9 +16,9 @@ test "jsonParse gives numbers, strings, booleans, null, arrays and objects" {
 }
 
 test "jsonParse keeps JavaScript's property order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const document = (try jsonParse(arena.allocator(), "{\"z\":1,\"10\":2,\"a\":3,\"2\":4,\"z\":5}")).document;
+    var value = try jsonParse(std.testing.allocator, "{\"z\":1,\"10\":2,\"a\":3,\"2\":4,\"z\":5}");
+    defer value.deinit(std.testing.allocator);
+    const document = value.document;
     const keys = [_][]const u8{ "2", "10", "z", "a" };
     try std.testing.expectEqual(keys.len, document.fields.items.len);
     for (keys, document.fields.items) |key, field| {
@@ -31,7 +30,5 @@ test "jsonParse keeps JavaScript's property order" {
 }
 
 test "jsonParse fails on text that is not JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.SyntaxError, jsonParse(arena.allocator(), "{not json"));
+    try std.testing.expectError(error.SyntaxError, jsonParse(std.testing.allocator, "{not json"));
 }

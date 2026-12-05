@@ -47,7 +47,9 @@ fn makeFields(allocator: std.mem.Allocator, index: i64, variant: i64) !BsonDocum
         try fields.put(allocator, "hash", .{ .string = try std.fmt.allocPrint(allocator, "dup-{d}", .{variant}) });
     }
     else {
-        try fields.put(allocator, "hash", .{ .string = try sha256Hex(allocator, try std.fmt.allocPrint(allocator, "record-{d}-{d}", .{ index, variant })) });
+        const hashInput = try std.fmt.allocPrint(allocator, "record-{d}-{d}", .{ index, variant });
+        defer allocator.free(hashInput);
+        try fields.put(allocator, "hash", .{ .string = try sha256Hex(allocator, hashInput) });
     }
     try fields.put(allocator, "name", .{ .string = try std.fmt.allocPrint(allocator, "file-{d}.jpg", .{index}) });
     const dateKind = @mod(index, 5);
@@ -55,7 +57,7 @@ fn makeFields(allocator: std.mem.Allocator, index: i64, variant: i64) !BsonDocum
     if (dateKind == 1) {
         var output: std.Io.Writer.Allocating = .init(allocator);
         try js_value.writeIsoString(&output.writer, photoTime);
-        try fields.put(allocator, "photoDate", .{ .string = output.written() });
+        try fields.put(allocator, "photoDate", .{ .string = try output.toOwnedSlice() });
     }
     else if (dateKind != 0) {
         try fields.put(allocator, "photoDate", .{ .date = photoTime });
@@ -63,7 +65,7 @@ fn makeFields(allocator: std.mem.Allocator, index: i64, variant: i64) !BsonDocum
     try fields.put(allocator, "size", .{ .number = @floatFromInt(index * 1000 + variant) });
     try fields.put(allocator, "ratio", .{ .number = @as(f64, @floatFromInt(index)) / 7.0 });
     const tags = try allocator.alloc(bson.BsonValue, 2);
-    tags[0] = .{ .string = "a" };
+    tags[0] = .{ .string = try allocator.dupe(u8, "a") };
     tags[1] = .{ .number = @floatFromInt(index) };
     try fields.put(allocator, "tags", .{ .array = tags });
     if (@mod(index, 3) == 0) {
@@ -156,13 +158,16 @@ fn jsonInteger(value: std.json.Value) i64 {
 // Checks a merkle tree file against the summary recorded with the golden files.
 //
 fn expectTreeMatches(log: ILog, allocator: std.mem.Allocator, storage: *MemoryStorage, filePath: []const u8, typeCode: []const u8, expected: std.json.Value) !void {
-    const tree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, io, log, filePath, storage.asStorage(), typeCode)).?;
+    var tree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, io, log, filePath, storage.asStorage(), typeCode)).?;
+    defer tree.deinit(allocator);
     try std.testing.expectEqualStrings(expected.object.get("id").?.string, tree.id);
     try std.testing.expectEqual(jsonInteger(expected.object.get("version").?), @as(i64, tree.version));
 
     var leaves: std.ArrayList(*SortNode) = .empty;
+    defer leaves.deinit(allocator);
     try collectLeaves(allocator, tree.sort, &leaves);
     var json: std.Io.Writer.Allocating = .init(allocator);
+    defer json.deinit();
     try json.writer.writeAll("[");
     for (leaves.items, 0..) |leaf, leafIndex| {
         if (leafIndex > 0) {
@@ -174,7 +179,9 @@ fn expectTreeMatches(log: ILog, allocator: std.mem.Allocator, storage: *MemorySt
     }
     try json.writer.writeAll("]");
     try std.testing.expectEqual(jsonInteger(expected.object.get("leafCount").?), @as(i64, @intCast(leaves.items.len)));
-    std.testing.expectEqualStrings(expected.object.get("leavesSha256").?.string, try sha256Hex(allocator, json.written())) catch |err| {
+    const leavesSha = try sha256Hex(allocator, json.written());
+    defer allocator.free(leavesSha);
+    std.testing.expectEqualStrings(expected.object.get("leavesSha256").?.string, leavesSha) catch |err| {
         std.debug.print("merkle tree leaves differ: {s}\n{s}\n", .{ filePath, json.written() });
         return err;
     };
@@ -185,6 +192,7 @@ fn expectTreeMatches(log: ILog, allocator: std.mem.Allocator, storage: *MemorySt
     }
     else {
         const actualHash = try std.fmt.allocPrint(allocator, "{x}", .{tree.merkle.?.hash});
+        defer allocator.free(actualHash);
         try std.testing.expectEqualStrings(expectedMerkleHash.string, actualHash);
         try std.testing.expectEqual(jsonInteger(expected.object.get("merkleNodeCount").?), @as(i64, tree.merkle.?.nodeCount));
     }
@@ -199,14 +207,17 @@ fn pathLessThan(context: void, left: []const u8, right: []const u8) bool {
 }
 
 //
-// Checks every file of the storage against the scenario fixture and returns the parsed fixture.
+// Checks every file of the storage against the scenario fixture.
 //
-fn expectMatchesSnapshot(log: ILog, allocator: std.mem.Allocator, storage: *MemoryStorage, fixtureName: []const u8) !std.json.Value {
-    const fixture = try fixtures.readJsonFixture(allocator, io, fixtureName);
+fn expectMatchesSnapshot(log: ILog, allocator: std.mem.Allocator, storage: *MemoryStorage, fixtureName: []const u8) !void {
+    const parsed = try fixtures.readJsonFixture(allocator, io, fixtureName);
+    defer parsed.deinit();
+    const fixture = parsed.value;
     const expectedFiles = fixture.object.get("files").?.array.items;
     const trees = fixture.object.get("trees").?.object;
 
     const actualPaths = try allocator.dupe([]const u8, storage.files.keys());
+    defer allocator.free(actualPaths);
     std.mem.sort([]const u8, actualPaths, {}, pathLessThan);
     for (expectedFiles, 0..) |expectedFile, fileIndex| {
         const expectedPath = expectedFile.object.get("path").?.string;
@@ -229,6 +240,7 @@ fn expectMatchesSnapshot(log: ILog, allocator: std.mem.Allocator, storage: *Memo
             continue;
         }
         const actualSha = try sha256Hex(allocator, data);
+        defer allocator.free(actualSha);
         if (!std.mem.eql(u8, expectedFile.object.get("sha256").?.string, actualSha) or jsonInteger(expectedFile.object.get("size").?) != @as(i64, @intCast(data.len))) {
             if (mismatches < 10) {
                 std.debug.print("{s}: file {s} differs (size {d}, expected {d})\n", .{ fixtureName, filePath, data.len, jsonInteger(expectedFile.object.get("size").?) });
@@ -239,14 +251,16 @@ fn expectMatchesSnapshot(log: ILog, allocator: std.mem.Allocator, storage: *Memo
     try std.testing.expectEqual(@as(usize, 0), mismatches);
 
     const rootHash = fixture.object.get("rootHash").?;
-    const databaseTree = try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, storage.asStorage(), ".db/bson");
+    var databaseTree = try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, io, log, storage.asStorage(), ".db/bson");
+    defer if (databaseTree) |*loadedTree| loadedTree.deinit(allocator);
     if (rootHash == .null) {
         try std.testing.expect(databaseTree == null or databaseTree.?.merkle == null);
     }
     else {
-        try std.testing.expectEqualStrings(rootHash.string, try std.fmt.allocPrint(allocator, "{x}", .{databaseTree.?.merkle.?.hash}));
+        const actualRootHash = try std.fmt.allocPrint(allocator, "{x}", .{databaseTree.?.merkle.?.hash});
+        defer allocator.free(actualRootHash);
+        try std.testing.expectEqualStrings(rootHash.string, actualRootHash);
     }
-    return fixture;
 }
 
 //
@@ -259,32 +273,54 @@ fn ensureMediaSortIndexes(log: ILog, collection: *bdb.collection.BsonCollection)
 
 test "scenario create: sort indexes ensured on an empty collection, then records set and committed" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var uuidGenerator: TestUuidGenerator = .{};
     var recordIdGenerator: TestUuidGenerator = .{};
     var ids: std.ArrayList([]const u8) = .empty;
+    var record_values: std.ArrayList(bson.BsonValue) = .empty;
+    // The shards free the records' top-level document arrays, so only the values built here are freed, after the
+    // databases (and their shards) are gone.
+    defer {
+        for (record_values.items) |*value| {
+            value.deinit(allocator);
+        }
+        record_values.deinit(allocator);
+        for (ids.items) |id| {
+            allocator.free(id);
+        }
+        ids.deinit(allocator);
+    }
 
     const database = try openDatabase(allocator, &storage, &uuidGenerator);
+defer database.deinit();
     const collection = try database.collection("metadata");
     try ensureMediaSortIndexes(log, collection);
     var index: i64 = 0;
     while (index < SCENARIO_RECORD_COUNT) : (index += 1) {
         try ids.append(allocator, try recordIdGenerator.generate(allocator));
-        try collection.setInternalRecord(io, log, try makeRecord(allocator, ids.items[@intCast(index)], index, 0, 1700000000000 + index));
+        const record = try makeRecord(allocator, ids.items[@intCast(index)], index, 0, 1700000000000 + index);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try collection.setInternalRecord(io, log, record);
     }
     try database.commit(io, log);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-create.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-create.json");
 
     // Scenario update: a new database instance over the same storage, continuing the same uuid generators.
     const updateDatabase = try openDatabase(allocator, &storage, &uuidGenerator);
+defer updateDatabase.deinit();
     const updateCollection = try updateDatabase.collection("metadata");
     index = 0;
     while (index < SCENARIO_RECORD_COUNT) : (index += 1) {
         if (@mod(index, 3) == 0) {
-            try updateCollection.setInternalRecord(io, log, try makeRecord(allocator, ids.items[@intCast(index)], index, 1, 1800000000000 + index));
+            const record = try makeRecord(allocator, ids.items[@intCast(index)], index, 1, 1800000000000 + index);
+            for (record.fields.fields.items) |field| {
+                try record_values.append(allocator, field.value);
+            }
+            try updateCollection.setInternalRecord(io, log, record);
         }
     }
     index = 0;
@@ -296,49 +332,89 @@ test "scenario create: sort indexes ensured on an empty collection, then records
     index = SCENARIO_RECORD_COUNT;
     while (index < SCENARIO_RECORD_COUNT + 300) : (index += 1) {
         try ids.append(allocator, try recordIdGenerator.generate(allocator));
-        try updateCollection.setInternalRecord(io, log, try makeRecord(allocator, ids.items[@intCast(index)], index, 0, 1700000000000 + index));
+        const record = try makeRecord(allocator, ids.items[@intCast(index)], index, 0, 1700000000000 + index);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try updateCollection.setInternalRecord(io, log, record);
     }
     try updateDatabase.commit(io, log);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-update.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-update.json");
 }
 
 test "scenario build: sort indexes built from existing shards" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var uuidGenerator: TestUuidGenerator = .{};
     var recordIdGenerator: TestUuidGenerator = .{};
+    var record_values: std.ArrayList(bson.BsonValue) = .empty;
+    var record_ids: std.ArrayList([]const u8) = .empty;
+    // The shards free the records' top-level document arrays, so only the values built here are freed, after the
+    // databases (and their shards) are gone.
+    defer {
+        for (record_values.items) |*value| {
+            value.deinit(allocator);
+        }
+        record_values.deinit(allocator);
+        for (record_ids.items) |recordId| {
+            allocator.free(recordId);
+        }
+        record_ids.deinit(allocator);
+    }
 
     const database = try openDatabase(allocator, &storage, &uuidGenerator);
+defer database.deinit();
     const collection = try database.collection("metadata");
     var index: i64 = 0;
     while (index < SCENARIO_RECORD_COUNT) : (index += 1) {
-        try collection.setInternalRecord(io, log, try makeRecord(allocator, try recordIdGenerator.generate(allocator), index, 0, 1700000000000 + index));
+        const recordId = try recordIdGenerator.generate(allocator);
+        try record_ids.append(allocator, recordId);
+        const record = try makeRecord(allocator, recordId, index, 0, 1700000000000 + index);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try collection.setInternalRecord(io, log, record);
     }
     try database.commit(io, log);
 
     const buildDatabase = try openDatabase(allocator, &storage, &uuidGenerator);
+defer buildDatabase.deinit();
     const buildCollection = try buildDatabase.collection("metadata");
     try ensureMediaSortIndexes(log, buildCollection);
     try buildDatabase.commit(io, log);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-build.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-build.json");
 }
 
 test "scenario existing: records updated, deleted and added in the 50-assets test database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.loadDirectory(io, fixtures.TEST_DBS_DIR ++ "/50-assets/.db/bson", ".db/bson");
     var uuidGenerator: TestUuidGenerator = .{};
     var recordIdGenerator: TestUuidGenerator = .{};
+    var record_values: std.ArrayList(bson.BsonValue) = .empty;
+    var record_ids: std.ArrayList([]const u8) = .empty;
+    // The shard frees the records' top-level document arrays and the values it read from the shard files, so only the
+    // values and ids built here are freed, after the database (and its shards) are gone.
+    defer {
+        for (record_values.items) |*value| {
+            value.deinit(allocator);
+        }
+        record_values.deinit(allocator);
+        for (record_ids.items) |recordId| {
+            allocator.free(recordId);
+        }
+        record_ids.deinit(allocator);
+    }
     const database = try openDatabase(allocator, &storage, &uuidGenerator);
+defer database.deinit();
     const collection = try database.collection("metadata");
 
     var records: std.ArrayList(IInternalRecord) = .empty;
+    defer records.deinit(allocator);
     var iterator = collection.iterateRecords();
     while (try iterator.next(io, log)) |record| {
         try records.append(allocator, record);
@@ -349,7 +425,11 @@ test "scenario existing: records updated, deleted and added in the 50-assets tes
             // { ...record.fields, hash }: a copy of the fields with the hash replaced in place.
             var fields: BsonDocument = .empty;
             try fields.fields.appendSlice(allocator, record.fields.fields.items);
-            try fields.put(allocator, "hash", .{ .string = try sha256Hex(allocator, try std.fmt.allocPrint(allocator, "changed-{d}", .{index})) });
+            const changedInput = try std.fmt.allocPrint(allocator, "changed-{d}", .{index});
+            defer allocator.free(changedInput);
+            const changedHash = try sha256Hex(allocator, changedInput);
+            try fields.put(allocator, "hash", .{ .string = changedHash });
+            try record_values.append(allocator, .{ .string = changedHash });
             try collection.setInternalRecord(io, log, .{ ._id = record._id, .fields = fields, .metadata = record.metadata });
         }
         else if (@mod(index, 4) == 1) {
@@ -364,33 +444,57 @@ test "scenario existing: records updated, deleted and added in the 50-assets tes
     }
     var newIndex: i64 = 0;
     while (newIndex < 5) : (newIndex += 1) {
-        try collection.setInternalRecord(io, log, try makeRecord(allocator, try recordIdGenerator.generate(allocator), newIndex, 0, 1700000000000 + newIndex));
+        const recordId = try recordIdGenerator.generate(allocator);
+        try record_ids.append(allocator, recordId);
+        const record = try makeRecord(allocator, recordId, newIndex, 0, 1700000000000 + newIndex);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try collection.setInternalRecord(io, log, record);
     }
     try database.commit(io, log);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-existing.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-existing.json");
 }
 
 test "scenario leaves: deleting the first leaf of a sort index" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var uuidGenerator: TestUuidGenerator = .{};
     var recordIdGenerator: TestUuidGenerator = .{};
     var ids: std.ArrayList([]const u8) = .empty;
+    var record_values: std.ArrayList(bson.BsonValue) = .empty;
+    // The shards free the records' top-level document arrays, so only the values built here are freed, after the
+    // databases (and their shards) are gone.
+    defer {
+        for (record_values.items) |*value| {
+            value.deinit(allocator);
+        }
+        record_values.deinit(allocator);
+        for (ids.items) |id| {
+            allocator.free(id);
+        }
+        ids.deinit(allocator);
+    }
 
     const database = try openDatabase(allocator, &storage, &uuidGenerator);
+defer database.deinit();
     const collection = try database.collection("metadata");
     try (try collection.sortIndex("hash", .asc)).ensure(io, log, collection, .string);
     var index: i64 = 0;
     while (index < 1600) : (index += 1) {
         try ids.append(allocator, try recordIdGenerator.generate(allocator));
-        try collection.setInternalRecord(io, log, try makeHashRecord(allocator, ids.items[@intCast(index)], index, true));
+        const record = try makeHashRecord(allocator, ids.items[@intCast(index)], index, true);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try collection.setInternalRecord(io, log, record);
     }
     try database.commit(io, log);
 
     const updateDatabase = try openDatabase(allocator, &storage, &uuidGenerator);
+defer updateDatabase.deinit();
     const updateCollection = try updateDatabase.collection("metadata");
     index = 0;
     while (index < 800) : (index += 1) {
@@ -399,29 +503,53 @@ test "scenario leaves: deleting the first leaf of a sort index" {
     index = 1600;
     while (index < 1650) : (index += 1) {
         try ids.append(allocator, try recordIdGenerator.generate(allocator));
-        try updateCollection.setInternalRecord(io, log, try makeHashRecord(allocator, ids.items[@intCast(index)], index, true));
+        const record = try makeHashRecord(allocator, ids.items[@intCast(index)], index, true);
+        for (record.fields.fields.items) |field| {
+            try record_values.append(allocator, field.value);
+        }
+        try updateCollection.setInternalRecord(io, log, record);
     }
     try updateDatabase.commit(io, log);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-leaves.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-leaves.json");
 }
 
 test "scenario large: enough leaf splits to split the root internal node" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var uuidGenerator: TestUuidGenerator = .{};
     var recordIdGenerator: TestUuidGenerator = .{};
+    var records: std.ArrayList(IInternalRecord) = .empty;
+    var replaced_records: std.ArrayList(IInternalRecord) = .empty;
+    var record_ids: std.ArrayList([]const u8) = .empty;
+    // The sort index borrows the records, so these records own their document arrays and values, which are freed after
+    // the database (and its indexes) are gone. Records the update loop replaces are kept too.
+    defer {
+        for (records.items) |*record| {
+            record.fields.deinit(allocator);
+        }
+        records.deinit(allocator);
+        for (replaced_records.items) |*record| {
+            record.fields.deinit(allocator);
+        }
+        replaced_records.deinit(allocator);
+        for (record_ids.items) |recordId| {
+            allocator.free(recordId);
+        }
+        record_ids.deinit(allocator);
+    }
 
     const database = try openDatabase(allocator, &storage, &uuidGenerator);
+defer database.deinit();
     const collection = try database.collection("metadata");
     const sortIndex = try collection.sortIndex("hash", .asc);
     try sortIndex.ensure(io, log, collection, .string);
-    var records: std.ArrayList(IInternalRecord) = .empty;
     var index: i64 = 0;
     while (index < LARGE_RECORD_COUNT) : (index += 1) {
-        try records.append(allocator, try makeHashRecord(allocator, try recordIdGenerator.generate(allocator), index, false));
+        const recordId = try recordIdGenerator.generate(allocator);
+        try record_ids.append(allocator, recordId);
+        try records.append(allocator, try makeHashRecord(allocator, recordId, index, false));
         try sortIndex.addRecord(io, log, records.items[@intCast(index)]);
     }
     index = 0;
@@ -430,6 +558,7 @@ test "scenario large: enough leaf splits to split the root internal node" {
         try fields.put(allocator, "hash", .{ .string = try std.fmt.allocPrint(allocator, "g{d:0>8}", .{@as(u64, @intCast(index))}) });
         const updated: IInternalRecord = .{ ._id = records.items[@intCast(index)]._id, .fields = fields, .metadata = .empty };
         try sortIndex.updateRecord(io, log, updated, records.items[@intCast(index)]);
+        try replaced_records.append(allocator, records.items[@intCast(index)]);
         records.items[@intCast(index)] = updated;
     }
     index = 5000;
@@ -440,5 +569,5 @@ test "scenario large: enough leaf splits to split the root internal node" {
     try sortIndex.commit(io, log);
     const rootNode = sortIndex.treeNodes.get(sortIndex.rootPageId.?).?;
     try std.testing.expectEqual(@as(usize, 2), rootNode.children.items.len);
-    _ = try expectMatchesSnapshot(log, allocator, &storage, "scenario-large.json");
+    try expectMatchesSnapshot(log, allocator, &storage, "scenario-large.json");
 }

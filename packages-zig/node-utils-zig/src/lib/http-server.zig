@@ -191,11 +191,11 @@ pub fn currentRequest() ?*Request {
 }
 
 //
-// A route's handler. It responds to the request through `request.http`, with the connection thread's Io, an allocator freed when it
-// returns and `thread_arena`, an arena freed when the connection thread ends, for what outlives the request (a cache of the thread's
-// state). An error it returns closes the connection.
+// A route's handler. It responds to the request through `request.http`, with the connection thread's Io, `request_arena`, freed when
+// the handler returns, and `thread_arena`, freed when the connection thread ends, for what outlives the request (a cache of the
+// thread's state). An error it returns closes the connection.
 //
-pub const Handler = *const fn (context: ?*anyopaque, request: *Request, io: std.Io, log: utils.log.ILog, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator) anyerror!void;
+pub const Handler = *const fn (context: ?*anyopaque, request: *Request, io: std.Io, log: utils.log.ILog, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator) anyerror!void;
 
 //
 // One route: the method and path it serves, and its handler.
@@ -219,25 +219,25 @@ pub const Router = struct {
     // The routes, tried in order.
     routes: []const Route,
     // Runs before the routes, as Express middleware does, and returns true when it responded to the request itself. Null for none.
-    before: ?*const fn (context: ?*anyopaque, request: *Request, io: std.Io, log: utils.log.ILog, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator) anyerror!bool = null,
+    before: ?*const fn (context: ?*anyopaque, request: *Request, io: std.Io, log: utils.log.ILog, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator) anyerror!bool = null,
     // Responds to a request no route matches.
     notFound: Handler,
 
     //
     // Serves one request: `before`, then the first route of the request's method and path, then `notFound`.
     //
-    pub fn handle(self: Router, request: *Request, io: std.Io, log: utils.log.ILog, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator) !void {
+    pub fn handle(self: Router, request: *Request, io: std.Io, log: utils.log.ILog, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator) !void {
         if (self.before) |before| {
-            if (try before(self.context, request, io, log, allocator, thread_arena)) {
+            if (try before(self.context, request, io, log, request_arena, thread_arena)) {
                 return;
             }
         }
         for (self.routes) |route| {
             if (route.method == request.method and pathIs(request.path, route.path)) {
-                return route.handle(self.context, request, io, log, allocator, thread_arena);
+                return route.handle(self.context, request, io, log, request_arena, thread_arena);
             }
         }
-        return self.notFound(self.context, request, io, log, allocator, thread_arena);
+        return self.notFound(self.context, request, io, log, request_arena, thread_arena);
     }
 
     //
@@ -396,10 +396,16 @@ pub const HttpServer = struct {
             .thread = undefined,
         };
         errdefer self.queue.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const environment = if (options.environment) |map| try json.stringify(arena_state.allocator(), try ziggy.worker.environmentJson(arena_state.allocator(), map)) else "null";
-        try postConfigAndEnvironment(io, &self.queue, if (options.connectionState) |state| state.config else "{}", environment);
+        var environment_object: ?std.json.ObjectMap = null;
+        defer if (environment_object) |*object| object.deinit(allocator);
+        var environment_text: ?[]const u8 = null;
+        defer if (environment_text) |text| allocator.free(text);
+        if (options.environment) |map| {
+            const value = try ziggy.worker.environmentJson(allocator, map);
+            environment_object = value.object;
+            environment_text = try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
+        }
+        try postConfigAndEnvironment(io, &self.queue, if (options.connectionState) |state| state.config else "{}", environment_text orelse "null");
         self.thread = try std.Thread.spawn(.{}, serverMain, .{ ThreadStart{
             .router = options.router,
             .maxConnectionThreads = options.maxConnectionThreads,
@@ -474,6 +480,7 @@ fn serverMain(start: ThreadStart, listener_given: std.Io.net.Server, queue: *Mes
     defer threaded.deinit();
     const io = threaded.io();
     // The configuration and the environment, which the thread keeps for as long as it runs and sends on to each connection thread.
+    // They are freed together when the thread ends, after every connection thread has been joined.
     var first_arena_state = std.heap.ArenaAllocator.init(allocator);
     defer first_arena_state.deinit();
     const config = takeFirstMessage(io, first_arena_state.allocator(), queue);
@@ -720,12 +727,12 @@ fn handleServerMessage(io: std.Io, allocator: std.mem.Allocator, log: utils.log.
     if (message.from == from_owner and isType(allocator, message.text, "stop")) {
         return false;
     }
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena_state.allocator(), message.text, .{}) catch {
+    const parsed_result = std.json.parseFromSlice(std.json.Value, allocator, message.text, .{}) catch {
         log.err("The HTTP server was sent a message that is not JSON");
         return true;
     };
+    defer parsed_result.deinit();
+    const parsed = parsed_result.value;
     const key = json.getString(parsed, "key") orelse {
         log.err("The HTTP server was sent a message with no key");
         return true;
@@ -823,7 +830,8 @@ fn connectionMain(start: ThreadStart, number: u32, queue: *MessageQueue, server_
     defer threaded.deinit();
     const io = threaded.io();
     // What outlives a request and lives as long as the thread, which each handler is given (see Handler), and holds the
-    // configuration and the environment.
+    // configuration and the environment. Handlers allocate into it and nothing tracks the pieces; it is freed whole when
+    // the thread ends.
     var thread_arena_state = std.heap.ArenaAllocator.init(allocator);
     defer thread_arena_state.deinit();
     const thread_arena = thread_arena_state.allocator();
@@ -894,18 +902,20 @@ fn serveConnection(io: std.Io, allocator: std.mem.Allocator, log: utils.log.ILog
         return stopRequested(io, allocator, queue);
     };
     server_queue.post(io, number, comptime json.stringifyComptime(IQueueSignal{ .type = "request" })) catch @panic("out of memory reporting a request");
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    // This request's path, query, content type and everything the handler allocates for it live here, and are freed when
+    // the response is done.
+    var request_arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer request_arena_state.deinit();
+    const request_arena = request_arena_state.allocator();
     // The target and the content type point into the request's head, which reading the body invalidates.
-    const target = arena.dupe(u8, http_request.head.target) catch @panic("out of memory reading a request");
+    const target = request_arena.dupe(u8, http_request.head.target) catch @panic("out of memory reading a request");
     const query_start = std.mem.indexOfScalar(u8, target, '?');
     var request: Request = .{
         .http = &http_request,
         .method = http_request.head.method,
         .path = target[0 .. query_start orelse target.len],
         .query = if (query_start) |start| target[start + 1 ..] else "",
-        .contentType = if (http_request.head.content_type) |value| arena.dupe(u8, value) catch @panic("out of memory reading a request") else null,
+        .contentType = if (http_request.head.content_type) |value| request_arena.dupe(u8, value) catch @panic("out of memory reading a request") else null,
         .contentLength = http_request.head.content_length,
         .state = state,
         .messages = queue,
@@ -915,7 +925,7 @@ fn serveConnection(io: std.Io, allocator: std.mem.Allocator, log: utils.log.ILog
     };
     current_request = &request;
     defer current_request = null;
-    router.handle(&request, io, log, arena, thread_arena) catch |err| {
+    router.handle(&request, io, log, request_arena, thread_arena) catch |err| {
         log.exception("The HTTP server could not respond to a request", err);
     };
     return request.stopped or stopRequested(io, allocator, queue);
@@ -1004,8 +1014,10 @@ pub fn queryParameterOf(allocator: std.mem.Allocator, query: []const u8, name: [
         const equals = std.mem.indexOfScalar(u8, pair, '=');
         const key = try decodeQueryComponent(allocator, pair[0 .. equals orelse pair.len]);
         if (!std.mem.eql(u8, key, name)) {
+            allocator.free(key);
             continue;
         }
+        allocator.free(key);
         const value = if (equals) |position| pair[position + 1 ..] else "";
         return try decodeQueryComponent(allocator, value);
     }
@@ -1018,6 +1030,7 @@ pub fn queryParameterOf(allocator: std.mem.Allocator, query: []const u8, name: [
 //
 fn decodeQueryComponent(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     var decoded: std.ArrayList(u8) = .empty;
+    errdefer decoded.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         const character = text[index];
@@ -1040,7 +1053,8 @@ fn decodeQueryComponent(allocator: std.mem.Allocator, text: []const u8) ![]const
             index += 1;
         }
     }
-    return decoded.items;
+    // The caller frees the value by its exact size.
+    return decoded.toOwnedSlice(allocator);
 }
 
 //

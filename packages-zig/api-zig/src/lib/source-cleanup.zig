@@ -22,6 +22,14 @@ pub const ISourceCleanupResult = struct {
 
     // The source ids the source refused or failed to delete.
     failedSourceIds: []const []const u8,
+
+    //
+    // Frees the two lists of ids. The ids themselves belong to the caller that was being cleaned up.
+    //
+    pub fn deinit(self: *const ISourceCleanupResult, allocator: std.mem.Allocator) void {
+        allocator.free(self.deletedSourceIds);
+        allocator.free(self.failedSourceIds);
+    }
 };
 
 //
@@ -40,7 +48,9 @@ pub fn runSourceCleanup(allocator: std.mem.Allocator, io: std.Io, source: IMedia
     }
 
     var deletedSourceIds: std.ArrayList([]const u8) = .empty;
+    errdefer deletedSourceIds.deinit(allocator);
     var failedSourceIds: std.ArrayList([]const u8) = .empty;
+    errdefer failedSourceIds.deinit(allocator);
 
     var start: usize = 0;
     while (start < sourceIds.len) : (start += batchSize) {
@@ -69,9 +79,12 @@ pub fn runSourceCleanup(allocator: std.mem.Allocator, io: std.Io, source: IMedia
         }
     }
 
+    const deleted = try deletedSourceIds.toOwnedSlice(allocator);
+    errdefer allocator.free(deleted);
+    const failed = try failedSourceIds.toOwnedSlice(allocator);
     return .{
-        .deletedSourceIds = deletedSourceIds.items,
-        .failedSourceIds = failedSourceIds.items,
+        .deletedSourceIds = deleted,
+        .failedSourceIds = failed,
     };
 }
 

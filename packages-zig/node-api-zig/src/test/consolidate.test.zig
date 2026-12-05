@@ -21,6 +21,7 @@ const ITreeFile = struct {
 //
 fn treeOf(allocator: std.mem.Allocator, files: []const ITreeFile) !IMerkleTree {
     var tree = merkle_tree.createTree("test-tree");
+    errdefer tree.deinit(allocator);
     for (files) |file| {
         const hash = try allocator.alloc(u8, file.hash.len / 2);
         _ = try std.fmt.hexToBytes(hash, file.hash);
@@ -29,6 +30,7 @@ fn treeOf(allocator: std.mem.Allocator, files: []const ITreeFile) !IMerkleTree {
             .hash = hash,
             .length = 100,
             .lastModified = 1767225600000,
+            .ownsHash = true,
         });
     }
     return tree;
@@ -72,66 +74,85 @@ fn expectIds(expected: []const []const u8, actual: []const []const u8) !void {
 }
 
 test "everything is absent from an empty remote" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{ original("one", "aaaa"), original("two", "bbbb") });
-    const remote = try treeOf(allocator, &.{});
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{ original("one", "aaaa"), original("two", "bbbb") });
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{});
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
-    try expectIds(&.{ "one", "two" }, try sorted(allocator, plan.absentAssetIds));
+    const absent = try sorted(allocator, plan.absentAssetIds);
+    defer allocator.free(absent);
+    try expectIds(&.{ "one", "two" }, absent);
     try expectIds(&.{}, plan.presentAssetIds);
 }
 
 test "content the remote already holds is not pushed, whatever id it has there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The same photo, given a different asset id in each database. The id says nothing about
     // whether the remote has the content; the hash does.
-    const local = try treeOf(allocator, &.{original("local-id", "aaaa")});
-    const remote = try treeOf(allocator, &.{original("remote-id", "aaaa")});
+    var local = try treeOf(allocator, &.{original("local-id", "aaaa")});
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{original("remote-id", "aaaa")});
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     try expectIds(&.{}, plan.absentAssetIds);
     try expectIds(&.{"local-id"}, plan.presentAssetIds);
 }
 
 test "separates what the remote has from what it does not" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{
         original("shared", "aaaa"),
         original("only-here", "bbbb"),
         original("also-only-here", "cccc"),
     });
-    const remote = try treeOf(allocator, &.{ original("their-copy", "aaaa"), original("only-there", "dddd") });
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{ original("their-copy", "aaaa"), original("only-there", "dddd") });
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
-    try expectIds(&.{ "also-only-here", "only-here" }, try sorted(allocator, plan.absentAssetIds));
+    const absent = try sorted(allocator, plan.absentAssetIds);
+    defer allocator.free(absent);
+    try expectIds(&.{ "also-only-here", "only-here" }, absent);
     try expectIds(&.{"shared"}, plan.presentAssetIds);
 }
 
 test "matches hashes regardless of letter case" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{original("one", "AABB")});
-    const remote = try treeOf(allocator, &.{original("two", "aabb")});
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{original("one", "AABB")});
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{original("two", "aabb")});
+    defer remote.deinit(allocator);
 
-    try expectIds(&.{"one"}, (try planConsolidation(allocator, &local, &remote)).presentAssetIds);
+    const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
+    try expectIds(&.{"one"}, plan.presentAssetIds);
 }
 
 test "only originals are considered, not thumbnails or display copies" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{
         original("one", "aaaa"),
         .{
             .name = "thumb/one",
@@ -142,59 +163,80 @@ test "only originals are considered, not thumbnails or display copies" {
             .hash = "2222",
         },
     });
-    const remote = try treeOf(allocator, &.{});
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{});
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     try expectIds(&.{"one"}, plan.absentAssetIds);
     try expectIds(&.{}, plan.presentAssetIds);
 }
 
 test "a thumbnail on the remote with a matching hash does not count as the original" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{original("one", "aaaa")});
-    const remote = try treeOf(allocator, &.{.{
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{original("one", "aaaa")});
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{.{
         .name = "thumb/other",
         .hash = "aaaa",
     }});
+    defer remote.deinit(allocator);
 
-    try expectIds(&.{"one"}, (try planConsolidation(allocator, &local, &remote)).absentAssetIds);
+    const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
+    try expectIds(&.{"one"}, plan.absentAssetIds);
 }
 
 test "an empty local database has nothing to push" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{});
-    const remote = try treeOf(allocator, &.{original("theirs", "aaaa")});
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{});
+    defer local.deinit(allocator);
+    var remote = try treeOf(allocator, &.{original("theirs", "aaaa")});
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     try expectIds(&.{}, plan.absentAssetIds);
     try expectIds(&.{}, plan.presentAssetIds);
 }
 
 test "a missing local tree has nothing to push" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const remote = try treeOf(allocator, &.{original("theirs", "aaaa")});
+    const allocator = std.testing.allocator;
+    var remote = try treeOf(allocator, &.{original("theirs", "aaaa")});
+    defer remote.deinit(allocator);
 
     const plan = try planConsolidation(allocator, null, &remote);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     try expectIds(&.{}, plan.absentAssetIds);
     try expectIds(&.{}, plan.presentAssetIds);
 }
 
 test "a missing remote tree means everything is absent" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const local = try treeOf(allocator, &.{original("one", "aaaa")});
+    const allocator = std.testing.allocator;
+    var local = try treeOf(allocator, &.{original("one", "aaaa")});
+    defer local.deinit(allocator);
 
     const plan = try planConsolidation(allocator, &local, null);
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     try expectIds(&.{"one"}, plan.absentAssetIds);
 }

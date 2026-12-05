@@ -256,6 +256,7 @@ pub fn importShareSecrets(allocator: std.mem.Allocator, payload: IDatabaseShareP
                 .endpoint = s3Credentials.endpoint,
             };
             const value = try std.json.Stringify.valueAlloc(allocator, stored, .{ .emit_null_optional_fields = false });
+            defer allocator.free(value);
             try store.write(store.context, allocator, resolved.finalName, "s3-credentials", value);
         }
     }

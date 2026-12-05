@@ -98,6 +98,14 @@ pub fn applyFileMode(io: std.Io, filePath: []const u8) void {
 pub const IVaultFile = std.json.ObjectMap;
 
 //
+// Frees the parsed contents of a vault file.
+//
+pub fn deinitVaultFile(allocator: std.mem.Allocator, contents: *IVaultFile) void {
+    var value = std.json.Value{ .object = contents.* };
+    node_utils.fs.deinitJsonValue(allocator, &value);
+}
+
+//
 // Returns true when a property name is an array index ("0" to "4294967294" written without leading
 // zeros), which a JavaScript object orders before every other property name.
 //
@@ -154,17 +162,18 @@ fn orderLikeJavaScript(contents: *IVaultFile) void {
 // Zig's parser does not produce (it gives only an error name), so it is a sentence naming the vault file followed by that name.
 //
 fn parseVaultFile(allocator: std.mem.Allocator, raw: []const u8) !IVaultFile {
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, raw, .{
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, raw, .{
         .duplicate_field_behavior = .use_last,
     }) catch |err| {
         // The sentence is what reaches the user, so it says which file is damaged instead of giving the parser's bare error name.
         return errors.throwError("The vault file could not be read ({s})", .{@errorName(err)});
     };
-    if (parsed != .object) {
+    defer parsed.deinit();
+    if (parsed.value != .object) {
         // (A vault file holding JSON that is not an object cannot be represented.)
         return errors.throwError("The vault file does not hold a JSON object", .{});
     }
-    var contents = parsed.object;
+    var contents = try cloneVaultFile(allocator, parsed.value.object);
     orderLikeJavaScript(&contents);
     return contents;
 }
@@ -176,12 +185,15 @@ fn parseVaultFile(allocator: std.mem.Allocator, raw: []const u8) !IVaultFile {
 // then overwrite it.
 //
 pub fn readVaultFile(allocator: std.mem.Allocator, io: std.Io, vaultDir: []const u8) !IVaultFile {
-    const raw = std.Io.Dir.cwd().readFileAlloc(io, try getVaultFilePath(allocator, vaultDir), allocator, .unlimited) catch |err| {
+    const filePath = try getVaultFilePath(allocator, vaultDir);
+    defer allocator.free(filePath);
+    const raw = std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited) catch |err| {
         if (err == error.FileNotFound) {
             return .empty;
         }
         return err;
     };
+    defer allocator.free(raw);
     return parseVaultFile(allocator, raw);
 }
 
@@ -199,6 +211,14 @@ const VaultFileParse = struct {
         _ = self;
         return parseVaultFile(allocator, raw);
     }
+
+    //
+    // Frees the vault contents run parsed.
+    //
+    pub fn freeValue(self: *const VaultFileParse, allocator: std.mem.Allocator, contents: *IVaultFile) void {
+        _ = self;
+        deinitVaultFile(allocator, contents);
+    }
 };
 
 //
@@ -213,9 +233,63 @@ const VaultFileSerialize = struct {
     //
     pub fn run(self: VaultFileSerialize, allocator: std.mem.Allocator, contents: IVaultFile) ![]const u8 {
         _ = self;
-        return std.json.Stringify.valueAlloc(allocator, std.json.Value{ .object = contents }, .{ .whitespace = .indent_2 });
+        // The mutator returns a copy of the contents it was given, so this copy owns its memory and is freed here.
+        var value = std.json.Value{ .object = contents };
+        defer node_utils.fs.deinitJsonValue(allocator, &value);
+        return std.json.Stringify.valueAlloc(allocator, value, .{ .whitespace = .indent_2 });
     }
 };
+
+//
+// Copies a JSON value, allocating every string and container it holds.
+//
+fn cloneJsonValue(allocator: std.mem.Allocator, value: std.json.Value) !std.json.Value {
+    switch (value) {
+        .string => |text| {
+            return .{ .string = try allocator.dupe(u8, text) };
+        },
+        .number_string => |text| {
+            return .{ .number_string = try allocator.dupe(u8, text) };
+        },
+        .array => |array| {
+            var copied: std.json.Array = .init(allocator);
+            errdefer copied.deinit();
+            for (array.items) |item| {
+                try copied.append(try cloneJsonValue(allocator, item));
+            }
+            return .{ .array = copied };
+        },
+        .object => |object| {
+            var copied: IVaultFile = .empty;
+            errdefer deinitVaultFile(allocator, &copied);
+            for (object.keys(), object.values()) |key, item| {
+                const keyCopy = try allocator.dupe(u8, key);
+                errdefer allocator.free(keyCopy);
+                var itemCopy = try cloneJsonValue(allocator, item);
+                errdefer node_utils.fs.deinitJsonValue(allocator, &itemCopy);
+                try copied.put(allocator, keyCopy, itemCopy);
+            }
+            return .{ .object = copied };
+        },
+        else => return value,
+    }
+}
+
+//
+// Deep-copies the contents of a vault file.
+//
+pub fn cloneVaultFile(allocator: std.mem.Allocator, contents: IVaultFile) !IVaultFile {
+    var copied: IVaultFile = .empty;
+    errdefer deinitVaultFile(allocator, &copied);
+    for (contents.keys(), contents.values()) |key, item| {
+        const keyCopy = try allocator.dupe(u8, key);
+        errdefer allocator.free(keyCopy);
+        var itemCopy = try cloneJsonValue(allocator, item);
+        errdefer node_utils.fs.deinitJsonValue(allocator, &itemCopy);
+        try copied.put(allocator, keyCopy, itemCopy);
+    }
+    return copied;
+}
 
 //
 // The mutator passed to updateFileOptimistic (`contents => { mutator(contents); return contents; }`).
@@ -230,7 +304,8 @@ fn VaultFileMutator(comptime MutatorT: type) type {
         // Applies the caller's change and returns the changed contents.
         //
         pub fn run(self: *const @This(), allocator: std.mem.Allocator, current: IVaultFile) !IVaultFile {
-            var contents = try current.clone(allocator);
+            var contents = try cloneVaultFile(allocator, current);
+            errdefer deinitVaultFile(allocator, &contents);
             try self.mutator.run(allocator, &contents);
             orderLikeJavaScript(&contents);
             return contents;
@@ -259,6 +334,7 @@ pub fn updateVaultFile(allocator: std.mem.Allocator, io: std.Io, vaultDir: []con
     try ensureDir(io, vaultDir);
 
     const filePath = try getVaultFilePath(allocator, vaultDir);
+    defer allocator.free(filePath);
     const vault_file_mutator: VaultFileMutator(@TypeOf(mutator)) = .{
         .mutator = mutator,
     };
@@ -277,12 +353,30 @@ pub fn updateVaultFile(allocator: std.mem.Allocator, io: std.Io, vaultDir: []con
 // cannot return a JSON value as an ISecret.
 //
 fn toSecret(allocator: std.mem.Allocator, value: std.json.Value) !ISecret {
-    return std.json.parseFromValueLeaky(ISecret, allocator, value, .{
+    const parsed = std.json.parseFromValue(ISecret, allocator, value, .{
         .ignore_unknown_fields = true,
         .allocate = .alloc_always,
     }) catch |err| {
         return errors.throwError("The vault file holds an entry that is not a secret: {s}", .{@errorName(err)});
     };
+    defer parsed.deinit();
+    const name = try allocator.dupe(u8, parsed.value.name);
+    errdefer allocator.free(name);
+    const secret_type = try allocator.dupe(u8, parsed.value.type);
+    errdefer allocator.free(secret_type);
+    const secret_value = try allocator.dupe(u8, parsed.value.value);
+    return .{ .name = name, .type = secret_type, .value = secret_value };
+}
+
+//
+// Adds a key and a string value to a vault file object, copying both so the object owns them.
+//
+fn putString(allocator: std.mem.Allocator, object: *IVaultFile, key: []const u8, value: []const u8) !void {
+    const keyCopy = try allocator.dupe(u8, key);
+    errdefer allocator.free(keyCopy);
+    const valueCopy = try allocator.dupe(u8, value);
+    errdefer allocator.free(valueCopy);
+    try object.put(allocator, keyCopy, .{ .string = valueCopy });
 }
 
 //
@@ -291,9 +385,10 @@ fn toSecret(allocator: std.mem.Allocator, value: std.json.Value) !ISecret {
 //
 fn fromSecret(allocator: std.mem.Allocator, secret: ISecret) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
-    try object.put(allocator, "name", .{ .string = secret.name });
-    try object.put(allocator, "type", .{ .string = secret.type });
-    try object.put(allocator, "value", .{ .string = secret.value });
+    errdefer deinitVaultFile(allocator, &object);
+    try putString(allocator, &object, "name", secret.name);
+    try putString(allocator, &object, "type", secret.type);
+    try putString(allocator, &object, "value", secret.value);
     return .{ .object = object };
 }
 
@@ -308,7 +403,17 @@ const SetSecretMutator = struct {
     // Stores the secret under its name.
     //
     pub fn run(self: SetSecretMutator, allocator: std.mem.Allocator, contents: *IVaultFile) !void {
-        try contents.put(allocator, self.secret.name, try fromSecret(allocator, self.secret));
+        var secretValue = try fromSecret(allocator, self.secret);
+        errdefer node_utils.fs.deinitJsonValue(allocator, &secretValue);
+        if (contents.getPtr(self.secret.name)) |existing| {
+            // Overwriting a name keeps its key and replaces the value, so the previous value is freed here.
+            node_utils.fs.deinitJsonValue(allocator, existing);
+            existing.* = secretValue;
+            return;
+        }
+        const nameCopy = try allocator.dupe(u8, self.secret.name);
+        errdefer allocator.free(nameCopy);
+        try contents.put(allocator, nameCopy, secretValue);
     }
 };
 
@@ -323,8 +428,12 @@ const DeleteSecretMutator = struct {
     // Removes the secret with the name, keeping the order of the others.
     //
     pub fn run(self: DeleteSecretMutator, allocator: std.mem.Allocator, contents: *IVaultFile) !void {
-        _ = allocator;
-        _ = contents.orderedRemove(self.name);
+        const removed = contents.fetchOrderedRemove(self.name) orelse {
+            return;
+        };
+        allocator.free(removed.key);
+        var value = removed.value;
+        node_utils.fs.deinitJsonValue(allocator, &value);
     }
 };
 
@@ -375,9 +484,11 @@ pub const PlaintextVault = struct {
     //
     // Retrieves a secret by name.
     // Returns null if no secret with that name exists.
+    // The returned secret's strings are allocated with the allocator and owned by the caller.
     //
     pub fn get(self: *PlaintextVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?ISecret {
-        const contents = try readVaultFile(allocator, io, self.vaultDir);
+        var contents = try readVaultFile(allocator, io, self.vaultDir);
+        defer deinitVaultFile(allocator, &contents);
         const secret = contents.get(name) orelse {
             return null;
         };
@@ -394,12 +505,28 @@ pub const PlaintextVault = struct {
     //
     // Returns all secrets stored in the vault file.
     // Returns an empty array if the vault file does not yet exist.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and owned by the caller.
     //
     pub fn list(self: *PlaintextVault, allocator: std.mem.Allocator, io: std.Io) ![]ISecret {
-        const contents = try readVaultFile(allocator, io, self.vaultDir);
+        var contents = try readVaultFile(allocator, io, self.vaultDir);
+        defer deinitVaultFile(allocator, &contents);
         var secrets: std.ArrayList(ISecret) = .empty;
+        errdefer {
+            for (secrets.items) |secret| {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
+            secrets.deinit(allocator);
+        }
         for (contents.values()) |secret| {
-            try secrets.append(allocator, try toSecret(allocator, secret));
+            const converted = try toSecret(allocator, secret);
+            errdefer {
+                allocator.free(converted.name);
+                allocator.free(converted.type);
+                allocator.free(converted.value);
+            }
+            try secrets.append(allocator, converted);
         }
         return secrets.toOwnedSlice(allocator);
     }
@@ -409,7 +536,8 @@ pub const PlaintextVault = struct {
     // Does nothing if the secret does not exist.
     //
     pub fn delete(self: *PlaintextVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !void {
-        const contents = try readVaultFile(allocator, io, self.vaultDir);
+        var contents = try readVaultFile(allocator, io, self.vaultDir);
+        defer deinitVaultFile(allocator, &contents);
         if (contents.get(name) == null) {
             return;
         }

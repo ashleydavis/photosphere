@@ -11,8 +11,9 @@ const BsonDocument = serialization_zig.bson.BsonDocument;
 //
 fn numberToString(allocator: std.mem.Allocator, value: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
     try js_value.writeNumber(&output.writer, value);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -24,16 +25,17 @@ fn doubleFromBits(bitsHex: []const u8) !f64 {
 }
 
 test "numberToString matches Number.prototype.toString for the golden numbers" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const fixture = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    const parsed = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    defer parsed.deinit();
+    const fixture = parsed.value;
     var mismatches: usize = 0;
     for (fixture.object.get("numbers").?.array.items) |item| {
         const value = try doubleFromBits(item.object.get("bits").?.string);
         const expected = item.object.get("text").?.string;
         const actual = try numberToString(allocator, value);
+        defer allocator.free(actual);
         if (!std.mem.eql(u8, expected, actual)) {
             if (mismatches < 10) {
                 std.debug.print("number {s}: expected {s}, got {s}\n", .{ item.object.get("bits").?.string, expected, actual });
@@ -45,24 +47,36 @@ test "numberToString matches Number.prototype.toString for the golden numbers" {
 }
 
 test "numberToString formats the JavaScript edge cases" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("0", try numberToString(allocator, -0.0));
-    try std.testing.expectEqualStrings("1e+21", try numberToString(allocator, 1e21));
-    try std.testing.expectEqualStrings("100000000000000000000", try numberToString(allocator, 1e20));
-    try std.testing.expectEqualStrings("1e-7", try numberToString(allocator, 1e-7));
-    try std.testing.expectEqualStrings("0.000001", try numberToString(allocator, 1e-6));
-    try std.testing.expectEqualStrings("NaN", try numberToString(allocator, std.math.nan(f64)));
-    try std.testing.expectEqualStrings("-Infinity", try numberToString(allocator, -std.math.inf(f64)));
+    const allocator = std.testing.allocator;
+    const negativeZero = try numberToString(allocator, -0.0);
+    defer allocator.free(negativeZero);
+    try std.testing.expectEqualStrings("0", negativeZero);
+    const large = try numberToString(allocator, 1e21);
+    defer allocator.free(large);
+    try std.testing.expectEqualStrings("1e+21", large);
+    const largePlain = try numberToString(allocator, 1e20);
+    defer allocator.free(largePlain);
+    try std.testing.expectEqualStrings("100000000000000000000", largePlain);
+    const small = try numberToString(allocator, 1e-7);
+    defer allocator.free(small);
+    try std.testing.expectEqualStrings("1e-7", small);
+    const smallPlain = try numberToString(allocator, 1e-6);
+    defer allocator.free(smallPlain);
+    try std.testing.expectEqualStrings("0.000001", smallPlain);
+    const notANumber = try numberToString(allocator, std.math.nan(f64));
+    defer allocator.free(notANumber);
+    try std.testing.expectEqualStrings("NaN", notANumber);
+    const infinity = try numberToString(allocator, -std.math.inf(f64));
+    defer allocator.free(infinity);
+    try std.testing.expectEqualStrings("-Infinity", infinity);
 }
 
 test "stringToNumber matches Number(string)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const fixture = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    const parsed = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    defer parsed.deinit();
+    const fixture = parsed.value;
     for (fixture.object.get("numberStrings").?.array.items) |item| {
         const text = item.object.get("text").?.string;
         const actual = js_value.stringToNumber(text);
@@ -83,11 +97,11 @@ test "stringToNumber matches Number(string)" {
 }
 
 test "parseDate matches Date.parse" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const fixture = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    const parsed = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    defer parsed.deinit();
+    const fixture = parsed.value;
     for (fixture.object.get("dates").?.array.items) |item| {
         const text = item.object.get("text").?.string;
         const actual = js_value.parseDate(text);
@@ -113,19 +127,22 @@ test "parseDate matches Date.parse" {
 }
 
 test "date toString and toJSON match JavaScript (UTC)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const fixture = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    const parsed = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    defer parsed.deinit();
+    const fixture = parsed.value;
     for (fixture.object.get("dateTimes").?.array.items) |item| {
         const time: i64 = switch (item.object.get("time").?) {
             .integer => |integer| integer,
             .float => |float| @intFromFloat(float),
             else => unreachable,
         };
-        try std.testing.expectEqualStrings(item.object.get("toString").?.string, try js_value.toString(allocator, .{ .date = time }));
-        const json = try js_value.applyToJson(allocator, .{ .date = time });
+        const dateString = try js_value.toString(allocator, .{ .date = time });
+        defer allocator.free(dateString);
+        try std.testing.expectEqualStrings(item.object.get("toString").?.string, dateString);
+        var json = try js_value.applyToJson(allocator, .{ .date = time });
+        defer json.deinit(allocator);
         try std.testing.expectEqualStrings(item.object.get("toJSON").?.string, json.string);
     }
 }
@@ -161,26 +178,40 @@ test "strictEquals compares primitives by value and objects never" {
 }
 
 test "toString formats values like String()" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("null", try js_value.toString(allocator, .null));
-    try std.testing.expectEqualStrings("undefined", try js_value.toString(allocator, .undefined));
-    try std.testing.expectEqualStrings("true", try js_value.toString(allocator, .{ .boolean = true }));
-    try std.testing.expectEqualStrings("[object Object]", try js_value.toString(allocator, .{ .document = .empty }));
+    const allocator = std.testing.allocator;
+    const nullString = try js_value.toString(allocator, .null);
+    defer allocator.free(nullString);
+    try std.testing.expectEqualStrings("null", nullString);
+    const undefinedString = try js_value.toString(allocator, .undefined);
+    defer allocator.free(undefinedString);
+    try std.testing.expectEqualStrings("undefined", undefinedString);
+    const booleanString = try js_value.toString(allocator, .{ .boolean = true });
+    defer allocator.free(booleanString);
+    try std.testing.expectEqualStrings("true", booleanString);
+    const objectString = try js_value.toString(allocator, .{ .document = .empty });
+    defer allocator.free(objectString);
+    try std.testing.expectEqualStrings("[object Object]", objectString);
     var elements = [_]BsonValue{ .{ .number = 1 }, .null, .{ .string = "x" } };
-    try std.testing.expectEqualStrings("1,,x", try js_value.toString(allocator, .{ .array = &elements }));
+    const arrayString = try js_value.toString(allocator, .{ .array = &elements });
+    defer allocator.free(arrayString);
+    try std.testing.expectEqualStrings("1,,x", arrayString);
 }
 
 test "jsonStringifyIndented matches JSON.stringify(value, null, 2)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("\"abc\"", try js_value.jsonStringifyIndented(allocator, .{ .string = "abc" }));
-    try std.testing.expectEqualStrings("undefined", try js_value.jsonStringifyIndented(allocator, .undefined));
-    try std.testing.expectEqualStrings("\"1970-01-01T00:00:00.000Z\"", try js_value.jsonStringifyIndented(allocator, .{ .date = 0 }));
+    const allocator = std.testing.allocator;
+    const stringJson = try js_value.jsonStringifyIndented(allocator, .{ .string = "abc" });
+    defer allocator.free(stringJson);
+    try std.testing.expectEqualStrings("\"abc\"", stringJson);
+    // Undefined is written as the borrowed literal "undefined", so the test does not free it.
+    const undefinedJson = try js_value.jsonStringifyIndented(allocator, .undefined);
+    try std.testing.expectEqualStrings("undefined", undefinedJson);
+    const dateJson = try js_value.jsonStringifyIndented(allocator, .{ .date = 0 });
+    defer allocator.free(dateJson);
+    try std.testing.expectEqualStrings("\"1970-01-01T00:00:00.000Z\"", dateJson);
     var elements = [_]BsonValue{ .{ .number = 1 }, .undefined };
-    try std.testing.expectEqualStrings("[\n  1,\n  null\n]", try js_value.jsonStringifyIndented(allocator, .{ .array = &elements }));
+    const arrayJson = try js_value.jsonStringifyIndented(allocator, .{ .array = &elements });
+    defer allocator.free(arrayJson);
+    try std.testing.expectEqualStrings("[\n  1,\n  null\n]", arrayJson);
 }
 
 test "isObject matches typeof object, not null and not an array" {
@@ -195,10 +226,8 @@ test "isObject matches typeof object, not null and not an array" {
 }
 
 test "objectKeys matches Object.keys" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const document = try BsonDocument.fromFields(allocator, &.{
+    const allocator = std.testing.allocator;
+    var document = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "b",
             .value = .undefined,
@@ -209,6 +238,8 @@ test "objectKeys matches Object.keys" {
         },
     });
     const keys = try js_value.objectKeys(allocator, .{ .document = document });
+    defer allocator.free(keys);
+    defer document.deinitFields(allocator);
     try std.testing.expectEqual(@as(usize, 2), keys.len);
     try std.testing.expectEqualStrings("b", keys[0]);
     try std.testing.expectEqualStrings("a", keys[1]);
@@ -218,15 +249,14 @@ test "objectKeys matches Object.keys" {
 }
 
 test "getProperty reads a property like value[key]" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const document = try BsonDocument.fromFields(allocator, &.{
+    const allocator = std.testing.allocator;
+    var document = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "a",
             .value = .{ .number = 1 },
         },
     });
+    defer document.deinitFields(allocator);
     try std.testing.expectEqual(@as(f64, 1), (try js_value.getProperty(.{ .document = document }, "a")).number);
     try std.testing.expect(try js_value.getProperty(.{ .document = document }, "missing") == .undefined);
     try std.testing.expect(try js_value.getProperty(.{ .date = 0 }, "a") == .undefined);
@@ -250,25 +280,33 @@ test "stringToNumber trims every JavaScript whitespace character" {
 }
 
 test "toString formats every kind of value like String()" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("-7", try js_value.toString(allocator, .{ .int32 = -7 }));
-    try std.testing.expectEqualStrings("9007199254740993", try js_value.toString(allocator, .{ .int64 = 9007199254740993 }));
-    try std.testing.expectEqualStrings("Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)", try js_value.toString(allocator, .{ .date = 0 }));
+    const allocator = std.testing.allocator;
+    const int32String = try js_value.toString(allocator, .{ .int32 = -7 });
+    defer allocator.free(int32String);
+    try std.testing.expectEqualStrings("-7", int32String);
+    const int64String = try js_value.toString(allocator, .{ .int64 = 9007199254740993 });
+    defer allocator.free(int64String);
+    try std.testing.expectEqualStrings("9007199254740993", int64String);
+    const dateString = try js_value.toString(allocator, .{ .date = 0 });
+    defer allocator.free(dateString);
+    try std.testing.expectEqualStrings("Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)", dateString);
 
     // A UUID is its dashed hex string, any other Binary its bytes as UTF-8, and an ObjectId its hex string.
     const uuidBytes = [_]u8{ 0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14, 0x17, 0x40, 0x00 };
-    try std.testing.expectEqualStrings("123e4567-e89b-12d3-a456-426614174000", try js_value.toString(allocator, .{ .binary = .{ .subType = 4, .data = &uuidBytes } }));
-    try std.testing.expectEqualStrings("hi", try js_value.toString(allocator, .{ .binary = .{ .subType = 0, .data = "hi" } }));
+    const uuidString = try js_value.toString(allocator, .{ .binary = .{ .subType = 4, .data = &uuidBytes } });
+    defer allocator.free(uuidString);
+    try std.testing.expectEqualStrings("123e4567-e89b-12d3-a456-426614174000", uuidString);
+    const binaryString = try js_value.toString(allocator, .{ .binary = .{ .subType = 0, .data = "hi" } });
+    defer allocator.free(binaryString);
+    try std.testing.expectEqualStrings("hi", binaryString);
     const objectId = [_]u8{ 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67 };
-    try std.testing.expectEqualStrings("0123456789abcdef01234567", try js_value.toString(allocator, .{ .objectId = objectId }));
+    const objectIdString = try js_value.toString(allocator, .{ .objectId = objectId });
+    defer allocator.free(objectIdString);
+    try std.testing.expectEqualStrings("0123456789abcdef01234567", objectIdString);
 }
 
 test "toNumber converts every kind of value like Number()" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectEqual(@as(f64, 3), try js_value.toNumber(allocator, .{ .int32 = 3 }));
     try std.testing.expectEqual(@as(f64, 42), try js_value.toNumber(allocator, .{ .string = " 42 " }));
     try std.testing.expectEqual(@as(f64, 1), try js_value.toNumber(allocator, .{ .boolean = true }));
@@ -290,14 +328,13 @@ test "compareUtf16 reads invalid UTF-8 as replacement characters" {
 }
 
 test "jsonStringifyIndented writes every kind of value like JSON.stringify(value, null, 2)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const objectId = [_]u8{ 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67 };
     const uuidBytes = [_]u8{ 0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14, 0x17, 0x40, 0x00 };
     var elements = [_]BsonValue{ .{ .number = std.math.inf(f64) }, .{ .boolean = false }, .null };
-    const inner = try BsonDocument.fromFields(allocator, &.{.{ .key = "x", .value = .undefined }});
-    const document = try BsonDocument.fromFields(allocator, &.{
+    var inner = try BsonDocument.fromFields(allocator, &.{.{ .key = "x", .value = .undefined }});
+    defer inner.deinitFields(allocator);
+    var document = try BsonDocument.fromFields(allocator, &.{
         .{ .key = "list", .value = .{ .array = &elements } },
         .{ .key = "skipped", .value = .undefined },
         .{ .key = "empty", .value = .{ .document = inner } },
@@ -309,12 +346,17 @@ test "jsonStringifyIndented writes every kind of value like JSON.stringify(value
         .{ .key = "int", .value = .{ .int32 = 3 } },
         .{ .key = "double", .value = .{ .double = 2.5 } },
     });
+    defer document.deinitFields(allocator);
+    const json = try js_value.jsonStringifyIndented(allocator, .{ .document = document });
+    defer allocator.free(json);
     try std.testing.expectEqualStrings(
         "{\n  \"list\": [\n    null,\n    false,\n    null\n  ],\n  \"empty\": {},\n  \"invalid\": null,\n  \"binary\": \"aGk=\",\n  \"uuid\": \"123e4567-e89b-12d3-a456-426614174000\",\n  \"id\": \"0123456789abcdef01234567\",\n  \"long\": {\n    \"low\": -2,\n    \"high\": -1,\n    \"unsigned\": false\n  },\n  \"int\": 3,\n  \"double\": 2.5\n}",
-        try js_value.jsonStringifyIndented(allocator, .{ .document = document }),
+        json,
     );
     var emptyElements = [_]BsonValue{};
-    try std.testing.expectEqualStrings("[]", try js_value.jsonStringifyIndented(allocator, .{ .array = &emptyElements }));
+    const emptyJson = try js_value.jsonStringifyIndented(allocator, .{ .array = &emptyElements });
+    defer allocator.free(emptyJson);
+    try std.testing.expectEqualStrings("[]", emptyJson);
 }
 
 test "writeJsonString writes a lone surrogate held as WTF-8 as a \\u escape, as JSON.stringify does" {

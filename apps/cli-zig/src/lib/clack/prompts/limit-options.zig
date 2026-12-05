@@ -42,6 +42,7 @@ pub fn limitOptions(comptime TOption: type, allocator: std.mem.Allocator, params
     const options = params.options;
     const rows = params.rows orelse 10;
     const overflowFormat = try color.dim(allocator, "...");
+    defer allocator.free(overflowFormat);
 
     const paramMaxItems = params.maxItems orelse std.math.maxInt(usize);
     const outputMaxItems = if (rows > 4) rows - 4 else 0;
@@ -64,15 +65,31 @@ pub fn limitOptions(comptime TOption: type, allocator: std.mem.Allocator, params
     const window_end = @min(slidingWindowLocation + maxItems, options.len);
     const window = options[@min(slidingWindowLocation, options.len)..window_end];
     var result: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (result.items) |line| {
+            allocator.free(line);
+        }
+        result.deinit(allocator);
+    }
     for (window, 0..) |option, index| {
         const isTopLimit = index == 0 and shouldRenderTopEllipsis;
         const isBottomLimit = index == window.len - 1 and shouldRenderBottomEllipsis;
-        if (isTopLimit or isBottomLimit) {
-            try result.append(allocator, overflowFormat);
-        }
-        else {
-            try result.append(allocator, try params.style(allocator, params.styleContext, option, index + slidingWindowLocation == cursor));
-        }
+        const line = if (isTopLimit or isBottomLimit)
+            try allocator.dupe(u8, overflowFormat)
+        else
+            try params.style(allocator, params.styleContext, option, index + slidingWindowLocation == cursor);
+        errdefer allocator.free(line);
+        try result.append(allocator, line);
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
+}
+
+//
+// Frees the lines limitOptions returned and every line in them.
+//
+pub fn deinitLimitOptions(allocator: std.mem.Allocator, lines: []const []const u8) void {
+    for (lines) |line| {
+        allocator.free(line);
+    }
+    allocator.free(lines);
 }

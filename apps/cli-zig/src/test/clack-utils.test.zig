@@ -4,12 +4,11 @@ const prompts = cli.prompts;
 const core_utils = @import("cli-zig").prompts.common;
 
 test "diffLines returns the indexes of the changed lines" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const diffLines = @import("cli-zig").clack_core.utils.diffLines;
     try std.testing.expect(try diffLines(allocator, "a\nb", "a\nb") == null);
     const diff = (try diffLines(allocator, "a\nb\nc", "a\nx\nc\nd")).?;
+    defer allocator.free(diff);
     try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, diff);
 }
 
@@ -24,9 +23,7 @@ test "isActionKey recognises the cancel aliases" {
 }
 
 test "limitOptions shows a window with ellipses" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     const Style = struct {
@@ -45,6 +42,7 @@ test "limitOptions shows a window with ellipses" {
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, lines);
     try std.testing.expectEqual(@as(usize, 6), lines.len);
     try std.testing.expectEqualStrings("...", lines[0]);
     try std.testing.expectEqualStrings(">7", lines[3]);
@@ -57,6 +55,7 @@ test "limitOptions shows a window with ellipses" {
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, middle);
     try std.testing.expectEqual(@as(usize, 5), middle.len);
     try std.testing.expectEqualStrings("...", middle[0]);
     try std.testing.expectEqualStrings(">4", middle[2]);
@@ -65,9 +64,8 @@ test "limitOptions shows a window with ellipses" {
 
 test "the unicode symbols are used unless TERM is linux" {
     const node_utils = @import("node-utils-zig");
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     try environ_map.put("TERM", "linux");
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);

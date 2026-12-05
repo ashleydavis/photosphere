@@ -81,9 +81,6 @@ const ListFilesOperation = struct {
     // The storage to list.
     storage: IStorage,
 
-    // Allocates the result.
-    allocator: std.mem.Allocator,
-
     // The directory to list.
     dirPath: []const u8,
 
@@ -93,8 +90,8 @@ const ListFilesOperation = struct {
     //
     // Lists one batch of files.
     //
-    pub fn run(self: *ListFilesOperation, io: std.Io, _: ILog) !IListResult {
-        return self.storage.listFiles(self.allocator, io, self.dirPath, 1000, self.next);
+    pub fn run(self: *ListFilesOperation, allocator: std.mem.Allocator, io: std.Io, _: ILog) !IListResult {
+        return self.storage.listFiles(allocator, io, self.dirPath, 1000, self.next);
     }
 };
 
@@ -108,9 +105,6 @@ const ListDirsOperation = struct {
     // The storage to list.
     storage: IStorage,
 
-    // Allocates the result.
-    allocator: std.mem.Allocator,
-
     // The directory to list.
     dirPath: []const u8,
 
@@ -120,8 +114,8 @@ const ListDirsOperation = struct {
     //
     // Lists one batch of directories.
     //
-    pub fn run(self: *ListDirsOperation, io: std.Io, _: ILog) !IListResult {
-        return self.storage.listDirs(self.allocator, io, self.dirPath, 1000, self.next);
+    pub fn run(self: *ListDirsOperation, allocator: std.mem.Allocator, io: std.Io, _: ILog) !IListResult {
+        return self.storage.listDirs(allocator, io, self.dirPath, 1000, self.next);
     }
 };
 
@@ -132,6 +126,9 @@ const WalkFrame = struct {
     // The directory being walked.
     dirPath: []const u8,
 
+    // True when dirPath was allocated for this frame and is freed when the frame is popped.
+    ownsPath: bool,
+
     // True once the files have been yielded and the subdirectories are being walked.
     walkingDirs: bool,
 
@@ -141,11 +138,17 @@ const WalkFrame = struct {
     // The names in the current batch.
     names: []const []const u8,
 
+    // True when the batch's names were allocated for this frame, so they are freed when it moves on.
+    ownsNames: bool,
+
     // The index of the next name in the batch.
     index: usize,
 
     // The continuation token for the next batch.
     next: ?[]const u8,
+
+    // True when next was allocated for this frame and is freed when it moves on.
+    ownsNext: bool,
 };
 
 //
@@ -170,15 +173,53 @@ pub const DirectoryWalker = struct {
     //
     // Starts walking a directory.
     //
-    fn pushDirectory(self: *DirectoryWalker, dirPath: []const u8) !void {
+    fn pushDirectory(self: *DirectoryWalker, dirPath: []const u8, ownsPath: bool) !void {
         try self.stack.append(self.allocator, .{
             .dirPath = dirPath,
+            .ownsPath = ownsPath,
             .walkingDirs = false,
             .fetched = false,
             .names = &.{},
+            .ownsNames = false,
             .index = 0,
             .next = null,
+            .ownsNext = false,
         });
+    }
+
+    //
+    // Frees the batch of names and the continuation token a frame holds when the storage allocated them for it.
+    //
+    fn freeBatch(allocator: std.mem.Allocator, frame: *WalkFrame) void {
+        if (frame.ownsNames) {
+            for (frame.names) |name| {
+                allocator.free(name);
+            }
+            allocator.free(frame.names);
+        }
+        frame.names = &.{};
+        frame.ownsNames = false;
+        if (frame.ownsNext) {
+            if (frame.next) |nextToken| {
+                allocator.free(nextToken);
+            }
+        }
+        frame.next = null;
+        frame.ownsNext = false;
+    }
+
+    //
+    // Frees the directories still on the walk's stack. The walker is finished with when this returns.
+    //
+    pub fn deinit(self: *DirectoryWalker) void {
+        while (self.stack.items.len > 0) {
+            var frame = self.stack.pop().?;
+            freeBatch(self.allocator, &frame);
+            if (frame.ownsPath) {
+                self.allocator.free(frame.dirPath);
+            }
+        }
+        self.stack.deinit(self.allocator);
     }
 
     //
@@ -204,24 +245,29 @@ pub const DirectoryWalker = struct {
                 if (frame.walkingDirs) {
                     var operation: ListDirsOperation = .{
                         .storage = self.storage,
-                        .allocator = self.allocator,
                         .dirPath = frame.dirPath,
                         .next = frame.next,
                     };
-                    batch = try retry(self.io, log, &operation, 3, 1_000, 2, DIRECTORY_LISTING_TIMEOUT, try std.fmt.allocPrint(self.allocator, "Failed to list the directories in {s}", .{frame.dirPath}));
+                    const message = try std.fmt.allocPrint(self.allocator, "Failed to list the directories in {s}", .{frame.dirPath});
+                    defer self.allocator.free(message);
+                    batch = try retry(self.allocator, self.io, log, &operation, 3, 1_000, 2, DIRECTORY_LISTING_TIMEOUT, message);
                 }
                 else {
                     var operation: ListFilesOperation = .{
                         .storage = self.storage,
-                        .allocator = self.allocator,
                         .dirPath = frame.dirPath,
                         .next = frame.next,
                     };
-                    batch = try retry(self.io, log, &operation, 3, 1_000, 2, DIRECTORY_LISTING_TIMEOUT, try std.fmt.allocPrint(self.allocator, "Failed to list the files in {s}", .{frame.dirPath}));
+                    const message = try std.fmt.allocPrint(self.allocator, "Failed to list the files in {s}", .{frame.dirPath});
+                    defer self.allocator.free(message);
+                    batch = try retry(self.allocator, self.io, log, &operation, 3, 1_000, 2, DIRECTORY_LISTING_TIMEOUT, message);
                 }
+                freeBatch(self.allocator, frame);
                 frame.names = batch.names;
+                frame.ownsNames = batch.ownsNames;
                 frame.index = 0;
                 frame.next = batch.next;
+                frame.ownsNext = batch.ownsNext;
                 frame.fetched = true;
             }
 
@@ -232,7 +278,10 @@ pub const DirectoryWalker = struct {
 
                 // Check if path matches any ignore patterns
                 if (self.shouldIgnore(fullPath)) {
-                    log.verbose(try std.fmt.allocPrint(self.allocator, "Ignoring {s}", .{fullPath}));
+                    const ignoreMessage = try std.fmt.allocPrint(self.allocator, "Ignoring {s}", .{fullPath});
+                    defer self.allocator.free(ignoreMessage);
+                    log.verbose(ignoreMessage);
+                    self.allocator.free(fullPath);
                     continue;
                 }
 
@@ -243,7 +292,7 @@ pub const DirectoryWalker = struct {
                 }
 
                 // Recursively walk subdirectories
-                try self.pushDirectory(fullPath);
+                try self.pushDirectory(fullPath, true);
                 continue;
             }
 
@@ -261,7 +310,11 @@ pub const DirectoryWalker = struct {
                 continue;
             }
 
-            _ = self.stack.pop();
+            var finished = self.stack.pop().?;
+            freeBatch(self.allocator, &finished);
+            if (finished.ownsPath) {
+                self.allocator.free(finished.dirPath);
+            }
         }
         return null;
     }
@@ -282,6 +335,6 @@ pub fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, storage: IStorage
         .ignorePatterns = ignorePatterns,
         .stack = .empty,
     };
-    try walker.pushDirectory(dirPath);
+    try walker.pushDirectory(dirPath, false);
     return walker;
 }

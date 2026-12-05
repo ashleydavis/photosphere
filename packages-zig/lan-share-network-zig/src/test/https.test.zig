@@ -98,7 +98,8 @@ const IServerSide = struct {
 //
 fn takeListeningAddress(queues: *IQueues, allocator: std.mem.Allocator) !socket.IAddress {
     const listening = try thread_messages.take(IListening, &queues.events, std.testing.io, allocator);
-    return socket.parseAddress("127.0.0.1", listening.port);
+    defer listening.deinit();
+    return socket.parseAddress("127.0.0.1", listening.value.port);
 }
 
 //
@@ -130,15 +131,14 @@ fn serveNothing(queues: *IQueues) void {
 fn sendNothing(queues: *IQueues) void {
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
-    var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena_state.deinit();
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
-    const order = thread_messages.take(IConnectOrder, &queues.orders, threaded.io(), arena_state.allocator()) catch |err| {
+    const parsed_order = thread_messages.take(IConnectOrder, &queues.orders, threaded.io(), std.testing.allocator) catch |err| {
         std.debug.panic("The client got no order: {s}", .{@errorName(err)});
     };
-    const address = socket.parseAddress("127.0.0.1", order.port) catch {
+    defer parsed_order.deinit();
+    const address = socket.parseAddress("127.0.0.1", parsed_order.value.port) catch {
         return;
     };
     const handle = socket.createTcp() catch {
@@ -151,11 +151,15 @@ fn sendNothing(queues: *IQueues) void {
 }
 
 test "ServerContext.init reports what libssl could not load" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const selfSigned = try receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
     const otherSelfSigned = try receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(otherSelfSigned.cert);
+    defer allocator.free(otherSelfSigned.key);
+    defer allocator.free(otherSelfSigned.fingerprint);
 
     try std.testing.expectError(error.Thrown, https.ServerContext.init("not a certificate", selfSigned.key));
     try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), "PEM_read_bio_X509 failed"));
@@ -169,24 +173,23 @@ test "ServerContext.init reports what libssl could not load" {
 }
 
 test "connect fails the handshake with a server that does not speak TLS" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var queues: IQueues = undefined;
     queues.init();
     defer queues.deinit();
     const server = try std.Thread.spawn(.{}, serveNothing, .{&queues});
     defer server.join();
-    const address = try takeListeningAddress(&queues, arena.allocator());
+    const address = try takeListeningAddress(&queues, std.testing.allocator);
 
-    try std.testing.expectError(error.Thrown, https.Connection.connect(arena.allocator(), address));
+    try std.testing.expectError(error.Thrown, https.Connection.connect(std.testing.allocator, address));
     try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), "SSL_connect failed"));
 }
 
 test "accept fails the handshake with a client that does not speak TLS" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const selfSigned = try receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
     var context = try https.ServerContext.init(selfSigned.cert, selfSigned.key);
     defer context.deinit();
     const listener = try listenLocally();
@@ -225,16 +228,15 @@ fn serveTls(queues: *IQueues, action: IServeAction) void {
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
     const allocator = thread_allocator.allocator();
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = allocator;
     defer threaded.deinit();
     const io = threaded.io();
-    const order = thread_messages.take(IServeOrder, &queues.orders, io, arena) catch |err| {
+    const parsed_order = thread_messages.take(IServeOrder, &queues.orders, io, allocator) catch |err| {
         std.debug.panic("The server got no order: {s}", .{@errorName(err)});
     };
+    defer parsed_order.deinit();
+    const order = parsed_order.value;
     var context = https.ServerContext.init(order.cert, order.key) catch |err| {
         std.debug.panic("The server could not make its TLS settings: {s}", .{@errorName(err)});
     };
@@ -243,7 +245,7 @@ fn serveTls(queues: *IQueues, action: IServeAction) void {
         std.debug.panic("The server could not listen: {s}", .{@errorName(err)});
     };
     defer socket.close(listener.handle);
-    thread_messages.post(&queues.events, io, arena, IListening{
+    thread_messages.post(&queues.events, io, allocator, IListening{
         .port = listener.address.port,
     }) catch @panic("out of memory telling the test the port");
     var received: std.ArrayList(u8) = .empty;
@@ -253,7 +255,7 @@ fn serveTls(queues: *IQueues, action: IServeAction) void {
         side.failure = @errorName(err);
     };
     side.received = received.items;
-    thread_messages.post(&queues.events, io, arena, side) catch @panic("out of memory telling the test what the server received");
+    thread_messages.post(&queues.events, io, allocator, side) catch @panic("out of memory telling the test what the server received");
 }
 
 //
@@ -286,10 +288,11 @@ fn startTlsServer(queues: *IQueues, allocator: std.mem.Allocator, selfSigned: an
 }
 
 test "a connection writes every slice of a splat and reads to the end of what the peer sent" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const selfSigned = try receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
     var queues: IQueues = undefined;
     queues.init();
     defer queues.deinit();
@@ -297,18 +300,25 @@ test "a connection writes every slice of a splat and reads to the end of what th
 
     const connection = try https.Connection.connect(allocator, address);
     try std.testing.expect(!connection.hasBufferedInput());
-    try std.testing.expectEqualSlices(u8, try receiver.extractDerFromPem(allocator, selfSigned.cert), try connection.peerCertificateDer(allocator));
+    const expectedDer = try receiver.extractDerFromPem(allocator, selfSigned.cert);
+    defer allocator.free(expectedDer);
+    const peerDer = try connection.peerCertificateDer(allocator);
+    defer allocator.free(peerDer);
+    try std.testing.expectEqualSlices(u8, expectedDer, peerDer);
     try connection.writer.writeAll("head-");
 
     // Slices larger than the writer's buffer, so they and the splat reach the connection rather than the buffer.
     const large = try allocator.alloc(u8, 20_000);
+    defer allocator.free(large);
     @memset(large, 'b');
     var slices = [_][]const u8{ large, "a", large };
     try connection.writer.writeSplatAll(&slices, 3);
     try connection.writer.flush();
     connection.close();
     server.join();
-    const side = try thread_messages.take(IServerSide, &queues.events, std.testing.io, allocator);
+    const side_parsed = try thread_messages.take(IServerSide, &queues.events, std.testing.io, allocator);
+    defer side_parsed.deinit();
+    const side = side_parsed.value;
 
     try std.testing.expect(side.failure == null);
     try std.testing.expectEqual(@as(usize, "head-".len + 1 + 4 * large.len), side.received.len);
@@ -318,10 +328,11 @@ test "a connection writes every slice of a splat and reads to the end of what th
 }
 
 test "a connection fails to write to a peer that has hung up" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const selfSigned = try receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
     var queues: IQueues = undefined;
     queues.init();
     defer queues.deinit();
@@ -330,11 +341,13 @@ test "a connection fails to write to a peer that has hung up" {
     const connection = try https.Connection.connect(allocator, address);
     defer connection.close();
     server.join();
-    const side = try thread_messages.take(IServerSide, &queues.events, std.testing.io, allocator);
-    try std.testing.expect(side.failure == null);
+    const side_parsed = try thread_messages.take(IServerSide, &queues.events, std.testing.io, allocator);
+    defer side_parsed.deinit();
+    try std.testing.expect(side_parsed.value.failure == null);
 
     // The first writes after the hang-up can still be accepted by the system, until the peer's reset reaches it.
     const chunk = try allocator.alloc(u8, 64 * 1024);
+    defer allocator.free(chunk);
     @memset(chunk, 'x');
     var attempts: usize = 0;
     while (attempts < 500) : (attempts += 1) {

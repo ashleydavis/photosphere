@@ -1,18 +1,18 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const storage_zig = @import("storage-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const media_file_database = @import("media-file-database.zig");
 const database_base_dir = @import("database-base-dir.zig");
 const errors = utils.errors;
 const IStorage = storage_zig.storage.IStorage;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const ISaveAssetItem = api.save_assets_types.ISaveAssetItem;
-const createLazyDatabaseStorage = media_file_database.createLazyDatabaseStorage;
+const ILazyDatabaseStorage = media_file_database.ILazyDatabaseStorage;
+const createLazyDatabaseStorageOwned = media_file_database.createLazyDatabaseStorageOwned;
 const streamAsset = media_file_database.streamAsset;
 
 //
@@ -20,8 +20,8 @@ const streamAsset = media_file_database.streamAsset;
 // (A cache of these would need a global variable, which this repository avoids, and a task handler is a plain function with
 // no state of its own to keep a cache in. A new storage is made for every call, which is once per task here.)
 //
-fn getAssetStorage(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, host: ?utils.native_caller.INativeCaller) !IStorage {
-    return createLazyDatabaseStorage(allocator, io, log, baseDir, databasePath, null, null, host);
+fn getAssetStorage(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, host: ?utils.native_caller.INativeCaller) !ILazyDatabaseStorage {
+    return createLazyDatabaseStorageOwned(allocator, io, log, baseDir, databasePath, null, null, host);
 }
 
 //
@@ -85,8 +85,9 @@ pub const ISaveAssetsBatchResult = struct {
 //
 fn saveAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, folderPath: []const u8, asset: ISaveAssetItem) !void {
     const destPath = try node_utils.path.join(allocator, &.{ folderPath, asset.filename });
+    defer allocator.free(destPath);
     const assetStream = try streamAsset(allocator, io, log, storage, asset.assetId, asset.assetType);
-    defer assetStream.destroy(io);
+    defer assetStream.destroy(allocator, io);
     const outputFile = try std.Io.Dir.cwd().createFile(io, destPath, .{});
     defer outputFile.close(io);
     var writeBuffer: [64 * 1024]u8 = undefined;
@@ -104,27 +105,46 @@ fn saveAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStor
 // error name.)
 //
 pub fn saveAssetsBatchHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    const data = std.json.parseFromValueLeaky(ISaveAssetsBatchData, allocator, taskData, .{
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = std.json.parseFromValue(ISaveAssetsBatchData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The save-assets-batch task data is not valid: assets must be a list of items with assetId, assetType and filename, and folderPath and databasePath must be strings", .{});
     };
-    const storage = try getAssetStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, context.nativeCaller);
+    defer parsed.deinit();
+    const data = parsed.value;
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+    var lazyStorage = try getAssetStorage(allocator, io, log, base_dir, data.databasePath, native_caller);
+    defer lazyStorage.deinit(allocator);
+    const storage = lazyStorage.storage;
     var succeededFiles: std.ArrayList([]const u8) = .empty;
+    defer succeededFiles.deinit(allocator);
     var failedFiles: std.ArrayList(ISaveAssetsBatchFailure) = .empty;
+    defer {
+        for (failedFiles.items) |failure| {
+            allocator.free(failure.@"error");
+        }
+        failedFiles.deinit(allocator);
+    }
 
     for (data.assets) |asset| {
         saveAsset(allocator, io, log, storage, data.folderPath, asset) catch |err| {
+            const errorMessage = try allocator.dupe(u8, errors.errorMessage(err));
+            errdefer allocator.free(errorMessage);
             try failedFiles.append(allocator, .{
                 .filename = asset.filename,
-                .@"error" = try allocator.dupe(u8, errors.errorMessage(err)),
+                .@"error" = errorMessage,
             });
             continue;
         };
@@ -137,5 +157,5 @@ pub fn saveAssetsBatchHandler(
         .failedFiles = failedFiles.items,
     };
     const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return text;
 }

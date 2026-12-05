@@ -68,8 +68,13 @@ pub const ISyncWatchOptions = struct {
 //
 pub fn runSyncWatch(allocator: std.mem.Allocator, io: std.Io, log: ILog, options: ISyncWatchOptions) !void {
     var intervalText: std.Io.Writer.Allocating = .init(allocator);
+    defer intervalText.deinit();
     try utils.js_number.writeNumber(&intervalText.writer, options.intervalSeconds);
-    log.info(try pc.bold(allocator, try std.fmt.allocPrint(allocator, "Syncing every {s} second(s). Press Ctrl-C to stop.", .{intervalText.written()})));
+    const syncingMessage = try std.fmt.allocPrint(allocator, "Syncing every {s} second(s). Press Ctrl-C to stop.", .{intervalText.written()});
+    defer allocator.free(syncingMessage);
+    const boldMessage = try pc.bold(allocator, syncingMessage);
+    defer allocator.free(boldMessage);
+    log.info(boldMessage);
 
     while (!options.isStopped(options.context)) {
         if (options.syncOnce(options.context, io, log)) |synced| {
@@ -78,7 +83,11 @@ pub fn runSyncWatch(allocator: std.mem.Allocator, io: std.Io, log: ILog, options
             }
         }
         else |err| {
-            log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Sync failed: {s}", .{errorMessage(err)})));
+            const failureMessage = try std.fmt.allocPrint(allocator, "\u{2717} Sync failed: {s}", .{errorMessage(err)});
+            defer allocator.free(failureMessage);
+            const redMessage = try pc.red(allocator, failureMessage);
+            defer allocator.free(redMessage);
+            log.err(redMessage);
         }
 
         if (options.isStopped(options.context)) {

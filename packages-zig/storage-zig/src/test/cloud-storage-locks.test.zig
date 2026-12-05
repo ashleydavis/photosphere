@@ -29,13 +29,17 @@ fn noSuchKey() anyerror {
 //
 // A lock object body as S3 hands it back, naming its owner and when it was taken.
 //
-fn lockBody(allocator: std.mem.Allocator, owner: []const u8, timestamp: i64) !S3CommandOutput {
+fn lockBody(sender: *Sender, owner: []const u8, timestamp: i64) !S3CommandOutput {
+    const acquiredAt = try (Date{ .epochMilliseconds = timestamp }).toISOString(sender.allocator);
+    defer sender.allocator.free(acquiredAt);
+    const body = try utils.json.stringify(sender.allocator, .{
+        .owner = owner,
+        .acquiredAt = acquiredAt,
+        .timestamp = timestamp,
+    });
+    try sender.owned.append(sender.allocator, body);
     return .{ .GetObject = .{
-        .Body = try utils.json.stringify(allocator, .{
-            .owner = owner,
-            .acquiredAt = try (Date{ .epochMilliseconds = timestamp }).toISOString(allocator),
-            .timestamp = timestamp,
-        }),
+        .Body = body,
         .ContentRange = null,
     } };
 }
@@ -63,11 +67,25 @@ const Sender = struct {
     // The names of the commands sent, in order.
     sent: std.ArrayList([]const u8),
 
+    // The lock bodies the answers allocated, freed with the sender.
+    owned: std.ArrayList([]const u8),
+
     // Answers each command.
     handler: Handler,
 
     // The number of PutObjectCommands answered so far (used by one test's handler).
     puts: u32,
+
+    //
+    // Frees the recorded commands and the answers.
+    //
+    fn deinit(sender: *Sender) void {
+        for (sender.owned.items) |text| {
+            sender.allocator.free(text);
+        }
+        sender.owned.deinit(sender.allocator);
+        sender.sent.deinit(sender.allocator);
+    }
 
     //
     // Records the command and answers it with the handler.
@@ -99,6 +117,7 @@ fn createStorage(allocator: std.mem.Allocator, sender: *Sender, handler: Handler
     sender.* = .{
         .allocator = allocator,
         .sent = .empty,
+        .owned = .empty,
         .handler = handler,
         .puts = 0,
     };
@@ -219,18 +238,17 @@ fn liveLockHandler(sender: *Sender, name: []const u8) anyerror!S3CommandOutput {
     if (std.mem.eql(u8, name, "PutObjectCommand")) {
         return preconditionFailed();
     }
-    return lockBody(sender.allocator, "owner-a", now());
+    return lockBody(sender, "owner-a", now());
 }
 
 test "refuses the lock while another owner holds a live one" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, liveLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, liveLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try std.testing.expectEqual(false, try storage.acquireWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectEqual(false, try storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
     try std.testing.expect(!sender.wasSent("DeleteObjectCommand"));
 }
 
@@ -252,13 +270,12 @@ fn absentOnReadHandler(sender: *Sender, name: []const u8) anyerror!S3CommandOutp
 //
 test "refuses the lock when it is there but reads back as absent" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, absentOnReadHandler);
+    var storage = createStorage(std.testing.allocator, &sender, absentOnReadHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try std.testing.expectEqual(false, try storage.acquireWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectEqual(false, try storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
     try std.testing.expect(!sender.wasSent("DeleteObjectCommand"));
 }
 
@@ -276,18 +293,17 @@ fn staleLockHandler(sender: *Sender, name: []const u8) anyerror!S3CommandOutput 
     if (std.mem.eql(u8, name, "DeleteObjectCommand")) {
         return .none;
     }
-    return lockBody(sender.allocator, "owner-a", now() - 60_000);
+    return lockBody(sender, "owner-a", now() - 60_000);
 }
 
 test "still breaks a lock that has aged past the timeout and takes it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, staleLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, staleLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try std.testing.expectEqual(true, try storage.acquireWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectEqual(true, try storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
     try std.testing.expect(sender.wasSent("DeleteObjectCommand"));
 }
 
@@ -310,19 +326,19 @@ test "readableLength is the length in the info, because an object hands out what
 // says what happened at each step.
 //
 test "a lock taken after breaking a stale one is logged as taken after the timeout" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, staleLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, staleLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
     var recordingLog: RecordingLog = .{
-        .messages = std.Io.Writer.Allocating.init(arena.allocator()),
+        .messages = std.Io.Writer.Allocating.init(std.testing.allocator),
         .verbose_enabled = true,
     };
+    defer recordingLog.messages.deinit();
     const log = recordingLog.ilog();
 
-    try std.testing.expectEqual(true, try storage.acquireWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectEqual(true, try storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
 
     const messages = recordingLog.messages.written();
     try std.testing.expect(std.mem.indexOf(u8, messages, "ACQUIRE_ATTEMPT") != null);
@@ -331,19 +347,19 @@ test "a lock taken after breaking a stale one is logged as taken after the timeo
 }
 
 test "a lock refused while a live one is held is logged with its age and owner" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, liveLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, liveLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
     var recordingLog: RecordingLog = .{
-        .messages = std.Io.Writer.Allocating.init(arena.allocator()),
+        .messages = std.Io.Writer.Allocating.init(std.testing.allocator),
         .verbose_enabled = true,
     };
+    defer recordingLog.messages.deinit();
     const log = recordingLog.ilog();
 
-    try std.testing.expectEqual(false, try storage.acquireWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectEqual(false, try storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
 
     const messages = recordingLog.messages.written();
     try std.testing.expect(std.mem.indexOf(u8, messages, "ACQUIRE_FAILED_EXISTS") != null);
@@ -358,18 +374,17 @@ fn ownLockHandler(sender: *Sender, name: []const u8) anyerror!S3CommandOutput {
     if (std.mem.eql(u8, name, "PutObjectCommand")) {
         return .none;
     }
-    return lockBody(sender.allocator, "owner-a", now() - 5_000);
+    return lockBody(sender, "owner-a", now() - 5_000);
 }
 
 test "refreshWriteLock writes the lock again, unconditionally, when the owner holds it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, ownLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, ownLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try storage.refreshWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-a");
+    try storage.refreshWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-a");
 
     try std.testing.expect(sender.wasSent("GetObjectCommand"));
     try std.testing.expect(sender.wasSent("PutObjectCommand"));
@@ -377,13 +392,12 @@ test "refreshWriteLock writes the lock again, unconditionally, when the owner ho
 
 test "refreshWriteLock fails, and writes nothing, when another owner holds the lock" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, ownLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, ownLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
     try std.testing.expectEqualStrings("Cannot refresh write lock: lock is owned by owner-a, not owner-b for test-bucket/db/.db/write.lock", utils.errors.errorMessage(error.Thrown));
     try std.testing.expect(!sender.wasSent("PutObjectCommand"));
 }
@@ -399,13 +413,12 @@ fn noLockHandler(sender: *Sender, name: []const u8) anyerror!S3CommandOutput {
 
 test "refreshWriteLock fails when there is no lock" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, noLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, noLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
-    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-a"));
+    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-a"));
     try std.testing.expectEqualStrings("Cannot refresh write lock: lock does not exist for test-bucket/db/.db/write.lock", utils.errors.errorMessage(error.Thrown));
     try std.testing.expect(!sender.wasSent("PutObjectCommand"));
 }
@@ -414,20 +427,20 @@ test "refreshWriteLock fails when there is no lock" {
 // Each step of a refresh is written to the verbose log: the attempt, then the success, or the failure with its error.
 //
 test "refreshWriteLock logs the attempt, the success and the failure" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var sender: Sender = undefined;
-    var storage = createStorage(arena.allocator(), &sender, ownLockHandler);
+    var storage = createStorage(std.testing.allocator, &sender, ownLockHandler);
+    defer sender.deinit();
     defer storage.s3.deinit();
 
     var recordingLog: RecordingLog = .{
-        .messages = std.Io.Writer.Allocating.init(arena.allocator()),
+        .messages = std.Io.Writer.Allocating.init(std.testing.allocator),
         .verbose_enabled = true,
     };
+    defer recordingLog.messages.deinit();
     const log = recordingLog.ilog();
 
-    try storage.refreshWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-a");
-    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(arena.allocator(), std.testing.io, log, lockPath, "owner-b"));
+    try storage.refreshWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-a");
+    try std.testing.expectError(error.Thrown, storage.refreshWriteLock(std.testing.allocator, std.testing.io, log, lockPath, "owner-b"));
 
     const messages = recordingLog.messages.written();
     try std.testing.expect(std.mem.indexOf(u8, messages, "REFRESH_ATTEMPT") != null);

@@ -50,6 +50,7 @@ pub fn formatBytes(allocator: std.mem.Allocator, bytes: f64, options: IFormatByt
         // Up to specified decimals for small values
         formatted = try toLocaleString(allocator, value, decimals);
     }
+    defer allocator.free(formatted);
 
     // `sizes[i]`: undefined when i is NaN (a negative or NaN size), negative (a size under a byte) or past the end.
     const unit = if (!std.math.isNan(exponent) and exponent >= 0 and exponent < @as(f64, @floatFromInt(sizes.len))) sizes[@intFromFloat(exponent)] else "undefined";
@@ -78,7 +79,9 @@ pub fn toLocaleString(allocator: std.mem.Allocator, value: f64, maximumFractionD
 
     // Split the shortest representation into integer and fraction digits.
     var integer_digits: std.ArrayList(u8) = .empty;
+    defer integer_digits.deinit(allocator);
     var fraction_digits: std.ArrayList(u8) = .empty;
+    defer fraction_digits.deinit(allocator);
     const dot_index = std.mem.indexOfScalar(u8, shortest, '.');
     if (dot_index) |dot| {
         try integer_digits.appendSlice(allocator, shortest[0..dot]);
@@ -140,5 +143,5 @@ pub fn toLocaleString(allocator: std.mem.Allocator, value: f64, maximumFractionD
         try result.append(allocator, '.');
         try result.appendSlice(allocator, fraction_digits.items);
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }

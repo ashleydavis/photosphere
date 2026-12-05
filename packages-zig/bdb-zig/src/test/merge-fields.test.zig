@@ -45,6 +45,19 @@ fn withFields(value: BsonValue, timestamp: f64, fields: BsonDocument) MergeValue
 }
 
 //
+// Frees the documents a test built for a merge value: the value's document tree and its metadata tree, both with
+// borrowed keys and leaf values.
+//
+fn deinitMergeValue(allocator: std.mem.Allocator, mergeValue: MergeValue) void {
+    if (mergeValue.value == .document) {
+        js_object_builders.deinitDocumentTree(allocator, mergeValue.value.document);
+    }
+    if (mergeValue.metadata.fields) |fields| {
+        js_object_builders.deinitDocumentTree(allocator, fields);
+    }
+}
+
+//
 // Builds a document from its properties.
 //
 fn documentOf(allocator: std.mem.Allocator, properties: []const bson.BsonField) !BsonDocument {
@@ -90,19 +103,22 @@ fn get(value: BsonValue, key: []const u8) BsonValue {
 }
 
 test "should merge simple flat objects with different timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) }), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("name", stringValue("Jane")), // newer timestamp wins
         property("age", numberValue(30)), // only in value 1
         property("email", stringValue("jane@example.com")), // only in value 2
-    })));
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
     try std.testing.expectEqual(@as(f64, 1000), result.metadata.timestamp); // Math.min of both timestamps
     try std.testing.expect(result.metadata.fields != null);
     try std.testing.expectEqual(@as(f64, 2000), timestampOf(result.metadata.fields.?, "name"));
@@ -111,13 +127,14 @@ test "should merge simple flat objects with different timestamps" {
 }
 
 test "should merge when value1 has newer timestamp" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }), 2000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{property("name", stringValue("Jane"))}), 1000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     try std.testing.expect(get(result.value, "name").eql(stringValue("John"))); // value1 has newer timestamp
     try std.testing.expect(get(result.value, "age").eql(numberValue(30)));
@@ -126,23 +143,26 @@ test "should merge when value1 has newer timestamp" {
 }
 
 test "should handle empty objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{}), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{}), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{})));
+    const expectedValue = try objectValue(allocator, &.{});
+    defer js_object_builders.deinitDocumentTree(allocator, expectedValue.document);
+    const expectedFields = try objectValue(allocator, &.{});
+    defer js_object_builders.deinitDocumentTree(allocator, expectedFields.document);
+    try std.testing.expect(toEqual(result.value, expectedValue));
     try std.testing.expectEqual(@as(f64, 1000), result.metadata.timestamp);
-    try std.testing.expect(toEqual(.{ .document = result.metadata.fields.? }, try objectValue(allocator, &.{})));
+    try std.testing.expect(toEqual(.{ .document = result.metadata.fields.? }, expectedFields));
 }
 
 test "should merge nested objects recursively" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{
             property("user", try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) })),
@@ -157,6 +177,7 @@ test "should merge nested objects recursively" {
             property("settings", try node(allocator, 1000, &.{property("theme", try leaf(allocator, 1000))})),
         }),
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{
             property("user", try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) })),
@@ -174,18 +195,24 @@ test "should merge nested objects recursively" {
             })),
         }),
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(get(result.value, "user"), try objectValue(allocator, &.{
+    const expectedUser = try objectValue(allocator, &.{
         property("name", stringValue("Jane")), // newer timestamp
         property("age", numberValue(30)), // value2 doesn't have age (undefined), so value1 wins
         property("email", stringValue("jane@example.com")), // only in value2
-    })));
-    try std.testing.expect(toEqual(get(result.value, "settings"), try objectValue(allocator, &.{
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expectedUser.document);
+    try std.testing.expect(toEqual(get(result.value, "user"), expectedUser));
+    const expectedSettings = try objectValue(allocator, &.{
         property("theme", stringValue("light")), // newer timestamp
         property("fontSize", numberValue(14)), // only in value2
-    })));
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expectedSettings.document);
+    try std.testing.expect(toEqual(get(result.value, "settings"), expectedSettings));
     try std.testing.expectEqual(@as(f64, 2000), timestampOf(nestedFields(result.metadata.fields.?, "user"), "name"));
     // age: value1 has it, value2 doesn't (undefined), so value1 wins
     try std.testing.expectEqual(@as(f64, 1000), timestampOf(nestedFields(result.metadata.fields.?, "user"), "age"));
@@ -193,21 +220,22 @@ test "should merge nested objects recursively" {
 }
 
 test "should handle fields with field-level metadata timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }),
         1000,
         try documentOf(allocator, &.{property("name", try leaf(allocator, 1500))}), // name has newer timestamp than root
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) }),
         2000,
         try documentOf(allocator, &.{property("name", try leaf(allocator, 1200))}), // name has older timestamp than root but newer than value1 root
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     try std.testing.expect(get(result.value, "name").eql(stringValue("John"))); // value1.name timestamp (1500) > value2.name timestamp (1200)
     try std.testing.expectEqual(@as(f64, 1500), timestampOf(result.metadata.fields.?, "name"));
@@ -215,21 +243,22 @@ test "should handle fields with field-level metadata timestamps" {
 }
 
 test "should handle deleted fields (fields in metadata but not in value)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }),
         1000,
         try documentOf(allocator, &.{property("email", try leaf(allocator, 1500))}), // deleted field in metadata
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) }),
         2000,
         try documentOf(allocator, &.{property("email", try leaf(allocator, 2000))}),
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // value2.email has newer timestamp, so it should win
     try std.testing.expect(get(result.value, "email").eql(stringValue("jane@example.com")));
@@ -237,9 +266,7 @@ test "should handle deleted fields (fields in metadata but not in value)" {
 }
 
 test "should handle both sides having deleted fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{property("name", stringValue("John"))}),
         1000,
@@ -248,6 +275,7 @@ test "should handle both sides having deleted fields" {
             property("email", try leaf(allocator, 1500)), // deleted with newer timestamp
         }),
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{property("name", stringValue("Jane"))}),
         2000,
@@ -256,8 +284,10 @@ test "should handle both sides having deleted fields" {
             property("mobile", try leaf(allocator, 2000)), // deleted
         }),
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     try std.testing.expect(get(result.value, "name").eql(stringValue("Jane"))); // value2 has newer root timestamp
     try std.testing.expect(get(result.value, "age") == .undefined);
@@ -273,19 +303,28 @@ test "should handle both sides having deleted fields" {
 }
 
 test "should merge arrays as primitives (treated as values, not merged)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    const items1 = try allocator.dupe(BsonValue, &.{ numberValue(1), numberValue(2), numberValue(3) });
+    defer allocator.free(items1);
+    const tags1 = try allocator.dupe(BsonValue, &.{ stringValue("a"), stringValue("b") });
+    defer allocator.free(tags1);
     const value1 = plain(try objectValue(allocator, &.{
-        property("items", .{ .array = try allocator.dupe(BsonValue, &.{ numberValue(1), numberValue(2), numberValue(3) }) }),
-        property("tags", .{ .array = try allocator.dupe(BsonValue, &.{ stringValue("a"), stringValue("b") }) }),
+        property("items", .{ .array = items1 }),
+        property("tags", .{ .array = tags1 }),
     }), 1000);
+    defer deinitMergeValue(allocator, value1);
+    const items2 = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) });
+    defer allocator.free(items2);
+    const tags2 = try allocator.dupe(BsonValue, &.{stringValue("c")});
+    defer allocator.free(tags2);
     const value2 = plain(try objectValue(allocator, &.{
-        property("items", .{ .array = try allocator.dupe(BsonValue, &.{ numberValue(4), numberValue(5) }) }),
-        property("tags", .{ .array = try allocator.dupe(BsonValue, &.{stringValue("c")}) }),
+        property("items", .{ .array = items2 }),
+        property("tags", .{ .array = tags2 }),
     }), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // Arrays are objects but mergeFields will try to merge them
     // Since they're not primitives, mergeValues will recursively call mergeFields
@@ -296,17 +335,18 @@ test "should merge arrays as primitives (treated as values, not merged)" {
 }
 
 test "should handle null and undefined values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{
         property("name", stringValue("John")),
         property("age", .null),
         property("email", .undefined),
     }), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("age", numberValue(30)) }), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     try std.testing.expect(get(result.value, "name").eql(stringValue("Jane")));
     try std.testing.expect(get(result.value, "age").eql(numberValue(30))); // value2 wins (newer timestamp)
@@ -314,9 +354,7 @@ test "should handle null and undefined values" {
 }
 
 test "should preserve deeply nested field metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{property("level1", try objectValue(allocator, &.{
             property("level2", try objectValue(allocator, &.{
@@ -330,6 +368,7 @@ test "should preserve deeply nested field metadata" {
             })),
         }))}),
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{property("level1", try objectValue(allocator, &.{
             property("level2", try objectValue(allocator, &.{
@@ -343,8 +382,10 @@ test "should preserve deeply nested field metadata" {
             })),
         }))}),
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     const level3 = get(get(get(result.value, "level1"), "level2"), "level3");
     try std.testing.expect(get(level3, "value").eql(stringValue("updated")));
@@ -355,13 +396,14 @@ test "should preserve deeply nested field metadata" {
 }
 
 test "should handle fields with same timestamp" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{property("name", stringValue("John"))}), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{property("name", stringValue("Jane"))}), 1000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // With equal timestamps the value whose JSON sorts higher wins, and "John" sorts above "Jane".
     try std.testing.expect(get(result.value, "name").eql(stringValue("John")));
@@ -370,85 +412,95 @@ test "should handle fields with same timestamp" {
 }
 
 test "should merge when value1 has all keys and value2 has subset" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{
         property("a", numberValue(1)),
         property("b", numberValue(2)),
         property("c", numberValue(3)),
         property("d", numberValue(4)),
     }), 1000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{property("b", numberValue(20))}), 2000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("a", numberValue(1)), // value2 doesn't have 'a' (undefined), so value1 wins
         property("b", numberValue(20)), // value2 wins (newer timestamp)
         property("c", numberValue(3)), // value2 doesn't have 'c' (undefined), so value1 wins
         property("d", numberValue(4)), // value2 doesn't have 'd' (undefined), so value1 wins
-    })));
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
     try std.testing.expectEqual(@as(f64, 2000), timestampOf(result.metadata.fields.?, "b"));
     try std.testing.expectEqual(@as(f64, 1000), timestampOf(result.metadata.fields.?, "a")); // value2 doesn't have 'a' (undefined), so value1 wins
 }
 
 test "should merge when value2 has all keys and value1 has subset" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = plain(try objectValue(allocator, &.{property("b", numberValue(2))}), 2000);
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{
         property("a", numberValue(10)),
         property("b", numberValue(20)),
         property("c", numberValue(30)),
         property("d", numberValue(40)),
     }), 1000);
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
-    try std.testing.expect(toEqual(result.value, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("a", numberValue(10)), // value1 doesn't have 'a' (undefined), so value2 wins
         property("b", numberValue(2)), // value1 wins (newer timestamp)
         property("c", numberValue(30)), // value1 doesn't have 'c' (undefined), so value2 wins
         property("d", numberValue(40)), // value1 doesn't have 'd' (undefined), so value2 wins
-    })));
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(result.value, expected));
 }
 
 test "should handle field metadata without fields property" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{property("name", stringValue("John"))}),
         1000,
         try documentOf(allocator, &.{property("name", try leaf(allocator, 1500))}), // no fields property
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = withFields(
         try objectValue(allocator, &.{property("name", stringValue("Jane"))}),
         2000,
         try documentOf(allocator, &.{property("name", try leaf(allocator, 1200))}),
     );
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
+    const expected = try objectValue(allocator, &.{});
+    defer js_object_builders.deinitDocumentTree(allocator, expected.document);
     try std.testing.expect(get(result.value, "name").eql(stringValue("John")));
     try std.testing.expectEqual(@as(f64, 1500), timestampOf(result.metadata.fields.?, "name"));
-    try std.testing.expect(toEqual(.{ .document = nestedFields(result.metadata.fields.?, "name") }, try objectValue(allocator, &.{})));
+    try std.testing.expect(toEqual(.{ .document = nestedFields(result.metadata.fields.?, "name") }, expected));
 }
 
 test "should use root timestamp as default for fields without explicit timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const value1 = withFields(
         try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) }),
         1000,
         try documentOf(allocator, &.{property("name", try leaf(allocator, 1500))}), // age doesn't have explicit timestamp
     );
+    defer deinitMergeValue(allocator, value1);
     const value2 = plain(try objectValue(allocator, &.{ property("name", stringValue("Jane")), property("age", numberValue(25)) }), 2000); // no field-level metadata
+    defer deinitMergeValue(allocator, value2);
 
     const result = try mergeFields(allocator, value1, value2);
+    defer deinitMergeValue(allocator, result);
 
     // age from value1 should use root timestamp 1000
     // age from value2 should use root timestamp 2000

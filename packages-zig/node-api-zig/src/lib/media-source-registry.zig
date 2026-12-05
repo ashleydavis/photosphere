@@ -2,22 +2,24 @@ const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
 const api = @import("api-zig");
+const ziggy = @import("ziggy");
 const media_source = @import("media-source.zig");
+const folder_media_source = @import("folder-media-source.zig");
 const errors = utils.errors;
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IFolderAutoImportSource = api.auto_import_settings.IFolderAutoImportSource;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
 const IMediaSourceListPage = media_source.IMediaSourceListPage;
+const FolderMediaSource = folder_media_source.FolderMediaSource;
 
 //
 // How the auto-import task turns the configured sources into something it can read from.
 //
-// The task cannot import the implementations directly, because the folder implementation lives here
-// in node-api and the device photo library implementation lives in the mobile worker package.
-// Instead each platform registers a builder for the source types it can serve, and the task asks
-// for whatever the settings name. A source type nobody registered fails loudly rather than being
-// quietly skipped, because skipping it would mean silently backing up none of the user's photos.
+// Folders are the source kind node-api can serve, so they are built here. A source type nobody
+// serves fails loudly rather than being quietly skipped, because skipping it would mean silently
+// backing up none of the user's photos.
 //
 
 //
@@ -36,29 +38,27 @@ pub const IMediaSourceBuildOptions = struct {
 };
 
 //
-// Builds one media source covering every configured source of a single type.
-// The source is allocated with the allocator, which it uses for as long as it lives.
+// Builds one media source from the configured sources of a single type.
 //
 pub const IMediaSourceBuilder = *const fn (allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource;
 
 //
 // The builders registered by this platform on the calling thread, by source type; the types are static strings. Each thread has its
-// own: a worker registers them when it starts (the worker pool's start hook), before it runs any task. The map is allocated with the
-// page allocator, which keeps no state of its own that two threads could share.
+// own: a worker registers them when it starts, before it runs any task. The map is allocated with the page allocator, which keeps no
+// state of its own that two threads could share.
 //
 threadlocal var mediaSourceBuilders: std.StringArrayHashMapUnmanaged(IMediaSourceBuilder) = .empty;
 
 //
-// Registers the builder for a source type on the calling thread. Called once per type on each worker's thread when it starts, by the
-// platform that can serve it: node-api registers folders, the mobile worker registers the device photo library.
+// Registers the builder for a source type on the calling thread. Called by the platform that can serve it: node-api registers
+// folders, the worker registers the device photo library when the app has a native caller.
 //
 pub fn registerMediaSourceBuilder(sourceType: []const u8, builder: IMediaSourceBuilder) !void {
     try mediaSourceBuilders.put(std.heap.page_allocator, sourceType, builder);
 }
 
 //
-// Forgets every registered builder. For tests, so one test's registration does not leak into the
-// next.
+// Forgets every registered builder. For tests, so one test's registration does not leak into the next.
 //
 pub fn clearMediaSourceBuilders() void {
     mediaSourceBuilders.clearRetainingCapacity();
@@ -72,6 +72,41 @@ fn getMediaSourceBuilder(sourceType: []const u8) ?IMediaSourceBuilder {
 }
 
 //
+// Registers the folder media source builder on the calling thread. Every platform serves folders.
+//
+pub fn registerFolderMediaSourceBuilder() !void {
+    try registerMediaSourceBuilder("folder", buildFolderMediaSource);
+}
+
+//
+// A task handler that registers the media source builders on its thread with the function given, then runs the handler given. The
+// builders are per thread, and each task asks the registry on the thread it runs on.
+//
+pub fn withMediaSources(comptime registerMediaSources: fn (ziggy.task_runner.TaskServices) anyerror!void, comptime handler: ziggy.task_runner.TaskHandler) ziggy.task_runner.TaskHandler {
+    return &struct {
+        fn run(services: ziggy.task_runner.TaskServices, timers: ziggy.timers.Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, payload: std.json.Value) anyerror!?[]const u8 {
+            try registerMediaSources(services);
+            return handler(services, timers, io, allocator, context, payload);
+        }
+    }.run;
+}
+
+//
+// Builds one media source covering every configured source of a single type.
+// The source is allocated with the allocator, which it uses for as long as it lives.
+//
+pub fn buildFolderMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
+    const folders = try allocator.alloc(IFolderAutoImportSource, sources.len);
+    errdefer allocator.free(folders);
+    for (sources, 0..) |source, index| {
+        folders[index] = source.folder;
+    }
+    const folderMediaSource = try allocator.create(FolderMediaSource);
+    folderMediaSource.* = FolderMediaSource.init(allocator, folders, options.sessionTempDir, options.uuidGenerator);
+    return folderMediaSource.mediaSource();
+}
+
+//
 // Builds a single media source covering every configured source, whatever their types.
 //
 pub fn buildMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) !IMediaSource {
@@ -80,6 +115,12 @@ pub fn buildMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImpo
     }
 
     var sourcesByType: std.StringArrayHashMapUnmanaged(std.ArrayList(IAutoImportSource)) = .empty;
+    defer {
+        for (sourcesByType.values()) |*sourcesOfType| {
+            sourcesOfType.deinit(allocator);
+        }
+        sourcesByType.deinit(allocator);
+    }
     for (sources) |source| {
         const existing = try sourcesByType.getOrPut(allocator, source.sourceType());
         if (existing.found_existing) {
@@ -92,6 +133,7 @@ pub fn buildMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImpo
     }
 
     var built: std.ArrayList(IMediaSource) = .empty;
+    defer built.deinit(allocator);
     var iterator = sourcesByType.iterator();
     while (iterator.next()) |entry| {
         const sourceType = entry.key_ptr.*;
@@ -232,7 +274,20 @@ pub const CompositeMediaSource = struct {
         .openItem = openItemErased,
         .closeItem = closeItemErased,
         .deleteItems = deleteItemsErased,
+        .deinit = deinitErased,
     };
+
+    //
+    // IMediaSource.deinit for this implementation: every child source, the list of them, then the composite.
+    //
+    fn deinitErased(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        const self: *CompositeMediaSource = @ptrCast(@alignCast(ptr));
+        for (self.sources) |source| {
+            source.deinit(allocator);
+        }
+        allocator.free(self.sources);
+        allocator.destroy(self);
+    }
 
     //
     // IMediaSource.listPage for this implementation.
@@ -289,6 +344,7 @@ pub const CompositeMediaSource = struct {
         while (childIndex < self.sources.len) {
             const page = try self.sources[childIndex].listPage(allocator, io, log, childCursor, pageSize);
             const items = try allocator.alloc(IMediaItem, page.items.len);
+            errdefer allocator.free(items);
             for (page.items, 0..) |item, itemIndex| {
                 items[itemIndex] = try stampChildIndex(allocator, item, childIndex);
             }
@@ -353,6 +409,12 @@ pub const CompositeMediaSource = struct {
             try existing.value_ptr.append(allocator, stamped.sourceId);
         }
 
+        defer {
+            for (idsByChild.values()) |*ids| {
+                ids.deinit(allocator);
+            }
+            idsByChild.deinit(allocator);
+        }
         var iterator = idsByChild.iterator();
         while (iterator.next()) |entry| {
             const child = try self.childAt(entry.key_ptr.*);

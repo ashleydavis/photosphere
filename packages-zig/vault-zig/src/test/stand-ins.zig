@@ -27,7 +27,9 @@ pub const IStandIns = struct {
     pub fn setUp(allocator: std.mem.Allocator, io: std.Io) !IStandIns {
         var tmpDir = std.testing.tmpDir(.{});
         const currentPath = try std.process.currentPathAlloc(io, allocator);
+        defer allocator.free(currentPath);
         const statePath = try std.fs.path.join(allocator, &.{ currentPath, ".zig-cache", "tmp", &tmpDir.sub_path });
+        defer allocator.free(statePath);
         const environMap = try allocator.create(std.process.Environ.Map);
         environMap.* = std.process.Environ.Map.init(allocator);
         try environMap.put("PHOTOSPHERE_STAND_IN_STATE", statePath);
@@ -45,6 +47,8 @@ pub const IStandIns = struct {
     //
     pub fn tearDown(self: *IStandIns) void {
         process_env.setEnvironMap(null);
+        self.environMap.deinit();
+        self.allocator.destroy(self.environMap);
         const stateFiles = [_][]const u8{ "store.json", "mode", "last-store-args", "last-store-stdin", "last-get-args" };
         for (stateFiles) |stateFile| {
             self.tmpDir.dir.deleteFile(self.io, stateFile) catch |err| {
@@ -87,8 +91,33 @@ pub const IStandIns = struct {
     //
     pub fn readStore(self: *const IStandIns) !std.json.ObjectMap {
         const text = try self.readStateFile("store.json") orelse return .empty;
+        defer self.allocator.free(text);
         const parsed = try std.json.parseFromSliceLeaky(std.json.Value, self.allocator, text, .{});
         return parsed.object;
+    }
+
+    //
+    // Adds a string entry to a store the test builds for writeStore, copying the key and value so freeStore can free them.
+    //
+    pub fn putStoreString(allocator: std.mem.Allocator, store: *std.json.ObjectMap, key: []const u8, value: []const u8) !void {
+        const keyCopy = try allocator.dupe(u8, key);
+        errdefer allocator.free(keyCopy);
+        const valueCopy = try allocator.dupe(u8, value);
+        errdefer allocator.free(valueCopy);
+        try store.put(allocator, keyCopy, .{ .string = valueCopy });
+    }
+
+    //
+    // Frees a store returned by readStore, or the store a test built to pass to writeStore.
+    //
+    pub fn freeStore(allocator: std.mem.Allocator, store: *std.json.ObjectMap) void {
+        for (store.keys()) |key| {
+            allocator.free(key);
+        }
+        for (store.values()) |*value| {
+            node_utils.fs.deinitJsonValue(allocator, value);
+        }
+        store.deinit(allocator);
     }
 
     //
@@ -98,6 +127,7 @@ pub const IStandIns = struct {
         const text = try std.json.Stringify.valueAlloc(self.allocator, std.json.Value{
             .object = store,
         }, .{});
+        defer self.allocator.free(text);
         try self.tmpDir.dir.writeFile(self.io, .{
             .sub_path = "store.json",
             .data = text,
@@ -109,6 +139,17 @@ pub const IStandIns = struct {
     //
     pub fn readRecordedArgs(self: *const IStandIns, name: []const u8) !?[]const []const u8 {
         const text = try self.readStateFile(name) orelse return null;
-        return try std.json.parseFromSliceLeaky([]const []const u8, self.allocator, text, .{});
+        defer self.allocator.free(text);
+        return try std.json.parseFromSliceLeaky([]const []const u8, self.allocator, text, .{ .allocate = .alloc_always });
+    }
+
+    //
+    // Frees the arguments returned by readRecordedArgs.
+    //
+    pub fn freeRecordedArgs(allocator: std.mem.Allocator, args: []const []const u8) void {
+        for (args) |arg| {
+            allocator.free(arg);
+        }
+        allocator.free(args);
     }
 };

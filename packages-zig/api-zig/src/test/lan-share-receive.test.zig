@@ -43,6 +43,14 @@ const RecordingResolver = struct {
             .function = resolve,
         };
     }
+
+    //
+    // Frees the lists the resolver recorded calls in.
+    //
+    fn deinit(self: *RecordingResolver, allocator: std.mem.Allocator) void {
+        self.names.deinit(allocator);
+        self.types.deinit(allocator);
+    }
 };
 
 //
@@ -67,6 +75,25 @@ fn secretOfType(secrets: []const vault_zig.vault.ISecret, secretType: []const u8
 }
 
 //
+// Frees a secret and the strings it owns.
+//
+fn freeSecret(allocator: std.mem.Allocator, secret: vault_zig.vault.ISecret) void {
+    allocator.free(secret.name);
+    allocator.free(secret.type);
+    allocator.free(secret.value);
+}
+
+//
+// Frees a secret list and the strings of every secret in it.
+//
+fn freeSecrets(allocator: std.mem.Allocator, secrets: []vault_zig.vault.ISecret) void {
+    for (secrets) |secret| {
+        freeSecret(allocator, secret);
+    }
+    allocator.free(secrets);
+}
+
+//
 // A payload with only S3 credentials named "default:s3" (the payload of the conflict resolver tests).
 //
 fn s3OnlyPayload() IDatabaseSharePayload {
@@ -85,9 +112,7 @@ fn s3OnlyPayload() IDatabaseSharePayload {
 }
 
 test "imports database payload with all secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -96,6 +121,7 @@ test "imports database payload with all secrets" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "shared-photos",
@@ -132,11 +158,14 @@ test "imports database payload with all secrets" {
 
     // One secret stored for each included secret.
     const secrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, secrets);
     try std.testing.expectEqual(@as(usize, 3), secrets.len);
 
     // Verify S3 credential was stored
     const s3Secret = secretOfType(secrets, "s3-credentials").?;
-    const s3Value = try std.json.parseFromSliceLeaky(std.json.Value, allocator, s3Secret.value, .{});
+    var s3Parsed = try std.json.parseFromSlice(std.json.Value, allocator, s3Secret.value, .{});
+    defer s3Parsed.deinit();
+    const s3Value = s3Parsed.value;
     try std.testing.expect(s3Value.object.get("label") == null);
     try std.testing.expectEqualStrings("us-east-1", s3Value.object.get("region").?.string);
 
@@ -148,9 +177,7 @@ test "imports database payload with all secrets" {
 }
 
 test "imports database payload with no secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -159,6 +186,7 @@ test "imports database payload with no secrets" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "simple-db",
@@ -172,13 +200,13 @@ test "imports database payload with no secrets" {
     try std.testing.expect(entry.s3Key == null);
     try std.testing.expect(entry.encryptionKey == null);
     try std.testing.expect(entry.geocodingKey == null);
-    try std.testing.expectEqual(@as(usize, 0), (try vault.list(allocator, io)).len);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 0), listedSecrets.len);
 }
 
 test "imports secret payload" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_vault.useTestVault();
     defer test_vault.useRealEnvironment();
@@ -193,6 +221,7 @@ test "imports secret payload" {
 
     const vault = try getVault("plaintext");
     const secret = (try vault.get(allocator, io, "imported1")).?;
+    defer freeSecret(allocator, secret);
     try std.testing.expectEqualStrings("imported1", secret.name);
     try std.testing.expectEqualStrings("s3-credentials", secret.type);
     try std.testing.expectEqualStrings(payload.value, secret.value);
@@ -200,9 +229,7 @@ test "imports secret payload" {
 }
 
 test "imported database entry uses secret names from payload" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     _ = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -211,6 +238,7 @@ test "imported database entry uses secret names from payload" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "test-db",
@@ -237,9 +265,7 @@ test "imported database entry uses secret names from payload" {
 }
 
 test "conflict resolver reuse: skips vault.set and keeps original name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -253,6 +279,7 @@ test "conflict resolver reuse: skips vault.set and keeps original name" {
             .action = .reuse,
         },
     };
+    defer resolver.deinit(allocator);
 
     const entry = try importDatabasePayload(allocator, io, s3OnlyPayload(), resolver.resolver(), null);
 
@@ -260,15 +287,17 @@ test "conflict resolver reuse: skips vault.set and keeps original name" {
     try std.testing.expectEqualStrings("default:s3", resolver.names.items[0]);
     try std.testing.expectEqualStrings("s3-credentials", resolver.types.items[0]);
     // The existing secret is kept as it was.
-    try std.testing.expectEqualStrings("{}", (try vault.get(allocator, io, "default:s3")).?.value);
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, io)).len);
+    const existingSecret = (try vault.get(allocator, io, "default:s3")).?;
+    defer freeSecret(allocator, existingSecret);
+    try std.testing.expectEqualStrings("{}", existingSecret.value);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 1), listedSecrets.len);
     try std.testing.expectEqualStrings("default:s3", entry.s3Key.?);
 }
 
 test "conflict resolver replace: calls vault.set with original name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -282,21 +311,24 @@ test "conflict resolver replace: calls vault.set with original name" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
 
     const entry = try importDatabasePayload(allocator, io, s3OnlyPayload(), resolver.resolver(), null);
 
     try std.testing.expectEqual(@as(usize, 1), resolver.names.items.len);
     try std.testing.expectEqualStrings("default:s3", resolver.names.items[0]);
     try std.testing.expectEqualStrings("s3-credentials", resolver.types.items[0]);
-    try std.testing.expectEqualStrings("{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"}", (try vault.get(allocator, io, "default:s3")).?.value);
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, io)).len);
+    const replacedSecret = (try vault.get(allocator, io, "default:s3")).?;
+    defer freeSecret(allocator, replacedSecret);
+    try std.testing.expectEqualStrings("{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"}", replacedSecret.value);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 1), listedSecrets.len);
     try std.testing.expectEqualStrings("default:s3", entry.s3Key.?);
 }
 
 test "conflict resolver rename: calls vault.set with new name and updates entry" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -311,21 +343,24 @@ test "conflict resolver rename: calls vault.set with new name and updates entry"
             .newName = "default:s3-imported",
         },
     };
+    defer resolver.deinit(allocator);
 
     const entry = try importDatabasePayload(allocator, io, s3OnlyPayload(), resolver.resolver(), null);
 
     try std.testing.expectEqual(@as(usize, 1), resolver.names.items.len);
     try std.testing.expectEqualStrings("default:s3", resolver.names.items[0]);
     try std.testing.expectEqualStrings("s3-credentials", resolver.types.items[0]);
-    try std.testing.expectEqualStrings("{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"}", (try vault.get(allocator, io, "default:s3-imported")).?.value);
-    try std.testing.expectEqualStrings("{}", (try vault.get(allocator, io, "default:s3")).?.value);
+    const renamedSecret = (try vault.get(allocator, io, "default:s3-imported")).?;
+    defer freeSecret(allocator, renamedSecret);
+    try std.testing.expectEqualStrings("{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"}", renamedSecret.value);
+    const originalSecret = (try vault.get(allocator, io, "default:s3")).?;
+    defer freeSecret(allocator, originalSecret);
+    try std.testing.expectEqualStrings("{}", originalSecret.value);
     try std.testing.expectEqualStrings("default:s3-imported", entry.s3Key.?);
 }
 
 test "conflict resolver not called when no existing secret" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -334,17 +369,18 @@ test "conflict resolver not called when no existing secret" {
             .action = .reuse,
         },
     };
+    defer resolver.deinit(allocator);
 
     _ = try importDatabasePayload(allocator, io, s3OnlyPayload(), resolver.resolver(), null);
 
     try std.testing.expectEqual(@as(usize, 0), resolver.names.items.len);
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, io)).len);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 1), listedSecrets.len);
 }
 
 test "stores encryption-key as raw PEM, not JSON-wrapped" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -353,6 +389,7 @@ test "stores encryption-key as raw PEM, not JSON-wrapped" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "test-db",
@@ -367,14 +404,16 @@ test "stores encryption-key as raw PEM, not JSON-wrapped" {
 
     _ = try importDatabasePayload(allocator, io, payload, resolver.resolver(), null);
 
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, io)).len);
-    try std.testing.expectEqualStrings("-----RAW PRIVATE-----", (try vault.get(allocator, io, "enc-secret")).?.value);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 1), listedSecrets.len);
+    const encryptionSecret = (try vault.get(allocator, io, "enc-secret")).?;
+    defer freeSecret(allocator, encryptionSecret);
+    try std.testing.expectEqualStrings("-----RAW PRIVATE-----", encryptionSecret.value);
 }
 
 test "stores api-key as raw string, not JSON-wrapped" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const vault = try useEmptyVault(allocator, io);
     defer test_vault.useRealEnvironment();
@@ -383,6 +422,7 @@ test "stores api-key as raw string, not JSON-wrapped" {
             .action = .replace,
         },
     };
+    defer resolver.deinit(allocator);
     const payload: IDatabaseSharePayload = .{
         .type = "database",
         .name = "test-db",
@@ -396,6 +436,10 @@ test "stores api-key as raw string, not JSON-wrapped" {
 
     _ = try importDatabasePayload(allocator, io, payload, resolver.resolver(), null);
 
-    try std.testing.expectEqual(@as(usize, 1), (try vault.list(allocator, io)).len);
-    try std.testing.expectEqualStrings("raw-api-key-value", (try vault.get(allocator, io, "geo-secret")).?.value);
+    const listedSecrets = try vault.list(allocator, io);
+    defer freeSecrets(allocator, listedSecrets);
+    try std.testing.expectEqual(@as(usize, 1), listedSecrets.len);
+    const geocodingSecret = (try vault.get(allocator, io, "geo-secret")).?;
+    defer freeSecret(allocator, geocodingSecret);
+    try std.testing.expectEqualStrings("raw-api-key-value", geocodingSecret.value);
 }

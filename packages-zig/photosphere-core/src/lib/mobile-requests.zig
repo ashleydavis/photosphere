@@ -15,6 +15,7 @@
 const std = @import("std");
 const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
+const node_utils = @import("node-utils-zig");
 const background_work = @import("background-work.zig");
 const main_state = @import("main-state.zig");
 
@@ -30,9 +31,11 @@ const json = ziggy.json;
 //
 fn callNativeApp(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, method: []const u8, request_json: []const u8) ![]const u8 {
     const result = try background_work.callNativeApp(services, io, allocator, timers, method, request_json);
-    _ = std.json.parseFromSliceLeaky(std.json.Value, allocator, result, .{}) catch {
+    errdefer allocator.free(result);
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, result, .{}) catch {
         return utils.errors.throwError("The mobile's answer to {s} could not be read.", .{method});
     };
+    defer parsed.deinit();
     return result;
 }
 
@@ -79,15 +82,17 @@ fn optionalTestOutcome(data: std.json.Value, method: []const u8) !?[]const u8 {
 pub fn exportFileHandler(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = context;
     const path = try requiredString(data, "path", "exportFile");
-    if (try optionalTestOutcome(data, "exportFile")) |test_outcome| {
-        return try callNativeApp(services, io, allocator, timers, "exportFile", try json.stringify(allocator, .{
+    const request_json = if (try optionalTestOutcome(data, "exportFile")) |test_outcome|
+        try json.stringify(allocator, .{
             .path = path,
             .testOutcome = test_outcome,
-        }));
-    }
-    return try callNativeApp(services, io, allocator, timers, "exportFile", try json.stringify(allocator, .{
-        .path = path,
-    }));
+        })
+    else
+        try json.stringify(allocator, .{
+            .path = path,
+        });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "exportFile", request_json);
 }
 
 //
@@ -109,15 +114,17 @@ pub fn exportFilesHandler(services: TaskServices, timers: Timers, io: std.Io, al
             return utils.errors.throwError("exportFiles needs \"paths\" to be a list of paths.", .{});
         }
     }
-    if (try optionalTestOutcome(data, "exportFiles")) |test_outcome| {
-        return try callNativeApp(services, io, allocator, timers, "exportFiles", try json.stringify(allocator, .{
+    const request_json = if (try optionalTestOutcome(data, "exportFiles")) |test_outcome|
+        try json.stringify(allocator, .{
             .paths = paths,
             .testOutcome = test_outcome,
-        }));
-    }
-    return try callNativeApp(services, io, allocator, timers, "exportFiles", try json.stringify(allocator, .{
-        .paths = paths,
-    }));
+        })
+    else
+        try json.stringify(allocator, .{
+            .paths = paths,
+        });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "exportFiles", request_json);
 }
 
 //
@@ -127,9 +134,11 @@ pub fn exportFilesHandler(services: TaskServices, timers: Timers, io: std.Io, al
 pub fn exportTempFolderHandler(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = context;
     const folder = try requiredString(data, "folder", "exportTempFolder");
-    return try callNativeApp(services, io, allocator, timers, "exportTempFolder", try json.stringify(allocator, .{
+    const request_json = try json.stringify(allocator, .{
         .folder = folder,
-    }));
+    });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "exportTempFolder", request_json);
 }
 
 //
@@ -142,7 +151,10 @@ pub fn startBackgroundImportHandler(services: TaskServices, timers: Timers, io: 
     const log = services.log;
     _ = context;
     _ = data;
-    const result = try std.json.parseFromSliceLeaky(std.json.Value, allocator, try callNativeApp(services, io, allocator, timers, "requestNotificationPermission", "null"), .{});
+    const answer = try callNativeApp(services, io, allocator, timers, "requestNotificationPermission", "null");
+    defer allocator.free(answer);
+    var result = try std.json.parseFromSliceLeaky(std.json.Value, allocator, answer, .{});
+    defer node_utils.fs.deinitJsonValue(allocator, &result);
     const granted = if (result == .object) result.object.get("granted") else null;
     if (granted == null or granted.? != .bool) {
         return utils.errors.throwError("The mobile's answer to requestNotificationPermission could not be read.", .{});
@@ -160,9 +172,11 @@ pub fn startBackgroundImportHandler(services: TaskServices, timers: Timers, io: 
 pub fn secureStoreGetHandler(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = context;
     const key = try requiredString(data, "key", "secureStoreGet");
-    return try callNativeApp(services, io, allocator, timers, "secureStoreGet", try json.stringify(allocator, .{
+    const request_json = try json.stringify(allocator, .{
         .key = key,
-    }));
+    });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "secureStoreGet", request_json);
 }
 
 //
@@ -172,10 +186,12 @@ pub fn secureStoreSetHandler(services: TaskServices, timers: Timers, io: std.Io,
     _ = context;
     const key = try requiredString(data, "key", "secureStoreSet");
     const value = try requiredString(data, "value", "secureStoreSet");
-    return try callNativeApp(services, io, allocator, timers, "secureStoreSet", try json.stringify(allocator, .{
+    const request_json = try json.stringify(allocator, .{
         .key = key,
         .value = value,
-    }));
+    });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "secureStoreSet", request_json);
 }
 
 //
@@ -184,9 +200,11 @@ pub fn secureStoreSetHandler(services: TaskServices, timers: Timers, io: std.Io,
 pub fn secureStoreDeleteHandler(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = context;
     const key = try requiredString(data, "key", "secureStoreDelete");
-    return try callNativeApp(services, io, allocator, timers, "secureStoreDelete", try json.stringify(allocator, .{
+    const request_json = try json.stringify(allocator, .{
         .key = key,
-    }));
+    });
+    defer allocator.free(request_json);
+    return try callNativeApp(services, io, allocator, timers, "secureStoreDelete", request_json);
 }
 
 //
@@ -206,14 +224,28 @@ pub const NoRequest = struct {};
 //
 // requestMediaPermission: answered by the requestMediaPermission task. The response is the mobile's answer, {granted, partial}.
 //
-pub fn requestMediaPermissionMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(std.json.Value) {
+pub fn requestMediaPermissionMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "requestMediaPermission",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "requestMediaPermission",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -231,14 +263,28 @@ pub const ExportFileRequest = struct {
 //
 // exportFile: answered by the exportFile task. The response is the mobile's answer, {path}.
 //
-pub fn exportFileMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: ExportFileRequest) !ziggy.core.Response(std.json.Value) {
+pub fn exportFileMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(ExportFileRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "exportFile",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "exportFile",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -256,14 +302,28 @@ pub const ExportFilesRequest = struct {
 //
 // exportFiles: answered by the exportFiles task. The response is the mobile's answer, {paths}.
 //
-pub fn exportFilesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: ExportFilesRequest) !ziggy.core.Response(std.json.Value) {
+pub fn exportFilesMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(ExportFilesRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "exportFiles",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "exportFiles",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -279,14 +339,28 @@ pub const ExportTempFolderRequest = struct {
 //
 // exportTempFolder: answered by the exportTempFolder task. The response is the mobile's answer, {path}.
 //
-pub fn exportTempFolderMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: ExportTempFolderRequest) !ziggy.core.Response(std.json.Value) {
+pub fn exportTempFolderMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(ExportTempFolderRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "exportTempFolder",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "exportTempFolder",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -294,14 +368,28 @@ pub fn exportTempFolderMessageHandler(services: HandlerServices, timers: Timers,
 //
 // startBackgroundImport: answered by the startBackgroundImport task. The response is null.
 //
-pub fn startBackgroundImportMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(void) {
+pub fn startBackgroundImportMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "startBackgroundImport",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "startBackgroundImport",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -310,11 +398,26 @@ pub fn startBackgroundImportMessageHandler(services: HandlerServices, timers: Ti
 // stopBackgroundImport: no payload. Stops the background work and the import, sync or prefetch in flight, leaving nothing behind, on the
 // main thread, which owns it. Safe to call when nothing is running. The response is null.
 //
-pub fn stopBackgroundImportMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, _: std.mem.Allocator, request: NoRequest) !void {
+pub fn stopBackgroundImportMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     const log = services.log;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     _ = request;
     main_state.current().stopBackgroundWork(services, timers, io, main_state.stateAllocator());
     log.info("Stopped the background automatic import.");
+    return .{
+        .result = .none,
+    };
 }
 
 //
@@ -338,14 +441,28 @@ pub const SecureStoreSetRequest = struct {
 //
 // secureStoreGet: answered by the secureStoreGet task. The response is the mobile's answer, {value}.
 //
-pub fn secureStoreGetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SecureStoreKeyRequest) !ziggy.core.Response(std.json.Value) {
+pub fn secureStoreGetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SecureStoreKeyRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "secureStoreGet",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "secureStoreGet",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -353,14 +470,28 @@ pub fn secureStoreGetMessageHandler(services: HandlerServices, timers: Timers, i
 //
 // secureStoreSet: answered by the secureStoreSet task. The response is the mobile's answer.
 //
-pub fn secureStoreSetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SecureStoreSetRequest) !ziggy.core.Response(std.json.Value) {
+pub fn secureStoreSetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SecureStoreSetRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "secureStoreSet",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "secureStoreSet",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -368,14 +499,28 @@ pub fn secureStoreSetMessageHandler(services: HandlerServices, timers: Timers, i
 //
 // secureStoreDelete: answered by the secureStoreDelete task. The response is the mobile's answer.
 //
-pub fn secureStoreDeleteMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SecureStoreKeyRequest) !ziggy.core.Response(std.json.Value) {
+pub fn secureStoreDeleteMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SecureStoreKeyRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "secureStoreDelete",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "secureStoreDelete",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -383,14 +528,28 @@ pub fn secureStoreDeleteMessageHandler(services: HandlerServices, timers: Timers
 //
 // secureStoreKeys: answered by the secureStoreKeys task. The response is the mobile's answer, {keys}.
 //
-pub fn secureStoreKeysMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: NoRequest) !ziggy.core.Response(std.json.Value) {
+pub fn secureStoreKeysMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "secureStoreKeys",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "secureStoreKeys",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

@@ -17,6 +17,7 @@ const property = js_object_builders.property;
 const stringValue = js_object_builders.stringValue;
 const numberValue = js_object_builders.numberValue;
 const objectValue = js_object_builders.objectValue;
+const deinitDocumentTree = js_object_builders.deinitDocumentTree;
 
 //
 // Builds a JS object literal as a document.
@@ -41,6 +42,23 @@ fn record(allocator: std.mem.Allocator, id: []const u8, fields: []const bson.Bso
         .fields = try documentOf(allocator, fields),
         .metadata = try documentOf(allocator, metadata),
     };
+}
+
+//
+// Frees a record the test built, with every document nested in its fields and metadata.
+//
+fn deinitRecord(allocator: std.mem.Allocator, storedRecord: IInternalRecord) void {
+    deinitDocumentTree(allocator, storedRecord.fields);
+    deinitDocumentTree(allocator, storedRecord.metadata);
+}
+
+//
+// Frees the documents mergeRecords built in its result: the metadata and the field documents at keys both records
+// carry are new, while the keys and primitive values are borrowed from the records the test frees separately.
+//
+fn deinitMergedRecord(allocator: std.mem.Allocator, storedRecord: IInternalRecord) void {
+    deinitDocumentTree(allocator, storedRecord.fields);
+    deinitDocumentTree(allocator, storedRecord.metadata);
 }
 
 //
@@ -87,37 +105,38 @@ fn toEqual(actual: BsonValue, expected: BsonValue) bool {
 }
 
 test "should merge two records with same _id" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{ property("name", stringValue("John")), property("age", numberValue(30)) }, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "123", &.{ property("name", stringValue("Jane")), property("email", stringValue("jane@example.com")) }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expectEqualStrings("123", result._id);
-    try std.testing.expect(toEqual(.{ .document = result.fields }, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("name", stringValue("Jane")),
         property("age", numberValue(30)),
         property("email", stringValue("jane@example.com")),
-    })));
+    });
+    defer deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(.{ .document = result.fields }, expected));
 }
 
 test "should throw error when records have different _id" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "456", &.{property("name", stringValue("Jane"))}, &.{property("timestamp", numberValue(2000))});
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
 
     try std.testing.expectError(error.Thrown, mergeRecords(allocator, record1, record2));
     try std.testing.expectEqualStrings("Cannot merge records with different IDs: 123 vs 456", utils.errors.lastErrorMessage());
 }
 
 test "should merge records with field-level metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{ property("name", stringValue("John")), property("age", numberValue(30)) }, &.{
         property("timestamp", numberValue(1000)),
         property("fields", try objectValue(allocator, &.{property("name", try leaf(allocator, 1500))})),
@@ -128,6 +147,9 @@ test "should merge records with field-level metadata" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expect(get(.{ .document = result.fields }, "name").eql(stringValue("Jane"))); // value2.name timestamp 2000 > value1.name timestamp 1500
     try std.testing.expect(get(.{ .document = result.fields }, "age").eql(numberValue(30)));
@@ -136,13 +158,14 @@ test "should merge records with field-level metadata" {
 }
 
 test "should handle records with no metadata timestamp" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{}); // no timestamp
     const record2 = try record(allocator, "123", &.{property("name", stringValue("Jane"))}, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // record1 timestamp defaults to 0, record2 is 2000
     // So record2.name should win
@@ -150,9 +173,7 @@ test "should handle records with no metadata timestamp" {
 }
 
 test "should merge nested objects in records" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{
         property("user", try objectValue(allocator, &.{ property("name", stringValue("John")), property("age", numberValue(30)) })),
         property("settings", try objectValue(allocator, &.{property("theme", stringValue("dark"))})),
@@ -163,26 +184,34 @@ test "should merge nested objects in records" {
     }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
-    try std.testing.expect(toEqual(get(.{ .document = result.fields }, "user"), try objectValue(allocator, &.{
+    const expectedUser = try objectValue(allocator, &.{
         property("name", stringValue("Jane")),
         property("age", numberValue(30)),
         property("email", stringValue("jane@example.com")),
-    })));
-    try std.testing.expect(toEqual(get(.{ .document = result.fields }, "settings"), try objectValue(allocator, &.{
+    });
+    defer deinitDocumentTree(allocator, expectedUser.document);
+    try std.testing.expect(toEqual(get(.{ .document = result.fields }, "user"), expectedUser));
+    const expectedSettings = try objectValue(allocator, &.{
         property("theme", stringValue("light")),
         property("fontSize", numberValue(14)),
-    })));
+    });
+    defer deinitDocumentTree(allocator, expectedSettings.document);
+    try std.testing.expect(toEqual(get(.{ .document = result.fields }, "settings"), expectedSettings));
 }
 
 test "should clean up empty metadata after merge" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "123", &.{property("name", stringValue("Jane"))}, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // After cleanup with timestamp 0, the metadata should have fields
     // because name has timestamp 2000 > 0
@@ -191,13 +220,14 @@ test "should clean up empty metadata after merge" {
 }
 
 test "should handle records with all fields having old timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "123", &.{property("name", stringValue("Jane"))}, &.{property("timestamp", numberValue(500))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // record1.name wins (timestamp 1000 > 500)
     // After cleanup with timestamp 0, name has timestamp 1000 > 0, so should be preserved
@@ -207,9 +237,7 @@ test "should handle records with all fields having old timestamps" {
 }
 
 test "should merge records with deeply nested structures" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{
         property("level1", try objectValue(allocator, &.{
             property("level2", try objectValue(allocator, &.{
@@ -226,6 +254,9 @@ test "should merge records with deeply nested structures" {
     }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     const level3 = get(get(get(.{ .document = result.fields }, "level1"), "level2"), "level3");
     try std.testing.expect(get(level3, "value").eql(stringValue("deep2")));
@@ -233,9 +264,7 @@ test "should merge records with deeply nested structures" {
 }
 
 test "should handle deleted fields in metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{
         property("timestamp", numberValue(1000)),
         property("fields", try objectValue(allocator, &.{
@@ -248,56 +277,66 @@ test "should handle deleted fields in metadata" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // record2.email has newer timestamp, so it should win
     try std.testing.expect(get(.{ .document = result.fields }, "email").eql(stringValue("jane@example.com")));
 }
 
 test "should merge when one record has empty fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{}, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "123", &.{ property("name", stringValue("Jane")), property("age", numberValue(25)) }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
-    try std.testing.expect(toEqual(.{ .document = result.fields }, try objectValue(allocator, &.{
+    const expected = try objectValue(allocator, &.{
         property("name", stringValue("Jane")),
         property("age", numberValue(25)),
-    })));
+    });
+    defer deinitDocumentTree(allocator, expected.document);
+    try std.testing.expect(toEqual(.{ .document = result.fields }, expected));
 }
 
 test "should handle records with no fields and no metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{}, &.{});
     const record2 = try record(allocator, "123", &.{}, &.{});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expectEqualStrings("123", result._id);
-    try std.testing.expect(toEqual(.{ .document = result.fields }, try objectValue(allocator, &.{})));
-    try std.testing.expect(toEqual(.{ .document = result.metadata }, try objectValue(allocator, &.{})));
+    const expectedFields = try objectValue(allocator, &.{});
+    defer deinitDocumentTree(allocator, expectedFields.document);
+    try std.testing.expect(toEqual(.{ .document = result.fields }, expectedFields));
+    const expectedMetadata = try objectValue(allocator, &.{});
+    defer deinitDocumentTree(allocator, expectedMetadata.document);
+    try std.testing.expect(toEqual(.{ .document = result.metadata }, expectedMetadata));
 }
 
 test "should preserve _id from first record" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "abc-123", &.{property("name", stringValue("John"))}, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "abc-123", &.{property("name", stringValue("Jane"))}, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expectEqualStrings("abc-123", result._id);
 }
 
 test "should handle complex field metadata with nested timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tags1 = [_]BsonValue{stringValue("tag1")};
     var tags2 = [_]BsonValue{stringValue("tag2")};
     const record1 = try record(allocator, "123", &.{
@@ -329,6 +368,9 @@ test "should handle complex field metadata with nested timestamps" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     const user = get(.{ .document = result.fields }, "user");
     try std.testing.expect(get(user, "name").eql(stringValue("Jane")));
@@ -337,9 +379,7 @@ test "should handle complex field metadata with nested timestamps" {
 }
 
 test "should handle multiple field updates with different timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{ property("a", numberValue(1)), property("b", numberValue(2)), property("c", numberValue(3)) }, &.{
         property("timestamp", numberValue(1000)),
         property("fields", try objectValue(allocator, &.{
@@ -357,6 +397,9 @@ test "should handle multiple field updates with different timestamps" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     const fields: BsonValue = .{ .document = result.fields };
     try std.testing.expect(get(fields, "a").eql(numberValue(10))); // record2.a timestamp 1800 > record1.a timestamp 1500
@@ -366,9 +409,7 @@ test "should handle multiple field updates with different timestamps" {
 }
 
 test "should handle records where cleanup removes all metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{property("name", stringValue("John"))}, &.{
         property("timestamp", numberValue(1000)),
         property("fields", try objectValue(allocator, &.{
@@ -383,6 +424,9 @@ test "should handle records where cleanup removes all metadata" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // After merge, name has timestamp 500 (record1.name with 500 > record2.name with 300)
     // After cleanup with timestamp 0, name timestamp 500 > 0, but cleanupMetadata may remove it
@@ -396,13 +440,14 @@ test "should handle records where cleanup removes all metadata" {
 }
 
 test "should merge records with null and undefined values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{ property("name", stringValue("John")), property("age", .null), property("email", .undefined) }, &.{property("timestamp", numberValue(1000))});
     const record2 = try record(allocator, "123", &.{ property("name", stringValue("Jane")), property("age", numberValue(30)) }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     const fields: BsonValue = .{ .document = result.fields };
     try std.testing.expect(get(fields, "name").eql(stringValue("Jane")));
@@ -411,9 +456,7 @@ test "should merge records with null and undefined values" {
 }
 
 test "should handle arrays as field values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var items1 = [_]BsonValue{ numberValue(1), numberValue(2), numberValue(3) };
     var tags1 = [_]BsonValue{stringValue("a")};
     var items2 = [_]BsonValue{ numberValue(4), numberValue(5) };
@@ -422,6 +465,9 @@ test "should handle arrays as field values" {
     const record2 = try record(allocator, "123", &.{ property("items", .{ .array = &items2 }), property("tags", .{ .array = &tags2 }) }, &.{property("timestamp", numberValue(2000))});
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     // Arrays are objects, so they will be merged by keys
     try std.testing.expect(get(.{ .document = result.fields }, "items") != .undefined);
@@ -429,9 +475,7 @@ test "should handle arrays as field values" {
 }
 
 test "should preserve metadata structure after merge and cleanup" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "123", &.{
         property("user", try objectValue(allocator, &.{
             property("name", stringValue("John")),
@@ -476,6 +520,9 @@ test "should preserve metadata structure after merge and cleanup" {
     });
 
     const result = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, result);
 
     const user = get(.{ .document = result.fields }, "user");
     try std.testing.expect(get(user, "name").eql(stringValue("Jane")));
@@ -511,9 +558,7 @@ test "should preserve metadata structure after merge and cleanup" {
 const HOST_RECORD_TIMESTAMP = 1786316805276;
 
 test "an edit stamped above the record beats an untouched empty field on the other side" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The replica on the device. Replication copied the record verbatim, so the record-level
     // timestamp is still the host's, and the edit carries the stamp updateMetadata gave it.
@@ -529,14 +574,15 @@ test "an edit stamped above the record beats an untouched empty field on the oth
     // The argument order of the push leg in syncDatabases: the device replica is the source and
     // the origin is the target.
     const result = try mergeRecords(allocator, deviceReplica, origin);
+    defer deinitRecord(allocator, deviceReplica);
+    defer deinitRecord(allocator, origin);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expect(get(.{ .document = result.fields }, "description").eql(stringValue("Edited on the device")));
 }
 
 test "an edit that beat the record keeps its stamp through the merge, so it survives the next one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // cleanupMetadata drops a field entry whose timestamp only equals the record's, which is how
     // the losing merge used to come out byte-for-byte identical to the record already stored: the
@@ -551,17 +597,21 @@ test "an edit that beat the record keeps its stamp through the merge, so it surv
     const origin = try record(allocator, "123", &.{property("description", stringValue(""))}, &.{property("timestamp", numberValue(HOST_RECORD_TIMESTAMP))});
 
     const result = try mergeRecords(allocator, deviceReplica, origin);
+    defer deinitRecord(allocator, deviceReplica);
+    defer deinitRecord(allocator, origin);
+    defer deinitMergedRecord(allocator, result);
 
     try std.testing.expect(get(get(fieldsOf(result.metadata), "description"), "timestamp").eql(numberValue(HOST_RECORD_TIMESTAMP + 1)));
 }
 
 test "treats null metadata timestamps and fields as missing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const record1 = try record(allocator, "id", &.{property("name", stringValue("one"))}, &.{ property("timestamp", .null), property("fields", .null) });
     const record2 = try record(allocator, "id", &.{property("name", stringValue("two"))}, &.{ property("timestamp", numberValue(5)), property("fields", .undefined) });
     const merged = try mergeRecords(allocator, record1, record2);
+    defer deinitRecord(allocator, record1);
+    defer deinitRecord(allocator, record2);
+    defer deinitMergedRecord(allocator, merged);
     try std.testing.expectEqualStrings("two", merged.fields.get("name").?.string);
 }
 
@@ -577,9 +627,7 @@ const IUnportedMetadata = struct {
 };
 
 test "throws for metadata values that are not ported" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const cases = [_]IUnportedMetadata{
         .{ .metadata = &.{property("timestamp", stringValue("5"))}, .message = "A metadata timestamp that is a string value is not ported" },
         .{ .metadata = &.{ property("timestamp", numberValue(5)), property("fields", numberValue(1)) }, .message = "Metadata that is a number value is not ported" },
@@ -588,16 +636,17 @@ test "throws for metadata values that are not ported" {
         errdefer std.debug.print("case: {s}\n", .{case.message});
         const record1 = try record(allocator, "id", &.{property("name", stringValue("one"))}, case.metadata);
         const record2 = try record(allocator, "id", &.{property("name", stringValue("two"))}, &.{property("timestamp", numberValue(1))});
+        defer deinitRecord(allocator, record1);
+        defer deinitRecord(allocator, record2);
         try std.testing.expectError(error.Thrown, mergeRecords(allocator, record1, record2));
         try std.testing.expectEqualStrings(case.message, utils.errors.lastErrorMessage());
     }
 }
 
 test "cleanupMetadata throws for the missing metadata of a field, which is not ported" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try documentOf(allocator, &.{ property("timestamp", numberValue(5)), property("fields", try objectValue(allocator, &.{property("name", .null)})) });
+    defer deinitDocumentTree(allocator, metadata);
     try std.testing.expectError(error.Thrown, bdb.merge_records.cleanupMetadata(allocator, metadata, 0));
     try std.testing.expectEqualStrings("Metadata of field name that is missing is not ported", utils.errors.lastErrorMessage());
 }

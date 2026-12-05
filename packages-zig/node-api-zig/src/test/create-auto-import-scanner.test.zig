@@ -3,21 +3,20 @@ const ILog = @import("utils-zig").log.ILog;
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const recording_task_context = @import("recording-task-context.zig");
 const serialization_zig = @import("serialization-zig");
 const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
 const createAutoImportScanner = node_api.create_auto_import_scanner.createAutoImportScanner;
-const registerFolderMediaSourceBuilder = node_api.create_auto_import_scanner.registerFolderMediaSourceBuilder;
 const IAutoImportScannerProgress = node_api.auto_import_scanner.IAutoImportScannerProgress;
 const HashCache = node_api.hash_cache.HashCache;
 const IScannedImportFile = node_api.import_scanner.IScannedImportFile;
 const ScannerState = node_api.file_scanner.ScannerState;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const createMediaFileDatabase = node_api.media_file_database.createMediaFileDatabase;
 const createDatabase = node_api.media_file_database.createDatabase;
-const TaskContext = task_queue_zig.task_context.TaskContext;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
@@ -56,13 +55,6 @@ fn ignoreScanProgress(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const
 }
 
 //
-// A task context that never cancels, and whose events go nowhere.
-//
-fn ignoreMessage(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-    _ = context;
-    _ = message;
-}
-
 //
 // Gathers what a scan pushes.
 //
@@ -90,6 +82,20 @@ const Pushed = struct {
         }
         try self.files.append(self.allocator, copy);
     }
+
+    //
+    // Frees the copies of every file pushed and the list of them.
+    //
+    fn deinit(self: *Pushed) void {
+        for (self.files.items) |file| {
+            self.allocator.free(file.filePath);
+            self.allocator.free(file.logicalPath);
+            if (file.cacheIdentity) |identity| {
+                self.allocator.free(identity.key);
+            }
+        }
+        self.files.deinit(self.allocator);
+    }
 };
 
 //
@@ -100,7 +106,6 @@ const ScannerTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
 
     // The directory of the test.
@@ -118,6 +123,9 @@ const ScannerTest = struct {
     // The database the scanner asks when the cache knows a hash but not where it landed.
     database: node_api.media_file_database.IMediaFileDatabase,
 
+    // The storage of the database, freed by deinit.
+    created: storage_factory.ICreateStorageResult,
+
     // Generates ids.
     uuidGenerator: TestUuidGenerator,
 
@@ -125,47 +133,60 @@ const ScannerTest = struct {
     timestampProvider: TestTimestampProvider,
 
     // The task the scanner runs in.
-    context: TaskContext,
+    context: RecordingTaskContext,
+
+    // The id and hash strings the database's in-memory records point into, freed by deinit.
+    recordStrings: std.ArrayList([]const u8),
 
     //
     // Makes the folder with one photo in it, an empty hash cache and an empty database.
     //
     fn init(self: *ScannerTest, log: ILog) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
-        try registerFolderMediaSourceBuilder();
 
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "create-auto-import-scanner");
         self.watchedDir = try path.join(allocator, &.{ self.tempDir, "watched" });
+        self.recordStrings = .empty;
         try std.Io.Dir.cwd().createDirPath(io, self.watchedDir);
 
         self.photoPath = try path.join(allocator, &.{ self.watchedDir, "photo.jpg" });
         try test_files.writeFile(io, self.photoPath, "the contents of a photo");
 
-        self.hashCache = try HashCache.init(try path.join(allocator, &.{ self.tempDir, "hash-cache" }), false);
-        _ = try self.hashCache.load(io, log);
+        const hashCacheDir = try path.join(allocator, &.{ self.tempDir, "hash-cache" });
+        defer allocator.free(hashCacheDir);
+        self.hashCache = try HashCache.init(allocator, hashCacheDir, false);
+        _ = try self.hashCache.load(allocator, io, log);
 
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
         self.timestampProvider = .{};
         const databaseDir = try path.join(allocator, &.{ self.tempDir, "database" });
-        const created = try createDatabaseStorage(allocator, io, databaseDir);
-        self.database = try createMediaFileDatabase(allocator, created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
-        try createDatabase(allocator, io, log, created.storage, created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
-        self.context = TaskContext.init(self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider(), "session", "task", .{
-            .context = null,
-            .function = ignoreMessage,
-        }, 10, "", "");
+        defer allocator.free(databaseDir);
+        self.created = try createDatabaseStorage(allocator, io, databaseDir);
+        self.database = try createMediaFileDatabase(allocator, self.created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
+        try createDatabase(allocator, io, log, self.created.storage, self.created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
+        try self.context.init(allocator, null, null);
+        self.context.useUuidGenerator(self.uuidGenerator.uuidGenerator());
     }
 
     //
     // Removes the directory.
     //
     fn deinit(self: *ScannerTest, log: ILog) void {
-        self.hashCache.deinit();
+        self.database.deinit();
+        self.created.deinit(std.testing.allocator);
+        self.hashCache.deinit(std.testing.allocator);
+        self.context.deinit();
+        self.uuidGenerator.deinit(std.testing.allocator);
+        for (self.recordStrings.items) |text| {
+            std.testing.allocator.free(text);
+        }
+        self.recordStrings.deinit(std.testing.allocator);
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.watchedDir);
+        std.testing.allocator.free(self.photoPath);
         self.test_env.deinit(log);
     }
 
@@ -181,17 +202,23 @@ const ScannerTest = struct {
     // Puts an asset with the given content hash in the database, without committing it.
     //
     fn insertAsset(self: *ScannerTest, log: ILog, assetId: []const u8, contentHash: []const u8) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
+        // The collection keeps the strings it is given, so they live until the test's database is freed.
+        const ownedId = try allocator.dupe(u8, assetId);
+        try self.recordStrings.append(allocator, ownedId);
+        const ownedHash = try allocator.dupe(u8, contentHash);
+        try self.recordStrings.append(allocator, ownedHash);
         var record = try BsonDocument.fromFields(allocator, &.{
             .{
                 .key = "_id",
-                .value = .{ .string = assetId },
+                .value = .{ .string = ownedId },
             },
             .{
                 .key = "hash",
-                .value = .{ .string = contentHash },
+                .value = .{ .string = ownedHash },
             },
         });
+        defer record.deinitFields(allocator);
         try self.database.metadataCollection.insertOne(std.testing.io, log, &record, null);
     }
 
@@ -201,8 +228,8 @@ const ScannerTest = struct {
     // A file that is pushed is one the run is about to open, read and hash. An empty list is a run
     // that recognised everything it saw and did none of that.
     //
-    fn runOnePass(self: *ScannerTest, log: ILog) ![]IScannedImportFile {
-        const allocator = self.arena.allocator();
+    fn runOnePass(self: *ScannerTest, log: ILog) !Pushed {
+        const allocator = std.testing.allocator;
         var options: std.json.ObjectMap = .empty;
         try options.put(allocator, "auto", .{ .bool = true });
         var sources: std.json.Array = .init(allocator);
@@ -212,20 +239,27 @@ const ScannerTest = struct {
         try folder.put(allocator, "recurse", .{ .bool = true });
         try sources.append(.{ .object = folder });
         try options.put(allocator, "sources", .{ .array = sources });
+        var optionsValue: std.json.Value = .{ .object = options };
+        defer test_environment.freeBuiltContainers(allocator, &optionsValue);
 
         const scanner = try createAutoImportScanner(allocator, .{
-            .importOptions = .{ .object = options },
+            .importOptions = optionsValue,
             .storage = self.database.assetStorage,
             .metadataCollection = self.database.metadataCollection,
             .localHashCache = &self.hashCache,
             .sessionTempDir = self.tempDir,
-            .context = self.context.taskContext(),
+            .services = self.context.services(log),
+            .nativeCaller = null,
             .onProgress = .{
                 .context = null,
                 .function = ignoreScannerProgress,
             },
         });
 
+        defer {
+            scanner.deinit(allocator);
+            allocator.destroy(scanner);
+        }
         var pushed: Pushed = .{
             .allocator = allocator,
         };
@@ -236,7 +270,7 @@ const ScannerTest = struct {
             .context = null,
             .function = ignoreScanProgress,
         });
-        return pushed.files.items;
+        return pushed;
     }
 
     //
@@ -259,8 +293,8 @@ const ScannerTest = struct {
         var identity = try self.photoIdentity();
         const contentHash = photoHash();
         identity.hash = &contentHash;
-        try self.hashCache.addSourceHash(self.photoPath, identity);
-        _ = try self.hashCache.setAssetId(self.photoPath, assetId);
+        try self.hashCache.addSourceHash(std.testing.allocator, self.photoPath, identity);
+        _ = try self.hashCache.setAssetId(std.testing.allocator, self.photoPath, assetId);
     }
 };
 
@@ -286,10 +320,11 @@ test "a photo nothing is known about is pushed to the import" {
     try context.init(log);
     defer context.deinit(log);
 
-    const pushed = try context.runOnePass(log);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
 
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    try std.testing.expectEqualStrings(context.photoPath, pushed[0].filePath);
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].filePath);
 }
 
 test "a photo with an asset id recorded against it is never pushed" {
@@ -301,7 +336,9 @@ test "a photo with an asset id recorded against it is never pushed" {
     // that has already been imported is in, and it is why such a run costs almost nothing.
     try context.recordAsImported("asset-1");
 
-    try std.testing.expectEqual(@as(usize, 0), (try context.runOnePass(log)).len);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
+    try std.testing.expectEqual(@as(usize, 0), pushed.files.items.len);
 }
 
 test "a photo the cache knows the hash of, but not where it landed, is looked up in the database" {
@@ -309,20 +346,24 @@ test "a photo the cache knows the hash of, but not where it landed, is looked up
     var context: ScannerTest = undefined;
     try context.init(log);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // An earlier run hashed it but was stopped before it recorded where it went. The database is
     // asked for that hash, exactly as the import itself would. (The id is a UUID, because the database is a
     // real one and it takes only UUIDs.)
     var identity = try context.photoIdentity();
     const contentHash = photoHash();
     identity.hash = &contentHash;
-    try context.hashCache.addSourceHash(context.photoPath, identity);
+    try context.hashCache.addSourceHash(std.testing.allocator, context.photoPath, identity);
     try context.addAsset(log, "a1b2c3d4-e5f6-4890-abcd-ef1234567890", &std.fmt.bytesToHex(contentHash, .lower));
 
-    try std.testing.expectEqual(@as(usize, 0), (try context.runOnePass(log)).len);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
+    try std.testing.expectEqual(@as(usize, 0), pushed.files.items.len);
 
     // And the answer is recorded, so the database is not asked a second time.
-    try std.testing.expectEqualStrings("a1b2c3d4-e5f6-4890-abcd-ef1234567890", (try context.hashCache.getHash(allocator, context.photoPath)).?.assetId.?);
+    var entry = (try context.hashCache.getHash(allocator, context.photoPath)).?;
+    defer entry.deinit(allocator);
+    try std.testing.expectEqualStrings("a1b2c3d4-e5f6-4890-abcd-ef1234567890", entry.assetId.?);
 }
 
 test "a photo the cache has hashed that the database does not hold is pushed" {
@@ -333,11 +374,12 @@ test "a photo the cache has hashed that the database does not hold is pushed" {
     var identity = try context.photoIdentity();
     const contentHash = photoHash();
     identity.hash = &contentHash;
-    try context.hashCache.addSourceHash(context.photoPath, identity);
+    try context.hashCache.addSourceHash(std.testing.allocator, context.photoPath, identity);
 
-    const pushed = try context.runOnePass(log);
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    try std.testing.expectEqualStrings(context.photoPath, pushed[0].filePath);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].filePath);
 }
 
 test "a photo whose size no longer matches is pushed, however well known its identity is" {
@@ -348,9 +390,10 @@ test "a photo whose size no longer matches is pushed, however well known its ide
     try context.recordAsImported("asset-1");
     try test_files.writeFile(std.testing.io, context.photoPath, "the contents of a photo, edited and now longer");
 
-    const pushed = try context.runOnePass(log);
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    try std.testing.expectEqualStrings(context.photoPath, pushed[0].filePath);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].filePath);
 }
 
 test "a photo whose modified time no longer matches is pushed" {
@@ -373,9 +416,10 @@ test "a photo whose modified time no longer matches is pushed" {
         .modify_timestamp = .{ .new = movedOn },
     });
 
-    const pushed = try context.runOnePass(log);
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    try std.testing.expectEqualStrings(context.photoPath, pushed[0].filePath);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].filePath);
 }
 
 test "what the import records is an identity the next listing produces again" {
@@ -386,12 +430,13 @@ test "what the import records is an identity the next listing produces again" {
     // The whole thing rests on this. The identity written into the cache when a photo is imported
     // has to be the one a later listing of the same source reports, or the lookup can never
     // match and every photo is copied and hashed again on every run.
-    const pushed = try context.runOnePass(log);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
 
     const identity = try context.photoIdentity();
-    try std.testing.expectEqualStrings(context.photoPath, pushed[0].cacheIdentity.?.key);
-    try std.testing.expectEqual(identity.length, pushed[0].cacheIdentity.?.length);
-    try std.testing.expectEqual(identity.lastModified, pushed[0].cacheIdentity.?.lastModified);
+    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].cacheIdentity.?.key);
+    try std.testing.expectEqual(identity.length, pushed.files.items[0].cacheIdentity.?.length);
+    try std.testing.expectEqual(identity.lastModified, pushed.files.items[0].cacheIdentity.?.lastModified);
 }
 
 test "an automatic import with no sources is refused rather than run over nothing" {
@@ -399,18 +444,21 @@ test "an automatic import with no sources is refused rather than run over nothin
     var context: ScannerTest = undefined;
     try context.init(log);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var options: std.json.ObjectMap = .empty;
     try options.put(allocator, "auto", .{ .bool = true });
     try options.put(allocator, "sources", .{ .array = .init(allocator) });
+    var optionsValue: std.json.Value = .{ .object = options };
+    defer test_environment.freeBuiltContainers(allocator, &optionsValue);
 
     try std.testing.expectError(error.Thrown, createAutoImportScanner(allocator, .{
-        .importOptions = .{ .object = options },
+        .importOptions = optionsValue,
         .storage = context.database.assetStorage,
         .metadataCollection = context.database.metadataCollection,
         .localHashCache = &context.hashCache,
         .sessionTempDir = context.tempDir,
-        .context = context.context.taskContext(),
+        .services = context.context.services(log),
+        .nativeCaller = null,
         .onProgress = .{
             .context = null,
             .function = ignoreScannerProgress,
@@ -424,21 +472,31 @@ test "entries of photos no longer in the source are dropped from the cache after
     var context: ScannerTest = undefined;
     try context.init(log);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A photo imported from the folder that has since been deleted from it, and a manual import from elsewhere.
     const gonePath = try path.join(allocator, &.{ context.watchedDir, "gone.jpg" });
+    defer allocator.free(gonePath);
     var identity = try context.photoIdentity();
     const contentHash = photoHash();
     identity.hash = &contentHash;
-    try context.hashCache.addSourceHash(gonePath, identity);
+    try context.hashCache.addSourceHash(std.testing.allocator, gonePath, identity);
     const manualPath = try path.join(allocator, &.{ context.tempDir, "manual.jpg" });
-    try context.hashCache.addHash(manualPath, identity);
+    defer allocator.free(manualPath);
+    try context.hashCache.addHash(std.testing.allocator, manualPath, identity);
 
-    _ = try context.runOnePass(log);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
 
-    try std.testing.expect(try context.hashCache.getHash(allocator, gonePath) == null);
-    try std.testing.expect(try context.hashCache.getHash(allocator, manualPath) != null);
+    const goneEntry = try context.hashCache.getHash(allocator, gonePath);
+    if (goneEntry) |entry| {
+        var ownedEntry = entry;
+        ownedEntry.deinit(allocator);
+    }
+    try std.testing.expect(goneEntry == null);
+    var manualEntry = (try context.hashCache.getHash(allocator, manualPath)).?;
+    defer manualEntry.deinit(allocator);
+    try std.testing.expect(manualEntry.hash.len == 32);
 }
 
 test "the cache is saved every hundred photos the database is asked about" {
@@ -446,35 +504,49 @@ test "the cache is saved every hundred photos the database is asked about" {
     var context: ScannerTest = undefined;
     try context.init(log);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A hundred photos an earlier run hashed without recording where they went, all of them in the database.
     for (0..100) |index| {
-        const photoPath = try path.join(allocator, &.{ context.watchedDir, try std.fmt.allocPrint(allocator, "batch-{d:0>3}.jpg", .{index}) });
+        const photoName = try std.fmt.allocPrint(allocator, "batch-{d:0>3}.jpg", .{index});
+        defer allocator.free(photoName);
+        const photoPath = try path.join(allocator, &.{ context.watchedDir, photoName });
+        defer allocator.free(photoPath);
         const contents = try std.fmt.allocPrint(allocator, "photo number {d}", .{index});
+        defer allocator.free(contents);
         try test_files.writeFile(io, photoPath, contents);
         const stat = try std.Io.Dir.cwd().statFile(io, photoPath, .{});
         var digest: [32]u8 = undefined;
         Sha256.hash(contents, &digest, .{});
-        try context.hashCache.addSourceHash(photoPath, .{
+        try context.hashCache.addSourceHash(std.testing.allocator, photoPath, .{
             .hash = &digest,
             .length = stat.size,
             .lastModified = @intCast(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_ms)),
         });
         // (The record keeps the hex it is given, so it gets a copy of its own.)
-        try context.insertAsset(log, try std.fmt.allocPrint(allocator, "a1b2c3d4-e5f6-4890-abcd-ef1234567{d:0>3}", .{index}), try allocator.dupe(u8, &std.fmt.bytesToHex(digest, .lower)));
+        const assetId = try std.fmt.allocPrint(allocator, "a1b2c3d4-e5f6-4890-abcd-ef1234567{d:0>3}", .{index});
+        defer allocator.free(assetId);
+        const contentHash = try allocator.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+        defer allocator.free(contentHash);
+        try context.insertAsset(log, assetId, contentHash);
     }
     try context.database.bsonDatabase.commit(io, log);
 
-    const pushed = try context.runOnePass(log);
+    var pushed = try context.runOnePass(log);
+    defer pushed.deinit();
 
     // Only the original photo is new; the hundredth answer saved the cache, so a fresh load sees the asset ids.
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    var reloaded = try HashCache.init(try path.join(allocator, &.{ context.tempDir, "hash-cache" }), true);
-    defer reloaded.deinit();
-    try std.testing.expect(try reloaded.load(io, log));
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    const reloadedCacheDir = try path.join(allocator, &.{ context.tempDir, "hash-cache" });
+    defer allocator.free(reloadedCacheDir);
+    var reloaded = try HashCache.init(allocator, reloadedCacheDir, true);
+    defer reloaded.deinit(allocator);
+    try std.testing.expect(try reloaded.load(allocator, io, log));
     try std.testing.expect(reloaded.getEntryCount() >= 100);
     const first = try path.join(allocator, &.{ context.watchedDir, "batch-000.jpg" });
-    try std.testing.expectEqualStrings("a1b2c3d4-e5f6-4890-abcd-ef1234567000", (try reloaded.getHash(allocator, first)).?.assetId.?);
+    defer allocator.free(first);
+    var firstEntry = (try reloaded.getHash(allocator, first)).?;
+    defer firstEntry.deinit(allocator);
+    try std.testing.expectEqualStrings("a1b2c3d4-e5f6-4890-abcd-ef1234567000", firstEntry.assetId.?);
 }

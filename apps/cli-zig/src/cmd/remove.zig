@@ -35,7 +35,11 @@ pub fn removeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     // Remove the asset using the comprehensive removal method
     try removeAsset(allocator, io, log, loaded.assetStorage, loaded.rawAssetStorage, sessionId, loaded.bsonDatabase, loaded.metadataCollection, assetId, true);
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Successfully removed asset {s} from database", .{assetId})));
+    const message_38_1 = try std.fmt.allocPrint(allocator, "\u{2713} Successfully removed asset {s} from database", .{assetId});
+    defer allocator.free(message_38_1);
+    const message_38_2 = try pc.green(allocator, message_38_1);
+    defer allocator.free(message_38_2);
+    log.info(message_38_2);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

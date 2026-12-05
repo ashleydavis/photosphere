@@ -14,38 +14,72 @@ const BsonDocument = bson.BsonDocument;
 // Converts a parsed JSON value to the JavaScript value JSON.parse gives.
 //
 fn toJsValue(allocator: std.mem.Allocator, value: std.json.Value) !BsonValue {
-    return switch (value) {
-        .null => .null,
-        .bool => |boolean| .{ .boolean = boolean },
-        .integer => |integer| .{ .number = @floatFromInt(integer) },
-        .float => |float| .{ .number = float },
-        .number_string => |text| .{ .number = try std.fmt.parseFloat(f64, text) },
-        .string => |text| .{ .string = text },
-        .array => |items| blk: {
+    switch (value) {
+        .null => return .null,
+        .bool => |boolean| return .{
+            .boolean = boolean,
+        },
+        .integer => |integer| return .{
+            .number = @floatFromInt(integer),
+        },
+        .float => |float| return .{
+            .number = float,
+        },
+        .number_string => |text| return .{
+            .number = try std.fmt.parseFloat(f64, text),
+        },
+        .string => |text| return .{
+            .string = try allocator.dupe(u8, text),
+        },
+        .array => |items| {
             const elements = try allocator.alloc(BsonValue, items.items.len);
+            var initialized: usize = 0;
+            errdefer {
+                for (elements[0..initialized]) |*element| {
+                    element.deinit(allocator);
+                }
+                allocator.free(elements);
+            }
             for (items.items, 0..) |item, index| {
                 elements[index] = try toJsValue(allocator, item);
+                initialized += 1;
             }
-            break :blk .{ .array = elements };
+            return .{
+                .array = elements,
+            };
         },
-        .object => |object| blk: {
-            var document: BsonDocument = .{};
+        .object => |object| {
+            var document: BsonDocument = .empty;
+            errdefer document.deinit(allocator);
             var iterator = object.iterator();
             while (iterator.next()) |entry| {
-                try document.put(allocator, entry.key_ptr.*, try toJsValue(allocator, entry.value_ptr.*));
+                const key = try allocator.dupe(u8, entry.key_ptr.*);
+                const converted = toJsValue(allocator, entry.value_ptr.*) catch |err| {
+                    allocator.free(key);
+                    return err;
+                };
+                document.putOwnedKey(allocator, key, converted) catch |err| {
+                    var owned_value = converted;
+                    owned_value.deinit(allocator);
+                    return err;
+                };
             }
-            break :blk .{ .document = document };
+            return .{
+                .document = document,
+            };
         },
-    };
+    }
 }
 
 //
-// Parses JSON text with the semantics of `JSON.parse(text)`.
+// Parses JSON text with the semantics of `JSON.parse(text)`. The caller owns the result and frees it with
+// `BsonValue.deinit`.
 //
 pub fn jsonParse(allocator: std.mem.Allocator, text: []const u8) !BsonValue {
-    const value = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{
         .duplicate_field_behavior = .use_last,
         .parse_numbers = true,
     });
-    return toJsValue(allocator, value);
+    defer parsed.deinit();
+    return toJsValue(allocator, parsed.value);
 }

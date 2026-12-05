@@ -93,6 +93,15 @@ fn causeMessage(allocator: std.mem.Allocator, err: anyerror) ![]const u8 {
 }
 
 //
+// Writes one verbose log line, formatting it into memory that is freed straight afterwards.
+//
+fn logVerbose(log: ILog, allocator: std.mem.Allocator, comptime format: []const u8, args: anytype) void {
+    const message = std.fmt.allocPrint(allocator, format, args) catch return;
+    defer allocator.free(message);
+    log.verbose(message);
+}
+
+//
 // Returns true when the most recent error is S3's "not found" (the error is named "NotFound" or has HTTP status 404).
 //
 fn isNotFound(err: anyerror) bool {
@@ -126,6 +135,7 @@ fn lastPathPart(name: []const u8) []const u8 {
 //
 pub fn bufferFromBase64(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     var decoded: std.ArrayList(u8) = .empty;
+    errdefer decoded.deinit(allocator);
     var group: u32 = 0;
     var groupLength: u32 = 0;
     for (text) |character| {
@@ -286,11 +296,13 @@ pub const CloudStorage = struct {
     //
     pub fn isEmpty(self: *CloudStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
         const files = try self.listFiles(allocator, io, path, 1, null);
+        defer files.deinit(allocator);
         if (files.names.len > 0) {
             return false;
         }
 
         const dirs = try self.listDirs(allocator, io, path, 1, null);
+        defer dirs.deinit(allocator);
         if (dirs.names.len > 0) {
             return false;
         }
@@ -305,6 +317,8 @@ pub const CloudStorage = struct {
         const parsed = try parseS3ListPath(path);
         const bucket = parsed.bucket;
         var key = parsed.key;
+        var allocatedKey: ?[]const u8 = null;
+        defer if (allocatedKey) |allocated| allocator.free(allocated);
 
         if (key.len == 0) {
             // Empty path is ok.
@@ -319,6 +333,7 @@ pub const CloudStorage = struct {
 
             if (!std.mem.endsWith(u8, key, "/")) {
                 key = try std.mem.concat(allocator, u8, &.{ key, "/" }); // Ensure the path ends with a slash.
+                allocatedKey = key;
             }
         }
 
@@ -330,22 +345,39 @@ pub const CloudStorage = struct {
             .ContinuationToken = next,
         }) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to list files in {s}: {s}", .{ path, message });
         };
+        // The parser allocated the response's keys and token; they are copied out below. A client whose send is
+        // replaced answers with memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) response.deinit(allocator);
 
         var names: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (names.items) |name| {
+                allocator.free(name);
+            }
+            names.deinit(allocator);
+        }
         if (response.Contents) |contents| {
             for (contents) |item| {
                 const name = lastPathPart(item.Key); // The last part is the file name or asset ID.
                 if (name.len > 0) {
-                    try names.append(allocator, name); // Remove empty names.
+                    // Remove empty names.
+                    const ownedName = try allocator.dupe(u8, name);
+                    errdefer allocator.free(ownedName);
+                    try names.append(allocator, ownedName);
                 }
             }
         }
 
+        const ownedNext = if (response.NextContinuationToken) |token| try allocator.dupe(u8, token) else null;
+        errdefer if (ownedNext) |token| allocator.free(token);
         return .{
             .names = try names.toOwnedSlice(allocator),
-            .next = response.NextContinuationToken,
+            .next = ownedNext,
+            .ownsNames = true,
+            .ownsNext = true,
         };
     }
 
@@ -356,6 +388,8 @@ pub const CloudStorage = struct {
         const parsed = try parseS3ListPath(path);
         const bucket = parsed.bucket;
         var key = parsed.key;
+        var allocatedKey: ?[]const u8 = null;
+        defer if (allocatedKey) |allocated| allocator.free(allocated);
 
         if (key.len == 0) {
             // Empty path is ok.
@@ -366,6 +400,7 @@ pub const CloudStorage = struct {
         else {
             if (!std.mem.endsWith(u8, key, "/")) {
                 key = try std.mem.concat(allocator, u8, &.{ key, "/" }); // Ensure the path ends with a slash.
+                allocatedKey = key;
             }
 
             if (std.mem.startsWith(u8, key, "/")) {
@@ -381,10 +416,20 @@ pub const CloudStorage = struct {
             .ContinuationToken = next,
         }) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to list directories in {s}: {s}", .{ path, message });
         };
+        // The parser allocated the response's prefixes and token; they are copied out below. A client whose send is
+        // replaced answers with memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) response.deinit(allocator);
 
         var names: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (names.items) |name| {
+                allocator.free(name);
+            }
+            names.deinit(allocator);
+        }
         if (response.CommonPrefixes) |commonPrefixes| {
             for (commonPrefixes) |item| {
                 var prefix = item.Prefix;
@@ -393,14 +438,21 @@ pub const CloudStorage = struct {
                 }
                 const name = lastPathPart(prefix); // The last part is the file name or asset ID.
                 if (name.len > 0) {
-                    try names.append(allocator, name); // Remove empty names.
+                    // Remove empty names.
+                    const ownedName = try allocator.dupe(u8, name);
+                    errdefer allocator.free(ownedName);
+                    try names.append(allocator, ownedName);
                 }
             }
         }
 
+        const ownedNext = if (response.NextContinuationToken) |token| try allocator.dupe(u8, token) else null;
+        errdefer if (ownedNext) |token| allocator.free(token);
         return .{
             .names = try names.toOwnedSlice(allocator),
-            .next = response.NextContinuationToken,
+            .next = ownedNext,
+            .ownsNames = true,
+            .ownsNext = true,
         };
     }
 
@@ -414,12 +466,23 @@ pub const CloudStorage = struct {
             key = key[1..]; // Remove leading slash.
         }
 
-        _ = self.s3.headObject(allocator, io, parsed.bucket, key, null) catch |err| {
+        const headResult = self.s3.headObject(allocator, io, parsed.bucket, key, null) catch |err| {
             if (isNotFound(err)) {
                 return false;
             }
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to check if file exists: {s}", .{message});
+        };
+        // The client allocated the header values for the caller. A client whose send is replaced answers with
+        // memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) {
+            if (headResult.ContentType) |contentType| {
+                allocator.free(contentType);
+            }
+            if (headResult.ChecksumSHA256) |checksum| {
+                allocator.free(checksum);
+            }
         };
         return true;
     }
@@ -430,6 +493,8 @@ pub const CloudStorage = struct {
     pub fn dirExists(self: *CloudStorage, allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !bool {
         const parsed = try self.parsePath(dirPath);
         var key = parsed.key;
+        var allocatedKey: ?[]const u8 = null;
+        defer if (allocatedKey) |allocated| allocator.free(allocated);
 
         // parsePath throws for an empty key, so this branch can never run.
         if (key.len == 0) {
@@ -446,6 +511,7 @@ pub const CloudStorage = struct {
 
             if (!std.mem.endsWith(u8, key, "/")) {
                 key = try std.mem.concat(allocator, u8, &.{ key, "/" }); // Ensure the path ends with a slash for directory check
+                allocatedKey = key;
             }
         }
 
@@ -457,8 +523,10 @@ pub const CloudStorage = struct {
             .ContinuationToken = null,
         }) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to check if directory exists: {s}", .{message});
         };
+        defer if (self.s3.send == null) response.deinit(allocator);
         return response.Contents != null and response.Contents.?.len > 0;
     }
 
@@ -490,12 +558,21 @@ pub const CloudStorage = struct {
                 return null;
             }
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to get the stored hash of {s}: {s}", .{ filePath, message });
+        };
+        // The client allocated the header values for the caller. A client whose send is replaced answers with
+        // memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) {
+            if (headResult.ContentType) |contentType| {
+                allocator.free(contentType);
+            }
         };
 
         const checksum = headResult.ChecksumSHA256 orelse {
             return null;
         };
+        defer if (self.s3.send == null) allocator.free(checksum);
         if (checksum.len == 0 or std.mem.indexOfScalar(u8, checksum, '-') != null) {
             return null;
         }
@@ -552,13 +629,16 @@ pub const CloudStorage = struct {
             // caller's arena.
             const body = inputStream.allocRemaining(std.heap.page_allocator, .unlimited) catch |err| {
                 const message = try causeMessage(allocator, err);
+                defer allocator.free(message);
                 return errors.throwWrappedError("Failed to write stream to {s}: {s}", .{ filePath, message });
             };
             defer std.heap.page_allocator.free(body);
             const checksum = try allocator.alloc(u8, std.base64.standard.Encoder.calcSize(sha256.len));
+            defer allocator.free(checksum);
             _ = std.base64.standard.Encoder.encode(checksum, sha256);
             self.s3.putObject(allocator, io, parsed.bucket, key, body, contentType, null, knownLength, checksum) catch |err| {
                 const message = try causeMessage(allocator, err);
+                defer allocator.free(message);
                 return errors.throwWrappedError("Failed to write stream to {s}: {s}", .{ filePath, message });
             };
 
@@ -584,6 +664,7 @@ pub const CloudStorage = struct {
         });
         upload.done(allocator, io) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to write stream to {s}: {s}", .{ filePath, message });
         };
 
@@ -607,11 +688,19 @@ pub const CloudStorage = struct {
                 return null;
             }
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to get info for {s}: {s}", .{ filePath, message });
         };
         const lastModified = headResult.LastModified orelse {
+            // The client allocated the content type for the caller, and it is not returned here.
+            if (self.s3.send == null) {
+                if (headResult.ContentType) |contentType| {
+                    allocator.free(contentType);
+                }
+            }
             errors.recordError("Error", "LastModified is undefined for {s}", .{filePath});
             const message = try causeMessage(allocator, error.Thrown);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to get info for {s}: {s}", .{ filePath, message });
         };
         return .{
@@ -638,6 +727,7 @@ pub const CloudStorage = struct {
                 return null;
             }
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to read {s}: {s}", .{ filePath, message });
         };
         // The S3 client returns no Body for an empty object, so an empty buffer is returned.
@@ -671,6 +761,7 @@ pub const CloudStorage = struct {
         });
         upload.done(allocator, io) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to write to {s}: {s}", .{ filePath, message });
         };
     }
@@ -716,6 +807,7 @@ pub const CloudStorage = struct {
         });
         upload.done(allocator, io) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to write stream to {s}: {s}", .{ filePath, message });
         };
     }
@@ -741,6 +833,8 @@ pub const CloudStorage = struct {
     pub fn deleteDir(self: *CloudStorage, allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !void {
         const parsed = try self.parsePath(dirPath);
         var key = parsed.key;
+        var allocatedKey: ?[]const u8 = null;
+        defer if (allocatedKey) |allocated| allocator.free(allocated);
         if (std.mem.startsWith(u8, key, "/")) {
             key = key[1..]; // Remove leading slash.
         }
@@ -748,11 +842,13 @@ pub const CloudStorage = struct {
         // Make sure the key ends with a slash to indicate a directory
         if (!std.mem.endsWith(u8, key, "/")) {
             key = try std.mem.concat(allocator, u8, &.{ key, "/" });
+            allocatedKey = key;
         }
 
         // Every failure while listing and deleting returns without raising an error.
         var isTruncated = true;
         var continuationToken: ?[]const u8 = null;
+        defer if (continuationToken) |token| allocator.free(token);
 
         while (isTruncated) {
             const listResult: ListObjectsV2Output = self.s3.listObjectsV2(allocator, io, .{
@@ -765,11 +861,13 @@ pub const CloudStorage = struct {
                 // Ignore errors if the directory doesn't exist
                 return;
             };
+            defer if (self.s3.send == null) listResult.deinit(allocator);
 
             if (listResult.Contents) |contents| {
                 if (contents.len > 0) {
                     // Batch delete objects (up to 1000 at a time)
                     const keys = try allocator.alloc([]const u8, contents.len);
+                    defer allocator.free(keys);
                     for (contents, 0..) |object, index| {
                         keys[index] = object.Key;
                     }
@@ -780,8 +878,12 @@ pub const CloudStorage = struct {
                 }
             }
 
+            const nextToken = if (listResult.NextContinuationToken) |token| try allocator.dupe(u8, token) else null;
+            if (continuationToken) |token| {
+                allocator.free(token);
+            }
+            continuationToken = nextToken;
             isTruncated = listResult.IsTruncated;
-            continuationToken = listResult.NextContinuationToken;
         }
     }
 
@@ -803,8 +905,10 @@ pub const CloudStorage = struct {
         }
 
         const copySource = try storage_factory.pathJoin(allocator, &.{ source.bucket, srcKey });
+        defer allocator.free(copySource);
         self.s3.copyObject(allocator, io, destination.bucket, copySource, destKey) catch |err| {
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to copy from {s} to {s}: {s}", .{ srcPath, destPath, message });
         };
     }
@@ -829,13 +933,22 @@ pub const CloudStorage = struct {
                 return null;
             }
             const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
             return errors.throwWrappedError("Failed to check write lock for {s}: {s}", .{ filePath, message });
+        };
+        // The client allocated the body for the caller; the lock it holds is copied out below. A client whose
+        // send is replaced answers with memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) {
+            if (response.Body) |body| {
+                allocator.free(body);
+            }
         };
         // The S3 client returns no Body for an empty object, which reads as the empty string.
         const lockContent = response.Body orelse "";
         if (lockContent.len > 0) {
             return parseLockContent(allocator, lockContent) catch |err| {
                 const message = try causeMessage(allocator, err);
+                defer allocator.free(message);
                 return errors.throwWrappedError("Failed to check write lock for {s}: {s}", .{ filePath, message });
             };
         }
@@ -852,7 +965,7 @@ pub const CloudStorage = struct {
         const processId = @import("storage.zig").processId();
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
 
         const parsed = try self.parsePath(filePath);
@@ -863,12 +976,15 @@ pub const CloudStorage = struct {
         }
 
         // Create lock information with owner and timestamp
+        const acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator);
+        defer allocator.free(acquiredAt);
         const lockInfo: LockFileContent = .{
             .owner = owner,
-            .acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator),
+            .acquiredAt = acquiredAt,
             .timestamp = timestamp,
         };
         const lockContent = try std.json.Stringify.valueAlloc(allocator, lockInfo, .{});
+        defer allocator.free(lockContent);
         const lockBody = lockContent;
 
         // Use conditional write to ensure atomic "create if not exists"
@@ -878,11 +994,12 @@ pub const CloudStorage = struct {
                 // Check if existing lock has timed out (10 seconds = 10000ms)
                 const existingLock = try self.checkWriteLock(allocator, io, filePath);
                 if (existingLock) |lock| {
+                    defer lock.deinit(allocator);
                     const lockAge = timestamp - lock.timestamp;
                     if (lockAge > WRITE_LOCK_TIMEOUT_MS) {
                         // Lock has timed out, delete it and try to acquire new lock
                         if (log.verboseEnabled()) {
-                            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_TIMEOUT_BREAK,{d},{s},{s},age:{d}ms,oldOwner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner }));
+                            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_TIMEOUT_BREAK,{d},{s},{s},age:{d}ms,oldOwner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner });
                         }
 
                         retryAfterTimeout: {
@@ -897,21 +1014,21 @@ pub const CloudStorage = struct {
                             };
 
                             if (log.verboseEnabled()) {
-                                log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_SUCCESS_AFTER_TIMEOUT,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                                logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_SUCCESS_AFTER_TIMEOUT,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                             }
                             return true;
                         }
 
                         // Another process might have acquired the lock in the meantime
                         if (log.verboseEnabled()) {
-                            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_RETRY,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_RETRY,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                         }
                         return false;
                     }
                     else {
                         // Lock is still valid
                         if (log.verboseEnabled()) {
-                            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s},age:{d}ms,owner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner }));
+                            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_EXISTS,{d},{s},{s},age:{d}ms,owner:{s}", .{ timestamp, processId, owner, filePath, lockAge, lock.owner });
                         }
                         return false;
                     }
@@ -924,22 +1041,23 @@ pub const CloudStorage = struct {
                     // once and one of them lost its records (S3-LOCK-BROKEN-WHILE-HELD in
                     // Refuse instead and let the caller retry.
                     if (log.verboseEnabled()) {
-                        log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_UNREADABLE,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+                        logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_UNREADABLE,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
                     }
                     return false;
                 }
             }
 
             const message = try causeMessage(allocator, putErr);
+            defer allocator.free(message);
             if (log.verboseEnabled()) {
-                log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_FAILED_ERROR,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, message }));
+                logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_FAILED_ERROR,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, message });
             }
 
             return errors.throwWrappedError("Failed to acquire write lock for {s}: {s}", .{ filePath, message });
         };
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},ACQUIRE_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},ACQUIRE_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
         return true;
     }
@@ -958,12 +1076,12 @@ pub const CloudStorage = struct {
         self.s3.deleteObject(allocator, io, parsed.bucket, key) catch |err| {
             // Ignore errors if the lock file doesn't exist
             if (log.verboseEnabled()) {
-                log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},RELEASE_FAILED,{d},unknown,{s},error:{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath, errors.errorMessage(err) }));
+                logVerbose(log, allocator, "[LOCK] {d},RELEASE_FAILED,{d},unknown,{s},error:{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath, errors.errorMessage(err) });
             }
             return;
         };
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},RELEASE_SUCCESS,{d},unknown,{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},RELEASE_SUCCESS,{d},unknown,{s}", .{ std.Io.Clock.real.now(io).toMilliseconds(), @import("storage.zig").processId(), filePath });
         }
     }
 
@@ -978,7 +1096,7 @@ pub const CloudStorage = struct {
         const processId = @import("storage.zig").processId();
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},REFRESH_ATTEMPT,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
 
         const parsed = try self.parsePath(filePath);
@@ -989,13 +1107,13 @@ pub const CloudStorage = struct {
 
         self.refreshWriteLockUnlogged(allocator, io, filePath, owner, timestamp, parsed.bucket, key) catch |err| {
             if (log.verboseEnabled()) {
-                log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_FAILED,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) }));
+                logVerbose(log, allocator, "[LOCK] {d},REFRESH_FAILED,{d},{s},{s},error:{s}", .{ timestamp, processId, owner, filePath, errors.errorMessage(err) });
             }
             return err;
         };
 
         if (log.verboseEnabled()) {
-            log.verbose(try std.fmt.allocPrint(allocator, "[LOCK] {d},REFRESH_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath }));
+            logVerbose(log, allocator, "[LOCK] {d},REFRESH_SUCCESS,{d},{s},{s}", .{ timestamp, processId, owner, filePath });
         }
     }
 
@@ -1007,18 +1125,22 @@ pub const CloudStorage = struct {
         const existingLock = try self.checkWriteLock(allocator, io, filePath) orelse {
             return errors.throwError("Cannot refresh write lock: lock does not exist for {s}", .{filePath});
         };
+        defer existingLock.deinit(allocator);
 
         if (!std.mem.eql(u8, existingLock.owner, owner)) {
             return errors.throwError("Cannot refresh write lock: lock is owned by {s}, not {s} for {s}", .{ existingLock.owner, owner, filePath });
         }
 
         // Update the lock with new timestamp
+        const acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator);
+        defer allocator.free(acquiredAt);
         const lockInfo: LockFileContent = .{
             .owner = owner,
-            .acquiredAt = try (Date{ .epochMilliseconds = std.Io.Clock.real.now(io).toMilliseconds() }).toISOString(allocator),
+            .acquiredAt = acquiredAt,
             .timestamp = timestamp,
         };
         const lockBody = try std.json.Stringify.valueAlloc(allocator, lockInfo, .{});
+        defer allocator.free(lockBody);
 
         try self.s3.putObject(allocator, io, bucket, key, lockBody, "application/json", null, null, null);
     }

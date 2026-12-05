@@ -10,8 +10,9 @@ const BsonValue = serialization_zig.bson.BsonValue;
 //
 pub fn walkSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, sortIndex: *bdb.sort_index.SortIndex) ![]const []const u8 {
     var ids: std.ArrayList([]const u8) = .empty;
+    errdefer ids.deinit(allocator);
     var currentId = sortIndex.rootPageId orelse {
-        return ids.items;
+        return try ids.toOwnedSlice(allocator);
     };
     var node = sortIndex.treeNodes.get(currentId).?;
     while (node.children.items.len > 0) {
@@ -26,7 +27,11 @@ pub fn walkSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, sortIn
         }
         else {
             // Leaf pages are loaded through findByValue, which caches every leaf it reads.
-            _ = try sortIndex.findByValue(io, log, .{ .string = "\x00never-matches" }, null);
+            const loadedResult = try sortIndex.findByValue(io, log, .{ .string = "\x00never-matches" }, null);
+            for (loadedResult) |*record| {
+                record.deinitFields(allocator);
+            }
+            allocator.free(loadedResult);
             if (sortIndex.leafCache.get(currentId)) |loaded| {
                 for (loaded.records.items) |entry| {
                     try ids.append(allocator, entry._id);
@@ -39,17 +44,19 @@ pub fn walkSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, sortIn
         currentId = nextLeaf;
         node = sortIndex.treeNodes.get(currentId).?;
     }
-    return ids.items;
+    return try ids.toOwnedSlice(allocator);
 }
 
 //
 // Returns the values of a sort index in page order.
 //
 pub fn sortIndexValues(allocator: std.mem.Allocator, io: std.Io, log: ILog, sortIndex: *bdb.sort_index.SortIndex) ![]const BsonValue {
-    _ = try walkSortIndex(allocator, io, log, sortIndex);
+    const ids = try walkSortIndex(allocator, io, log, sortIndex);
+    allocator.free(ids);
     var values: std.ArrayList(BsonValue) = .empty;
+    errdefer values.deinit(allocator);
     var currentId = sortIndex.rootPageId orelse {
-        return values.items;
+        return try values.toOwnedSlice(allocator);
     };
     var node = sortIndex.treeNodes.get(currentId).?;
     while (node.children.items.len > 0) {
@@ -68,5 +75,5 @@ pub fn sortIndexValues(allocator: std.mem.Allocator, io: std.Io, log: ILog, sort
         currentId = nextLeaf;
         node = sortIndex.treeNodes.get(currentId).?;
     }
-    return values.items;
+    return try values.toOwnedSlice(allocator);
 }

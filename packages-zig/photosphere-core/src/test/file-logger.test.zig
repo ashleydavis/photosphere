@@ -127,17 +127,19 @@ test "the header names the versions of the ImageMagick, ffmpeg and ffprobe built
     var fixture: Fixture = undefined;
     try fixture.start();
     defer fixture.stop();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const runner = fixture.tools.runner();
-    const magick = try runner.run(runner.context, std.testing.io, log, arena.allocator(), "magick", &.{"-version"});
-    const ffmpeg = try runner.run(runner.context, std.testing.io, log, arena.allocator(), "ffmpeg", &.{"-version"});
-    const ffprobe = try runner.run(runner.context, std.testing.io, log, arena.allocator(), "ffprobe", &.{"-version"});
-    const expected = try std.fmt.allocPrint(arena.allocator(), "\n--- Tool Versions ---\nImageMagick: {s}\nFFmpeg: {s}\nFFprobe: {s}\n", .{
+    const magick = try runner.run(runner.context, std.testing.io, log, std.testing.allocator, "magick", &.{"-version"});
+    defer if (magick.output.len > 0) std.testing.allocator.free(magick.output);
+    const ffmpeg = try runner.run(runner.context, std.testing.io, log, std.testing.allocator, "ffmpeg", &.{"-version"});
+    defer if (ffmpeg.output.len > 0) std.testing.allocator.free(ffmpeg.output);
+    const ffprobe = try runner.run(runner.context, std.testing.io, log, std.testing.allocator, "ffprobe", &.{"-version"});
+    defer if (ffprobe.output.len > 0) std.testing.allocator.free(ffprobe.output);
+    const expected = try std.fmt.allocPrint(std.testing.allocator, "\n--- Tool Versions ---\nImageMagick: {s}\nFFmpeg: {s}\nFFprobe: {s}\n", .{
         try wordAfter(magick.output, "Version: ImageMagick "),
         try wordAfter(ffmpeg.output, "ffmpeg version "),
         try wordAfter(ffprobe.output, "ffprobe version "),
     });
+    defer std.testing.allocator.free(expected);
     const logger = try fixture.createLogger(log);
     defer logger.deinit();
     const log_text = try readFile(logger.getLogFilePath());
@@ -318,9 +320,9 @@ test "getLogDetails gives the path and the header up to the start marker, not th
     const logger = try fixture.createLogger(log);
     defer logger.deinit();
     logger.ilog().info("after the header");
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const details = try logger.ilog().getLogDetails(arena_state.allocator(), std.testing.io);
+    const details = try logger.ilog().getLogDetails(std.testing.allocator, std.testing.io);
+    // The path is the logger's own, freed by its deinit; only the header is this test's to free.
+    defer std.testing.allocator.free(details.logHeader);
     try std.testing.expectEqualStrings(logger.getLogFilePath(), details.logFilePath.?);
     try std.testing.expect(std.mem.startsWith(u8, details.logHeader, "=" ** 80 ++ "\nPhotosphere Desktop Log\n"));
     try std.testing.expect(std.mem.endsWith(u8, details.logHeader, "\n--- Log Start ---"));
@@ -342,9 +344,9 @@ test "getLogDetails gives the first 50 lines when the file has no start marker" 
         try content.print(std.testing.allocator, "line {d}\n", .{line_number});
     }
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = logger.getLogFilePath(), .data = content.items });
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const details = try logger.ilog().getLogDetails(arena_state.allocator(), std.testing.io);
+    const details = try logger.ilog().getLogDetails(std.testing.allocator, std.testing.io);
+    // The path is the logger's own, freed by its deinit; only the header is this test's to free.
+    defer std.testing.allocator.free(details.logHeader);
     try std.testing.expectEqual(@as(usize, 50), std.mem.count(u8, details.logHeader, "\n") + 1);
     try std.testing.expect(std.mem.startsWith(u8, details.logHeader, "line 1\nline 2\n"));
     try std.testing.expect(std.mem.endsWith(u8, details.logHeader, "\nline 50"));
@@ -358,9 +360,7 @@ test "getLogDetails fails when the log file is gone" {
     const logger = try fixture.createLogger(log);
     defer logger.deinit();
     try std.Io.Dir.cwd().deleteFile(std.testing.io, logger.getLogFilePath());
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    try std.testing.expectError(error.FileNotFound, logger.ilog().getLogDetails(arena_state.allocator(), std.testing.io));
+    try std.testing.expectError(error.FileNotFound, logger.ilog().getLogDetails(std.testing.allocator, std.testing.io));
 }
 
 test "verboseEnabled is false, and logFilePath gives the log file" {

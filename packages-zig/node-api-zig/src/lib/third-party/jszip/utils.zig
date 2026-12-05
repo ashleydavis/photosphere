@@ -24,11 +24,13 @@ pub const MAX_VALUE_32BITS: i64 = -1;
 //
 pub fn resolve(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     var parts: std.ArrayList([]const u8) = .empty;
+    defer parts.deinit(allocator);
     var splitParts = std.mem.splitScalar(u8, path, '/');
     while (splitParts.next()) |part| {
         try parts.append(allocator, part);
     }
     var result: std.ArrayList([]const u8) = .empty;
+    defer result.deinit(allocator);
     for (parts.items, 0..) |part, index| {
         // Allow the first and last component to be empty for trailing slashes.
         if (std.mem.eql(u8, part, ".") or (part.len == 0 and index != 0 and index != parts.items.len - 1)) {
@@ -52,5 +54,5 @@ pub fn pretty(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     for (text) |code| {
         try result.print(allocator, "\\x{s}{X}", .{ if (code < 16) "0" else "", code });
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }

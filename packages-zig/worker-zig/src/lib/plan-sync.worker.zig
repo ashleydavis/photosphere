@@ -140,10 +140,11 @@ fn readPrefetchState(data: std.json.Value) ?PrefetchState {
 //
 // Gets `config?.origin` when it is a non-empty string (null otherwise).
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse {
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse {
         return null;
     };
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => {
@@ -166,7 +167,10 @@ fn toJsonValue(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
     const text = try std.json.Stringify.valueAlloc(allocator, value, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    // Numbers are kept as their text, which the caller frees with the rest of the value; reading them would drop the text they are
+    // parsed from.
+    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{ .parse_numbers = false });
 }
 
 //
@@ -202,6 +206,7 @@ pub fn planSyncHandler(
     // One read for both sections. They used to be two files, so resolving which database to push
     // meant opening sync.toml and then auto-import.toml; the merged file costs one read per pass.
     const read = try readConfig(allocator, io, log, context.configPath);
+    defer read.config.deinit(allocator);
     const config = read.config;
     const syncConfig = config.sync;
     const settings = syncConfig.settings;
@@ -263,8 +268,22 @@ pub fn planSyncHandler(
     // A database with no origin has nowhere to sync to. The sync task itself would skip it, having
     // paid for an engine slot and a database open to find that out, and it would say so every pass
     // for as long as the mobile was switched on.
-    const opened = try openStorage(allocator, io, log, try node_api.database_base_dir.taskDatabaseBaseDir(allocator, data), databasePath.?, null, null, context.nativeCaller);
+    const base_dir = try node_api.database_base_dir.taskDatabaseBaseDir(allocator, data);
+    defer allocator.free(base_dir);
+
+    var opened = try openStorage(allocator, io, log, base_dir, databasePath.?, null, null, context.nativeCaller);
+    // The S3 client behind an S3 path owns threads and sockets the allocator does not free, and the created
+    // storage result owns the storage objects and keys; release both when the task ends.
+    defer {
+        node_api.open_storage.closeStorage(opened);
+        opened.created.deinit(allocator);
+    }
     const databaseConfig = try loadDatabaseConfig(allocator, io, log, opened.rawStorage);
+    defer {
+        if (databaseConfig) |parsed| {
+            parsed.deinit();
+        }
+    }
     if (configOrigin(databaseConfig) == null) {
         return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to sync to", .{databasePath.?}), settings, pauseBetweenRunsMs));
     }

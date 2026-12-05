@@ -27,8 +27,9 @@ pub const TerminationCallback = struct {
     // The value the callback closes over (passed back to `function`).
     context: ?*anyopaque,
 
-    // The callback function.
-    function: *const fn (context: ?*anyopaque, io: std.Io, log: ILog, exitCode: u8) anyerror!void,
+    // The callback function. The allocator is the caller's: `exit` passes the one it was given, and a signal passes the
+    // process-wide one, because the signal watcher thread is not the thread that registered the callback.
+    function: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void,
 };
 
 //
@@ -40,9 +41,9 @@ var terminationCallbacks: std.ArrayListUnmanaged(TerminationCallback) = .empty;
 //
 // Invokes all registered termination callbacks with the given exit code.
 //
-pub fn invokeTerminationCallbacks(io: std.Io, log: ILog, exitCode: u8) !void {
+pub fn invokeTerminationCallbacks(io: std.Io, allocator: std.mem.Allocator, log: ILog, exitCode: u8) !void {
     for (terminationCallbacks.items) |callback| {
-        try callback.function(callback.context, io, log, exitCode);
+        try callback.function(callback.context, allocator, io, log, exitCode);
     }
 }
 
@@ -64,8 +65,8 @@ fn exitProcess(log: ILog, code: u8) noreturn {
 // Trigger program termination with a specific exit code.
 // Invokes the termination callbacks registered with `registerTerminationCallback`.
 //
-pub fn exit(io: std.Io, log: ILog, code: u8) noreturn {
-    invokeTerminationCallbacks(io, log, code) catch |err| {
+pub fn exit(io: std.Io, allocator: std.mem.Allocator, log: ILog, code: u8) noreturn {
+    invokeTerminationCallbacks(io, allocator, log, code) catch |err| {
         log.exception("Error during exit termination callbacks.", err);
         exitProcess(log, EXIT_TERMINATION_CALLBACKS_THREW);
     };
@@ -81,6 +82,18 @@ pub fn exit(io: std.Io, log: ILog, code: u8) noreturn {
 pub fn registerTerminationCallback(io: std.Io, callback: TerminationCallback) !void {
     try initializeTerminationHandlers(io);
     try terminationCallbacks.append(std.heap.smp_allocator, callback);
+}
+
+//
+// Unregisters the callback that closes over the context, for a caller that is about to free what the context points at.
+//
+pub fn unregisterTerminationCallback(context: ?*anyopaque) void {
+    for (terminationCallbacks.items, 0..) |callback, index| {
+        if (callback.context == context) {
+            _ = terminationCallbacks.orderedRemove(index);
+            return;
+        }
+    }
 }
 
 //
@@ -156,9 +169,9 @@ fn handleConsoleCtrl(ctrlType: std.os.windows.DWORD) callconv(.winapi) std.os.wi
 fn shutdownOnSignal(io: std.Io, log: ILog, signalName: []const u8, cleanupFailedCode: u8) noreturn {
     log.verbose(if (std.mem.eql(u8, signalName, "SIGTERM")) "SIGTERM received. Shutting down gracefully..." else "SIGINT received. Shutting down...");
 
-    invokeTerminationCallbacks(io, log, EXIT_SUCCESS) catch |err| {
+    invokeTerminationCallbacks(io, std.heap.smp_allocator, log, EXIT_SUCCESS) catch |err| {
         log.exception(if (std.mem.eql(u8, signalName, "SIGTERM")) "Error during SIGTERM shutdown." else "Error during SIGINT shutdown.", err);
-        invokeTerminationCallbacks(io, log, EXIT_FAILURE) catch |cleanupErr| {
+        invokeTerminationCallbacks(io, std.heap.smp_allocator, log, EXIT_FAILURE) catch |cleanupErr| {
             shutdownOnUnhandledRejection(io, log, cleanupErr);
         };
         exitProcess(log, cleanupFailedCode);
@@ -184,7 +197,7 @@ pub fn shutdownOnUncaughtException(io: std.Io, log: ILog, err: anyerror) noretur
     log.exception("Uncaught exception.", err);
 
     var exitCode = EXIT_UNCAUGHT_EXCEPTION;
-    invokeTerminationCallbacks(io, log, EXIT_UNCAUGHT_EXCEPTION) catch |cleanupErr| {
+    invokeTerminationCallbacks(io, std.heap.smp_allocator, log, EXIT_UNCAUGHT_EXCEPTION) catch |cleanupErr| {
         log.exception("Error during uncaught exception shutdown.", cleanupErr);
         exitCode = EXIT_UNCAUGHT_EXCEPTION_CLEANUP_FAILED;
     };
@@ -204,7 +217,7 @@ fn shutdownOnUnhandledRejection(io: std.Io, log: ILog, err: anyerror) noreturn {
     log.exception("Unhandled promise rejection.", error.Thrown);
 
     var exitCode = EXIT_UNHANDLED_REJECTION;
-    invokeTerminationCallbacks(io, log, EXIT_UNHANDLED_REJECTION) catch |cleanupErr| {
+    invokeTerminationCallbacks(io, std.heap.smp_allocator, log, EXIT_UNHANDLED_REJECTION) catch |cleanupErr| {
         log.exception("Error during unhandled rejection shutdown.", cleanupErr);
         exitCode = EXIT_UNHANDLED_REJECTION_CLEANUP_FAILED;
     };

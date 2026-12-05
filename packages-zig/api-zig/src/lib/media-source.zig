@@ -77,6 +77,9 @@ pub const IMediaSource = struct {
 
         // Deletes the named items from the source.
         deleteItems: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void,
+
+        // Frees the source and everything it owns.
+        deinit: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator) void,
     };
 
     //
@@ -109,6 +112,13 @@ pub const IMediaSource = struct {
     //
     pub fn deleteItems(self: IMediaSource, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void {
         return self.vtable.deleteItems(self.ptr, allocator, io, sourceIds);
+    }
+
+    //
+    // Frees the source and everything it owns.
+    //
+    pub fn deinit(self: IMediaSource, allocator: std.mem.Allocator) void {
+        self.vtable.deinit(self.ptr, allocator);
     }
 };
 

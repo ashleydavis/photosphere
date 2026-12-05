@@ -6,10 +6,10 @@ const normaliseSyncSettings = sync_settings.normaliseSyncSettings;
 const resolveSyncPauseMs = sync_settings.resolveSyncPauseMs;
 
 //
-// Parses a JSON literal.
+// Parses a JSON literal. The caller deinits the parse when it is done with the value.
 //
-fn parseJson(allocator: std.mem.Allocator, text: []const u8) !std.json.Value {
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+fn parseJson(allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(std.json.Value) {
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 test "nothing stored gives the defaults: syncing off and Wi-Fi only" {
@@ -29,11 +29,11 @@ test "a blob that is not an object gives the defaults" {
 }
 
 test "stored booleans are kept" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const settings = normaliseSyncSettings(try parseJson(arena.allocator(),
+    var parsed = try parseJson(std.testing.allocator,
         \\{"enabled":true,"onlyOnWifi":false}
-    ));
+    );
+    defer parsed.deinit();
+    const settings = normaliseSyncSettings(parsed.value);
     try std.testing.expect(settings.enabled);
     try std.testing.expect(!settings.onlyOnWifi);
 }
@@ -41,21 +41,21 @@ test "stored booleans are kept" {
 // A string "false" read from a hand-edited file is truthy and would switch syncing on for somebody who wrote the
 // opposite, so a value that is not a boolean falls back rather than being coerced.
 test "a value that is not a boolean falls back to the default instead of being coerced" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const settings = normaliseSyncSettings(try parseJson(arena.allocator(),
+    var parsed = try parseJson(std.testing.allocator,
         \\{"enabled":"false","onlyOnWifi":0}
-    ));
+    );
+    defer parsed.deinit();
+    const settings = normaliseSyncSettings(parsed.value);
     try std.testing.expect(!settings.enabled);
     try std.testing.expect(settings.onlyOnWifi);
 }
 
 test "a missing field falls back to its own default" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const settings = normaliseSyncSettings(try parseJson(arena.allocator(),
+    var parsed = try parseJson(std.testing.allocator,
         \\{"enabled":true}
-    ));
+    );
+    defer parsed.deinit();
+    const settings = normaliseSyncSettings(parsed.value);
     try std.testing.expect(settings.enabled);
     try std.testing.expect(settings.onlyOnWifi);
 }

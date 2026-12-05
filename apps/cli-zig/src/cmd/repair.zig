@@ -47,6 +47,7 @@ pub const IRepairCommandOptions = struct {
 //
 fn onProgress(_: ?*anyopaque, io: std.Io, log: ILog, progress: ?[]const u8) void {
     _ = io;
+    // The callback is given no allocator, so the arena holds the progress line and frees it at return.
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const message = std.fmt.allocPrint(arena.allocator(), "\u{1F527} {s}", .{progress orelse "undefined"}) catch @panic("out of memory writing the progress line");
@@ -56,8 +57,9 @@ fn onProgress(_: ?*anyopaque, io: std.Io, log: ILog, progress: ?[]const u8) void
 //
 // Gets `config?.origin` (null when the config or its origin is missing, or the origin is not a string).
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse return null;
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse return null;
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => return null,
@@ -73,7 +75,9 @@ fn configOrigin(config: ?std.json.Value) ?[]const u8 {
 // Formats a count in a colour.
 //
 fn count(allocator: std.mem.Allocator, value: usize, comptime colour: fn (std.mem.Allocator, []const u8) std.mem.Allocator.Error![]const u8) ![]const u8 {
-    return colour(allocator, try std.fmt.allocPrint(allocator, "{d}", .{value}));
+    const countText = try std.fmt.allocPrint(allocator, "{d}", .{value});
+    defer allocator.free(countText);
+    return colour(allocator, countText);
 }
 
 //
@@ -96,11 +100,16 @@ fn showList(log: ILog, allocator: std.mem.Allocator, title: []const u8, list: []
     log.info("");
     log.info(title);
     for (list[0..@min(list.len, 10)]) |file| {
-        log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ marker, file }));
+        const message_100_1 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ marker, file });
+        defer allocator.free(message_100_1);
+        log.info(message_100_1);
     }
     if (list.len > 10) {
         const more = try std.fmt.allocPrint(allocator, "  ... and {d} more", .{list.len - 10});
-        log.info(if (moreInGray) try pc.gray(allocator, more) else more);
+        defer allocator.free(more);
+        const message_104_1 = try pc.gray(allocator, more);
+        defer allocator.free(message_104_1);
+        log.info(if (moreInGray) message_104_1 else more);
     }
 }
 
@@ -115,13 +124,21 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const target = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
     const targetDir = target.databaseDir;
 
+    var config: ?std.json.Parsed(std.json.Value) = null;
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     var sourcePath = options.source;
     if (sourcePath == null) {
-        const config = try loadDatabaseConfig(allocator, io, log, target.rawAssetStorage);
+        config = try loadDatabaseConfig(allocator, io, log, target.rawAssetStorage);
         sourcePath = configOrigin(config);
         if (sourcePath == null) {
-            log.err(try pc.red(allocator, "Source database path is required for repair command. Specify --source or set an origin (psi set-origin <path>)."));
-            exit(io, log, 1);
+            const message_124_1 = try pc.red(allocator, "Source database path is required for repair command. Specify --source or set an origin (psi set-origin <path>).");
+            defer allocator.free(message_124_1);
+            log.err(message_124_1);
+            exit(io, allocator, log, 1);
         }
     }
     // The source database is loaded from options.source, not sourcePath, so when the source is the origin from the config, the database in
@@ -137,8 +154,16 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
 
     log.info("");
     log.info("Repairing database:");
-    log.info(try std.fmt.allocPrint(allocator, "  Source:    {s}", .{try pc.cyan(allocator, sourceDir)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Target:    {s}", .{try pc.cyan(allocator, targetDir)}));
+    const message_141_1 = try pc.cyan(allocator, sourceDir);
+    defer allocator.free(message_141_1);
+    const message_141_2 = try std.fmt.allocPrint(allocator, "  Source:    {s}", .{message_141_1});
+    defer allocator.free(message_141_2);
+    log.info(message_141_2);
+    const message_142_1 = try pc.cyan(allocator, targetDir);
+    defer allocator.free(message_142_1);
+    const message_142_2 = try std.fmt.allocPrint(allocator, "  Target:    {s}", .{message_142_1});
+    defer allocator.free(message_142_2);
+    log.info(message_142_2);
     log.info("");
 
     writeProgress(log, "\u{1F527} Repairing database...");
@@ -152,20 +177,72 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     clearProgressMessage(log); // Flush the progress message.
 
     log.info("");
-    log.info(try pc.bold(allocator, try pc.blue(allocator, try std.fmt.allocPrint(allocator, "\u{1F527} Repair completed - processed {d} files.", .{result.totalFiles}))));
+    const message_156_1 = try std.fmt.allocPrint(allocator, "\u{1F527} Repair completed - processed {d} files.", .{result.totalFiles});
+    defer allocator.free(message_156_1);
+    const message_156_2 = try pc.blue(allocator, message_156_1);
+    defer allocator.free(message_156_2);
+    const message_156_3 = try pc.bold(allocator, message_156_2);
+    defer allocator.free(message_156_3);
+    log.info(message_156_3);
     log.info("");
 
-    log.info(try std.fmt.allocPrint(allocator, "Files imported:   {s}", .{try count(allocator, result.totalImports, pc.cyan)}));
-    log.info(try std.fmt.allocPrint(allocator, "Total files:      {s}", .{try count(allocator, result.totalFiles, pc.cyan)}));
-    log.info(try std.fmt.allocPrint(allocator, "Total size:       {s}", .{try pc.cyan(allocator, try format.formatBytes(allocator, @floatFromInt(result.totalSize), format.defaultFormatBytesOptions))}));
-    log.info(try std.fmt.allocPrint(allocator, "Nodes processed:  {s}", .{try count(allocator, result.nodesProcessed, pc.cyan)}));
-    log.info(try std.fmt.allocPrint(allocator, "Unmodified:       {s}", .{try count(allocator, result.numUnmodified, pc.green)}));
-    log.info(try std.fmt.allocPrint(allocator, "Modified:         {s}", .{try listCount(allocator, result.modified, pc.red)}));
-    log.info(try std.fmt.allocPrint(allocator, "New:              {s}", .{try listCount(allocator, result.new, pc.yellow)}));
-    log.info(try std.fmt.allocPrint(allocator, "Removed:          {s}", .{try listCount(allocator, result.removed, pc.red)}));
-    log.info(try std.fmt.allocPrint(allocator, "Repaired:         {s}", .{try listCount(allocator, result.repaired, pc.green)}));
-    log.info(try std.fmt.allocPrint(allocator, "Unrepaired:       {s}", .{try listCount(allocator, result.unrepaired, pc.red)}));
-    log.info(try std.fmt.allocPrint(allocator, "Records repaired: {s}", .{try listCount(allocator, result.recordsRepaired, pc.green)}));
+    const message_159_1 = try count(allocator, result.totalImports, pc.cyan);
+    defer allocator.free(message_159_1);
+    const message_159_2 = try std.fmt.allocPrint(allocator, "Files imported:   {s}", .{message_159_1});
+    defer allocator.free(message_159_2);
+    log.info(message_159_2);
+    const message_160_1 = try count(allocator, result.totalFiles, pc.cyan);
+    defer allocator.free(message_160_1);
+    const message_160_2 = try std.fmt.allocPrint(allocator, "Total files:      {s}", .{message_160_1});
+    defer allocator.free(message_160_2);
+    log.info(message_160_2);
+    const message_161_1 = try format.formatBytes(allocator, @floatFromInt(result.totalSize), format.defaultFormatBytesOptions);
+    defer allocator.free(message_161_1);
+    const message_161_2 = try pc.cyan(allocator, message_161_1);
+    defer allocator.free(message_161_2);
+    const message_161_3 = try std.fmt.allocPrint(allocator, "Total size:       {s}", .{message_161_2});
+    defer allocator.free(message_161_3);
+    log.info(message_161_3);
+    const message_162_1 = try count(allocator, result.nodesProcessed, pc.cyan);
+    defer allocator.free(message_162_1);
+    const message_162_2 = try std.fmt.allocPrint(allocator, "Nodes processed:  {s}", .{message_162_1});
+    defer allocator.free(message_162_2);
+    log.info(message_162_2);
+    const message_163_1 = try count(allocator, result.numUnmodified, pc.green);
+    defer allocator.free(message_163_1);
+    const message_163_2 = try std.fmt.allocPrint(allocator, "Unmodified:       {s}", .{message_163_1});
+    defer allocator.free(message_163_2);
+    log.info(message_163_2);
+    const message_164_1 = try listCount(allocator, result.modified, pc.red);
+    defer allocator.free(message_164_1);
+    const message_164_2 = try std.fmt.allocPrint(allocator, "Modified:         {s}", .{message_164_1});
+    defer allocator.free(message_164_2);
+    log.info(message_164_2);
+    const message_165_1 = try listCount(allocator, result.new, pc.yellow);
+    defer allocator.free(message_165_1);
+    const message_165_2 = try std.fmt.allocPrint(allocator, "New:              {s}", .{message_165_1});
+    defer allocator.free(message_165_2);
+    log.info(message_165_2);
+    const message_166_1 = try listCount(allocator, result.removed, pc.red);
+    defer allocator.free(message_166_1);
+    const message_166_2 = try std.fmt.allocPrint(allocator, "Removed:          {s}", .{message_166_1});
+    defer allocator.free(message_166_2);
+    log.info(message_166_2);
+    const message_167_1 = try listCount(allocator, result.repaired, pc.green);
+    defer allocator.free(message_167_1);
+    const message_167_2 = try std.fmt.allocPrint(allocator, "Repaired:         {s}", .{message_167_1});
+    defer allocator.free(message_167_2);
+    log.info(message_167_2);
+    const message_168_1 = try listCount(allocator, result.unrepaired, pc.red);
+    defer allocator.free(message_168_1);
+    const message_168_2 = try std.fmt.allocPrint(allocator, "Unrepaired:       {s}", .{message_168_1});
+    defer allocator.free(message_168_2);
+    log.info(message_168_2);
+    const message_169_1 = try listCount(allocator, result.recordsRepaired, pc.green);
+    defer allocator.free(message_169_1);
+    const message_169_2 = try std.fmt.allocPrint(allocator, "Records repaired: {s}", .{message_169_1});
+    defer allocator.free(message_169_2);
+    log.info(message_169_2);
 
     // Show details for repaired files
     try showList(log, allocator, try pc.green(allocator, "Repaired files:"), result.repaired, try pc.green(allocator, "\u{2713}"), false);
@@ -181,23 +258,37 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
 
     log.info("");
     if (result.repaired.len == 0 and result.unrepaired.len == 0 and result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.recordsRepaired.len == 0) {
-        log.info(try pc.green(allocator, "\u{2705} Database repair completed - no issues found"));
+        const message_185_1 = try pc.green(allocator, "\u{2705} Database repair completed - no issues found");
+        defer allocator.free(message_185_1);
+        log.info(message_185_1);
     }
     else if (result.unrepaired.len > 0) {
-        log.info(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{274C} Database repair completed with {d} unrepaired files", .{result.unrepaired.len})));
+        const message_188_1 = try std.fmt.allocPrint(allocator, "\u{274C} Database repair completed with {d} unrepaired files", .{result.unrepaired.len});
+        defer allocator.free(message_188_1);
+        const message_188_2 = try pc.red(allocator, message_188_1);
+        defer allocator.free(message_188_2);
+        log.info(message_188_2);
     }
     else {
-        log.info(try pc.green(allocator, "\u{2705} Database repair completed successfully"));
+        const message_191_1 = try pc.green(allocator, "\u{2705} Database repair completed successfully");
+        defer allocator.free(message_191_1);
+        log.info(message_191_1);
     }
 
     // Show follow-up commands
     log.info("");
-    log.info(try pc.bold(allocator, "Next steps:"));
+    const message_196_1 = try pc.bold(allocator, "Next steps:");
+    defer allocator.free(message_196_1);
+    log.info(message_196_1);
     log.info("    # Verify the repaired database integrity");
-    log.info(try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{targetDir}));
+    const message_198_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{targetDir});
+    defer allocator.free(message_198_1);
+    log.info(message_198_1);
     log.info("");
     log.info("    # View database summary and tree hash");
-    log.info(try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{targetDir}));
+    const message_201_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{targetDir});
+    defer allocator.free(message_201_1);
+    log.info(message_201_1);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

@@ -220,11 +220,8 @@ pub fn emptyDatabaseMetadata(allocator: std.mem.Allocator) !BsonDocument {
 // Copies a metadata document (same keys in the same order).
 //
 pub fn copyDatabaseMetadata(allocator: std.mem.Allocator, databaseMetadata: BsonDocument) !BsonDocument {
-    var copy: BsonDocument = .empty;
-    for (databaseMetadata.fields.items) |field| {
-        try copy.put(allocator, field.key, field.value);
-    }
-    return copy;
+    // A deep copy: the two documents are freed separately, so they must not share the strings and arrays they hold.
+    return databaseMetadata.dupe(allocator);
 }
 
 //
@@ -318,11 +315,13 @@ pub const IAssetDetails = struct {
 
     //
     // The generated micro thumbnail of the image/video.
+    // Allocated by getVideoDetails and getImageDetails; the caller frees it.
     //
     microPath: []const u8,
 
     //
     // The generated thumbnail of the image/video.
+    // Allocated by getVideoDetails and getImageDetails; the caller frees it.
     //
     thumbnailPath: []const u8,
 
@@ -333,6 +332,7 @@ pub const IAssetDetails = struct {
 
     //
     // The display image.
+    // Allocated by getImageDetails when there is one; the caller frees it.
     //
     displayPath: ?[]const u8 = null,
 
@@ -342,7 +342,7 @@ pub const IAssetDetails = struct {
     displayContentType: ?[]const u8 = null,
 
     //
-    // Metadata, if any.
+    // Metadata, if any. Owned by the metadata parse that produced it.
     //
     metadata: ?BsonValue = null,
 
@@ -353,6 +353,7 @@ pub const IAssetDetails = struct {
 
     //
     // Date of the asset.
+    // Allocated by getVideoDetails and getImageDetails when there is one; the caller frees it.
     //
     photoDate: ?[]const u8 = null,
 
@@ -380,35 +381,33 @@ pub fn createReadme(
 ) !IMerkleTree {
     // Create README.md file with warning about manual modifications
     var writeOperation: WriteReadmeOperation = .{
-        .allocator = allocator,
         .storage = rawStorage,
         .fileName = "README.md",
         .contentType = "text/markdown",
         .data = DATABASE_README_CONTENT,
     };
-    try retry(io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
     var infoOperation: retry_operations.InfoOperation("() => rawStorage.info(\"README.md\")") = .{
-        .allocator = allocator,
         .storage = rawStorage,
         .fileName = "README.md",
     };
-    const readmeInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const readmeInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("README.md file not found after creation.", .{});
     };
 
     var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await rawStorage.readStream(\"README.md\"))") = .{
-        .allocator = allocator,
         .storage = rawStorage,
         .fileName = "README.md",
     };
-    const readmeHash = try retry(io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    const readmeHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
 
     return try merkle_tree.addItem(allocator, &merkleTree, .{
         .name = "README.md",
         .hash = try allocator.dupe(u8, &readmeHash),
         .length = readmeInfo.length,
         .lastModified = readmeInfo.lastModified,
+        .ownsHash = true,
     });
 }
 
@@ -424,6 +423,13 @@ pub const IMediaFileDatabase = struct {
 
     // The metadata collection of the BSON database.
     metadataCollection: *IBsonCollection,
+
+    //
+    // Releases the caches the BSON database and its collections own. Call it when the database is finished with.
+    //
+    pub fn deinit(self: *IMediaFileDatabase) void {
+        self.bsonDatabase.deinit();
+    }
 };
 
 //
@@ -468,18 +474,21 @@ pub fn createDatabase(
 
     const treeId = if (databaseId != null and databaseId.?.len > 0) databaseId.? else try uuidGenerator.generate(allocator, io);
     var merkleTree = merkle_tree.createTree(treeId);
+    // A generated id belongs to the tree, which frees it when it is destroyed.
+    merkleTree.ownsId = databaseId == null or databaseId.?.len == 0;
+    // Registered before anything that can fail, so a failure frees the id and metadata the tree owns.
+    defer merkleTree.deinit(allocator);
     merkleTree.databaseMetadata = try emptyDatabaseMetadata(allocator);
 
-    try ensureSortIndex(io, log, metadataCollection);
+    try ensureSortIndex(allocator, io, log, metadataCollection);
 
     merkleTree = try createReadme(allocator, io, log, rawStorage, merkleTree);
 
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
 
     try api.database_config.saveDatabaseConfig(allocator, io, log, rawStorage, api.database_config.IDatabaseConfig{});
 
@@ -496,7 +505,9 @@ pub fn loadSortIndexes(
     _metadataCollection: *IBsonCollection,
 ) !void {
     _ = _metadataCollection;
-    log.verbose(try std.fmt.allocPrint(allocator, "Loaded existing media file database from: {s}", .{assetStorage.location}));
+    const message = try std.fmt.allocPrint(allocator, "Loaded existing media file database from: {s}", .{assetStorage.location});
+    defer allocator.free(message);
+    log.verbose(message);
 }
 
 //
@@ -522,7 +533,7 @@ fn EnsureSortIndexOperation(comptime sourceText: []const u8) type {
         //
         // Loads the sort index, building it when it does not exist.
         //
-        pub fn run(self: *@This(), io: std.Io, log: ILog) !void {
+        pub fn run(self: *@This(), _: std.mem.Allocator, io: std.Io, log: ILog) !void {
             const sortIndex = try self.metadataCollection.sortIndex(self.fieldName, self.direction);
             try sortIndex.ensure(io, log, self.metadataCollection, self.sortDataType);
         }
@@ -532,21 +543,21 @@ fn EnsureSortIndexOperation(comptime sourceText: []const u8) type {
 //
 // Ensures the sort index exists.
 //
-pub fn ensureSortIndex(io: std.Io, log: ILog, metadataCollection: *IBsonCollection) !void {
+pub fn ensureSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, metadataCollection: *IBsonCollection) !void {
     var hashOperation: EnsureSortIndexOperation("() => metadataCollection.sortIndex(\"hash\", \"asc\").ensure(metadataCollection, \"string\")") = .{
         .metadataCollection = metadataCollection,
         .fieldName = "hash",
         .direction = .asc,
         .sortDataType = .string,
     };
-    try retry(io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
     var photoDateOperation: EnsureSortIndexOperation("() => metadataCollection.sortIndex(\"photoDate\", \"desc\").ensure(metadataCollection, \"date\")") = .{
         .metadataCollection = metadataCollection,
         .fieldName = "photoDate",
         .direction = .desc,
         .sortDataType = .date,
     };
-    try retry(io, log, &photoDateOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &photoDateOperation, 3, 1_000, 2, 30_000, null);
 }
 
 //
@@ -556,17 +567,14 @@ const GetDatabaseRootHashOperation = struct {
     // The text that stands for this operation in the timeout message of retryOnce.
     pub const source = "() => getDatabaseRootHash(assetStorage, \".db/bson\")";
 
-    // Allocates the loaded tree.
-    allocator: std.mem.Allocator,
-
     // The database storage.
     assetStorage: IStorage,
 
     //
     // Gets the root hash of the BSON database tree.
     //
-    pub fn run(self: *@This(), io: std.Io, log: ILog) !?[]const u8 {
-        return bdb.merkle_tree.getDatabaseRootHash(self.allocator, io, log, self.assetStorage, ".db/bson");
+    pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !?[]const u8 {
+        return bdb.merkle_tree.getDatabaseRootHash(allocator, io, log, self.assetStorage, ".db/bson");
     }
 };
 
@@ -575,22 +583,23 @@ const GetDatabaseRootHashOperation = struct {
 //
 pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage) !IDatabaseSummary {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
     };
-    const merkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load merkle tree.", .{});
     };
+    defer merkleTree.deinit(allocator);
 
     const filesImported = getFilesImported(merkleTree.databaseMetadata);
 
     // Get root hashes from both merkle trees (compute inline to avoid loading merkle tree again)
     const filesRootHash: ?[]const u8 = if (merkleTree.merkle) |merkle| merkle.hash else null;
     var rootHashOperation: GetDatabaseRootHashOperation = .{
-        .allocator = allocator,
         .assetStorage = assetStorage,
     };
-    const databaseRootHash = try retry(io, log, &rootHashOperation, 3, 1_000, 2, 30_000, null);
+    const databaseRootHash = try retry(allocator, io, log, &rootHashOperation, 3, 1_000, 2, 30_000, null);
+    // The operation returns an owned copy of the root hash; the summary holds its own text copies of it.
+    defer if (databaseRootHash) |hash| allocator.free(hash);
 
     // Compute aggregate root hash
     var fullHash: []const u8 = undefined;
@@ -622,12 +631,29 @@ pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, a
 }
 
 //
+// Frees the hashes of a database summary. The "empty" full hash is a literal and is not freed.
+//
+pub fn deinitDatabaseSummary(allocator: std.mem.Allocator, summary: *const IDatabaseSummary) void {
+    if (!std.mem.eql(u8, summary.fullHash, "empty")) {
+        allocator.free(summary.fullHash);
+    }
+    if (summary.filesHash) |hash| {
+        allocator.free(hash);
+    }
+    if (summary.databaseHash) |hash| {
+        allocator.free(hash);
+    }
+}
+
+//
 // Streams an asset from the database.
 // This is used by the REST API server to read assets.
 // (Zig: the stream is destroyed by the caller, with IReadStream.destroy.)
 //
 pub fn streamAsset(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, assetId: []const u8, assetType: []const u8) !storage_zig.storage.IReadStream {
     const assetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, assetId });
+    // The stream opens the file and does not keep the path, so the path is freed once the stream exists.
+    defer allocator.free(assetPath);
     return assetStorage.readStream(allocator, io, log, assetPath);
 }
 
@@ -650,6 +676,7 @@ pub fn writeAsset(
     buffer: []const u8,
 ) !void {
     const assetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, assetId });
+    defer allocator.free(assetPath);
 
     if (!try api.write_lock.acquireWriteLock(allocator, io, log, rawStorage, sessionId, 3)) {
         return errors.throwError("Failed to acquire write lock.", .{});
@@ -677,13 +704,14 @@ fn writeAssetUnderLock(
     buffer: []const u8,
 ) !void {
     writeAssetTry(allocator, io, log, assetStorage, rawStorage, sessionId, assetType, assetPath, contentType, buffer) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from buffer", .{assetPath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from buffer", .{assetPath});
+        defer allocator.free(message);
+        log.exception(message, err);
         var deleteOperation: retry_operations.DeleteFileOperation("() => assetStorage.deleteFile(assetPath)") = .{
-            .allocator = allocator,
             .storage = assetStorage,
             .filePath = assetPath,
         };
-        try retry(io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
+        try retry(allocator, io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
         return err;
     };
 }
@@ -704,38 +732,37 @@ fn writeAssetTry(
     buffer: []const u8,
 ) !void {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
     };
-    var merkleTree: IMerkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load media file database.", .{});
     };
+    defer merkleTree.deinit(allocator);
 
     var writeOperation: retry_operations.WriteOperation("() => assetStorage.write(assetPath, contentType, buffer)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
         .contentType = contentType,
         .data = buffer,
     };
-    try retry(io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
     var infoOperation: retry_operations.InfoOperation("() => assetStorage.info(assetPath)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
     };
-    const assetInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const assetInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to get info for file \"{s}\"", .{assetPath});
     };
 
     var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
         .fileInfo = assetInfo,
     };
-    const hashedAsset = try retry(io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    const hashedAsset = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    // The tree borrows the hash while it is saved below; this function owns it and frees it on return.
+    defer allocator.free(hashedAsset.hash);
 
     try api.write_lock.refreshWriteLock(allocator, io, log, rawStorage, sessionId);
 
@@ -757,11 +784,10 @@ fn writeAssetTry(
     }
 
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     try tree.stampDatabaseModified(allocator, io, log, assetStorage, rawStorage);
 }
 
@@ -785,6 +811,7 @@ pub fn writeAssetStream(
     contentLength: ?u64,
 ) !void {
     const assetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, assetId });
+    defer allocator.free(assetPath);
 
     if (!try api.write_lock.acquireWriteLock(allocator, io, log, rawStorage, sessionId, 3)) {
         return errors.throwError("Failed to acquire write lock.", .{});
@@ -811,13 +838,14 @@ fn writeAssetStreamUnderLock(
     contentLength: ?u64,
 ) !void {
     writeAssetStreamTry(allocator, io, log, assetStorage, rawStorage, sessionId, assetType, assetPath, contentType, inputStream, contentLength) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from stream", .{assetPath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from stream", .{assetPath});
+        defer allocator.free(message);
+        log.exception(message, err);
         var deleteOperation: retry_operations.DeleteFileOperation("() => assetStorage.deleteFile(assetPath)") = .{
-            .allocator = allocator,
             .storage = assetStorage,
             .filePath = assetPath,
         };
-        try retry(io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
+        try retry(allocator, io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
         return err;
     };
 }
@@ -839,40 +867,39 @@ fn writeAssetStreamTry(
     contentLength: ?u64,
 ) !void {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
     };
-    var merkleTree: IMerkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load media file database.", .{});
     };
+    defer merkleTree.deinit(allocator);
 
     var writeOperation: retry_operations.WriteStreamOperation("() => assetStorage.writeStream(assetPath, contentType, inputStream, contentLength)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
         .contentType = contentType,
         .inputStream = inputStream,
         .contentLength = contentLength,
     };
-    try retry(io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
     var infoOperation: retry_operations.InfoOperation("() => assetStorage.info(assetPath)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
     };
-    const assetInfo = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
+    const assetInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
     if (assetInfo == null or assetInfo.?.length == 0) {
         return errors.throwError("Asset data is empty", .{});
     }
 
     var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
         .fileName = assetPath,
         .fileInfo = assetInfo.?,
     };
-    const hashedAsset = try retry(io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    const hashedAsset = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
+    // The tree borrows the hash while it is saved below; this function owns it and frees it on return.
+    defer allocator.free(hashedAsset.hash);
 
     try api.write_lock.refreshWriteLock(allocator, io, log, rawStorage, sessionId);
 
@@ -894,11 +921,10 @@ fn writeAssetStreamTry(
     }
 
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     try tree.stampDatabaseModified(allocator, io, log, assetStorage, rawStorage);
 }
 
@@ -926,41 +952,41 @@ pub fn writeAssetStreamVerified(
     try writeAssetStream(allocator, io, log, destStorage, destRawStorage, sessionId, destAssetId, assetType, contentType, inputStream, contentLength);
 
     const sourceAssetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, sourceAssetId });
+    defer allocator.free(sourceAssetPath);
     const destAssetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, destAssetId });
+    defer allocator.free(destAssetPath);
 
     var sourceInfoOperation: retry_operations.InfoOperation("() => sourceStorage.info(sourceAssetPath)") = .{
-        .allocator = allocator,
         .storage = sourceStorage,
         .fileName = sourceAssetPath,
     };
-    const sourceInfo = try retry(io, log, &sourceInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const sourceInfo = try retry(allocator, io, log, &sourceInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Verification failed: source file \"{s}\" is no longer accessible after write.", .{sourceAssetPath});
     };
 
     var destInfoOperation: retry_operations.InfoOperation("() => destStorage.info(destAssetPath)") = .{
-        .allocator = allocator,
         .storage = destStorage,
         .fileName = destAssetPath,
     };
-    const destInfo = try retry(io, log, &destInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const destInfo = try retry(allocator, io, log, &destInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Verification failed: destination file \"{s}\" not found after write.", .{destAssetPath});
     };
 
     var sourceHashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await sourceStorage.readStream(sourceAssetPath), sourceInfo)") = .{
-        .allocator = allocator,
         .storage = sourceStorage,
         .fileName = sourceAssetPath,
         .fileInfo = sourceInfo,
     };
-    const sourceHash = try retry(io, log, &sourceHashOperation, 3, 1_000, 2, 30_000, null);
+    const sourceHash = try retry(allocator, io, log, &sourceHashOperation, 3, 1_000, 2, 30_000, null);
+    defer allocator.free(sourceHash.hash);
 
     var destHashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await destStorage.readStream(destAssetPath), destInfo)") = .{
-        .allocator = allocator,
         .storage = destStorage,
         .fileName = destAssetPath,
         .fileInfo = destInfo,
     };
-    const destHash = try retry(io, log, &destHashOperation, 3, 1_000, 2, 30_000, null);
+    const destHash = try retry(allocator, io, log, &destHashOperation, 3, 1_000, 2, 30_000, null);
+    defer allocator.free(destHash.hash);
 
     if (!std.mem.eql(u8, sourceHash.hash, destHash.hash)) {
         return errors.throwError("Verification failed: hash mismatch for \"{s}\" of asset \"{s}\" -- destination copy is corrupt.", .{ assetType, sourceAssetId });
@@ -983,11 +1009,6 @@ pub fn removeAsset(
     assetId: []const u8,
     recordDeleted: bool,
 ) !void {
-    //
-    // Flush the cache so we reload data after acquiring the write lock.
-    //
-    try bsonDatabase.flush();
-
     if (!try api.write_lock.acquireWriteLock(allocator, io, log, rawStorage, sessionId, 3)) {
         return errors.throwError("Failed to acquire write lock.", .{});
     }
@@ -1013,12 +1034,12 @@ fn removeAssetUnderLock(
     recordDeleted: bool,
 ) !void {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
-        .allocator = allocator,
         .storage = assetStorage,
     };
-    var merkleTree: IMerkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load media file database.", .{});
     };
+    defer merkleTree.deinit(allocator);
 
     //
     // Delete the files from the merkle tree.
@@ -1026,8 +1047,11 @@ fn removeAssetUnderLock(
     // the files and database records become orphans and can easily be fixed.
     //
     const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId });
+    defer allocator.free(assetPath);
     const displayPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "display", assetId });
+    defer allocator.free(displayPath);
     const thumbPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "thumb", assetId });
+    defer allocator.free(thumbPath);
     try merkle_tree.deleteItem(allocator, &merkleTree, assetPath);
     try merkle_tree.deleteItem(allocator, &merkleTree, displayPath);
     try merkle_tree.deleteItem(allocator, &merkleTree, thumbPath);
@@ -1046,9 +1070,18 @@ fn removeAssetUnderLock(
         // Record deleted asset ID if requested
         if (recordDeleted) {
             var deletedAssetIds: std.ArrayList(BsonValue) = .empty;
+            errdefer {
+                for (deletedAssetIds.items) |*element| {
+                    element.deinit(allocator);
+                }
+                deletedAssetIds.deinit(allocator);
+            }
             if (databaseMetadata.get("deletedAssetIds")) |existing| {
                 if (existing == .array) {
-                    try deletedAssetIds.appendSlice(allocator, existing.array);
+                    // The document frees what it holds, so every element is a copy it owns.
+                    for (existing.array) |element| {
+                        try deletedAssetIds.append(allocator, try bdb.js_value.cloneValue(allocator, element));
+                    }
                 }
             }
             var alreadyRecorded = false;
@@ -1059,12 +1092,18 @@ fn removeAssetUnderLock(
             }
             if (!alreadyRecorded) {
                 try deletedAssetIds.append(allocator, .{
-                    .string = assetId,
+                    .string = try allocator.dupe(u8, assetId),
                 });
             }
+            // The array being replaced is freed here, and the list hands its buffer to the document, which frees it
+            // with every element when the tree is deinited.
+            if (databaseMetadata.getPtr("deletedAssetIds")) |oldValue| {
+                oldValue.deinit(allocator);
+            }
             try databaseMetadata.put(allocator, "deletedAssetIds", .{
-                .array = deletedAssetIds.items,
+                .array = try deletedAssetIds.toOwnedSlice(allocator),
             });
+            deletedAssetIds.deinit(allocator);
         }
         merkleTree.databaseMetadata = databaseMetadata;
     }
@@ -1074,11 +1113,10 @@ fn removeAssetUnderLock(
 
     // Merkle tree has to be saved after all modifications to it are made.
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
 
     //
     // Delete the files from storage.
@@ -1099,10 +1137,42 @@ fn removeAssetUnderLock(
 // (Zig: s3Config and storageOptions are passed as null when absent.)
 //
 pub fn isDatabasePartial(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, s3Config: ?storage_zig.cloud_storage.IS3Credentials, storageOptions: ?encryption.encryption_types.IStorageOptions) !bool {
-    const created = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, databasePath, s3Config, storageOptions);
-    const merkleTree = try tree.loadMerkleTree(allocator, io, log, created.storage);
+    var created = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, databasePath, s3Config, storageOptions);
+    defer created.deinit(allocator);
+    var merkleTree = try tree.loadMerkleTree(allocator, io, log, created.storage);
+    defer if (merkleTree) |*loadedTree| {
+        loadedTree.deinit(allocator);
+    };
     return merkleTree != null and isPartialDatabase(merkleTree.?.databaseMetadata);
 }
+
+//
+// Storage returned with the create result that owns the objects underneath it, for a caller that keeps the
+// storage beyond the call and frees it later.
+//
+pub const ILazyDatabaseStorage = struct {
+    // The storage to read and write with.
+    storage: IStorage,
+
+    // The create result underneath the storage, or null when a lazy origin wrapper owns it.
+    created: ?storage_zig.storage_factory.ICreateStorageResult,
+
+    // The lazy origin wrapper, when the storage is one. deinit frees it and the create results it owns.
+    lazyOrigin: ?*LazyOriginStorage = null,
+
+    //
+    // Frees the storage objects and the create result.
+    //
+    pub fn deinit(self: *ILazyDatabaseStorage, allocator: std.mem.Allocator) void {
+        if (self.created) |*created| {
+            created.deinit(allocator);
+        }
+        if (self.lazyOrigin) |lazyOrigin| {
+            lazyOrigin.deinit(allocator);
+            allocator.destroy(lazyOrigin);
+        }
+    }
+};
 
 //
 // Creates storage for the given database path. If the database is a partial replica with a
@@ -1112,24 +1182,44 @@ pub fn isDatabasePartial(allocator: std.mem.Allocator, io: std.Io, log: ILog, ba
 // with the allocator and keeps it.)
 //
 pub fn createLazyDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, s3Config: ?storage_zig.cloud_storage.IS3Credentials, storageOptions: ?encryption.encryption_types.IStorageOptions, host: ?utils.native_caller.INativeCaller) !IStorage {
+    return (try createLazyDatabaseStorageOwned(allocator, io, log, baseDir, databasePath, s3Config, storageOptions, host)).storage;
+}
+
+//
+// Like createLazyDatabaseStorage, but returns the storage with what owns it so a caller that keeps the storage can free it.
+//
+pub fn createLazyDatabaseStorageOwned(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, s3Config: ?storage_zig.cloud_storage.IS3Credentials, storageOptions: ?encryption.encryption_types.IStorageOptions, host: ?utils.native_caller.INativeCaller) !ILazyDatabaseStorage {
     const created = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, databasePath, s3Config, storageOptions);
 
     const config = try api.database_config.loadDatabaseConfig(allocator, io, log, created.rawStorage);
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     const origin = configOrigin(config) orelse {
-        return created.storage;
+        return .{ .storage = created.storage, .created = created };
     };
 
-    const merkleTree = try tree.loadMerkleTree(allocator, io, log, created.storage);
+    var merkleTree = try tree.loadMerkleTree(allocator, io, log, created.storage);
+    defer if (merkleTree) |*loadedTree| {
+        loadedTree.deinit(allocator);
+    };
     if (merkleTree == null or !isPartialDatabase(merkleTree.?.databaseMetadata)) {
-        return created.storage;
+        return .{ .storage = created.storage, .created = created };
     }
 
     const credentials = try resolve_storage_credentials.resolveStorageCredentials(allocator, io, log, origin, null, null, host);
     const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
-    const originStorage = (try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options)).storage;
+    const originCreated = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options);
     const lazyStorage = try allocator.create(LazyOriginStorage);
-    lazyStorage.* = LazyOriginStorage.init(created.storage, originStorage);
-    return lazyStorage.storage();
+    lazyStorage.* = .{
+        .local = created.storage,
+        .origin = originCreated.storage,
+        .created = created,
+        .originCreated = originCreated,
+    };
+    return .{ .storage = lazyStorage.storage(), .created = null, .lazyOrigin = lazyStorage };
 }
 
 //
@@ -1145,30 +1235,73 @@ pub fn createLazyDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, log: 
 // compare the local database against its origin, and a local read that falls back to the origin
 // makes the two look identical when they are not.
 //
+//
+// The storage openLazyOriginStorage gives back, with what owns it so a caller that keeps the storage can free it.
+//
+pub const IOpenLazyOriginStorageResult = struct {
+    // The storage to read and write with.
+    storage: IStorage,
+
+    // The wrapper the result allocated, or null when the local storage was handed back unchanged.
+    lazyStorage: ?*LazyOriginStorage,
+
+    //
+    // Frees the origin storage and the wrapper. The local storage stays with its owner.
+    //
+    pub fn deinit(self: *IOpenLazyOriginStorageResult, allocator: std.mem.Allocator) void {
+        if (self.lazyStorage) |lazyStorage| {
+            lazyStorage.deinit(allocator);
+            allocator.destroy(lazyStorage);
+            self.lazyStorage = null;
+        }
+    }
+};
+
 pub fn openLazyOriginStorage(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, localStorage: IStorage, localRawStorage: IStorage, host: ?utils.native_caller.INativeCaller) !IStorage {
+    return (try openLazyOriginStorageOwned(allocator, io, log, baseDir, localStorage, localRawStorage, host)).storage;
+}
+
+//
+// Like openLazyOriginStorage, but returns the storage with what owns it so a caller that keeps the storage can free it.
+//
+pub fn openLazyOriginStorageOwned(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, localStorage: IStorage, localRawStorage: IStorage, host: ?utils.native_caller.INativeCaller) !IOpenLazyOriginStorageResult {
     const config = try api.database_config.loadDatabaseConfig(allocator, io, log, localRawStorage);
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
     const origin = configOrigin(config) orelse {
-        return localStorage;
+        return .{ .storage = localStorage, .lazyStorage = null };
     };
 
-    const merkleTree = try tree.loadMerkleTree(allocator, io, log, localStorage);
+    var merkleTree = try tree.loadMerkleTree(allocator, io, log, localStorage);
+    defer if (merkleTree) |*loadedTree| {
+        loadedTree.deinit(allocator);
+    };
     if (merkleTree == null or !isPartialDatabase(merkleTree.?.databaseMetadata)) {
-        return localStorage;
+        return .{ .storage = localStorage, .lazyStorage = null };
     }
 
     const credentials = try resolve_storage_credentials.resolveStorageCredentials(allocator, io, log, origin, null, null, host);
     const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
-    const originStorage = (try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options)).storage;
+    var originCreated = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options);
+    errdefer originCreated.deinit(allocator);
     const lazyStorage = try allocator.create(LazyOriginStorage);
-    lazyStorage.* = LazyOriginStorage.init(localStorage, originStorage);
-    return lazyStorage.storage();
+    lazyStorage.* = .{
+        .local = localStorage,
+        .origin = originCreated.storage,
+        .originCreated = originCreated,
+    };
+    return .{ .storage = lazyStorage.storage(), .lazyStorage = lazyStorage };
 }
 
 //
 // Gets `config?.origin` when it is a non-empty string, the only truthy origin a path can be made from.
 //
-fn configOrigin(config: ?std.json.Value) ?[]const u8 {
-    const value = config orelse return null;
+fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
+    const parsed = config orelse return null;
+    const value = parsed.value;
     const object = switch (value) {
         .object => |object| object,
         else => return null,
@@ -1193,9 +1326,6 @@ const OpenAndCheckMerkleTreeOperation = struct {
         \\    }
     ;
 
-    // Allocates what opening the storage and checking it need.
-    allocator: std.mem.Allocator,
-
     // The directory a relative databasePath is resolved against.
     baseDir: []const u8,
 
@@ -1208,9 +1338,10 @@ const OpenAndCheckMerkleTreeOperation = struct {
     //
     // Opens the storage for the path and asks whether it holds a merkle tree.
     //
-    pub fn run(self: *OpenAndCheckMerkleTreeOperation, io: std.Io, log: ILog) !bool {
-        const opened = try open_storage.openStorage(self.allocator, io, log, self.baseDir, self.databasePath, null, null, self.host);
-        return tree.merkleTreeExists(self.allocator, io, opened.storage);
+    pub fn run(self: *OpenAndCheckMerkleTreeOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !bool {
+        const opened = try open_storage.openStorage(allocator, io, log, self.baseDir, self.databasePath, null, null, self.host);
+        defer opened.deinit(allocator);
+        return tree.merkleTreeExists(allocator, io, opened.storage);
     }
 };
 
@@ -1246,14 +1377,13 @@ pub fn checkDatabaseExists(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     // TypeScript races the check against a timer. A task runs only on its own thread, so here the S3 requests the check makes are
     // given the limit instead, and one that reaches it is cancelled.
     var operation: OpenAndCheckMerkleTreeOperation = .{
-        .allocator = allocator,
         .baseDir = baseDir,
         .databasePath = databasePath,
         .host = host,
     };
     storage_zig.s3_client.setRequestTimeout(DATABASE_REACHABLE_TIMEOUT);
     defer storage_zig.s3_client.setRequestTimeout(null);
-    return retryOnce(io, log, &operation, DATABASE_REACHABLE_TIMEOUT) catch |err| {
+    return retryOnce(allocator, io, log, &operation, DATABASE_REACHABLE_TIMEOUT) catch |err| {
         if (storage_zig.s3_client.takeRequestTimedOut()) {
             return errors.throwError("Operation timed out after {d}ms: {s}", .{ DATABASE_REACHABLE_TIMEOUT, OpenAndCheckMerkleTreeOperation.source });
         }

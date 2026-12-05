@@ -31,10 +31,17 @@ pub fn encryptBuffer(allocator: std.mem.Allocator, io: std.Io, publicKey: *const
     var iv: [16]u8 = undefined;
     crypto.randomBytes(io, &iv);
     var cipher = try crypto.createCipheriv("aes-256-cbc", &key, &iv);
-    const encrypted = try std.mem.concat(allocator, u8, &.{ try cipher.update(allocator, data), try cipher.final(allocator) });
+    const updated = try cipher.update(allocator, data);
+    defer allocator.free(updated);
+    const finalized = try cipher.final(allocator);
+    defer allocator.free(finalized);
+    const encrypted = try std.mem.concat(allocator, u8, &.{ updated, finalized });
+    defer allocator.free(encrypted);
     const encryptedKey = try crypto.publicEncrypt(allocator, io, publicKey, &key);
+    defer allocator.free(encryptedKey);
     try requireWrappableKey(encryptedKey.len);
     const payload = try std.mem.concat(allocator, u8, &.{ encryptedKey, &iv, encrypted });
+    defer allocator.free(payload);
 
     const version = ENCRYPTION_FORMAT_VERSION;
     const encType = ENCRYPTION_TYPE;
@@ -107,6 +114,7 @@ pub fn decryptBuffer(log: ILog, allocator: std.mem.Allocator, data: []const u8, 
         }
         if (carriesEncryptionTag) {
             const causeMessage = try allocator.dupe(u8, errors.lastErrorMessage());
+            defer allocator.free(causeMessage);
             return errors.throwErrorWithCause("Could not decrypt data that says it is encrypted: {s}", .{causeMessage});
         }
         log.verbose("decryptBuffer: new format decryption failed, trying legacy");
@@ -200,8 +208,13 @@ pub fn decryptNewFormat(allocator: std.mem.Allocator, data: []const u8, privateK
     const iv = clampedSlice(payload, 512, 512 + 16);
     const encrypted = clampedSlice(payload, 512 + 16, payload.len);
     const key = try crypto.privateDecrypt(allocator, privateKey, encryptedKey);
+    defer allocator.free(key);
     var decipher = try crypto.createDecipheriv("aes-256-cbc", key, iv);
-    return std.mem.concat(allocator, u8, &.{ try decipher.update(allocator, encrypted), try decipher.final(allocator) });
+    const updated = try decipher.update(allocator, encrypted);
+    defer allocator.free(updated);
+    const finalized = try decipher.final(allocator);
+    defer allocator.free(finalized);
+    return std.mem.concat(allocator, u8, &.{ updated, finalized });
 }
 
 //
@@ -215,6 +228,11 @@ pub fn decryptLegacy(allocator: std.mem.Allocator, data: []const u8, privateKey:
     const iv = data[512 .. 512 + 16];
     const encrypted = data[512 + 16 ..];
     const key = try crypto.privateDecrypt(allocator, privateKey, encryptedKey);
+    defer allocator.free(key);
     var decipher = try crypto.createDecipheriv("aes-256-cbc", key, iv);
-    return std.mem.concat(allocator, u8, &.{ try decipher.update(allocator, encrypted), try decipher.final(allocator) });
+    const updated = try decipher.update(allocator, encrypted);
+    defer allocator.free(updated);
+    const finalized = try decipher.final(allocator);
+    defer allocator.free(finalized);
+    return std.mem.concat(allocator, u8, &.{ updated, finalized });
 }

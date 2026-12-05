@@ -209,7 +209,7 @@ pub fn camelcase(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
         }
         upperNext = false;
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -400,6 +400,10 @@ const IHelpText = struct {
 
     // The text (nothing is written when it is empty).
     text: []const u8,
+
+    // True when the command owns the text and frees it, as addOwnedHelpText takes it; false when the text is a
+    // string literal or borrowed from somewhere the caller frees.
+    owned: bool,
 };
 
 //
@@ -419,6 +423,10 @@ pub const IErrorOptions = struct {
 
     // The commander error code.
     code: []const u8 = "commander.error",
+
+    // True when `@"error"` is given the text to keep and free (the error helpers allocate it); false when the text
+    // is a literal or borrowed from the caller.
+    messageOwned: bool = false,
 };
 
 //
@@ -545,6 +553,9 @@ const IOutputContext = struct {
         if (!self.hasColors) {
             output = try stripColor(allocator, output);
         }
+        defer if (!self.hasColors) {
+            allocator.free(output);
+        };
         if (self.isError) {
             writeTo(self.command.outputConfiguration.writeErr, standard_streams.stderr(), output);
         }
@@ -563,6 +574,22 @@ pub const IParseOptionsResult = struct {
 
     // The first unknown option and every argument after it.
     unknown: []const []const u8,
+
+    // The strings the parse allocated because they are not slices of `argv` (the remainder of a combo option),
+    // which deinit frees.
+    ownedStrings: []const []const u8,
+
+    //
+    // Frees what parseOptions allocated: the operand and unknown lists and the strings it built for them.
+    //
+    pub fn deinit(self: *const IParseOptionsResult, allocator: std.mem.Allocator) void {
+        for (self.ownedStrings) |text| {
+            allocator.free(text);
+        }
+        allocator.free(self.ownedStrings);
+        allocator.free(self.operands);
+        allocator.free(self.unknown);
+    }
 };
 
 //
@@ -609,8 +636,17 @@ pub const Command = struct {
     // The command line arguments with the options removed.
     args: []const []const u8 = &.{},
 
+    // The allocation behind `args`, owned by the command so deinit frees it.
+    argsAllocation: ?[]const []const u8 = null,
+
     // Like `args` but after collecting variadic arguments.
     processedArgs: []const ArgumentValue = &.{},
+
+    // The allocation behind `processedArgs`, owned by the command so deinit frees it.
+    processedArgsAllocation: ?[]const ArgumentValue = null,
+
+    // The message of the parse error, when this command owns it (see `@"error"`), freed by deinit.
+    ownedCommanderErrorMessage: ?[]const u8 = null,
 
     // The command name (`_name`).
     commandName: []const u8,
@@ -658,15 +694,14 @@ pub const Command = struct {
     // Creates a command (`new Command(name)`).
     //
     pub fn init(allocator: std.mem.Allocator, commandName: []const u8) *Command {
-        const created = allocator.create(Command) catch @panic("out of memory building the command line");
-        const outputConfiguration = allocator.create(IOutputConfiguration) catch @panic("out of memory building the command line");
-        outputConfiguration.* = .{};
-        created.* = .{
+        const created = allocator.create(CommandWithConfiguration) catch @panic("out of memory building the command line");
+        created.configuration = .{};
+        created.command = .{
             .allocator = allocator,
             .commandName = commandName,
-            .outputConfiguration = outputConfiguration,
+            .outputConfiguration = &created.configuration,
         };
-        return created;
+        return &created.command;
     }
 
     //
@@ -682,6 +717,63 @@ pub const Command = struct {
     }
 
     //
+    // Frees a command and the subcommands it registered. A command made by `.command()` shares its parent's output
+    // configuration and help command, so only the command furthest up the chain holding each one frees it.
+    //
+    pub fn deinit(self: *Command) void {
+        // The command is allocated with the output configuration it was created with, so one free releases both.
+        const created: *CommandWithConfiguration = @fieldParentPtr("command", self);
+        for (self.commands.items) |subcommand| {
+            subcommand.deinit();
+        }
+        self.commands.deinit(self.allocator);
+        if (self.helpCommandValue) |helpCommand| {
+            if (!self.helpCommandSharedWithAncestor()) {
+                helpCommand.deinit();
+            }
+        }
+        for (self.optionValues.keys()) |key| {
+            self.allocator.free(key);
+        }
+        self.optionValues.deinit(self.allocator);
+        if (self.argsAllocation) |allocation| {
+            self.allocator.free(allocation);
+        }
+        if (self.processedArgsAllocation) |allocation| {
+            self.allocator.free(allocation);
+        }
+        if (self.ownedCommanderErrorMessage) |message| {
+            self.allocator.free(message);
+        }
+        self.options.deinit(self.allocator);
+        self.registeredArguments.deinit(self.allocator);
+        self.aliasList.deinit(self.allocator);
+        self.lifeCycleHooks.deinit(self.allocator);
+        for (self.helpTexts.items) |helpText| {
+            if (helpText.owned) {
+                self.allocator.free(helpText.text);
+            }
+        }
+        self.helpTexts.deinit(self.allocator);
+        self.allocator.destroy(created);
+    }
+
+    //
+    // True when an ancestor holds the same help command, which that ancestor frees.
+    //
+    fn helpCommandSharedWithAncestor(self: *Command) bool {
+        const helpCommand = self.helpCommandValue orelse return false;
+        var ancestor = self.parent;
+        while (ancestor) |ancestorCommand| {
+            if (ancestorCommand.helpCommandValue == helpCommand) {
+                return true;
+            }
+            ancestor = ancestorCommand.parent;
+        }
+        return false;
+    }
+
+    //
     // The command and its ancestors, starting with the command (`_getCommandAndAncestors`).
     //
     fn getCommandAndAncestors(self: *Command) ![]*Command {
@@ -691,7 +783,7 @@ pub const Command = struct {
             try result.append(self.allocator, ancestorCommand);
             current = ancestorCommand.parent;
         }
-        return result.items;
+        return result.toOwnedSlice(self.allocator);
     }
 
     //
@@ -893,11 +985,13 @@ pub const Command = struct {
     fn addOptionOrError(self: *Command, added: Option) !void {
         try self.options.append(self.allocator, added);
         const attributeName = try added.attributeName(self.allocator);
+        defer self.allocator.free(attributeName);
 
         // store default value
         if (added.negate) {
             // --no-foo is special and defaults foo to true, unless a --foo option is already defined
             const positiveLongFlag = try std.mem.concat(self.allocator, u8, &.{ "--", added.long.?[5..] });
+            defer self.allocator.free(positiveLongFlag);
             if (self.findOption(positiveLongFlag) == null) {
                 try self.setOptionValue(attributeName, added.defaultValue orelse .{ .boolean = true });
             }
@@ -912,6 +1006,7 @@ pub const Command = struct {
     //
     fn emitOption(self: *Command, target: Option, event: OptionEvent) !void {
         const attributeName = try target.attributeName(self.allocator);
+        defer self.allocator.free(attributeName);
         var value: ?OptionValue = switch (event) {
             .none, .missing => null,
             .text => |text| .{ .string = text },
@@ -1002,7 +1097,17 @@ pub const Command = struct {
     // Store option value.
     //
     pub fn setOptionValue(self: *Command, key: []const u8, value: OptionValue) !void {
-        try self.optionValues.put(self.allocator, key, value);
+        // The map keeps the key until the command is freed, so it stores a copy of the caller's key.
+        const ownedKey = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(ownedKey);
+        const entry = try self.optionValues.getOrPut(self.allocator, ownedKey);
+        if (entry.found_existing) {
+            self.allocator.free(ownedKey);
+        }
+        else {
+            entry.key_ptr.* = ownedKey;
+        }
+        entry.value_ptr.* = value;
     }
 
     //
@@ -1022,7 +1127,9 @@ pub const Command = struct {
     //
     fn parseCommand(self: *Command, operandsSoFar: []const []const u8, unknownSoFar: []const []const u8) anyerror!void {
         const parsed = try self.parseOptions(unknownSoFar);
+        defer parsed.deinit(self.allocator);
         var operandList: std.ArrayList([]const u8) = .empty;
+        defer operandList.deinit(self.allocator);
         try operandList.appendSlice(self.allocator, operandsSoFar);
         try operandList.appendSlice(self.allocator, parsed.operands);
         const operands = operandList.items;
@@ -1030,7 +1137,12 @@ pub const Command = struct {
         var allArgs: std.ArrayList([]const u8) = .empty;
         try allArgs.appendSlice(self.allocator, operands);
         try allArgs.appendSlice(self.allocator, unknown);
-        self.args = allArgs.items;
+        const ownedArgs = try allArgs.toOwnedSlice(self.allocator);
+        if (self.argsAllocation) |previous| {
+            self.allocator.free(previous);
+        }
+        self.argsAllocation = ownedArgs;
+        self.args = ownedArgs;
 
         if (operands.len > 0 and self.findCommand(operands[0]) != null) {
             return self.dispatchSubcommand(operands[0], operands[1..], unknown);
@@ -1150,6 +1262,10 @@ pub const Command = struct {
             }
             processed[index] = value;
         }
+        if (self.processedArgsAllocation) |previous| {
+            self.allocator.free(previous);
+        }
+        self.processedArgsAllocation = processed;
         self.processedArgs = processed;
     }
 
@@ -1158,6 +1274,7 @@ pub const Command = struct {
     //
     fn callHooks(self: *Command, event: HookEvent) !void {
         const commands = try self.getCommandAndAncestors();
+        defer self.allocator.free(commands);
         var index = commands.len;
         while (index > 0) {
             index -= 1;
@@ -1205,9 +1322,13 @@ pub const Command = struct {
     //
     fn checkForMissingMandatoryOptions(self: *Command) !void {
         // Walk up hierarchy so can call in subcommand after checking for displaying help.
-        for (try self.getCommandAndAncestors()) |current| {
+        const commands = try self.getCommandAndAncestors();
+        defer self.allocator.free(commands);
+        for (commands) |current| {
             for (current.options.items) |candidate| {
-                if (candidate.mandatory and current.getOptionValue(try candidate.attributeName(self.allocator)) == null) {
+                const optionName = try candidate.attributeName(self.allocator);
+                defer self.allocator.free(optionName);
+                if (candidate.mandatory and current.getOptionValue(optionName) == null) {
                     return current.missingMandatoryOptionValue(candidate);
                 }
             }
@@ -1227,8 +1348,18 @@ pub const Command = struct {
     pub fn parseOptions(self: *Command, argv: []const []const u8) anyerror!IParseOptionsResult {
         var operands: std.ArrayList([]const u8) = .empty; // operands, not options or values
         var unknown: std.ArrayList([]const u8) = .empty; // first unknown option and remaining unknown args
+        var ownedStrings: std.ArrayList([]const u8) = .empty; // arguments this allocated (not slices of argv)
+        errdefer {
+            for (ownedStrings.items) |text| {
+                self.allocator.free(text);
+            }
+            ownedStrings.deinit(self.allocator);
+            operands.deinit(self.allocator);
+            unknown.deinit(self.allocator);
+        }
         var destIsUnknown = false;
         var args: std.ArrayList([]const u8) = .empty;
+        defer args.deinit(self.allocator);
         try args.appendSlice(self.allocator, argv);
 
         // parse options
@@ -1275,6 +1406,7 @@ pub const Command = struct {
             // Look for combo options following single dash, eat first one if known.
             if (arg.len > 2 and arg[0] == '-' and arg[1] != '-') {
                 const shortFlag = try std.mem.concat(self.allocator, u8, &.{ "-", arg[1..2] });
+                defer self.allocator.free(shortFlag);
                 if (self.findOption(shortFlag)) |found| {
                     if (found.required or found.optional) {
                         // option with value following in same argument
@@ -1283,7 +1415,12 @@ pub const Command = struct {
                     else {
                         // boolean option, emit and put back remainder of arg for further processing
                         try self.emitOption(found, .none);
-                        try args.insert(self.allocator, 0, try std.mem.concat(self.allocator, u8, &.{ "-", arg[2..] }));
+                        const remainder = try std.mem.concat(self.allocator, u8, &.{ "-", arg[2..] });
+                        ownedStrings.append(self.allocator, remainder) catch |err| {
+                            self.allocator.free(remainder);
+                            return err;
+                        };
+                        try args.insert(self.allocator, 0, remainder);
                     }
                     continue;
                 }
@@ -1320,9 +1457,15 @@ pub const Command = struct {
             }
         }
 
+        const ownedOperands = try operands.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(ownedOperands);
+        const ownedUnknown = try unknown.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(ownedUnknown);
+        const ownedStringList = try ownedStrings.toOwnedSlice(self.allocator);
         return .{
-            .operands = operands.items,
-            .unknown = unknown.items,
+            .operands = ownedOperands,
+            .unknown = ownedUnknown,
+            .ownedStrings = ownedStringList,
         };
     }
 
@@ -1339,7 +1482,14 @@ pub const Command = struct {
     pub fn @"error"(self: *Command, message: []const u8, errorOptions: IErrorOptions) anyerror {
         // output handling
         const line = std.fmt.allocPrint(self.allocator, "{s}\n", .{message}) catch |err| return err;
+        defer self.allocator.free(line);
         writeTo(self.outputConfiguration.writeErr, standard_streams.stderr(), line);
+        // The root command keeps the message for `getCommanderError`, so it owns it when the caller gave its ownership.
+        const rootCommand = self.root();
+        if (rootCommand.ownedCommanderErrorMessage) |previous| {
+            self.allocator.free(previous);
+        }
+        rootCommand.ownedCommanderErrorMessage = if (errorOptions.messageOwned) message else null;
         // exit handling
         return self.exit(errorOptions.exitCode, errorOptions.code, message);
     }
@@ -1349,7 +1499,7 @@ pub const Command = struct {
     //
     pub fn missingArgument(self: *Command, argumentName: []const u8) anyerror {
         const message = std.fmt.allocPrint(self.allocator, "error: missing required argument '{s}'", .{argumentName}) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.missingArgument" });
+        return self.@"error"(message, .{ .code = "commander.missingArgument", .messageOwned = true });
     }
 
     //
@@ -1357,7 +1507,7 @@ pub const Command = struct {
     //
     pub fn optionMissingArgument(self: *Command, target: Option) anyerror {
         const message = std.fmt.allocPrint(self.allocator, "error: option '{s}' argument missing", .{target.flags}) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.optionMissingArgument" });
+        return self.@"error"(message, .{ .code = "commander.optionMissingArgument", .messageOwned = true });
     }
 
     //
@@ -1365,7 +1515,7 @@ pub const Command = struct {
     //
     pub fn missingMandatoryOptionValue(self: *Command, target: Option) anyerror {
         const message = std.fmt.allocPrint(self.allocator, "error: required option '{s}' not specified", .{target.flags}) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.missingMandatoryOptionValue" });
+        return self.@"error"(message, .{ .code = "commander.missingMandatoryOptionValue", .messageOwned = true });
     }
 
     //
@@ -1373,13 +1523,16 @@ pub const Command = struct {
     //
     pub fn unknownOption(self: *Command, flag: []const u8) anyerror {
         var suggestion: []const u8 = "";
+        var suggestionOwned = false;
         if (std.mem.startsWith(u8, flag, "--")) {
             // Looping to pick up the global options too
             var candidateFlags: std.ArrayList([]const u8) = .empty;
+            defer candidateFlags.deinit(self.allocator);
             var current: ?*Command = self;
             while (current) |candidateCommand| {
                 var helper = Help{};
                 const visible = helper.visibleOptions(self.allocator, candidateCommand) catch |err| return err;
+                defer self.allocator.free(visible);
                 for (visible) |visibleOption| {
                     if (visibleOption.long) |longFlag| {
                         candidateFlags.append(self.allocator, longFlag) catch |err| return err;
@@ -1388,9 +1541,13 @@ pub const Command = struct {
                 current = candidateCommand.parent;
             }
             suggestion = suggestSimilar(self.allocator, flag, candidateFlags.items) catch |err| return err;
+            suggestionOwned = true;
         }
+        defer if (suggestionOwned) {
+            self.allocator.free(suggestion);
+        };
         const message = std.fmt.allocPrint(self.allocator, "error: unknown option '{s}'{s}", .{ flag, suggestion }) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.unknownOption" });
+        return self.@"error"(message, .{ .code = "commander.unknownOption", .messageOwned = true });
     }
 
     //
@@ -1403,8 +1560,11 @@ pub const Command = struct {
         if (self.parent != null) {
             forSubcommand = std.fmt.allocPrint(self.allocator, " for '{s}'", .{self.commandName}) catch |err| return err;
         }
+        defer if (forSubcommand.len > 0) {
+            self.allocator.free(forSubcommand);
+        };
         const message = std.fmt.allocPrint(self.allocator, "error: too many arguments{s}. Expected {d} argument{s} but got {d}.", .{ forSubcommand, expected, plural, receivedArgs.len }) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.excessArguments" });
+        return self.@"error"(message, .{ .code = "commander.excessArguments", .messageOwned = true });
     }
 
     //
@@ -1413,8 +1573,10 @@ pub const Command = struct {
     pub fn unknownCommand(self: *Command) anyerror {
         const unknownName = self.args[0];
         var candidateNames: std.ArrayList([]const u8) = .empty;
+        defer candidateNames.deinit(self.allocator);
         var helper = Help{};
         const visible = helper.visibleCommands(self.allocator, self) catch |err| return err;
+        defer self.allocator.free(visible);
         for (visible) |visibleCommand| {
             candidateNames.append(self.allocator, visibleCommand.commandName) catch |err| return err;
             // just visible alias
@@ -1423,8 +1585,9 @@ pub const Command = struct {
             }
         }
         const suggestion = suggestSimilar(self.allocator, unknownName, candidateNames.items) catch |err| return err;
+        defer self.allocator.free(suggestion);
         const message = std.fmt.allocPrint(self.allocator, "error: unknown command '{s}'{s}", .{ unknownName, suggestion }) catch |err| return err;
-        return self.@"error"(message, .{ .code = "commander.unknownCommand" });
+        return self.@"error"(message, .{ .code = "commander.unknownCommand", .messageOwned = true });
     }
 
     //
@@ -1483,6 +1646,14 @@ pub const Command = struct {
     //
     pub fn usage(self: *const Command, allocator: std.mem.Allocator) ![]const u8 {
         var parts: std.ArrayList([]const u8) = .empty;
+        defer parts.deinit(allocator);
+        var argumentNames: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (argumentNames.items) |argumentName| {
+                allocator.free(argumentName);
+            }
+            argumentNames.deinit(allocator);
+        }
         if (self.options.items.len > 0 or self.helpOptionEnabled) {
             try parts.append(allocator, "[options]");
         }
@@ -1490,7 +1661,9 @@ pub const Command = struct {
             try parts.append(allocator, "[command]");
         }
         for (self.registeredArguments.items) |declared| {
-            try parts.append(allocator, try humanReadableArgName(allocator, declared));
+            const argumentName = try humanReadableArgName(allocator, declared);
+            try argumentNames.append(allocator, argumentName);
+            try parts.append(allocator, argumentName);
         }
         return std.mem.join(allocator, " ", parts.items);
     }
@@ -1521,6 +1694,7 @@ pub const Command = struct {
         if (context.hasColors) {
             return text;
         }
+        defer self.allocator.free(text);
         return stripColor(self.allocator, text);
     }
 
@@ -1550,7 +1724,9 @@ pub const Command = struct {
     fn writeHelpTexts(self: *Command, position: HelpTextPosition, context: IOutputContext) !void {
         for (self.helpTexts.items) |helpText| {
             if (helpText.position == position and helpText.text.len > 0) {
-                try context.write(self.allocator, try std.fmt.allocPrint(self.allocator, "{s}\n", .{helpText.text}));
+                const text = try std.fmt.allocPrint(self.allocator, "{s}\n", .{helpText.text});
+                defer self.allocator.free(text);
+                try context.write(self.allocator, text);
             }
         }
     }
@@ -1561,13 +1737,16 @@ pub const Command = struct {
     pub fn outputHelp(self: *Command, isError: bool) !void {
         const outputContext = self.getOutputContext(isError);
         const commands = try self.getCommandAndAncestors();
+        defer self.allocator.free(commands);
         var index = commands.len;
         while (index > 0) {
             index -= 1;
             try commands[index].writeHelpTexts(.beforeAll, outputContext);
         }
         try self.writeHelpTexts(.before, outputContext);
-        try outputContext.write(self.allocator, try self.helpInformation(outputContext.isError));
+        const helpText = try self.helpInformation(outputContext.isError);
+        defer self.allocator.free(helpText);
+        try outputContext.write(self.allocator, helpText);
         try self.writeHelpTexts(.after, outputContext);
         for (commands) |current| {
             try current.writeHelpTexts(.afterAll, outputContext);
@@ -1609,6 +1788,19 @@ pub const Command = struct {
         self.helpTexts.append(self.allocator, .{
             .position = position,
             .text = text,
+            .owned = false,
+        }) catch @panic("out of memory building the command line");
+        return self;
+    }
+
+    //
+    // Add text whose memory the command owns, which it frees in deinit. The caller must not free it.
+    //
+    pub fn addOwnedHelpText(self: *Command, position: HelpTextPosition, text: []const u8) *Command {
+        self.helpTexts.append(self.allocator, .{
+            .position = position,
+            .text = text,
+            .owned = true,
         }) catch @panic("out of memory building the command line");
         return self;
     }
@@ -1634,6 +1826,16 @@ pub const Command = struct {
         self.outputConfiguration.* = configuration;
         return self;
     }
+};
+
+//
+// A command with the output configuration it was created with, in one allocation, so that freeing the command frees
+// that configuration too. A command made by `.command()` points at its parent's configuration instead, and the
+// configuration in its own allocation is unused.
+//
+const CommandWithConfiguration = struct {
+    command: Command,
+    configuration: IOutputConfiguration,
 };
 
 //
@@ -1677,7 +1879,7 @@ pub const Help = struct {
                 try visible.append(allocator, helpCommand);
             }
         }
-        return visible.items;
+        return visible.toOwnedSlice(allocator);
     }
 
     //
@@ -1703,7 +1905,7 @@ pub const Help = struct {
                 try visible.append(allocator, Option.init(helpOptionValue.short.?, helpOptionValue.description));
             }
         }
-        return visible.items;
+        return visible.toOwnedSlice(allocator);
     }
 
     //
@@ -1727,10 +1929,17 @@ pub const Help = struct {
         _ = self;
         // Legacy. Ignores custom usage string, and nested commands.
         var names: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (names.items) |argumentName| {
+                allocator.free(argumentName);
+            }
+            names.deinit(allocator);
+        }
         for (cmd.registeredArguments.items) |declared| {
             try names.append(allocator, try humanReadableArgName(allocator, declared));
         }
         const args = try std.mem.join(allocator, " ", names.items);
+        defer allocator.free(args);
         var term: std.ArrayList(u8) = .empty;
         try term.appendSlice(allocator, cmd.commandName);
         if (cmd.getAlias()) |aliasName| {
@@ -1742,7 +1951,7 @@ pub const Help = struct {
         if (args.len > 0) {
             try term.print(allocator, " {s}", .{args});
         }
-        return term.items;
+        return term.toOwnedSlice(allocator);
     }
 
     //
@@ -1766,8 +1975,12 @@ pub const Help = struct {
     //
     pub fn longestSubcommandTermLength(self: *const Help, allocator: std.mem.Allocator, cmd: *Command) !usize {
         var longest: usize = 0;
-        for (try self.visibleCommands(allocator, cmd)) |subcommand| {
-            longest = @max(longest, displayWidth(try self.subcommandTerm(allocator, subcommand)));
+        const commands = try self.visibleCommands(allocator, cmd);
+        defer allocator.free(commands);
+        for (commands) |subcommand| {
+            const term = try self.subcommandTerm(allocator, subcommand);
+            defer allocator.free(term);
+            longest = @max(longest, displayWidth(term));
         }
         return longest;
     }
@@ -1777,7 +1990,9 @@ pub const Help = struct {
     //
     pub fn longestOptionTermLength(self: *const Help, allocator: std.mem.Allocator, cmd: *const Command) !usize {
         var longest: usize = 0;
-        for (try self.visibleOptions(allocator, cmd)) |visibleOption| {
+        const options = try self.visibleOptions(allocator, cmd);
+        defer allocator.free(options);
+        for (options) |visibleOption| {
             longest = @max(longest, displayWidth(self.optionTerm(visibleOption)));
         }
         return longest;
@@ -1801,16 +2016,32 @@ pub const Help = struct {
         _ = self;
         // Usage
         var cmdName = cmd.commandName;
+        var ownedCmdName: ?[]const u8 = null;
         if (cmd.getAlias()) |aliasName| {
-            cmdName = try std.mem.concat(allocator, u8, &.{ cmdName, "|", aliasName });
+            ownedCmdName = try std.mem.concat(allocator, u8, &.{ cmdName, "|", aliasName });
+            cmdName = ownedCmdName.?;
         }
+        defer if (ownedCmdName) |name| {
+            allocator.free(name);
+        };
         var ancestorCmdNames: []const u8 = "";
+        var ownedAncestorNames: ?[]const u8 = null;
+        defer if (ownedAncestorNames) |names| {
+            allocator.free(names);
+        };
         var ancestor = cmd.parent;
         while (ancestor) |ancestorCmd| {
-            ancestorCmdNames = try std.fmt.allocPrint(allocator, "{s} {s}", .{ ancestorCmd.commandName, ancestorCmdNames });
+            const names = try std.fmt.allocPrint(allocator, "{s} {s}", .{ ancestorCmd.commandName, ancestorCmdNames });
+            if (ownedAncestorNames) |previous| {
+                allocator.free(previous);
+            }
+            ownedAncestorNames = names;
+            ancestorCmdNames = names;
             ancestor = ancestorCmd.parent;
         }
-        return std.fmt.allocPrint(allocator, "{s}{s} {s}", .{ ancestorCmdNames, cmdName, try cmd.usage(allocator) });
+        const usageText = try cmd.usage(allocator);
+        defer allocator.free(usageText);
+        return std.fmt.allocPrint(allocator, "{s}{s} {s}", .{ ancestorCmdNames, cmdName, usageText });
     }
 
     //
@@ -1839,10 +2070,12 @@ pub const Help = struct {
             // but show true/false for boolean option as may be for hand-rolled env or config processing.
             const showDefault = option.required or option.optional or (option.isBoolean() and defaultValue == .boolean);
             if (showDefault) {
-                return std.fmt.allocPrint(allocator, "{s} (default: {s})", .{ option.description, try stringifyOptionValue(allocator, defaultValue) });
+                const defaultValueText = try stringifyOptionValue(allocator, defaultValue);
+                defer allocator.free(defaultValueText);
+                return std.fmt.allocPrint(allocator, "{s} (default: {s})", .{ option.description, defaultValueText });
             }
         }
-        return option.description;
+        return allocator.dupe(u8, option.description);
     }
 
     //
@@ -1862,44 +2095,58 @@ pub const Help = struct {
 
         // Usage
         var output: std.ArrayList([]const u8) = .empty;
-        try output.append(allocator, try std.fmt.allocPrint(allocator, "Usage: {s}", .{try self.commandUsage(allocator, cmd)}));
-        try output.append(allocator, "");
+        defer {
+            for (output.items) |line| {
+                allocator.free(line);
+            }
+            output.deinit(allocator);
+        }
+        const usageText = try self.commandUsage(allocator, cmd);
+        defer allocator.free(usageText);
+        try output.append(allocator, try std.fmt.allocPrint(allocator, "Usage: {s}", .{usageText}));
+        try output.append(allocator, try allocator.dupe(u8, ""));
 
         // Description
         const commandDescriptionText = self.commandDescription(cmd);
         if (commandDescriptionText.len > 0) {
             try output.append(allocator, try self.boxWrap(allocator, commandDescriptionText, helpWidth));
-            try output.append(allocator, "");
+            try output.append(allocator, try allocator.dupe(u8, ""));
         }
 
         // Arguments
         const argumentList = self.visibleArguments(cmd);
         if (argumentList.len > 0) {
-            try output.append(allocator, "Arguments:");
+            try output.append(allocator, try allocator.dupe(u8, "Arguments:"));
             for (argumentList) |declared| {
                 try output.append(allocator, try self.formatItem(allocator, self.argumentTerm(declared), termWidth, self.argumentDescription(declared)));
             }
-            try output.append(allocator, "");
+            try output.append(allocator, try allocator.dupe(u8, ""));
         }
 
         // Options
         const optionList = try self.visibleOptions(allocator, cmd);
+        defer allocator.free(optionList);
         if (optionList.len > 0) {
-            try output.append(allocator, "Options:");
+            try output.append(allocator, try allocator.dupe(u8, "Options:"));
             for (optionList) |visibleOption| {
-                try output.append(allocator, try self.formatItem(allocator, self.optionTerm(visibleOption), termWidth, try self.optionDescription(allocator, visibleOption)));
+                const optionDescriptionText = try self.optionDescription(allocator, visibleOption);
+                defer allocator.free(optionDescriptionText);
+                try output.append(allocator, try self.formatItem(allocator, self.optionTerm(visibleOption), termWidth, optionDescriptionText));
             }
-            try output.append(allocator, "");
+            try output.append(allocator, try allocator.dupe(u8, ""));
         }
 
         // Commands
         const commandList = try self.visibleCommands(allocator, cmd);
+        defer allocator.free(commandList);
         if (commandList.len > 0) {
-            try output.append(allocator, "Commands:");
+            try output.append(allocator, try allocator.dupe(u8, "Commands:"));
             for (commandList) |subcommand| {
-                try output.append(allocator, try self.formatItem(allocator, try self.subcommandTerm(allocator, subcommand), termWidth, self.subcommandDescription(subcommand)));
+                const term = try self.subcommandTerm(allocator, subcommand);
+                defer allocator.free(term);
+                try output.append(allocator, try self.formatItem(allocator, term, termWidth, self.subcommandDescription(subcommand)));
             }
-            try output.append(allocator, "");
+            try output.append(allocator, try allocator.dupe(u8, ""));
         }
 
         return std.mem.join(allocator, "\n", output.items);
@@ -1952,6 +2199,7 @@ pub const Help = struct {
 
         // Pad the term out to a consistent width, so descriptions are aligned.
         var paddedTerm: std.ArrayList(u8) = .empty;
+        defer paddedTerm.deinit(allocator);
         try paddedTerm.appendSlice(allocator, term);
         const termDisplayWidth = displayWidth(term);
         if (termDisplayWidth < termWidth) {
@@ -1962,20 +2210,28 @@ pub const Help = struct {
         const spacerWidth = 2; // between term and description
         const helpWidth: i64 = @intCast(self.helpWidth orelse 80); // in case prepareContext() was not called
         const remainingWidth = helpWidth - @as(i64, @intCast(termWidth)) - spacerWidth - itemIndent;
-        var formattedDescription: []const u8 = undefined;
+        var formattedDescription: []const u8 = itemDescription;
+        var formattedDescriptionOwned = false;
         if (remainingWidth < @as(i64, @intCast(self.minWidthToWrap)) or self.preformatted(itemDescription)) {
             formattedDescription = itemDescription;
         }
         else {
             const wrappedDescription = try self.boxWrap(allocator, itemDescription, @intCast(remainingWidth));
+            defer allocator.free(wrappedDescription);
             const indent = try allocator.alloc(u8, termWidth + spacerWidth + 1);
+            defer allocator.free(indent);
             indent[0] = '\n';
             @memset(indent[1..], ' ');
             formattedDescription = try std.mem.replaceOwned(u8, allocator, wrappedDescription, "\n", indent);
+            formattedDescriptionOwned = true;
         }
+        defer if (formattedDescriptionOwned) {
+            allocator.free(formattedDescription);
+        };
 
         // Construct and overall indent.
         const indentedDescription = try std.mem.replaceOwned(u8, allocator, formattedDescription, "\n", "\n" ++ itemIndentStr);
+        defer allocator.free(indentedDescription);
         return std.fmt.allocPrint(allocator, "{s}{s}  {s}", .{ itemIndentStr, paddedTerm.items, indentedDescription });
     }
 
@@ -1985,10 +2241,14 @@ pub const Help = struct {
     //
     pub fn boxWrap(self: *const Help, allocator: std.mem.Allocator, text: []const u8, width: usize) ![]const u8 {
         if (width < self.minWidthToWrap) {
-            return text;
+            return allocator.dupe(u8, text);
         }
 
         var wrappedLines: std.ArrayList([]const u8) = .empty;
+        defer wrappedLines.deinit(allocator);
+        defer for (wrappedLines.items) |line| {
+            allocator.free(line);
+        };
         var lineStart: usize = 0;
         while (lineStart <= text.len) {
             // split /\r\n|\n/
@@ -2010,6 +2270,7 @@ pub const Help = struct {
 //
 fn wrapLine(allocator: std.mem.Allocator, line: []const u8, width: usize, wrappedLines: *std.ArrayList([]const u8)) !void {
     var chunks: std.ArrayList([]const u8) = .empty;
+    defer chunks.deinit(allocator);
     var position: usize = 0;
     while (position < line.len) {
         var chunkEnd = position;
@@ -2049,14 +2310,14 @@ fn wrapLine(allocator: std.mem.Allocator, line: []const u8, width: usize, wrappe
             sumWidth += visibleWidth;
             continue;
         }
-        try wrappedLines.append(allocator, sumChunks.items);
+        try wrappedLines.append(allocator, try sumChunks.toOwnedSlice(allocator));
 
         const nextChunk = trimStartJs(chunk); // trim space at line break
         sumChunks = .empty;
         try sumChunks.appendSlice(allocator, nextChunk);
         sumWidth = displayWidth(nextChunk);
     }
-    try wrappedLines.append(allocator, sumChunks.items);
+    try wrappedLines.append(allocator, try sumChunks.toOwnedSlice(allocator));
 }
 
 //
@@ -2170,7 +2431,7 @@ fn sgrSequenceLength(text: []const u8, index: usize) usize {
 //
 pub fn stripColor(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, text, 0x1b) == null) {
-        return text;
+        return allocator.dupe(u8, text);
     }
     var result: std.ArrayList(u8) = .empty;
     var index: usize = 0;
@@ -2183,18 +2444,19 @@ pub fn stripColor(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
         try result.append(allocator, text[index]);
         index += 1;
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }
 
 //
-// `JSON.stringify` of an option value, as the help shows defaults.
+// Writes an option value as JSON like JSON.stringify does. The caller owns the returned text, boolean values
+// included.
 //
 pub fn stringifyOptionValue(allocator: std.mem.Allocator, value: OptionValue) ![]const u8 {
-    return switch (value) {
-        .boolean => |flag| if (flag) "true" else "false",
-        .string => |text| std.json.Stringify.valueAlloc(allocator, text, .{}),
-    };
-}
+        return switch (value) {
+            .boolean => |flag| allocator.dupe(u8, if (flag) "true" else "false"),
+            .string => |text| std.json.Stringify.valueAlloc(allocator, text, .{}),
+        };
+    }
 
 //
 // The maximum edit distance of a suggestion.
@@ -2219,7 +2481,7 @@ fn utf16Units(allocator: std.mem.Allocator, text: []const u8) ![]const u16 {
         }
         index += decoded.length;
     }
-    return units.items;
+    return try units.toOwnedSlice(allocator);
 }
 
 //
@@ -2228,7 +2490,9 @@ fn utf16Units(allocator: std.mem.Allocator, text: []const u8) ![]const u16 {
 //
 pub fn editDistance(allocator: std.mem.Allocator, firstText: []const u8, secondText: []const u8) !usize {
     const first = try utf16Units(allocator, firstText);
+    defer allocator.free(first);
     const second = try utf16Units(allocator, secondText);
+    defer allocator.free(second);
 
     // Quick early exit, return worst case.
     const lengthDifference = if (first.len > second.len) first.len - second.len else second.len - first.len;
@@ -2239,6 +2503,7 @@ pub fn editDistance(allocator: std.mem.Allocator, firstText: []const u8, secondT
     // distance between prefix substrings of first and second
     const columns = second.len + 1;
     const distances = try allocator.alloc(usize, (first.len + 1) * columns);
+    defer allocator.free(distances);
 
     // pure deletions turn first into empty string
     var row: usize = 0;
@@ -2282,10 +2547,11 @@ pub fn editDistance(allocator: std.mem.Allocator, firstText: []const u8, secondT
 //
 pub fn suggestSimilar(allocator: std.mem.Allocator, word: []const u8, candidates: []const []const u8) ![]const u8 {
     if (candidates.len == 0) {
-        return "";
+        return allocator.dupe(u8, "");
     }
     // remove possible duplicates
     var unique: std.ArrayList([]const u8) = .empty;
+    defer unique.deinit(allocator);
     for (candidates) |candidate| {
         var seen = false;
         for (unique.items) |existing| {
@@ -2303,6 +2569,7 @@ pub fn suggestSimilar(allocator: std.mem.Allocator, word: []const u8, candidates
     const searchWord = if (searchingOptions) word[2..] else word;
 
     var similar: std.ArrayList([]const u8) = .empty;
+    defer similar.deinit(allocator);
     var bestDistance: usize = maxDistance;
     const minSimilarity = 0.4;
     for (unique.items) |fullCandidate| {
@@ -2332,9 +2599,19 @@ pub fn suggestSimilar(allocator: std.mem.Allocator, word: []const u8, candidates
 
     std.mem.sort([]const u8, similar.items, {}, localeLessThan);
     var shown: std.ArrayList([]const u8) = .empty;
+    defer shown.deinit(allocator);
+    var ownedShown: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (ownedShown.items) |text| {
+            allocator.free(text);
+        }
+        ownedShown.deinit(allocator);
+    }
     for (similar.items) |candidate| {
         if (searchingOptions) {
-            try shown.append(allocator, try std.mem.concat(allocator, u8, &.{ "--", candidate }));
+            const flag = try std.mem.concat(allocator, u8, &.{ "--", candidate });
+            try ownedShown.append(allocator, flag);
+            try shown.append(allocator, flag);
         }
         else {
             try shown.append(allocator, candidate);
@@ -2342,10 +2619,12 @@ pub fn suggestSimilar(allocator: std.mem.Allocator, word: []const u8, candidates
     }
 
     if (shown.items.len > 1) {
-        return std.fmt.allocPrint(allocator, "\n(Did you mean one of {s}?)", .{try std.mem.join(allocator, ", ", shown.items)});
+        const joined = try std.mem.join(allocator, ", ", shown.items);
+        defer allocator.free(joined);
+        return std.fmt.allocPrint(allocator, "\n(Did you mean one of {s}?)", .{joined});
     }
     if (shown.items.len == 1) {
         return std.fmt.allocPrint(allocator, "\n(Did you mean {s}?)", .{shown.items[0]});
     }
-    return "";
+    return allocator.dupe(u8, "");
 }

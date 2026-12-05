@@ -19,6 +19,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ziggy = @import("ziggy");
 const utils = @import("utils-zig");
+const node_utils = @import("node-utils-zig");
 const windows_native_calls = @import("windows-native-calls");
 const macos_native_calls = @import("macos-native-calls");
 
@@ -171,8 +172,21 @@ pub const IPlan = struct {
     reason: []const u8,
     // How long to wait after the pass before the next one, in milliseconds.
     pause_ms: u64,
-    // The tasks the pass runs, in order.
+    // The tasks the pass runs, in order. The caller frees the list with the allocator it gave parsePlan; the steps borrow from the
+    // outputs the plan was read from.
     steps: []const IStep,
+    // The outputs the steps borrow from, owned by the plan. Null when the plan was parsed from a value its caller owns.
+    outputs: ?std.json.Parsed(std.json.Value) = null,
+
+    //
+    // Frees the steps, and the outputs they borrow from when the plan owns them.
+    //
+    pub fn deinit(self: IPlan, allocator: std.mem.Allocator) void {
+        allocator.free(self.steps);
+        if (self.outputs) |parsed| {
+            parsed.deinit();
+        }
+    }
 };
 
 //
@@ -192,7 +206,7 @@ pub const PassServices = struct {
     pub const VTable = struct {
         // Runs the planning task and returns its outputs. Fails when the task fails, which the pass treats as a pass that did not work
         // rather than as a reason to give up.
-        readPlan: *const fn (ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Value,
+        readPlan: *const fn (ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Parsed(std.json.Value),
         // Runs one step of the pass and waits for it to finish.
         runStep: *const fn (ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass: Pass, step: IStep) anyerror!IStepResult,
         // Keeps the CPU running while a pass is in flight, and lets it sleep again afterwards.
@@ -205,7 +219,7 @@ pub const PassServices = struct {
         isStopped: *const fn (ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator) bool,
     };
 
-    fn readPlan(self: PassServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) !std.json.Value {
+    fn readPlan(self: PassServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) !std.json.Parsed(std.json.Value) {
         return try self.vtable.readPlan(self.ptr, io, allocator, timers, plan_task, data);
     }
 
@@ -231,10 +245,11 @@ pub const PassServices = struct {
 };
 
 //
-// The text of an error for the log: the message a thrown error recorded, otherwise the error's name.
+// The text of an error for the log: the message a thrown error recorded, otherwise the error's name. It is borrowed from the error's
+// thread, so it is used at once, before anything else can throw.
 //
-fn describe(allocator: std.mem.Allocator, err: anyerror) []const u8 {
-    return allocator.dupe(u8, utils.errors.errorMessage(err)) catch "out of memory";
+fn describe(err: anyerror) []const u8 {
+    return utils.errors.errorMessage(err);
 }
 
 //
@@ -246,6 +261,7 @@ pub fn parsePlan(allocator: std.mem.Allocator, outputs: std.json.Value, fallback
         return utils.errors.throwError("The plan was not an object.", .{});
     }
     var steps: std.ArrayList(IStep) = .empty;
+    errdefer steps.deinit(allocator);
     if (outputs.object.get("steps")) |steps_value| {
         if (steps_value == .array) {
             for (steps_value.array.items) |item| {
@@ -286,7 +302,7 @@ pub fn parsePlan(allocator: std.mem.Allocator, outputs: std.json.Value, fallback
         .database_path = json.getString(outputs, "databasePath") orelse "",
         .reason = json.getString(outputs, "reason") orelse "",
         .pause_ms = pause_ms,
-        .steps = steps.items,
+        .steps = try steps.toOwnedSlice(allocator),
     };
 }
 
@@ -295,16 +311,29 @@ pub fn parsePlan(allocator: std.mem.Allocator, outputs: std.json.Value, fallback
 // one would switch the work off for good over a single failed task, so the caller counts the pass as run and the next one asks again.
 //
 fn readPlanOrReport(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_services: PassServices, plan_task: []const u8, data: std.json.Value, fallback_pause_ms: u64, what: []const u8) ?IPlan {
-    const outputs = pass_services.readPlan(io, allocator, timers, plan_task, data) catch |err| {
-        const text = std.fmt.allocPrint(allocator, "Could not work out {s}: {s}", .{ what, describe(allocator, err) }) catch "Could not work out what to do.";
-        pass_services.reportError(io, allocator, timers, text);
+    var outputs = pass_services.readPlan(io, allocator, timers, plan_task, data) catch |err| {
+        const text = std.fmt.allocPrint(allocator, "Could not work out {s}: {s}", .{ what, describe(err) }) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not work out what to do.");
         return null;
     };
-    return parsePlan(allocator, outputs, fallback_pause_ms) catch |err| {
-        const text = std.fmt.allocPrint(allocator, "Could not work out {s}: {s}", .{ what, describe(allocator, err) }) catch "Could not work out what to do.";
-        pass_services.reportError(io, allocator, timers, text);
+    var plan = parsePlan(allocator, outputs.value, fallback_pause_ms) catch |err| {
+        outputs.deinit();
+        const text = std.fmt.allocPrint(allocator, "Could not work out {s}: {s}", .{ what, describe(err) }) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not work out what to do.");
         return null;
     };
+    plan.outputs = outputs;
+    return plan;
 }
 
 //
@@ -331,11 +360,23 @@ fn runSteps(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_servi
             return .stopped;
         }
         const result = pass_services.runStep(io, allocator, timers, pass, step) catch |err| {
-            pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "{s} step \"{s}\" failed: {s}", .{ label, step.@"type", describe(allocator, err) }) catch "A step failed.");
+            const text = std.fmt.allocPrint(allocator, "{s} step \"{s}\" failed: {s}", .{ label, step.@"type", describe(err) }) catch null;
+            defer {
+                if (text) |owned| {
+                    allocator.free(owned);
+                }
+            }
+            pass_services.reportError(io, allocator, timers, text orelse "A step failed.");
             return .failed;
         };
         if (!result.succeeded) {
-            pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "{s} step \"{s}\" did not succeed.", .{ label, step.@"type" }) catch "A step did not succeed.");
+            const text = std.fmt.allocPrint(allocator, "{s} step \"{s}\" did not succeed.", .{ label, step.@"type" }) catch null;
+            defer {
+                if (text) |owned| {
+                    allocator.free(owned);
+                }
+            }
+            pass_services.reportError(io, allocator, timers, text orelse "A step did not succeed.");
             return .failed;
         }
         results.append(allocator, result) catch {
@@ -354,7 +395,7 @@ fn runSteps(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_servi
 // at that moment, a file being written as it was read), and giving up would leave automatic import switched on in the interface and
 // doing nothing.
 //
-pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_services: PassServices) IPassResult {
+pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_services: PassServices) !IPassResult {
     const plan = readPlanOrReport(io, allocator, timers, pass_services, "plan-auto-import", .null, FALLBACK_PAUSE_MS, "what automatic import should do") orelse {
         return .{
             .gap_ms = FALLBACK_PAUSE_MS,
@@ -362,28 +403,51 @@ pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, p
             .database_path = "",
         };
     };
+    defer plan.deinit(allocator);
+    // The plan frees the path with the outputs it was read from, and the result is serialized after this returns, so the result
+    // keeps a copy of its own.
+    const database_path = try allocator.dupe(u8, plan.database_path);
     const ran: IPassResult = .{
         .gap_ms = plan.pause_ms,
         .finished = false,
-        .database_path = plan.database_path,
+        .database_path = database_path,
     };
     if (!plan.should_run) {
         pass_services.report(io, allocator, timers, "Automatic import is switched off.");
         return .{
             .gap_ms = plan.pause_ms,
             .finished = true,
-            .database_path = plan.database_path,
+            .database_path = database_path,
         };
     }
     pass_services.holdAwake(io, allocator, timers, true) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not keep the mobile awake for automatic import: {s}", .{describe(allocator, err)}) catch "Could not keep the mobile awake.");
+        const text = std.fmt.allocPrint(allocator, "Could not keep the mobile awake for automatic import: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not keep the mobile awake.");
         return ran;
     };
     defer pass_services.holdAwake(io, allocator, timers, false) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after automatic import: {s}", .{describe(allocator, err)}) catch "Could not let the mobile sleep again.");
+        const text = std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after automatic import: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not let the mobile sleep again.");
     };
-    pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "Automatic import running into \"{s}\".", .{plan.database_path}) catch "Automatic import running.");
+    const running = std.fmt.allocPrint(allocator, "Automatic import running into \"{s}\".", .{plan.database_path}) catch null;
+    defer {
+        if (running) |owned| {
+            allocator.free(owned);
+        }
+    }
+    pass_services.report(io, allocator, timers, running orelse "Automatic import running.");
     var results: std.ArrayList(IStepResult) = .empty;
+    defer results.deinit(allocator);
     _ = runSteps(io, allocator, timers, pass_services, .import, plan, "Automatic import", &results);
     return ran;
 }
@@ -402,6 +466,7 @@ fn replicaStateName(state: ReplicaState) []const u8 {
 //
 fn readSyncPlan(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_services: PassServices, replica_state: *ReplicaState) ?IPlan {
     var request: std.json.ObjectMap = .empty;
+    defer request.deinit(allocator);
     request.put(allocator, "prefetchState", .{
         .string = replicaStateName(replica_state.*),
     }) catch {
@@ -427,6 +492,7 @@ pub fn runSyncPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pas
             .database_path = "",
         };
     };
+    defer plan.deinit(allocator);
     const ran: IPassResult = .{
         .gap_ms = plan.pause_ms,
         .finished = false,
@@ -436,18 +502,43 @@ pub fn runSyncPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pas
         return ran;
     }
     if (!plan.should_run) {
-        pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "Not syncing: {s}", .{plan.reason}) catch "Not syncing.");
+        const text = std.fmt.allocPrint(allocator, "Not syncing: {s}", .{plan.reason}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.report(io, allocator, timers, text orelse "Not syncing.");
         return ran;
     }
     pass_services.holdAwake(io, allocator, timers, true) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not keep the mobile awake for a sync: {s}", .{describe(allocator, err)}) catch "Could not keep the mobile awake.");
+        const text = std.fmt.allocPrint(allocator, "Could not keep the mobile awake for a sync: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not keep the mobile awake.");
         return ran;
     };
     defer pass_services.holdAwake(io, allocator, timers, false) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after a sync: {s}", .{describe(allocator, err)}) catch "Could not let the mobile sleep again.");
+        const text = std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after a sync: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not let the mobile sleep again.");
     };
-    pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "Syncing \"{s}\".", .{plan.database_path}) catch "Syncing.");
+    const syncing = std.fmt.allocPrint(allocator, "Syncing \"{s}\".", .{plan.database_path}) catch null;
+    defer {
+        if (syncing) |owned| {
+            allocator.free(owned);
+        }
+    }
+    pass_services.report(io, allocator, timers, syncing orelse "Syncing.");
     var results: std.ArrayList(IStepResult) = .empty;
+    defer results.deinit(allocator);
     _ = runSteps(io, allocator, timers, pass_services, .sync, plan, "Sync", &results);
     return ran;
 }
@@ -468,6 +559,7 @@ pub fn runPrefetchPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers,
             .database_path = "",
         };
     };
+    defer plan.deinit(allocator);
     const ran: IPassResult = .{
         .gap_ms = plan.pause_ms,
         .finished = false,
@@ -476,19 +568,44 @@ pub fn runPrefetchPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers,
     if (!plan.should_run) {
         // Refused, not finished. The next pass asks again, because everything that refuses a pass can stop refusing without the app
         // being touched.
-        pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "No database to fill in: {s}", .{plan.reason}) catch "No database to fill in.");
+        const text = std.fmt.allocPrint(allocator, "No database to fill in: {s}", .{plan.reason}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.report(io, allocator, timers, text orelse "No database to fill in.");
         return ran;
     }
     pass_services.holdAwake(io, allocator, timers, true) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not keep the mobile awake for the prefetch: {s}", .{describe(allocator, err)}) catch "Could not keep the mobile awake.");
+        const text = std.fmt.allocPrint(allocator, "Could not keep the mobile awake for the prefetch: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not keep the mobile awake.");
         return ran;
     };
     defer pass_services.holdAwake(io, allocator, timers, false) catch |err| {
-        pass_services.reportError(io, allocator, timers, std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after the prefetch: {s}", .{describe(allocator, err)}) catch "Could not let the mobile sleep again.");
+        const text = std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after the prefetch: {s}", .{describe(err)}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.reportError(io, allocator, timers, text orelse "Could not let the mobile sleep again.");
     };
-    pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "Filling in \"{s}\".", .{plan.database_path}) catch "Filling in a replica.");
+    const filling_in = std.fmt.allocPrint(allocator, "Filling in \"{s}\".", .{plan.database_path}) catch null;
+    defer {
+        if (filling_in) |owned| {
+            allocator.free(owned);
+        }
+    }
+    pass_services.report(io, allocator, timers, filling_in orelse "Filling in a replica.");
 
     var results: std.ArrayList(IStepResult) = .empty;
+    defer results.deinit(allocator);
     switch (runSteps(io, allocator, timers, pass_services, .prefetch, plan, "Prefetch", &results)) {
         .completed => {},
         .stopped => {
@@ -516,7 +633,13 @@ pub fn runPrefetchPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers,
         // Nothing fetched and nothing missing: the replica is complete and there is nothing left to walk. Opening a database switches
         // the prefetch on again when there is a reason to.
         replica_state.* = .complete;
-        pass_services.report(io, allocator, timers, std.fmt.allocPrint(allocator, "\"{s}\" is filled in; nothing left to fetch.", .{plan.database_path}) catch "The replica is filled in; nothing left to fetch.");
+        const text = std.fmt.allocPrint(allocator, "\"{s}\" is filled in; nothing left to fetch.", .{plan.database_path}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        pass_services.report(io, allocator, timers, text orelse "The replica is filled in; nothing left to fetch.");
         return .{
             .gap_ms = plan.pause_ms,
             .finished = true,
@@ -589,22 +712,30 @@ fn servicesOf(ptr: *anyopaque) TaskServices {
 }
 
 //
-// Runs a child task and waits for it. The completion is allocated with the allocator, which is the pass's. A child that did not
-// succeed is returned as its completion, for the caller to decide on.
+// Runs a child task and waits for it. The completion and its strings are allocated with the allocator, which is the pass's, and the
+// caller frees them. A child that did not succeed is returned as its completion, for the caller to decide on.
 //
 fn runChildOfTask(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, task_type: []const u8, data: std.json.Value) !ziggy.types.Completion {
-    return try services.runChild(io, allocator, timers, allocator, task_type, data, null);
+    return try services.runChild(io, allocator, timers, task_type, data, null);
 }
 
-fn readPlanOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Value {
+fn readPlanOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Parsed(std.json.Value) {
     const completion = try runChildOfTask(servicesOf(ptr), io, allocator, timers, plan_task, data);
+    defer {
+        if (completion.result_json) |text| {
+            allocator.free(text);
+        }
+        if (completion.error_message) |text| {
+            allocator.free(text);
+        }
+    }
     if (completion.status != .succeeded) {
         return utils.errors.throwError("{s} failed: {s}", .{ plan_task, completion.error_message orelse "no reason given" });
     }
     const text = completion.result_json orelse {
         return utils.errors.throwError("{s} returned nothing.", .{plan_task});
     };
-    return try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 fn runStepOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass: Pass, step: IStep) anyerror!IStepResult {
@@ -613,14 +744,40 @@ fn runStepOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, time
     // reported "Filling in" and then nothing for three minutes while syncs ran every second, and nothing said whether its task was
     // waiting in the queue or running.
     if (pass == .prefetch) {
-        services.log.verbose(std.fmt.allocPrint(allocator, "Queueing the {s} task", .{step.@"type"}) catch "Queueing a prefetch task");
+        const text = std.fmt.allocPrint(allocator, "Queueing the {s} task", .{step.@"type"}) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        services.log.verbose(text orelse "Queueing a prefetch task");
     }
     const completion = try runChildOfTask(services, io, allocator, timers, step.@"type", step.data);
+    defer {
+        if (completion.result_json) |text| {
+            allocator.free(text);
+        }
+        if (completion.error_message) |text| {
+            allocator.free(text);
+        }
+    }
     if (pass == .prefetch) {
-        services.log.verbose(std.fmt.allocPrint(allocator, "The {s} task ended: {s}", .{ step.@"type", @tagName(completion.status) }) catch "A prefetch task ended");
+        const text = std.fmt.allocPrint(allocator, "The {s} task ended: {s}", .{ step.@"type", @tagName(completion.status) }) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        services.log.verbose(text orelse "A prefetch task ended");
     }
     if (completion.status != .succeeded) {
-        sendBackgroundLog(services, io, allocator, timers, std.fmt.allocPrint(allocator, "Background {s} task \"{s}\" failed: {s}", .{ pass.label(), step.@"type", completion.error_message orelse "no reason given" }) catch "A background task failed.", true);
+        const text = std.fmt.allocPrint(allocator, "Background {s} task \"{s}\" failed: {s}", .{ pass.label(), step.@"type", completion.error_message orelse "no reason given" }) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        sendBackgroundLog(services, io, allocator, timers, text orelse "A background task failed.", true);
         return .{
             .succeeded = false,
             .files_fetched = 0,
@@ -634,8 +791,13 @@ fn runStepOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, time
             .files_still_missing = 0,
         };
     }
-    const outputs: ?std.json.Value = if (completion.result_json) |text| try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}) else null;
-    return readPrefetchStepCounts(outputs);
+    // Parsed rather than leaky, because a parsed number keeps an allocated copy of its text that only an arena frees.
+    const outputs_parsed = if (completion.result_json) |text| try std.json.parseFromSlice(std.json.Value, allocator, text, .{}) else null;
+    defer if (outputs_parsed) |parsed| {
+        var owned = parsed;
+        owned.deinit();
+    };
+    return readPrefetchStepCounts(if (outputs_parsed) |parsed| parsed.value else null);
 }
 
 //
@@ -646,9 +808,12 @@ fn holdAwakeOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, ti
     if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) {
         return;
     }
-    _ = try callNativeApp(servicesOf(ptr), io, allocator, timers, "holdAwake", try json.stringify(allocator, .{
+    const request = try json.stringify(allocator, .{
         .awake = awake,
-    }));
+    });
+    defer allocator.free(request);
+    const reply = try callNativeApp(servicesOf(ptr), io, allocator, timers, "holdAwake", request);
+    defer allocator.free(reply);
 }
 
 fn reportOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, message: []const u8) void {
@@ -676,9 +841,18 @@ fn sendBackgroundLog(services: TaskServices, io: std.Io, allocator: std.mem.Allo
         log.err(message);
         return;
     };
-    _ = callNativeApp(services, io, allocator, timers, "backgroundLog", request) catch |err| {
-        log.err(std.fmt.allocPrint(allocator, "The background work could not tell the system log \"{s}\": {s}", .{ message, utils.errors.errorMessage(err) }) catch message);
+    defer allocator.free(request);
+    const reply = callNativeApp(services, io, allocator, timers, "backgroundLog", request) catch |err| {
+        const text = std.fmt.allocPrint(allocator, "The background work could not tell the system log \"{s}\": {s}", .{ message, utils.errors.errorMessage(err) }) catch null;
+        defer {
+            if (text) |owned| {
+                allocator.free(owned);
+            }
+        }
+        log.err(text orelse message);
+        return;
     };
+    allocator.free(reply);
 }
 
 //
@@ -693,6 +867,7 @@ pub fn callNativeApp(services: TaskServices, io: std.Io, allocator: std.mem.Allo
         return err;
     };
     if (!reply.succeeded) {
+        defer allocator.free(reply.text);
         return utils.errors.throwError("{s}", .{reply.text});
     }
     return reply.text;
@@ -706,12 +881,14 @@ pub fn callNativeApp(services: TaskServices, io: std.Io, allocator: std.mem.Allo
 pub fn callOnDesktop(allocator: std.mem.Allocator, method: []const u8, request_json: []const u8) ![]const u8 {
     if (builtin.os.tag == .windows) {
         if (try windows_native_calls.call(allocator, method, request_json)) |result| {
-            return result;
+            // The desktop's backgroundLog answers with a literal, so it is copied to give the caller the allocated text it frees.
+            return if (std.mem.eql(u8, method, "backgroundLog")) try allocator.dupe(u8, result) else result;
         }
     }
     if (builtin.os.tag == .macos) {
         if (try macos_native_calls.call(allocator, method, request_json)) |result| {
-            return result;
+            // The desktop's backgroundLog answers with a literal, so it is copied to give the caller the allocated text it frees.
+            return if (std.mem.eql(u8, method, "backgroundLog")) try allocator.dupe(u8, result) else result;
         }
     }
     return utils.errors.throwError("{s} is only available in the Photosphere app on a mobile.", .{method});
@@ -745,16 +922,20 @@ pub const IPassTaskResult = struct {
 // Runs one pass in the task, with what the main thread gave it, and gives back how it ended.
 //
 fn runPass(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, data: std.json.Value, pass: Pass) ![]const u8 {
-    const given = try std.json.parseFromValueLeaky(IPassTaskData, allocator, data, .{
+    const given_parsed = try std.json.parseFromValue(IPassTaskData, allocator, data, .{
         .ignore_unknown_fields = true,
     });
+    defer given_parsed.deinit();
+    const given = given_parsed.value;
     var replica_state = given.replicaState;
     const pass_services = taskPassServices(&services);
     const result = switch (pass) {
-        .import => runImportPass(io, allocator, timers, pass_services),
+        .import => try runImportPass(io, allocator, timers, pass_services),
         .sync => runSyncPass(io, allocator, timers, pass_services, &replica_state, given.first),
         .prefetch => runPrefetchPass(io, allocator, timers, pass_services, &replica_state),
     };
+    // The import pass owns the path in its result. The other passes give an empty one, whose free is a no-op.
+    defer allocator.free(result.database_path);
     return try json.stringify(allocator, IPassTaskResult{
         .gapMs = result.gap_ms,
         .finished = result.finished,

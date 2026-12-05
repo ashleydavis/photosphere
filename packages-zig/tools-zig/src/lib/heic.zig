@@ -32,9 +32,11 @@ pub fn isHeicContentType(contentType: []const u8) bool {
 // when the picture is one, otherwise the size of its one coded picture. The size is the stored one, before the file's rotation.
 //
 pub fn dimensionsFromProbe(allocator: std.mem.Allocator, probeJson: []const u8) !Dimensions {
-    const report = std.json.parseFromSliceLeaky(std.json.Value, allocator, probeJson, .{}) catch |err| {
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, probeJson, .{}) catch |err| {
         return errors.throwError("ffprobe's report of the HEIC is not JSON: {s}", .{@errorName(err)});
     };
+    defer parsed.deinit();
+    const report = parsed.value;
     if (report != .object) {
         return errors.throwError("ffprobe's report of the HEIC is not a JSON object", .{});
     }
@@ -102,6 +104,7 @@ pub fn getHeicInfo(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: I
         return errors.throwError("File not found: {s}", .{filePath});
     }
     const result = try runTool(allocator, io, log, tools, "ffprobe", &.{ "-v", "error", "-print_format", "json", "-show_streams", "-show_stream_groups", filePath });
+    defer if (result.stdout.len > 0) allocator.free(result.stdout);
     return .{
         .filePath = filePath,
         .dimensions = try dimensionsFromProbe(allocator, result.stdout),
@@ -124,9 +127,14 @@ pub fn decodeHeic(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: In
     if (pathExists(io, outputPath)) {
         return errors.throwError("Output file already exists: {s}", .{outputPath});
     }
-    _ = runToolLogged(allocator, io, log, tools, "ffmpeg", &.{ "-v", "error", "-i", filePath, "-frames:v", "1", "-q:v", "2", outputPath }, null) catch |err| {
-        return errors.throwError("Failed to decode the HEIC {s}: {s}", .{ filePath, try utils.errors.errorToString(allocator, err) });
+    const result = runToolLogged(allocator, io, log, tools, "ffmpeg", &.{ "-v", "error", "-i", filePath, "-frames:v", "1", "-q:v", "2", outputPath }, null) catch |err| {
+        const reason = try utils.errors.errorToString(allocator, err);
+        defer allocator.free(reason);
+        return errors.throwError("Failed to decode the HEIC {s}: {s}", .{ filePath, reason });
     };
+    if (result.stdout.len > 0) {
+        allocator.free(result.stdout);
+    }
     if (!pathExists(io, outputPath)) {
         return errors.throwError("FFmpeg decoded the HEIC {s} without writing {s}", .{ filePath, outputPath });
     }

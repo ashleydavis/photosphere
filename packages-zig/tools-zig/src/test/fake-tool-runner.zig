@@ -56,6 +56,22 @@ pub const FakeToolRunner = struct {
     }
 
     //
+    // Frees the recorded calls and arguments.
+    //
+    pub fn deinit(self: *FakeToolRunner) void {
+        var entryIterator = self.lastArguments.iterator();
+        while (entryIterator.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.lastArguments.deinit(self.allocator);
+        for (self.calls.items) |call| {
+            self.allocator.free(call);
+        }
+        self.calls.deinit(self.allocator);
+    }
+
+    //
     // The arguments of the last call to the tool, joined with a space. Fails the test when the tool was never called.
     //
     pub fn argumentsOf(self: *FakeToolRunner, tool: []const u8) ![]const u8 {
@@ -69,15 +85,24 @@ pub const FakeToolRunner = struct {
     // Records the arguments and prints the tool's output, or fails for a tool the runner was not given.
     //
     fn run(context: ?*anyopaque, _: std.Io, _: ILog, allocator: std.mem.Allocator, tool: []const u8, arguments: []const []const u8) anyerror!in_process_tools.ToolOutput {
-        _ = allocator;
         const self: *FakeToolRunner = @ptrCast(@alignCast(context.?));
-        try self.lastArguments.put(self.allocator, try self.allocator.dupe(u8, tool), try std.mem.join(self.allocator, " ", arguments));
-        try self.calls.append(self.allocator, try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ tool, try std.mem.join(self.allocator, " ", arguments) }));
+        const joined = try std.mem.join(self.allocator, " ", arguments);
+        const ownedTool = try self.allocator.dupe(u8, tool);
+        const entry = try self.lastArguments.getOrPut(self.allocator, ownedTool);
+        if (entry.found_existing) {
+            self.allocator.free(ownedTool);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        else {
+            entry.key_ptr.* = ownedTool;
+        }
+        entry.value_ptr.* = joined;
+        try self.calls.append(self.allocator, try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ tool, joined }));
         for (self.tools) |fakeTool| {
             if (std.mem.eql(u8, fakeTool.name, tool)) {
                 return .{
                     .exit_code = 0,
-                    .output = fakeTool.output,
+                    .output = try allocator.dupe(u8, fakeTool.output),
                 };
             }
         }

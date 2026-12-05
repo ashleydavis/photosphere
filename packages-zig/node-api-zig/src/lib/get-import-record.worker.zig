@@ -1,10 +1,10 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const import_record_storage = @import("import-record-storage.zig");
+const api = @import("api-zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const loadImportRecord = import_record_storage.loadImportRecord;
 
 //
@@ -35,29 +35,32 @@ pub const IGetImportRecordData = struct {
 // that an entry does not have is left out of the output. The context is ignored.)
 //
 pub fn getImportRecordHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    _ = log;
+) anyerror!?[]const u8 {
+    _ = timers;
+    _ = services;
     _ = context;
     // (Zig: reading the task data into the typed struct fails when databasePath is not a string.
     // The failure is reported as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(IGetImportRecordData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(IGetImportRecordData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The get-import-record task data is not valid: databasePath must be a string", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
 
     const record = try loadImportRecord(allocator, io, data.databasePath);
-    const text = try std.json.Stringify.valueAlloc(allocator, record, .{
+    defer api.import_record.freeImportRecord(allocator, record);
+    return try std.json.Stringify.valueAlloc(allocator, record, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
 }

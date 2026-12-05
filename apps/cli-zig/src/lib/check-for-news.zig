@@ -3,7 +3,9 @@ const ILog = @import("utils-zig").log.ILog;
 const node_utils = @import("node-utils-zig");
 const node_api = @import("node-api-zig");
 const INewsItem = node_api.news_fetcher.INewsItem;
+const INewsLink = node_api.news_fetcher.INewsLink;
 const fetchNews = node_api.news_fetcher.fetchNews;
+const deinitNewsItems = node_api.news_fetcher.deinitNewsItems;
 const getShownNewsIds = node_api.news_state.getShownNewsIds;
 const addShownNewsIds = node_api.news_state.addShownNewsIds;
 const ziggy = @import("ziggy");
@@ -33,8 +35,12 @@ fn NEWS_URL() []const u8 {
 // The body of checkForNews inside its try block (errors become undefined).
 //
 fn checkForNewsUnsafe(allocator: std.mem.Allocator, io: std.Io, log: ILog) !?INewsItem {
+    const path = try statePath(allocator);
+    defer allocator.free(path);
     const items = try fetchNews(allocator, io, NEWS_URL());
-    const shownIds = try getShownNewsIds(allocator, io, log, try statePath(allocator));
+    defer deinitNewsItems(allocator, items);
+    const shownIds = try getShownNewsIds(allocator, io, log, path);
+    defer deinitShownNewsIds(allocator, shownIds);
     var nextItem: ?INewsItem = null;
     for (items) |item| {
         var shown = false;
@@ -50,8 +56,85 @@ fn checkForNewsUnsafe(allocator: std.mem.Allocator, io: std.Io, log: ILog) !?INe
         }
     }
     const found = nextItem orelse return null;
-    try addShownNewsIds(allocator, io, try statePath(allocator), &.{found.id});
-    return found;
+    try addShownNewsIds(allocator, io, path, &.{found.id});
+    return try dupeNewsItem(allocator, found);
+}
+
+//
+// Frees the ids getShownNewsIds returned and the list itself.
+//
+fn deinitShownNewsIds(allocator: std.mem.Allocator, ids: []const []const u8) void {
+    for (ids) |id| {
+        allocator.free(id);
+    }
+    allocator.free(ids);
+}
+
+//
+// Copies a news item and every string in it, so it outlives the feed it was read from.
+//
+fn dupeNewsItem(allocator: std.mem.Allocator, item: INewsItem) !INewsItem {
+    const id = try allocator.dupe(u8, item.id);
+    errdefer allocator.free(id);
+    const message = try allocator.dupe(u8, item.message);
+    errdefer allocator.free(message);
+    const color: ?[]const u8 = if (item.color) |color| try allocator.dupe(u8, color) else null;
+    errdefer {
+        if (color) |copied| {
+            allocator.free(copied);
+        }
+    }
+    const link: ?INewsLink = if (item.link) |link| try dupeLink(allocator, link) else null;
+    errdefer {
+        if (link) |copied| {
+            deinitLink(allocator, copied);
+        }
+    }
+    return .{
+        .id = id,
+        .message = message,
+        .color = color,
+        .duration = item.duration,
+        .link = link,
+        .action = if (item.action) |action| try dupeLink(allocator, action) else null,
+    };
+}
+
+//
+// Copies a news item's link and every string in it.
+//
+fn dupeLink(allocator: std.mem.Allocator, link: INewsLink) !INewsLink {
+    const label = try allocator.dupe(u8, link.label);
+    errdefer allocator.free(label);
+    return .{
+        .label = label,
+        .url = try allocator.dupe(u8, link.url),
+    };
+}
+
+//
+// Frees a news item checkForNews returned.
+//
+pub fn deinitNewsItem(allocator: std.mem.Allocator, item: INewsItem) void {
+    allocator.free(item.id);
+    allocator.free(item.message);
+    if (item.color) |color| {
+        allocator.free(color);
+    }
+    if (item.link) |link| {
+        deinitLink(allocator, link);
+    }
+    if (item.action) |action| {
+        deinitLink(allocator, action);
+    }
+}
+
+//
+// Frees a link and its strings.
+//
+fn deinitLink(allocator: std.mem.Allocator, link: INewsLink) void {
+    allocator.free(link.label);
+    allocator.free(link.url);
 }
 
 //
@@ -84,9 +167,20 @@ pub const INewsItemWithState = struct {
 // The body of getAllNews inside its try block (errors become an empty array).
 //
 fn getAllNewsUnsafe(allocator: std.mem.Allocator, io: std.Io, log: ILog) ![]const INewsItemWithState {
+    const path = try statePath(allocator);
+    defer allocator.free(path);
     const items = try fetchNews(allocator, io, NEWS_URL());
-    const shownIds = try getShownNewsIds(allocator, io, log, try statePath(allocator));
+    defer deinitNewsItems(allocator, items);
+    const shownIds = try getShownNewsIds(allocator, io, log, path);
+    defer deinitShownNewsIds(allocator, shownIds);
     const result = try allocator.alloc(INewsItemWithState, items.len);
+    var filled: usize = 0;
+    errdefer {
+        for (result[0..filled]) |entry| {
+            deinitNewsItem(allocator, entry.item);
+        }
+        allocator.free(result);
+    }
     for (items, 0..) |item, index| {
         var seen = false;
         for (shownIds) |shownId| {
@@ -96,11 +190,22 @@ fn getAllNewsUnsafe(allocator: std.mem.Allocator, io: std.Io, log: ILog) ![]cons
             }
         }
         result[index] = .{
-            .item = item,
+            .item = try dupeNewsItem(allocator, item),
             .seen = seen,
         };
+        filled += 1;
     }
     return result;
+}
+
+//
+// Frees the news list getAllNews returned and every item in it.
+//
+pub fn deinitAllNews(allocator: std.mem.Allocator, items: []const INewsItemWithState) void {
+    for (items) |item| {
+        deinitNewsItem(allocator, item.item);
+    }
+    allocator.free(items);
 }
 
 //
@@ -121,6 +226,7 @@ pub fn markNewsAsShown(allocator: std.mem.Allocator, io: std.Io, ids: []const []
         return;
     }
     const path = statePath(allocator) catch return;
+    defer allocator.free(path);
     addShownNewsIds(allocator, io, path, ids) catch {
         // News persistence failures must never block the user.
     };

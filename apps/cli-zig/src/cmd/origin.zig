@@ -28,9 +28,9 @@ pub const IOriginCommandOptions = struct {
 // Gets `config?.origin` from the parsed config (null when the config or the key is missing, or the config is
 // not an object).
 //
-fn getOrigin(config: ?std.json.Value) ?std.json.Value {
-    const value = config orelse return null;
-    return switch (value) {
+fn getOrigin(config: ?std.json.Parsed(std.json.Value)) ?std.json.Value {
+    const parsed = config orelse return null;
+    return switch (parsed.value) {
         .object => |object| object.get("origin"),
         else => null,
     };
@@ -89,16 +89,23 @@ pub fn originCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
 
     const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
     const config = try loadDatabaseConfig(allocator, io, log, loaded.rawAssetStorage);
+    defer {
+        if (config) |parsed| {
+            parsed.deinit();
+        }
+    }
 
     const origin = getOrigin(config);
     if (origin != null and isTruthy(origin.?)) {
         log.info(try jsString(allocator, origin.?));
     }
     else {
-        log.info(try pc.gray(allocator, "(not set)"));
+        const message_98_1 = try pc.gray(allocator, "(not set)");
+        defer allocator.free(message_98_1);
+        log.info(message_98_1);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //

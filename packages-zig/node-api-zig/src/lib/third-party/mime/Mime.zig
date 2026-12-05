@@ -71,6 +71,7 @@ pub const Mime = struct {
         // `path.replace(/^.*[/\\]/s, '')`: everything up to the last slash or backslash goes.
         const lastSeparator = std.mem.lastIndexOfAny(u8, path, "/\\");
         const last = try std.ascii.allocLowerString(allocator, if (lastSeparator) |index| path[index + 1 ..] else path);
+        defer allocator.free(last);
 
         // `last.replace(/^.*\./s, '')`: everything up to the last dot goes.
         const lastDot = std.mem.lastIndexOfScalar(u8, last, '.');

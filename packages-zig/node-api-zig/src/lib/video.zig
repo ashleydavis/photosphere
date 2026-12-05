@@ -52,8 +52,9 @@ fn toISOString(allocator: std.mem.Allocator, time: f64, invalidMessage: []const 
         return error.Thrown;
     }
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try js_date.writeIsoString(&output.writer, milliseconds);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -68,11 +69,21 @@ pub fn getVideoDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     const assetInfo = try getFileInfo(allocator, io, log, toolRunner, videoPath, contentType) orelse {
         return errors.throwError("Unsupported file type: {s}", .{contentType});
     };
+    // The metadata document is handed to the caller at the end, and is this call's to free when anything after it fails.
+    errdefer if (assetInfo.metadata) |metadataValue| {
+        var ownedMetadata = metadataValue;
+        ownedMetadata.deinit(allocator);
+    };
     const metadataMs = dateNow(io) - metadataStartedAt;
 
     // Extract screenshot at 1 second or middle of video
     var video = Video.init(videoPath);
-    const screenshotPath = try path.join(allocator, &.{ tempDir, try std.mem.concat(allocator, u8, &.{ "thumb_", try uuidGenerator.generate(allocator, io), ".jpg" }) });
+    const screenshotUuid = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(screenshotUuid);
+    const screenshotName = try std.mem.concat(allocator, u8, &.{ "thumb_", screenshotUuid, ".jpg" });
+    defer allocator.free(screenshotName);
+    const screenshotPath = try path.join(allocator, &.{ tempDir, screenshotName });
+    defer allocator.free(screenshotPath);
     const duration = assetInfo.duration;
     const screenshotTime = @min(if (duration != null and isTruthy(duration.?)) duration.? / 2 else 1, 300); // Max 5 minutes
     const screenshotStartedAt = dateNow(io);
@@ -85,12 +96,18 @@ pub fn getVideoDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     };
     const thumbnailStartedAt = dateNow(io);
     var thumbnailPath = try resizeImage(allocator, io, log, toolRunner, screenshotPath, tempDir, resolution, THUMBNAIL_MIN_SIZE, uuidGenerator, 90, null);
+    // The thumbnail path is replaced by its transformed copy below. The path in hand at the end is freed here unless it is
+    // returned to the caller.
+    var thumbnailPathOwned = true;
+    defer if (thumbnailPathOwned) allocator.free(thumbnailPath);
 
     const metadataDocument: ?BsonDocument = if (assetInfo.metadata) |metadata| (if (metadata == .document) metadata.document else null) else null;
     const imageTransformation = try getVideoTransformation(allocator, metadataDocument);
     if (imageTransformation) |transformation| {
         // Flips orientation depending on exif data.
-        thumbnailPath = try transformImage(allocator, io, log, toolRunner, thumbnailPath, tempDir, transformation, uuidGenerator);
+        const transformedPath = try transformImage(allocator, io, log, toolRunner, thumbnailPath, tempDir, transformation, uuidGenerator);
+        allocator.free(thumbnailPath);
+        thumbnailPath = transformedPath;
         if (transformation.changeOrientation orelse false) {
             // A copy is swapped, as assigning a literal to resolution would overwrite its width before the height reads it.
             const unswapped = resolution;
@@ -105,28 +122,47 @@ pub fn getVideoDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
 
     const microStartedAt = dateNow(io);
     const microPath = try resizeImage(allocator, io, log, toolRunner, thumbnailPath, tempDir, resolution, MICRO_MIN_SIZE, uuidGenerator, MICRO_QUALITY, null);
+    var microPathOwned = true;
+    defer if (microPathOwned) allocator.free(microPath);
     const microMs = dateNow(io) - microStartedAt;
 
     var photoDate: ?[]const u8 = if (assetInfo.createdAt) |createdAt| try toISOString(allocator, createdAt, "Invalid time value") else null;
+    // The photo date is returned to the caller, which frees it.
+    var photoDateOwned = true;
+    defer if (photoDateOwned) {
+        if (photoDate) |photoDateText| {
+            allocator.free(photoDateText);
+        }
+    };
 
     if (photoDate == null) {
         //
         // See if we can get photo date from the JSON file.
         //
         const jsonFilePath = try std.mem.concat(allocator, u8, &.{ filePath, ".json" });
+        defer allocator.free(jsonFilePath);
         if (pathExists(io, jsonFilePath)) {
             const jsonFileData = try std.Io.Dir.cwd().readFileAlloc(io, jsonFilePath, allocator, .unlimited);
-            const photoData = try jsonParse(allocator, jsonFileData);
+            defer allocator.free(jsonFileData);
+            var photoData = try jsonParse(allocator, jsonFileData);
+            defer photoData.deinit(allocator);
             const timestamp = try photoTakenTimestamp(photoData);
             if (isValueTruthy(timestamp)) {
                 const timestampText = try jsString(allocator, timestamp);
+                defer allocator.free(timestampText);
                 const seconds = parseInt(timestampText, null);
                 if (toISOString(allocator, seconds * 1000, "Invalid Date")) |parsedDate| {
                     photoDate = parsedDate;
-                    log.verbose(try std.fmt.allocPrint(allocator, "Parsed date {s} from timestamp {s} in JSON file {s}", .{ parsedDate, try jsNumberString(allocator, seconds), jsonFilePath }));
+                    const secondsText = try jsNumberString(allocator, seconds);
+                    defer allocator.free(secondsText);
+                    const message = try std.fmt.allocPrint(allocator, "Parsed date {s} from timestamp {s} in JSON file {s}", .{ parsedDate, secondsText, jsonFilePath });
+                    defer allocator.free(message);
+                    log.verbose(message);
                 }
                 else |err| {
-                    log.exception(try std.fmt.allocPrint(allocator, "Failed to parse date {s} from JSON file {s}", .{ timestampText, jsonFilePath }), err);
+                    const message = try std.fmt.allocPrint(allocator, "Failed to parse date {s} from JSON file {s}", .{ timestampText, jsonFilePath });
+                    defer allocator.free(message);
+                    log.exception(message, err);
                 }
             }
         }
@@ -137,11 +173,17 @@ pub fn getVideoDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     if (metadataDocument) |metadata| {
         if (metadata.get("location")) |location| {
             if (isValueTruthy(location)) {
-                coordinates = parseVideoLocation(try jsString(allocator, location));
+                const locationText = try jsString(allocator, location);
+                defer allocator.free(locationText);
+                coordinates = parseVideoLocation(locationText);
             }
         }
     }
 
+    // The thumbnail and micro paths are returned to the caller, which frees them, so they are not freed here.
+    thumbnailPathOwned = false;
+    microPathOwned = false;
+    photoDateOwned = false;
     return .{
         .resolution = resolution,
         .microPath = microPath,
@@ -223,8 +265,9 @@ fn jsString(allocator: std.mem.Allocator, value: BsonValue) ![]const u8 {
 //
 fn jsNumberString(allocator: std.mem.Allocator, number: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try serialization_zig.js_number.writeNumber(&output.writer, number);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //

@@ -16,6 +16,7 @@ fn tempFilePath(allocator: std.mem.Allocator, io: std.Io, suffix: []const u8) ![
     var random_bytes: [8]u8 = undefined;
     io.random(&random_bytes);
     const fileName = try std.fmt.allocPrint(allocator, "photosphere-fs-test-{x}-{s}", .{ std.mem.readInt(u64, &random_bytes, .little), suffix });
+    defer allocator.free(fileName);
     return std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", fileName });
 }
 
@@ -30,16 +31,95 @@ fn makeObject(allocator: std.mem.Allocator, keys: []const []const u8, values: []
     return .{ .object = object };
 }
 
+//
+// Frees the objects and arrays a test built by hand, whose keys and strings are literals.
+//
+fn freeBuiltValue(allocator: std.mem.Allocator, value: std.json.Value) void {
+    switch (value) {
+        .array => |items| {
+            var mutable_items = items;
+            for (mutable_items.items) |item| {
+                freeBuiltValue(allocator, item);
+            }
+            mutable_items.deinit();
+        },
+        .object => |object| {
+            var mutable_object = object;
+            var iterator = mutable_object.iterator();
+            while (iterator.next()) |entry| {
+                freeBuiltValue(allocator, entry.value_ptr.*);
+            }
+            mutable_object.deinit(allocator);
+        },
+        else => {},
+    }
+}
+
+//
+// Checks that a file holds the expected text.
+//
+fn expectFileContents(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, expected: []const u8) !void {
+    const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(data);
+    try std.testing.expectEqualStrings(expected, data);
+}
+
+//
+// Checks that a value stringifies to the expected JSON.
+//
+fn expectJsonText(allocator: std.mem.Allocator, value: std.json.Value, expected: []const u8) !void {
+    const text = try std.json.Stringify.valueAlloc(allocator, value, .{});
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
+}
+
+//
+// Checks getConfigDir, which returns memory the caller owns.
+//
+fn expectConfigDir(allocator: std.mem.Allocator, expected: []const u8) !void {
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    try std.testing.expectEqualStrings(expected, configDir);
+}
+
+//
+// Checks getCacheDir, which returns memory the caller owns.
+//
+fn expectCacheDir(allocator: std.mem.Allocator, expected: []const u8) !void {
+    const cacheDir = try fs.getCacheDir(allocator);
+    defer allocator.free(cacheDir);
+    try std.testing.expectEqualStrings(expected, cacheDir);
+}
+
+//
+// Checks the first bytes readFileHead returns for a file.
+//
+fn expectFileHead(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, byteCount: usize, expected: []const u8) !void {
+    const head = try fs.readFileHead(allocator, io, filePath, byteCount);
+    defer allocator.free(head);
+    try std.testing.expectEqualStrings(expected, head);
+}
+
+//
+// Checks that a directory has no entries.
+//
+fn expectEmptyDir(allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !void {
+    const entries = try node_utils.node_fs.readdir(allocator, io, dirPath);
+    defer node_utils.node_fs.deinitReaddir(allocator, entries);
+    try std.testing.expectEqual(@as(usize, 0), entries.len);
+}
+
 test "round-trips a flat object" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "flat.toml");
+    defer allocator.free(filePath);
     const original = try makeObject(allocator, &.{ "name", "count", "flag" }, &.{ .{ .string = "test" }, .{ .integer = 42 }, .{ .bool = true } });
+    defer freeBuiltValue(allocator, original);
 
     try fs.writeToml(allocator, io, filePath, original);
-    const result = try fs.readToml(allocator, io, filePath);
+    var result = try fs.readToml(allocator, io, filePath);
+    defer node_utils.toml.deinit(allocator, &result);
 
     try std.testing.expectEqualStrings("test", result.object.get("name").?.string);
     try std.testing.expectEqual(@as(i64, 42), result.object.get("count").?.integer);
@@ -49,17 +129,18 @@ test "round-trips a flat object" {
 }
 
 test "round-trips an object with string arrays" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "arrays.toml");
+    defer allocator.free(filePath);
     var tags = std.json.Array.init(allocator);
     try tags.appendSlice(&.{ .{ .string = "alpha" }, .{ .string = "beta" }, .{ .string = "gamma" } });
     const original = try makeObject(allocator, &.{"tags"}, &.{.{ .array = tags }});
+    defer freeBuiltValue(allocator, original);
 
     try fs.writeToml(allocator, io, filePath, original);
-    const result = try fs.readToml(allocator, io, filePath);
+    var result = try fs.readToml(allocator, io, filePath);
+    defer node_utils.toml.deinit(allocator, &result);
 
     const result_tags = result.object.get("tags").?.array.items;
     try std.testing.expectEqual(@as(usize, 3), result_tags.len);
@@ -71,18 +152,19 @@ test "round-trips an object with string arrays" {
 }
 
 test "round-trips a nested object (array of tables)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "nested.toml");
+    defer allocator.free(filePath);
     var items = std.json.Array.init(allocator);
     try items.append(try makeObject(allocator, &.{ "name", "value" }, &.{ .{ .string = "a" }, .{ .integer = 1 } }));
     try items.append(try makeObject(allocator, &.{ "name", "value" }, &.{ .{ .string = "b" }, .{ .integer = 2 } }));
     const original = try makeObject(allocator, &.{"items"}, &.{.{ .array = items }});
+    defer freeBuiltValue(allocator, original);
 
     try fs.writeToml(allocator, io, filePath, original);
-    const result = try fs.readToml(allocator, io, filePath);
+    var result = try fs.readToml(allocator, io, filePath);
+    defer node_utils.toml.deinit(allocator, &result);
 
     const result_items = result.object.get("items").?.array.items;
     try std.testing.expectEqual(@as(usize, 2), result_items.len);
@@ -93,15 +175,16 @@ test "round-trips a nested object (array of tables)" {
 }
 
 test "writeToml creates parent directories if missing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "subdir/nested.toml");
+    defer allocator.free(filePath);
     const original = try makeObject(allocator, &.{"key"}, &.{.{ .string = "value" }});
+    defer freeBuiltValue(allocator, original);
 
     try fs.writeToml(allocator, io, filePath, original);
-    const result = try fs.readToml(allocator, io, filePath);
+    var result = try fs.readToml(allocator, io, filePath);
+    defer node_utils.toml.deinit(allocator, &result);
 
     try std.testing.expectEqualStrings("value", result.object.get("key").?.string);
 
@@ -109,14 +192,14 @@ test "writeToml creates parent directories if missing" {
 }
 
 test "readJson parses a JSON file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "data.json");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "{\"databases\": [{\"name\": \"a\"}], \"count\": 3}");
 
-    const result = try fs.readJson(allocator, io, filePath);
+    var result = try fs.readJson(allocator, io, filePath);
+    defer fs.deinitJsonValue(allocator, &result);
 
     try std.testing.expectEqualStrings("a", result.object.get("databases").?.array.items[0].object.get("name").?.string);
     try std.testing.expectEqual(@as(i64, 3), result.object.get("count").?.integer);
@@ -124,36 +207,35 @@ test "readJson parses a JSON file" {
 }
 
 test "readJson keeps the last value of a repeated key, as JSON.parse does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "repeated.json");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "{\"name\": \"first\", \"name\": \"second\"}");
 
-    const result = try fs.readJson(allocator, io, filePath);
+    var result = try fs.readJson(allocator, io, filePath);
+    defer fs.deinitJsonValue(allocator, &result);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
     try std.testing.expectEqualStrings("second", result.object.get("name").?.string);
 }
 
 test "readJson and readToml fail when the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "missing.json");
+    defer allocator.free(filePath);
     try std.testing.expectError(error.FileNotFound, fs.readJson(allocator, io, filePath));
     try std.testing.expectError(error.FileNotFound, fs.readToml(allocator, io, filePath));
 }
 
 test "ensureDir creates nested directories and accepts existing ones" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "dir");
+    defer allocator.free(dirPath);
     const nestedPath = try std.fs.path.join(allocator, &.{ dirPath, "a", "b" });
+    defer allocator.free(nestedPath);
 
     try fs.ensureDir(io, nestedPath);
     try std.testing.expect(fs.pathExists(io, nestedPath));
@@ -165,27 +247,27 @@ test "ensureDir creates nested directories and accepts existing ones" {
 }
 
 test "ensureDir throws when the path is a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "file.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "data");
 
     try std.testing.expectError(error.Thrown, fs.ensureDir(io, filePath));
     const expected = try std.fmt.allocPrint(allocator, "Path exists but is not a directory: {s}", .{filePath});
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, errors.lastErrorMessage());
 
     try fs.remove(io, filePath);
 }
 
 test "ensureFileDir creates the parent directory of a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "parent");
+    defer allocator.free(dirPath);
     const filePath = try std.fs.path.join(allocator, &.{ dirPath, "child", "file.txt" });
+    defer allocator.free(filePath);
 
     try fs.ensureFileDir(io, filePath);
 
@@ -195,11 +277,10 @@ test "ensureFileDir creates the parent directory of a file" {
 }
 
 test "pathExists reports files and missing paths" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "exists.txt");
+    defer allocator.free(filePath);
 
     try std.testing.expect(!fs.pathExists(io, filePath));
     try fs.outputFile(allocator, io, filePath, "data");
@@ -209,87 +290,108 @@ test "pathExists reports files and missing paths" {
 }
 
 test "remove ignores missing paths and removes directory trees" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "tree");
+    defer allocator.free(dirPath);
 
     try fs.remove(io, dirPath);
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "a", "b.txt" }), "b");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "c.txt" }), "c");
+
+    const nestedFile = try std.fs.path.join(allocator, &.{ dirPath, "a", "b.txt" });
+    defer allocator.free(nestedFile);
+    try fs.outputFile(allocator, io, nestedFile, "b");
+    const topFile = try std.fs.path.join(allocator, &.{ dirPath, "c.txt" });
+    defer allocator.free(topFile);
+    try fs.outputFile(allocator, io, topFile, "c");
     try fs.remove(io, dirPath);
     try std.testing.expect(!fs.pathExists(io, dirPath));
 }
 
 test "outputFile writes the data" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "out/data.txt");
+    defer allocator.free(filePath);
 
     try fs.outputFile(allocator, io, filePath, "hello");
 
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
-    try std.testing.expectEqualStrings("hello", data);
+    try expectFileContents(allocator, io, filePath, "hello");
     try fs.remove(io, std.fs.path.dirname(filePath).?);
 }
 
 test "getProcessTmpDir returns PHOTOSPHERE_TMP_DIR/tmp when set, otherwise the system temp dir" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     const currentPath = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentPath);
 
     // Windows paths and temp dir variables follow Node's win32 rules.
     if (builtin.os.tag == .windows) {
         try environ_map.put("TEMP", "C:\\custom\\tmp\\");
-        try std.testing.expectEqualStrings("C:\\custom\\tmp", try fs.getProcessTmpDir(allocator, io));
+        const customTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(customTmp);
+        try std.testing.expectEqualStrings("C:\\custom\\tmp", customTmp);
 
         _ = environ_map.swapRemove("TEMP");
         try environ_map.put("SystemRoot", "C:\\Windows");
-        try std.testing.expectEqualStrings("C:\\Windows\\temp", try fs.getProcessTmpDir(allocator, io));
+        const systemRootTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(systemRootTmp);
+        try std.testing.expectEqualStrings("C:\\Windows\\temp", systemRootTmp);
 
         try environ_map.put("PHOTOSPHERE_TMP_DIR", "C:\\isolated\\test");
-        try std.testing.expectEqualStrings("C:\\isolated\\test\\tmp", try fs.getProcessTmpDir(allocator, io));
+        const isolatedTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(isolatedTmp);
+        try std.testing.expectEqualStrings("C:\\isolated\\test\\tmp", isolatedTmp);
 
         try environ_map.put("PHOTOSPHERE_TMP_DIR", "relative\\dir");
         const expected = try std.mem.concat(allocator, u8, &.{ currentPath, "\\relative\\dir\\tmp" });
-        try std.testing.expectEqualStrings(expected, try fs.getProcessTmpDir(allocator, io));
+        defer allocator.free(expected);
+        const relativeTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(relativeTmp);
+        try std.testing.expectEqualStrings(expected, relativeTmp);
     }
     else {
         try environ_map.put("TMPDIR", "/custom/tmp/");
-        try std.testing.expectEqualStrings("/custom/tmp", try fs.getProcessTmpDir(allocator, io));
+        const customTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(customTmp);
+        try std.testing.expectEqualStrings("/custom/tmp", customTmp);
 
         _ = environ_map.swapRemove("TMPDIR");
-        try std.testing.expectEqualStrings("/tmp", try fs.getProcessTmpDir(allocator, io));
+        const systemTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(systemTmp);
+        try std.testing.expectEqualStrings("/tmp", systemTmp);
 
         try environ_map.put("PHOTOSPHERE_TMP_DIR", "/isolated/test");
-        try std.testing.expectEqualStrings("/isolated/test/tmp", try fs.getProcessTmpDir(allocator, io));
+        const isolatedTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(isolatedTmp);
+        try std.testing.expectEqualStrings("/isolated/test/tmp", isolatedTmp);
 
         try environ_map.put("PHOTOSPHERE_TMP_DIR", "relative/dir");
         const expected = try std.fs.path.join(allocator, &.{ currentPath, "relative", "dir", "tmp" });
-        try std.testing.expectEqualStrings(expected, try fs.getProcessTmpDir(allocator, io));
+        defer allocator.free(expected);
+        const relativeTmp = try fs.getProcessTmpDir(allocator, io);
+        defer allocator.free(relativeTmp);
+        try std.testing.expectEqualStrings(expected, relativeTmp);
     }
 }
 
 test "osTmpDir follows the os.tmpdir() rules of the platform" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     if (builtin.os.tag == .windows) {
         try environ_map.put("SystemRoot", "C:\\Windows");
-        try std.testing.expectEqualStrings("C:\\Windows\\temp", try fs.osTmpDir(allocator));
+        const systemRootTmp = try fs.osTmpDir(allocator);
+        defer allocator.free(systemRootTmp);
+        try std.testing.expectEqualStrings("C:\\Windows\\temp", systemRootTmp);
         try environ_map.put("TMP", "D:\\tmp\\");
         try std.testing.expectEqualStrings("D:\\tmp", try fs.osTmpDir(allocator));
         try environ_map.put("TEMP", "E:\\");
@@ -311,6 +413,7 @@ test "osTmpDir follows the os.tmpdir() rules of the platform" {
 //
 fn tempFilePathInOwnDir(allocator: std.mem.Allocator, io: std.Io, suffix: []const u8) ![]const u8 {
     const dirPath = try tempFilePath(allocator, io, "dir");
+    defer allocator.free(dirPath);
     try fs.ensureDir(io, dirPath);
     return std.fs.path.join(allocator, &.{ dirPath, suffix });
 }
@@ -330,9 +433,7 @@ const WriteOrder = struct {
 fn outputFileTask(orders: *MessageQueue) void {
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
-    var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena_state.deinit();
-    const allocator = arena_state.allocator();
+    const allocator = std.testing.allocator;
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
@@ -340,17 +441,17 @@ fn outputFileTask(orders: *MessageQueue) void {
     const order = thread_messages.take(WriteOrder, orders, io, allocator) catch |err| {
         std.debug.panic("The writer got no order: {s}", .{@errorName(err)});
     };
-    fs.outputFile(allocator, io, order.filePath, order.content) catch |err| {
+    defer order.deinit();
+    fs.outputFile(allocator, io, order.value.filePath, order.value.content) catch |err| {
         std.debug.panic("outputFile failed: {s}", .{@errorName(err)});
     };
 }
 
 test "concurrent writes to the same file never leave a torn result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "atomic-concurrent.txt");
+    defer allocator.free(filePath);
 
     // Each writer emits content of a different length so a byte-level interleave
     // would produce a mix that matches none of the inputs. Distinct lengths make
@@ -359,10 +460,14 @@ test "concurrent writes to the same file never leave a torn result" {
     var orders: [20]MessageQueue = undefined;
     for (&contents, &orders, 0..) |*content, *queue, index| {
         const padding = try allocator.alloc(u8, index);
+        defer allocator.free(padding);
         @memset(padding, 'x');
         content.* = try std.fmt.allocPrint(allocator, "value-{d}-{s}", .{ index, padding });
         queue.* = MessageQueue.init();
     }
+    defer for (contents) |content| {
+        allocator.free(content);
+    };
     defer {
         for (&orders) |*queue| {
             queue.deinit();
@@ -382,6 +487,7 @@ test "concurrent writes to the same file never leave a torn result" {
     }
 
     const finalContent = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(finalContent);
 
     // The file must equal exactly one of the complete writes, never a fragment or a blend.
     var matched = false;
@@ -396,11 +502,10 @@ test "concurrent writes to the same file never leave a torn result" {
 }
 
 test "leaves no temporary files behind after writing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "atomic-cleanup.txt");
+    defer allocator.free(filePath);
 
     try fs.outputFile(allocator, io, filePath, "done");
 
@@ -408,6 +513,7 @@ test "leaves no temporary files behind after writing" {
     defer dir.close(io);
     const baseName = std.fs.path.basename(filePath);
     const tempPrefix = try std.mem.concat(allocator, u8, &.{ baseName, ".tmp-" });
+    defer allocator.free(tempPrefix);
     var leftoverTempFiles: usize = 0;
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
@@ -498,6 +604,7 @@ const AppendMutator = struct {
                 // Grow the file each attempt to a size that always differs from the current file,
                 // so the pre-move check always sees a conflict regardless of timestamp resolution.
                 const grown = try allocator.alloc(u8, self.external + 4);
+                defer allocator.free(grown);
                 @memset(grown, 'y');
                 try std.Io.Dir.cwd().writeFile(self.io, .{
                     .sub_path = externalPath,
@@ -511,11 +618,10 @@ const AppendMutator = struct {
 };
 
 test "uses the fallback, applies the mutator, and serializes the result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-generic.txt");
+    defer allocator.free(filePath);
 
     // Identity parse/serialize so the test exercises the core loop independent of any format.
     var mutator: AppendMutator = .{
@@ -527,17 +633,17 @@ test "uses the fallback, applies the mutator, and serializes the result" {
     try fs.updateFileOptimistic([]const u8, allocator, io, filePath, "seed", &mutator, IdentityParse{}, IdentitySerialize{}, 3);
 
     const content = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(content);
     try std.testing.expectEqualStrings("seed-mutated", content);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateFileOptimistic reloads and re-applies the mutator when the file changed under it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-generic-retry.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "base");
 
     var mutator: AppendMutator = .{
@@ -549,17 +655,17 @@ test "updateFileOptimistic reloads and re-applies the mutator when the file chan
     try fs.updateFileOptimistic([]const u8, allocator, io, filePath, "", &mutator, IdentityParse{}, IdentitySerialize{}, 3);
 
     const content = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(content);
     try std.testing.expectEqualStrings("changed-by-other!", content);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateFileOptimistic throws after the configured retries when the file keeps changing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-generic-exhaust.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "x");
 
     var mutator: AppendMutator = .{
@@ -600,27 +706,30 @@ const RawMutator = struct {
     //
     pub fn run(self: *RawMutator, allocator: std.mem.Allocator, current: ?[]const u8) ![]const u8 {
         self.called = true;
-        self.receivedCurrent = current;
+        // Keep a copy, because the update frees the bytes it read once the attempt is done.
+        if (self.receivedCurrent) |previous| {
+            allocator.free(previous);
+        }
+        self.receivedCurrent = if (current) |bytes| try allocator.dupe(u8, bytes) else null;
         if (self.result) |result| {
-            return result;
+            return try allocator.dupe(u8, result);
         }
         return self.external.run(allocator, current orelse "");
     }
 };
 
 test "passes undefined for a missing file and writes the mutator result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-create.bin");
+    defer allocator.free(filePath);
 
     // Bytes that are not valid utf8, proving the raw path never decodes the content.
     const newBytes = [_]u8{ 0x00, 0xff, 0xfe, 0x01 };
     var mutator: RawMutator = .{
         .result = &newBytes,
         .suffix = "",
-        .receivedCurrent = "not called",
+        .receivedCurrent = null,
         .external = .{
             .suffix = "",
             .externalWriteFile = null,
@@ -633,17 +742,17 @@ test "passes undefined for a missing file and writes the mutator result" {
     try std.testing.expect(mutator.called);
     try std.testing.expect(mutator.receivedCurrent == null);
     const written = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqualSlices(u8, &newBytes, written);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "passes the existing bytes to the mutator and publishes its result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-update.bin");
+    defer allocator.free(filePath);
     const originalBytes = [_]u8{ 0x10, 0x20, 0x30 };
     try fs.outputFile(allocator, io, filePath, &originalBytes);
 
@@ -659,19 +768,20 @@ test "passes the existing bytes to the mutator and publishes its result" {
     };
     try fs.updateFileRawOptimistic(allocator, io, filePath, &mutator, 3);
 
+    defer allocator.free(mutator.receivedCurrent.?);
     try std.testing.expectEqualSlices(u8, &originalBytes, mutator.receivedCurrent.?);
     const written = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqualSlices(u8, &.{ 0x10, 0x20, 0x30, 0x40 }, written);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateFileRawOptimistic reloads and re-applies the mutator when the file changed under it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-retry.bin");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "base");
 
     var mutator: RawMutator = .{
@@ -684,20 +794,21 @@ test "updateFileRawOptimistic reloads and re-applies the mutator when the file c
             .io = io,
         },
     };
+    defer if (mutator.receivedCurrent) |bytes| allocator.free(bytes);
     try fs.updateFileRawOptimistic(allocator, io, filePath, &mutator, 3);
 
     const written = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings("changed-by-other!", written);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateFileRawOptimistic throws after the configured retries when the file keeps changing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-exhaust.bin");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "x");
 
     var mutator: RawMutator = .{
@@ -710,27 +821,30 @@ test "updateFileRawOptimistic throws after the configured retries when the file 
             .io = io,
         },
     };
+    defer if (mutator.receivedCurrent) |bytes| allocator.free(bytes);
     try std.testing.expectError(error.Thrown, fs.updateFileRawOptimistic(allocator, io, filePath, &mutator, 2));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "kept changing") != null);
 
     // The lock is released on the way out.
     const lockPath = try std.mem.concat(allocator, u8, &.{ filePath, ".lock" });
+    defer allocator.free(lockPath);
     try std.testing.expect(!fs.pathExists(io, lockPath));
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "throws a failure that is not contention straight away, without retrying" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Renaming onto a path held by a non-empty directory fails for a reason that has nothing to
     // do with anything holding the file, so it must come back at once rather than being tried ten
     // times over a second. The elapsed time is what tells those apart.
     const occupiedPath = try tempFilePathInOwnDir(allocator, io, "occupied");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ occupiedPath, "child.txt" }), "in the way");
+    defer allocator.free(occupiedPath);
+    const childPath = try std.fs.path.join(allocator, &.{ occupiedPath, "child.txt" });
+    defer allocator.free(childPath);
+    try fs.outputFile(allocator, io, childPath, "in the way");
 
     const startedAt = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     try std.testing.expect(std.meta.isError(fs.outputFile(allocator, io, occupiedPath, "replacement")));
@@ -740,32 +854,34 @@ test "throws a failure that is not contention straight away, without retrying" {
 }
 
 test "still writes normally when nothing refuses" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "rename-ok.txt");
+    defer allocator.free(filePath);
 
     try fs.outputFile(allocator, io, filePath, "written");
 
     const content = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(content);
     try std.testing.expectEqualStrings("written", content);
 
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "getConfigDir is .config/photosphere under the home directory on desktop and the CLI" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     const home_variable = if (builtin.os.tag == .windows) "USERPROFILE" else "HOME";
     try environ_map.put(home_variable, "/some-home");
 
     const expected = try node_utils.path.join(allocator, &.{ "/some-home", ".config", "photosphere" });
-    try std.testing.expectEqualStrings(expected, try fs.getConfigDir(allocator));
+    defer allocator.free(expected);
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    try std.testing.expectEqualStrings(expected, configDir);
 }
 
 //
@@ -777,9 +893,8 @@ fn passwdHome() []const u8 {
 }
 
 test "osHomedir falls back to the passwd entry when HOME is unset or empty, as Bun's os.homedir does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
@@ -797,83 +912,87 @@ test "osHomedir falls back to the passwd entry when HOME is unset or empty, as B
 }
 
 test "getConfigDir is the storage sandbox root when there is no home directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     // Only Windows goes without a home directory when its variable is unset: elsewhere the passwd entry gives one.
     if (builtin.os.tag == .windows) {
-        try std.testing.expectEqualStrings(".", try fs.getConfigDir(allocator));
+        const configDir = try fs.getConfigDir(allocator);
+        defer allocator.free(configDir);
+        try std.testing.expectEqualStrings(".", configDir);
     }
     else {
         const expected = try node_utils.path.join(allocator, &.{ passwdHome(), ".config", "photosphere" });
-        try std.testing.expectEqualStrings(expected, try fs.getConfigDir(allocator));
+        defer allocator.free(expected);
+        const configDir = try fs.getConfigDir(allocator);
+        defer allocator.free(configDir);
+        try std.testing.expectEqualStrings(expected, configDir);
     }
 }
 
 test "getConfigDir uses PHOTOSPHERE_CONFIG_DIR when it is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     const home_variable = if (builtin.os.tag == .windows) "USERPROFILE" else "HOME";
     try environ_map.put(home_variable, "/some-home");
     try environ_map.put("PHOTOSPHERE_CONFIG_DIR", "/chosen-config");
 
-    try std.testing.expectEqualStrings("/chosen-config", try fs.getConfigDir(allocator));
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    try std.testing.expectEqualStrings("/chosen-config", configDir);
 }
 
 test "getConfigDir uses the override on a device too, where there is no home directory to fall back on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("PHOTOSPHERE_CONFIG_DIR", "/chosen-config");
 
-    try std.testing.expectEqualStrings("/chosen-config", try fs.getConfigDir(allocator));
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    try std.testing.expectEqualStrings("/chosen-config", configDir);
 }
 
 test "a file that does not exist reads as undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Absence is not an error, unlike readToml: the config file does not exist until something
     // writes it, and a caller that had to check first would be checking then reading, which a
     // concurrent writer can arrive between.
     const filePath = try tempFilePath(allocator, io, "missing.yaml");
+    defer allocator.free(filePath);
 
     try std.testing.expect(try fs.readYaml(allocator, io, filePath) == null);
 }
 
 test "a file reads back as the object it holds" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "round-trip.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "name: test\ncount: 42\nflag: true\nnested:\n  list:\n    - a\n    - b\n");
 
-    const result = (try fs.readYaml(allocator, io, filePath)).?;
+    var result = (try fs.readYaml(allocator, io, filePath)).?;
+    defer node_utils.yaml.deinit(allocator, &result);
 
-    try std.testing.expectEqualStrings("{\"name\":\"test\",\"count\":42,\"flag\":true,\"nested\":{\"list\":[\"a\",\"b\"]}}", try std.json.Stringify.valueAlloc(allocator, result, .{}));
+    try expectJsonText(allocator, result, "{\"name\":\"test\",\"count\":42,\"flag\":true,\"nested\":{\"list\":[\"a\",\"b\"]}}");
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "writeYaml creates parent directories if missing and the object reads back" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "write-yaml-subdir/nested.yaml");
+    defer allocator.free(filePath);
     var object: std.json.ObjectMap = .empty;
     try object.put(allocator, "name", .{
         .string = "test",
@@ -881,22 +1000,25 @@ test "writeYaml creates parent directories if missing and the object reads back"
     try object.put(allocator, "count", .{
         .integer = 42,
     });
+    defer freeBuiltValue(allocator, .{
+        .object = object,
+    });
 
     try fs.writeYaml(allocator, io, filePath, .{
         .object = object,
     });
-    const result = (try fs.readYaml(allocator, io, filePath)).?;
+    var result = (try fs.readYaml(allocator, io, filePath)).?;
+    defer node_utils.yaml.deinit(allocator, &result);
 
-    try std.testing.expectEqualStrings("{\"name\":\"test\",\"count\":42}", try std.json.Stringify.valueAlloc(allocator, result, .{}));
+    try expectJsonText(allocator, result, "{\"name\":\"test\",\"count\":42}");
     try std.Io.Dir.cwd().deleteTree(io, std.fs.path.dirname(filePath).?);
 }
 
 test "an empty file reads as undefined rather than as an empty object" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "empty.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "");
 
     try std.testing.expect(try fs.readYaml(allocator, io, filePath) == null);
@@ -904,14 +1026,13 @@ test "an empty file reads as undefined rather than as an empty object" {
 }
 
 test "a read that fails for a reason other than a missing file is not reported as not configured" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Only ENOENT means "not configured". The error a directory gives is the platform's own (EISDIR on
     // Unix, a refusal on Windows), so this asserts that a failure is a failure and not a null result.
     const dirPath = try tempFilePath(allocator, io, "a-directory");
+    defer allocator.free(dirPath);
     try fs.ensureDir(io, dirPath);
 
     if (fs.readYaml(allocator, io, dirPath)) |document| {
@@ -923,14 +1044,13 @@ test "a read that fails for a reason other than a missing file is not reported a
 }
 
 test "text that is not YAML throws rather than reading as nothing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A caller that wants the defaults for an unreadable file decides that for itself. Returning
     // undefined here would make "there is no file" and "the file is broken" indistinguishable.
     const filePath = try tempFilePath(allocator, io, "broken.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "a:\n  b: 1\n   c: [");
 
     try std.testing.expectError(error.Thrown, fs.readYaml(allocator, io, filePath));
@@ -957,6 +1077,19 @@ const CountMutator = struct {
     // Used to write the file.
     io: std.Io,
 
+    // The value the last run returned, which the test frees once the update is done with it.
+    returned: ?std.json.Value = null,
+
+    //
+    // Frees the value the last run returned.
+    //
+    fn freeReturned(self: *CountMutator, allocator: std.mem.Allocator) void {
+        if (self.returned) |value| {
+            freeBuiltValue(allocator, value);
+            self.returned = null;
+        }
+    }
+
     //
     // Returns `{ count: current.count + amount }`.
     //
@@ -966,6 +1099,7 @@ const CountMutator = struct {
                 self.external += 1;
                 var text: std.ArrayList(u8) = .empty;
                 try text.print(allocator, "count: {d}\n", .{if (self.injectOnce) 99 else self.external});
+                defer text.deinit(allocator);
                 var padIndex: usize = 0;
                 while (!self.injectOnce and padIndex < self.external) {
                     try text.appendSlice(allocator, "# pad\n");
@@ -974,9 +1108,11 @@ const CountMutator = struct {
                 try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = externalPath, .data = text.items });
             }
         }
+        self.freeReturned(allocator);
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "count", .{ .integer = current.object.get("count").?.integer + self.amount });
-        return .{ .object = object };
+        self.returned = .{ .object = object };
+        return self.returned.?;
     }
 };
 
@@ -993,65 +1129,75 @@ fn countDocument(allocator: std.mem.Allocator, value: i64) !std.json.Value {
 // Reads the count of a YAML file.
 //
 fn readCount(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !i64 {
-    return (try fs.readYaml(allocator, io, filePath)).?.object.get("count").?.integer;
+    var value = (try fs.readYaml(allocator, io, filePath)).?;
+    defer node_utils.yaml.deinit(allocator, &value);
+    return value.object.get("count").?.integer;
 }
 
 test "uses the fallback and writes when the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-yaml-new.yaml");
+    defer allocator.free(filePath);
 
     var mutator: CountMutator = .{ .amount = 5, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateYaml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateYaml(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 5), try readCount(allocator, io, filePath));
-    try std.testing.expectEqualStrings("count: 5\n", try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited));
+    try expectFileContents(allocator, io, filePath, "count: 5\n");
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "reads existing contents and applies the mutator" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-yaml-existing.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "count: 10\n");
 
     var mutator: CountMutator = .{ .amount = 1, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateYaml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateYaml(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 11), try readCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "uses the fallback when the file is there but empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-yaml-empty.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "");
 
     var mutator: CountMutator = .{ .amount = 1, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateYaml(allocator, io, filePath, try countDocument(allocator, 7), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 7);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateYaml(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 8), try readCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateYaml reloads and re-applies the mutator when the file changed under it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-yaml-retry.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "count: 0\n");
 
     // Simulate a concurrent writer changing the file after our read but before the pre-move check.
     var mutator: CountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = true, .io = io };
-    try fs.updateYaml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateYaml(allocator, io, filePath, fallback, &mutator, 3);
 
     // The mutator ran twice: once on the stale read (discarded), once on the reloaded value 99 -> 100.
     try std.testing.expectEqual(@as(i64, 100), try readCount(allocator, io, filePath));
@@ -1059,17 +1205,19 @@ test "updateYaml reloads and re-applies the mutator when the file changed under 
 }
 
 test "updateYaml throws after the configured retries when the file keeps changing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-yaml-exhaust.yaml");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "count: 0\n");
 
     // Change the file under every attempt (growing its size) so the pre-move check always
     // sees a conflict regardless of mtime resolution.
     var mutator: CountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = false, .io = io };
-    try std.testing.expectError(error.Thrown, fs.updateYaml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 2));
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try std.testing.expectError(error.Thrown, fs.updateYaml(allocator, io, filePath, fallback, &mutator, 2));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "kept changing") != null);
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
@@ -1094,6 +1242,19 @@ const TomlCountMutator = struct {
     // Used to write the file.
     io: std.Io,
 
+    // The value the last run returned, which the test frees once the update is done with it.
+    returned: ?std.json.Value = null,
+
+    //
+    // Frees the value the last run returned.
+    //
+    fn freeReturned(self: *TomlCountMutator, allocator: std.mem.Allocator) void {
+        if (self.returned) |value| {
+            freeBuiltValue(allocator, value);
+            self.returned = null;
+        }
+    }
+
     //
     // Returns `{ count: current.count + amount }`.
     //
@@ -1103,6 +1264,7 @@ const TomlCountMutator = struct {
                 self.external += 1;
                 var text: std.ArrayList(u8) = .empty;
                 try text.print(allocator, "count = {d}\n", .{if (self.injectOnce) 99 else self.external});
+                defer text.deinit(allocator);
                 var padIndex: usize = 0;
                 while (!self.injectOnce and padIndex < self.external) {
                     try text.appendSlice(allocator, "# pad\n");
@@ -1111,9 +1273,11 @@ const TomlCountMutator = struct {
                 try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = externalPath, .data = text.items });
             }
         }
+        self.freeReturned(allocator);
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "count", .{ .integer = current.object.get("count").?.integer + self.amount });
-        return .{ .object = object };
+        self.returned = .{ .object = object };
+        return self.returned.?;
     }
 };
 
@@ -1121,49 +1285,61 @@ const TomlCountMutator = struct {
 // Reads the count of a TOML file.
 //
 fn readTomlCount(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !i64 {
-    return (try fs.readToml(allocator, io, filePath)).object.get("count").?.integer;
+    var value = try fs.readToml(allocator, io, filePath);
+    defer node_utils.toml.deinit(allocator, &value);
+    return value.object.get("count").?.integer;
 }
 
 test "updateToml uses the fallback and writes when the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-toml-new.toml");
+    defer allocator.free(filePath);
 
     var mutator: TomlCountMutator = .{ .amount = 5, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateToml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateToml(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 5), try readTomlCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateToml reads existing contents and applies the mutator" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-toml-existing.toml");
-    try fs.writeToml(allocator, io, filePath, try countDocument(allocator, 10));
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 10);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeToml(allocator, io, filePath, writtenDocument);
 
     var mutator: TomlCountMutator = .{ .amount = 1, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateToml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateToml(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 11), try readTomlCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateToml reloads and re-applies the mutator when the file changed under it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-toml-retry.toml");
-    try fs.writeToml(allocator, io, filePath, try countDocument(allocator, 0));
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeToml(allocator, io, filePath, writtenDocument);
 
     // Simulate a concurrent writer changing the file after our read but before the pre-move check.
     var mutator: TomlCountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = true, .io = io };
-    try fs.updateToml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateToml(allocator, io, filePath, fallback, &mutator, 3);
 
     // The mutator ran twice: once on the stale read (discarded), once on the reloaded value 99 -> 100.
     try std.testing.expectEqual(@as(i64, 100), try readTomlCount(allocator, io, filePath));
@@ -1171,17 +1347,21 @@ test "updateToml reloads and re-applies the mutator when the file changed under 
 }
 
 test "updateToml throws after the configured retries when the file keeps changing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-toml-exhaust.toml");
-    try fs.writeToml(allocator, io, filePath, try countDocument(allocator, 0));
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeToml(allocator, io, filePath, writtenDocument);
 
     // Change the file under every attempt (growing its size) so the pre-move check always
     // sees a conflict regardless of mtime resolution.
     var mutator: TomlCountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = false, .io = io };
-    try std.testing.expectError(error.Thrown, fs.updateToml(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 2));
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try std.testing.expectError(error.Thrown, fs.updateToml(allocator, io, filePath, fallback, &mutator, 2));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "kept changing") != null);
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
@@ -1199,44 +1379,41 @@ test "getCacheDir is ~/.cache/photosphere on Linux" {
     if (builtin.os.tag == .macos or builtin.os.tag == .windows) {
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
-    try std.testing.expectEqualStrings("/some-home/.cache/photosphere", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "/some-home/.cache/photosphere");
 }
 
 test "getCacheDir follows XDG_CACHE_HOME on Linux, which is what says where caches go there" {
     if (builtin.os.tag == .macos or builtin.os.tag == .windows) {
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("XDG_CACHE_HOME", "/xdg-cache");
 
-    try std.testing.expectEqualStrings("/xdg-cache/photosphere", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "/xdg-cache/photosphere");
 }
 
 test "getCacheDir ignores an XDG_CACHE_HOME that is set but empty, which means the same as unset" {
     if (builtin.os.tag == .macos or builtin.os.tag == .windows) {
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("XDG_CACHE_HOME", "");
 
-    try std.testing.expectEqualStrings("/some-home/.cache/photosphere", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "/some-home/.cache/photosphere");
 }
 
 test "getCacheDir is ~/Library/Caches/photosphere on macOS" {
@@ -1244,14 +1421,13 @@ test "getCacheDir is ~/Library/Caches/photosphere on macOS" {
         // getCacheDir answers for the platform it was built for, so the macOS location can only be checked on macOS.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
-    try std.testing.expectEqualStrings("/some-home/Library/Caches/photosphere", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "/some-home/Library/Caches/photosphere");
 }
 
 test "getCacheDir ignores XDG_CACHE_HOME on macOS, which has a location of its own" {
@@ -1259,15 +1435,14 @@ test "getCacheDir ignores XDG_CACHE_HOME on macOS, which has a location of its o
         // getCacheDir answers for the platform it was built for, so the macOS location can only be checked on macOS.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("XDG_CACHE_HOME", "/xdg-cache");
 
-    try std.testing.expectEqualStrings("/some-home/Library/Caches/photosphere", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "/some-home/Library/Caches/photosphere");
 }
 
 test "getCacheDir is under LOCALAPPDATA on Windows" {
@@ -1275,15 +1450,14 @@ test "getCacheDir is under LOCALAPPDATA on Windows" {
         // getCacheDir answers for the platform it was built for, so the Windows location can only be checked on Windows.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("LOCALAPPDATA", "C:\\AppDataLocal");
 
-    try std.testing.expectEqualStrings("C:\\AppDataLocal\\photosphere\\cache", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "C:\\AppDataLocal\\photosphere\\cache");
 }
 
 test "getCacheDir falls back to AppData/Local on Windows when LOCALAPPDATA is not set" {
@@ -1291,63 +1465,64 @@ test "getCacheDir falls back to AppData/Local on Windows when LOCALAPPDATA is no
         // getCacheDir answers for the platform it was built for, so the Windows location can only be checked on Windows.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
-    try std.testing.expectEqualStrings("\\some-home\\AppData\\Local\\photosphere\\cache", try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, "\\some-home\\AppData\\Local\\photosphere\\cache");
 }
 
 test "getCacheDir is the storage sandbox root when there is no home directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     // Only Windows goes without a home directory when its variable is unset: elsewhere the passwd entry gives one.
     if (builtin.os.tag == .windows) {
-        try std.testing.expectEqualStrings(".", try fs.getCacheDir(allocator));
+        try expectCacheDir(allocator, ".");
     }
     else if (builtin.os.tag == .macos) {
         const expected = try node_utils.path.join(allocator, &.{ passwdHome(), "Library", "Caches", "photosphere" });
-        try std.testing.expectEqualStrings(expected, try fs.getCacheDir(allocator));
+        defer allocator.free(expected);
+        try expectCacheDir(allocator, expected);
     }
     else {
         const expected = try node_utils.path.join(allocator, &.{ passwdHome(), ".cache", "photosphere" });
-        try std.testing.expectEqualStrings(expected, try fs.getCacheDir(allocator));
+        defer allocator.free(expected);
+        try expectCacheDir(allocator, expected);
     }
 }
 
 test "getCacheDir uses PHOTOSPHERE_CACHE_DIR when it is set, on every platform" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("PHOTOSPHERE_CACHE_DIR", "/chosen-cache");
 
-    try std.testing.expectEqualStrings("/chosen-cache", try fs.getCacheDir(allocator));
+    const cacheDir = try fs.getCacheDir(allocator);
+    defer allocator.free(cacheDir);
+    try std.testing.expectEqualStrings("/chosen-cache", cacheDir);
 }
 
 test "an empty override is the same as an unset one, which is how an environment variable is read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     // An empty PHOTOSPHERE_CONFIG_DIR falls back to the home directory rather than naming the empty path.
     try environ_map.put("PHOTOSPHERE_CONFIG_DIR", "");
     const expected_config = try node_utils.path.join(allocator, &.{ "/some-home", ".config", "photosphere" });
-    try std.testing.expectEqualStrings(expected_config, try fs.getConfigDir(allocator));
+    defer allocator.free(expected_config);
+    try expectConfigDir(allocator, expected_config);
 
     // An empty PHOTOSPHERE_TMP_DIR falls back to the system temp directory rather than resolving to cwd/tmp.
     // os.tmpdir() reads TEMP then TMP, and falls back to %SystemRoot%\temp when neither is set, so the
@@ -1358,7 +1533,9 @@ test "an empty override is the same as an unset one, which is how an environment
         break :blk "C:\\Windows\\temp";
     } else
         try fs.osTmpDir(allocator);
-    try std.testing.expectEqualStrings(expected_tmp, try fs.getProcessTmpDir(allocator, io));
+    const processTmpDir = try fs.getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    try std.testing.expectEqualStrings(expected_tmp, processTmpDir);
 
     // An empty PHOTOSPHERE_CACHE_DIR falls back to the platform's own cache location, not to the empty path.
     try environ_map.put("PHOTOSPHERE_CACHE_DIR", "");
@@ -1368,33 +1545,35 @@ test "an empty override is the same as an unset one, which is how an environment
         "\\some-home\\AppData\\Local\\photosphere\\cache"
     else
         "/some-home/.cache/photosphere";
-    try std.testing.expectEqualStrings(expected_cache, try fs.getCacheDir(allocator));
+    try expectCacheDir(allocator, expected_cache);
 }
 
 test "getCacheDir is not the config directory, because nothing in it is a setting" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try cacheDirEnvironment(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     try environ_map.put("PHOTOSPHERE_CONFIG_DIR", "/chosen-config");
 
-    try std.testing.expect(!std.mem.eql(u8, try fs.getCacheDir(allocator), try fs.getConfigDir(allocator)));
+    const cacheDir = try fs.getCacheDir(allocator);
+    defer allocator.free(cacheDir);
+    const configDir = try fs.getConfigDir(allocator);
+    defer allocator.free(configDir);
+    try std.testing.expect(!std.mem.eql(u8, cacheDir, configDir));
 }
 
 test "readFileHead reads the first bytes of a file, or the whole file when it is shorter" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "head.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "0123456789");
 
-    try std.testing.expectEqualStrings("0123", try fs.readFileHead(allocator, io, filePath, 4));
-    try std.testing.expectEqualStrings("0123456789", try fs.readFileHead(allocator, io, filePath, 10));
-    try std.testing.expectEqualStrings("0123456789", try fs.readFileHead(allocator, io, filePath, 1000));
-    try std.testing.expectEqualStrings("", try fs.readFileHead(allocator, io, filePath, 0));
+    try expectFileHead(allocator, io, filePath, 4, "0123");
+    try expectFileHead(allocator, io, filePath, 10, "0123456789");
+    try expectFileHead(allocator, io, filePath, 1000, "0123456789");
+    try expectFileHead(allocator, io, filePath, 0, "");
     try std.testing.expectError(error.FileNotFound, fs.readFileHead(allocator, io, "no-such-file.txt", 4));
 }
 
@@ -1428,43 +1607,45 @@ fn holdUpdateLock(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8
 }
 
 test "updateFileRawOptimistic breaks an update lock older than the stale limit" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-stale-lock.bin");
+    defer allocator.free(filePath);
 
     // A lock left behind a minute ago by a process that died holding it.
     const lockPath = try holdUpdateLock(allocator, io, filePath, 60_000);
+    defer allocator.free(lockPath);
     var mutator: RawMutator = .{
         .result = "published",
         .suffix = "",
         .external = .{ .suffix = "", .externalWriteFile = null, .injectOnce = true, .io = io },
     };
     try fs.updateFileRawOptimistic(allocator, io, filePath, &mutator, 3);
-    try std.testing.expectEqualStrings("published", try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited));
+    try expectFileContents(allocator, io, filePath, "published");
     try std.testing.expect(!fs.pathExists(io, lockPath));
 }
 
 test "updateFileRawOptimistic gives up on an update lock another process holds" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.init(std.testing.allocator);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-held-lock.bin");
+    defer allocator.free(filePath);
 
     // A lock taken just now, which is held for as long as the update waits.
     const lockPath = try holdUpdateLock(allocator, io, filePath, 0);
+    defer allocator.free(lockPath);
     var mutator: RawMutator = .{
         .result = "never",
         .suffix = "",
         .external = .{ .suffix = "", .externalWriteFile = null, .injectOnce = true, .io = io },
     };
     try std.testing.expectError(error.Thrown, fs.updateFileRawOptimistic(allocator, io, filePath, &mutator, 3));
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "Failed to update {s}: could not take the update lock after 50 attempts.", .{filePath}), utils.errors.lastErrorMessage());
+    const expected = try std.fmt.allocPrint(allocator, "Failed to update {s}: could not take the update lock after 50 attempts.", .{filePath});
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, utils.errors.lastErrorMessage());
     try std.testing.expect(!mutator.called);
     try std.testing.expect(fs.pathExists(io, lockPath));
 }
@@ -1546,11 +1727,10 @@ fn setDirectoryModified(io: std.Io, dirPath: []const u8, modified: std.Io.Timest
 }
 
 test "setDirectoryModified backdates a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePathInOwnDir(allocator, io, "backdated-directory");
+    defer allocator.free(dirPath);
     try std.Io.Dir.cwd().createDirPath(io, dirPath);
     const modifiedMs = std.Io.Timestamp.now(io, .real).toMilliseconds() - 60_000;
 
@@ -1560,14 +1740,14 @@ test "setDirectoryModified backdates a directory" {
 }
 
 test "an update lock that has gone stale but is a directory cannot be broken, and the update fails" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "optimistic-raw-directory-lock.bin");
+    defer allocator.free(filePath);
 
     // fs.rm(lockPath, { force: true }) refuses a directory (EISDIR), and so does the port.
     const lockPath = try std.mem.concat(allocator, u8, &.{ filePath, ".lock" });
+    defer allocator.free(lockPath);
     try std.Io.Dir.cwd().createDirPath(io, lockPath);
     const modified = std.Io.Timestamp.fromNanoseconds(@as(i96, std.Io.Timestamp.now(io, .real).toMilliseconds() - 60_000) * std.time.ns_per_ms);
     try setDirectoryModified(io, lockPath, modified);
@@ -1586,64 +1766,64 @@ test "an update lock that has gone stale but is a directory cannot be broken, an
 }
 
 test "readFileHead fails for a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePathInOwnDir(allocator, io, "head-of-a-directory");
+    defer allocator.free(dirPath);
     try std.Io.Dir.cwd().createDirPath(io, dirPath);
 
     try std.testing.expectError(error.IsDir, fs.readFileHead(allocator, io, dirPath, 16));
 }
 
 test "readFileHead reads only the first bytes of a longer file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "long.bin");
+    defer allocator.free(filePath);
     const contents = try allocator.alloc(u8, 1024 * 1024);
+    defer allocator.free(contents);
     for (contents, 0..) |*byte, index| {
         byte.* = @intCast(index % 251);
     }
     try fs.outputFile(allocator, io, filePath, contents);
 
     const head = try fs.readFileHead(allocator, io, filePath, 4096);
+    defer allocator.free(head);
 
     try std.testing.expectEqual(@as(usize, 4096), head.len);
     try std.testing.expectEqualSlices(u8, contents[0..4096], head);
 }
 
 test "readFileHead reads the whole of a file shorter than the count asked for" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "short.bin");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "short");
 
     const head = try fs.readFileHead(allocator, io, filePath, 4096);
+    defer allocator.free(head);
 
     try std.testing.expectEqualSlices(u8, "short", head);
 }
 
 test "readFileHead reads nothing from an empty file rather than failing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "empty.bin");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "");
 
-    try std.testing.expectEqual(@as(usize, 0), (try fs.readFileHead(allocator, io, filePath, 4096)).len);
+    const head = try fs.readFileHead(allocator, io, filePath, 4096);
+    defer allocator.free(head);
+    try std.testing.expectEqual(@as(usize, 0), head.len);
 }
 
 test "getConfigDir is the same Unix-style path on Windows, so one support answer covers every machine" {
     // getConfigDir reads the platform it was built for, so this checks the same path on whichever platform runs it.
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
     const home_variable = if (builtin.os.tag == .windows) "USERPROFILE" else "HOME";
@@ -1652,44 +1832,43 @@ test "getConfigDir is the same Unix-style path on Windows, so one support answer
     // Joined with `path.join`, because getConfigDir joins with the platform's own
     // separator. The Windows job failed here (node-utils-zig fs test "getConfigDir is the same Unix-style path on
     // Windows") expecting "/some-home/.config/photosphere" and finding "\some-home\.config\photosphere".
-    try std.testing.expectEqualStrings(try node_utils.path.join(allocator, &.{ "/some-home", ".config", "photosphere" }), try fs.getConfigDir(allocator));
+    const expected = try node_utils.path.join(allocator, &.{ "/some-home", ".config", "photosphere" });
+    defer allocator.free(expected);
+    try expectConfigDir(allocator, expected);
 }
 
 test "outputFile writes binary data" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "binary.bin");
+    defer allocator.free(filePath);
 
     try fs.outputFile(allocator, io, filePath, &.{ 0, 255, 1, 128 });
 
     const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(data);
     try std.testing.expectEqualSlices(u8, &.{ 0, 255, 1, 128 }, data);
     try fs.remove(io, std.fs.path.dirname(filePath).?);
 }
 
 test "outputFile overwrites an existing file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "file.txt");
+    defer allocator.free(filePath);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = filePath, .data = "old content" });
 
     try fs.outputFile(allocator, io, filePath, "new content");
 
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
-    try std.testing.expectEqualStrings("new content", data);
+    try expectFileContents(allocator, io, filePath, "new content");
     try fs.remove(io, std.fs.path.dirname(filePath).?);
 }
 
 test "readJson throws if the file contains invalid JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "invalid.json");
+    defer allocator.free(filePath);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = filePath, .data = "not valid json" });
 
     try std.testing.expectError(error.SyntaxError, fs.readJson(allocator, io, filePath));
@@ -1697,13 +1876,13 @@ test "readJson throws if the file contains invalid JSON" {
 }
 
 test "ensureFileDir accepts a file directly in an existing directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "existing");
+    defer allocator.free(dirPath);
     try fs.ensureDir(io, dirPath);
     const filePath = try std.fs.path.join(allocator, &.{ dirPath, "file.txt" });
+    defer allocator.free(filePath);
 
     try fs.ensureFileDir(io, filePath);
 
@@ -1712,28 +1891,29 @@ test "ensureFileDir accepts a file directly in an existing directory" {
 }
 
 test "writeJson writes an object as a JSON file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "data.json");
+    defer allocator.free(filePath);
     const data = try makeObject(allocator, &.{ "name", "value" }, &.{ .{ .string = "test" }, .{ .integer = 123 } });
+    defer freeBuiltValue(allocator, data);
 
     try fs.writeJson(allocator, io, filePath, data, .minified);
 
     try std.testing.expect(fs.pathExists(io, filePath));
-    try std.testing.expectEqualStrings("{\"name\":\"test\",\"value\":123}", try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited));
+    try expectFileContents(allocator, io, filePath, "{\"name\":\"test\",\"value\":123}");
     try fs.remove(io, std.fs.path.dirname(filePath).?);
 }
 
 test "writeJson creates parent directories" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "writejson");
+    defer allocator.free(dirPath);
     const filePath = try std.fs.path.join(allocator, &.{ dirPath, "parent", "child", "data.json" });
+    defer allocator.free(filePath);
     const data = try makeObject(allocator, &.{"name"}, &.{.{ .string = "test" }});
+    defer freeBuiltValue(allocator, data);
 
     try fs.writeJson(allocator, io, filePath, data, .minified);
 
@@ -1742,33 +1922,34 @@ test "writeJson creates parent directories" {
 }
 
 test "writeJson formats JSON with spaces" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "data.json");
+    defer allocator.free(filePath);
     const data = try makeObject(allocator, &.{"name"}, &.{.{ .string = "test" }});
+    defer freeBuiltValue(allocator, data);
 
     try fs.writeJson(allocator, io, filePath, data, .indent_2);
 
-    try std.testing.expectEqualStrings("{\n  \"name\": \"test\"\n}", try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited));
+    try expectFileContents(allocator, io, filePath, "{\n  \"name\": \"test\"\n}");
     try fs.remove(io, std.fs.path.dirname(filePath).?);
 }
 
 test "writeJson handles nested objects" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "data.json");
+    defer allocator.free(filePath);
     var numbers = std.json.Array.init(allocator);
     try numbers.appendSlice(&.{ .{ .integer = 1 }, .{ .integer = 2 }, .{ .integer = 3 } });
     const nested = try makeObject(allocator, &.{ "value", "array" }, &.{ .{ .integer = 123 }, .{ .array = numbers } });
     const data = try makeObject(allocator, &.{ "name", "nested" }, &.{ .{ .string = "test" }, nested });
+    defer freeBuiltValue(allocator, data);
 
     try fs.writeJson(allocator, io, filePath, data, .minified);
 
-    const result = try fs.readJson(allocator, io, filePath);
+    var result = try fs.readJson(allocator, io, filePath);
+    defer fs.deinitJsonValue(allocator, &result);
     try std.testing.expectEqualStrings("test", result.object.get("name").?.string);
     const readNested = result.object.get("nested").?.object;
     try std.testing.expectEqual(@as(i64, 123), readNested.get("value").?.integer);
@@ -1778,55 +1959,59 @@ test "writeJson handles nested objects" {
 }
 
 test "emptyDir creates the directory if it does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "empty-dir");
+    defer allocator.free(dirPath);
 
     try fs.emptyDir(allocator, io, dirPath);
 
     try std.testing.expect(fs.pathExists(io, dirPath));
-    try std.testing.expectEqual(@as(usize, 0), (try node_utils.node_fs.readdir(allocator, io, dirPath)).len);
+    try expectEmptyDir(allocator, io, dirPath);
     try fs.remove(io, dirPath);
 }
 
 test "emptyDir removes all files from the directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "dir");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "file1.txt" }), "test1");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "file2.txt" }), "test2");
+    defer allocator.free(dirPath);
+    const file1 = try std.fs.path.join(allocator, &.{ dirPath, "file1.txt" });
+    defer allocator.free(file1);
+    try fs.outputFile(allocator, io, file1, "test1");
+    const file2 = try std.fs.path.join(allocator, &.{ dirPath, "file2.txt" });
+    defer allocator.free(file2);
+    try fs.outputFile(allocator, io, file2, "test2");
 
     try fs.emptyDir(allocator, io, dirPath);
 
-    try std.testing.expectEqual(@as(usize, 0), (try node_utils.node_fs.readdir(allocator, io, dirPath)).len);
+    try expectEmptyDir(allocator, io, dirPath);
     try fs.remove(io, dirPath);
 }
 
 test "emptyDir removes nested directories" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "dir");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "nested", "file.txt" }), "test");
+    defer allocator.free(dirPath);
+    const nestedFile = try std.fs.path.join(allocator, &.{ dirPath, "nested", "file.txt" });
+    defer allocator.free(nestedFile);
+    try fs.outputFile(allocator, io, nestedFile, "test");
 
     try fs.emptyDir(allocator, io, dirPath);
 
-    try std.testing.expectEqual(@as(usize, 0), (try node_utils.node_fs.readdir(allocator, io, dirPath)).len);
+    try expectEmptyDir(allocator, io, dirPath);
     try fs.remove(io, dirPath);
 }
 
 test "emptyDir keeps the directory itself" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "dir");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "file.txt" }), "test");
+    defer allocator.free(dirPath);
+    const file = try std.fs.path.join(allocator, &.{ dirPath, "file.txt" });
+    defer allocator.free(file);
+    try fs.outputFile(allocator, io, file, "test");
 
     try fs.emptyDir(allocator, io, dirPath);
 
@@ -1835,49 +2020,60 @@ test "emptyDir keeps the directory itself" {
 }
 
 test "copy copies a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy");
+    defer allocator.free(dirPath);
     const srcPath = try std.fs.path.join(allocator, &.{ dirPath, "source.txt" });
+    defer allocator.free(srcPath);
     const destPath = try std.fs.path.join(allocator, &.{ dirPath, "dest.txt" });
+    defer allocator.free(destPath);
     try fs.outputFile(allocator, io, srcPath, "test content");
 
     try fs.copy(allocator, io, srcPath, destPath);
 
     try std.testing.expect(fs.pathExists(io, destPath));
-    try std.testing.expectEqualStrings("test content", try std.Io.Dir.cwd().readFileAlloc(io, destPath, allocator, .unlimited));
+    try expectFileContents(allocator, io, destPath, "test content");
     try fs.remove(io, dirPath);
 }
 
 test "copy copies a directory recursively" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy");
+    defer allocator.free(dirPath);
     const srcDir = try std.fs.path.join(allocator, &.{ dirPath, "source" });
+    defer allocator.free(srcDir);
     const destDir = try std.fs.path.join(allocator, &.{ dirPath, "dest" });
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ srcDir, "file1.txt" }), "test1");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ srcDir, "nested", "file2.txt" }), "test2");
+    defer allocator.free(destDir);
+    const srcFile1 = try std.fs.path.join(allocator, &.{ srcDir, "file1.txt" });
+    defer allocator.free(srcFile1);
+    const srcFile2 = try std.fs.path.join(allocator, &.{ srcDir, "nested", "file2.txt" });
+    defer allocator.free(srcFile2);
+    try fs.outputFile(allocator, io, srcFile1, "test1");
+    try fs.outputFile(allocator, io, srcFile2, "test2");
 
     try fs.copy(allocator, io, srcDir, destDir);
 
     try std.testing.expect(fs.pathExists(io, destDir));
-    try std.testing.expectEqualStrings("test1", try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(allocator, &.{ destDir, "file1.txt" }), allocator, .unlimited));
-    try std.testing.expectEqualStrings("test2", try std.Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(allocator, &.{ destDir, "nested", "file2.txt" }), allocator, .unlimited));
+    const destFile1 = try std.fs.path.join(allocator, &.{ destDir, "file1.txt" });
+    defer allocator.free(destFile1);
+    try expectFileContents(allocator, io, destFile1, "test1");
+    const destFile2 = try std.fs.path.join(allocator, &.{ destDir, "nested", "file2.txt" });
+    defer allocator.free(destFile2);
+    try expectFileContents(allocator, io, destFile2, "test2");
     try fs.remove(io, dirPath);
 }
 
 test "copy creates parent directories for the destination" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy");
+    defer allocator.free(dirPath);
     const srcPath = try std.fs.path.join(allocator, &.{ dirPath, "source.txt" });
+    defer allocator.free(srcPath);
     const destPath = try std.fs.path.join(allocator, &.{ dirPath, "parent", "child", "dest.txt" });
+    defer allocator.free(destPath);
     try fs.outputFile(allocator, io, srcPath, "test");
 
     try fs.copy(allocator, io, srcPath, destPath);
@@ -1887,28 +2083,28 @@ test "copy creates parent directories for the destination" {
 }
 
 test "copy overwrites an existing file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy");
+    defer allocator.free(dirPath);
     const srcPath = try std.fs.path.join(allocator, &.{ dirPath, "source.txt" });
+    defer allocator.free(srcPath);
     const destPath = try std.fs.path.join(allocator, &.{ dirPath, "dest.txt" });
+    defer allocator.free(destPath);
     try fs.outputFile(allocator, io, srcPath, "new content");
     try fs.outputFile(allocator, io, destPath, "old content");
 
     try fs.copy(allocator, io, srcPath, destPath);
 
-    try std.testing.expectEqualStrings("new content", try std.Io.Dir.cwd().readFileAlloc(io, destPath, allocator, .unlimited));
+    try expectFileContents(allocator, io, destPath, "new content");
     try fs.remove(io, dirPath);
 }
 
 test "ensureDirSync creates a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "sync-dir");
+    defer allocator.free(dirPath);
 
     try fs.ensureDirSync(io, dirPath);
 
@@ -1918,12 +2114,12 @@ test "ensureDirSync creates a directory" {
 }
 
 test "ensureDirSync creates nested directories recursively" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "sync");
+    defer allocator.free(dirPath);
     const nestedPath = try std.fs.path.join(allocator, &.{ dirPath, "nested", "deep", "sync-dir" });
+    defer allocator.free(nestedPath);
 
     try fs.ensureDirSync(io, nestedPath);
 
@@ -1932,11 +2128,10 @@ test "ensureDirSync creates nested directories recursively" {
 }
 
 test "ensureDirSync does not throw if the directory already exists" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "existing-sync-dir");
+    defer allocator.free(dirPath);
     try fs.ensureDirSync(io, dirPath);
 
     try fs.ensureDirSync(io, dirPath);
@@ -1945,11 +2140,10 @@ test "ensureDirSync does not throw if the directory already exists" {
 }
 
 test "ensureDirSync throws if the path exists as a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "file.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "test");
 
     try std.testing.expectError(error.Thrown, fs.ensureDirSync(io, filePath));
@@ -1958,11 +2152,10 @@ test "ensureDirSync throws if the path exists as a file" {
 }
 
 test "removeSync removes a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "file.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "test");
 
     try fs.removeSync(io, filePath);
@@ -1971,12 +2164,13 @@ test "removeSync removes a file" {
 }
 
 test "removeSync removes a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "dir");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ dirPath, "file.txt" }), "test");
+    defer allocator.free(dirPath);
+    const file = try std.fs.path.join(allocator, &.{ dirPath, "file.txt" });
+    defer allocator.free(file);
+    try fs.outputFile(allocator, io, file, "test");
 
     try fs.removeSync(io, dirPath);
 
@@ -1984,58 +2178,68 @@ test "removeSync removes a directory" {
 }
 
 test "removeSync does not throw if the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePath(allocator, io, "non-existent.txt");
+    defer allocator.free(filePath);
 
     try fs.removeSync(io, filePath);
 }
 
 test "copySync copies a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy-sync");
+    defer allocator.free(dirPath);
     const srcPath = try std.fs.path.join(allocator, &.{ dirPath, "source.txt" });
+    defer allocator.free(srcPath);
     const destPath = try std.fs.path.join(allocator, &.{ dirPath, "dest.txt" });
+    defer allocator.free(destPath);
     try fs.outputFile(allocator, io, srcPath, "test content");
 
     try fs.copySync(allocator, io, srcPath, destPath);
 
-    try std.testing.expectEqualStrings("test content", try std.Io.Dir.cwd().readFileAlloc(io, destPath, allocator, .unlimited));
+    try expectFileContents(allocator, io, destPath, "test content");
     try fs.remove(io, dirPath);
 }
 
 test "copySync copies a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy-sync");
+    defer allocator.free(dirPath);
     const srcDir = try std.fs.path.join(allocator, &.{ dirPath, "source" });
+    defer allocator.free(srcDir);
     const destDir = try std.fs.path.join(allocator, &.{ dirPath, "dest" });
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ srcDir, "file1.txt" }), "test1");
-    try fs.outputFile(allocator, io, try std.fs.path.join(allocator, &.{ srcDir, "nested", "file2.txt" }), "test2");
+    defer allocator.free(destDir);
+    const srcFile1 = try std.fs.path.join(allocator, &.{ srcDir, "file1.txt" });
+    defer allocator.free(srcFile1);
+    const srcFile2 = try std.fs.path.join(allocator, &.{ srcDir, "nested", "file2.txt" });
+    defer allocator.free(srcFile2);
+    try fs.outputFile(allocator, io, srcFile1, "test1");
+    try fs.outputFile(allocator, io, srcFile2, "test2");
 
     try fs.copySync(allocator, io, srcDir, destDir);
 
     try std.testing.expect(fs.pathExists(io, destDir));
-    try std.testing.expect(fs.pathExists(io, try std.fs.path.join(allocator, &.{ destDir, "file1.txt" })));
-    try std.testing.expect(fs.pathExists(io, try std.fs.path.join(allocator, &.{ destDir, "nested", "file2.txt" })));
+    const destFile1 = try std.fs.path.join(allocator, &.{ destDir, "file1.txt" });
+    defer allocator.free(destFile1);
+    try std.testing.expect(fs.pathExists(io, destFile1));
+    const destFile2 = try std.fs.path.join(allocator, &.{ destDir, "nested", "file2.txt" });
+    defer allocator.free(destFile2);
+    try std.testing.expect(fs.pathExists(io, destFile2));
     try fs.remove(io, dirPath);
 }
 
 test "copySync creates parent directories for the destination" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "copy-sync");
+    defer allocator.free(dirPath);
     const srcPath = try std.fs.path.join(allocator, &.{ dirPath, "source.txt" });
+    defer allocator.free(srcPath);
     const destPath = try std.fs.path.join(allocator, &.{ dirPath, "parent", "child", "dest.txt" });
+    defer allocator.free(destPath);
     try fs.outputFile(allocator, io, srcPath, "test");
 
     try fs.copySync(allocator, io, srcPath, destPath);
@@ -2076,6 +2280,19 @@ const JsonCountMutator = struct {
     // Used to write the file.
     io: std.Io,
 
+    // The value the last run returned, which the test frees once the update is done with it.
+    returned: ?std.json.Value = null,
+
+    //
+    // Frees the value the last run returned.
+    //
+    fn freeReturned(self: *JsonCountMutator, allocator: std.mem.Allocator) void {
+        if (self.returned) |value| {
+            freeBuiltValue(allocator, value);
+            self.returned = null;
+        }
+    }
+
     //
     // Returns `{ count: current.count + amount }`.
     //
@@ -2084,18 +2301,22 @@ const JsonCountMutator = struct {
             if (!self.injectOnce or self.external == 0) {
                 self.external += 1;
                 const pad = try allocator.alloc(u8, if (self.injectOnce) 0 else self.external);
+                defer allocator.free(pad);
                 @memset(pad, 'x');
                 const document: IExternalCountDocument = .{
                     .count = if (self.injectOnce) 99 else self.external,
                     .pad = pad,
                 };
-                const text = try utils.json.stringify(allocator, document);
+                const text = try std.json.Stringify.valueAlloc(allocator, document, .{ .emit_null_optional_fields = false });
+                defer allocator.free(text);
                 try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = externalPath, .data = text });
             }
         }
+        self.freeReturned(allocator);
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "count", .{ .integer = current.object.get("count").?.integer + self.amount });
-        return .{ .object = object };
+        self.returned = .{ .object = object };
+        return self.returned.?;
     }
 };
 
@@ -2103,75 +2324,90 @@ const JsonCountMutator = struct {
 // Reads the count of a JSON file.
 //
 fn readJsonCount(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !i64 {
-    return (try fs.readJson(allocator, io, filePath)).object.get("count").?.integer;
+    var value = try fs.readJson(allocator, io, filePath);
+    defer fs.deinitJsonValue(allocator, &value);
+    return value.object.get("count").?.integer;
 }
 
 test "updateJson uses the fallback and writes when the file does not exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-json-new.json");
+    defer allocator.free(filePath);
 
     var mutator: JsonCountMutator = .{ .amount = 5, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateJson(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateJson(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 5), try readJsonCount(allocator, io, filePath));
-    try std.testing.expectEqualStrings("{\"count\":5}", try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited));
+    try expectFileContents(allocator, io, filePath, "{\"count\":5}");
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateJson reads existing contents and applies the mutator" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-json-existing.json");
-    try fs.writeJson(allocator, io, filePath, try countDocument(allocator, 10), .minified);
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 10);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeJson(allocator, io, filePath, writtenDocument, .minified);
 
     var mutator: JsonCountMutator = .{ .amount = 1, .externalWriteFile = null, .injectOnce = true, .io = io };
-    try fs.updateJson(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateJson(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 11), try readJsonCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateJson reloads and re-applies the mutator when the file changed under it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-json-retry.json");
-    try fs.writeJson(allocator, io, filePath, try countDocument(allocator, 0), .minified);
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeJson(allocator, io, filePath, writtenDocument, .minified);
 
     var mutator: JsonCountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = true, .io = io };
-    try fs.updateJson(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 3);
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try fs.updateJson(allocator, io, filePath, fallback, &mutator, 3);
 
     try std.testing.expectEqual(@as(i64, 100), try readJsonCount(allocator, io, filePath));
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "updateJson throws after the configured retries when the file keeps changing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "update-json-exhaust.json");
-    try fs.writeJson(allocator, io, filePath, try countDocument(allocator, 0), .minified);
+    defer allocator.free(filePath);
+    const writtenDocument = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, writtenDocument);
+    try fs.writeJson(allocator, io, filePath, writtenDocument, .minified);
 
     // Grow the file each attempt so the pre-move check always sees a conflict.
     var mutator: JsonCountMutator = .{ .amount = 1, .externalWriteFile = filePath, .injectOnce = false, .io = io };
-    try std.testing.expectError(error.Thrown, fs.updateJson(allocator, io, filePath, try countDocument(allocator, 0), &mutator, 2));
+    defer mutator.freeReturned(allocator);
+    const fallback = try countDocument(allocator, 0);
+    defer freeBuiltValue(allocator, fallback);
+    try std.testing.expectError(error.Thrown, fs.updateJson(allocator, io, filePath, fallback, &mutator, 2));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "kept changing") != null);
     try std.Io.Dir.cwd().deleteFile(io, filePath);
 }
 
 test "readFileHead reports running out of memory, and not as a failed read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try tempFilePathInOwnDir(allocator, io, "head-without-memory.txt");
+    defer allocator.free(filePath);
     try fs.outputFile(allocator, io, filePath, "0123456789");
 
     // The first allocation readFileHead makes, the room for the bytes it reads, is refused.
@@ -2194,11 +2430,10 @@ fn busyDirRename(userdata: ?*anyopaque, oldDir: std.Io.Dir, oldSubPath: []const 
 }
 
 test "outputFile retries a rename that is refused as busy, then gives up with the refusal" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirPath = try tempFilePath(allocator, io, "busy-rename");
+    defer allocator.free(dirPath);
     try fs.ensureDir(io, dirPath);
 
     // The refusal is retried with a growing wait before it is thrown, and the waits add up to far more
@@ -2211,6 +2446,7 @@ test "outputFile retries a rename that is refused as busy, then gives up with th
     // one that is always refused as busy: the temporary file is really written and every rename of it into
     // place is refused.
     const targetPath = try std.fs.path.join(allocator, &.{ dirPath, if (builtin.os.tag == .windows) "held-open.txt" else "target.txt" });
+    defer allocator.free(targetPath);
     const heldOpen: ?std.Io.File = if (builtin.os.tag == .windows) try holdOpenWithoutDeleteSharing(targetPath) else null;
     errdefer if (heldOpen) |file| {
         file.close(io);

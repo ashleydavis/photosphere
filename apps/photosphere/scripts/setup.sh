@@ -18,3 +18,6 @@ case "$(uname -s)" in
         bash "$SCRIPT_DIR/setup-windows.sh"
         ;;
 esac
+
+# Every platform: `zig build compile` checks the Windows native app, which needs the SDK's headers and loader.
+bash "$SCRIPT_DIR/fetch-webview2.sh"

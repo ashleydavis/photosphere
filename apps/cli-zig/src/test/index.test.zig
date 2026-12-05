@@ -61,6 +61,24 @@ const IParsed = struct {
 
     // What commander wrote to stderr.
     stderr: []const u8,
+
+    // The copy of a failure's message, which the outcome points at, owned here.
+    ownedFailureMessage: ?[]const u8 = null,
+
+    // The parsed program, which owns the argument slices the outcome points at, freed by deinit.
+    program: *cli.commander.Command,
+
+    //
+    // Frees the captured output and the program, which belongs to the test's allocator.
+    //
+    fn deinit(self: *const IParsed, allocator: std.mem.Allocator) void {
+        allocator.free(self.stdout);
+        allocator.free(self.stderr);
+        if (self.ownedFailureMessage) |message| {
+            allocator.free(message);
+        }
+        self.program.deinit();
+    }
 };
 
 //
@@ -68,12 +86,16 @@ const IParsed = struct {
 //
 fn parse(allocator: std.mem.Allocator, args: []const []const u8) !IParsed {
     const state = try allocator.create(cli.IProgramState);
+    defer allocator.destroy(state);
     state.* = .{
         .allocator = allocator,
     };
     var stdout = std.Io.Writer.Allocating.init(allocator);
+    defer stdout.deinit();
     var stderr = std.Io.Writer.Allocating.init(allocator);
+    defer stderr.deinit();
     const program = try createProgram(allocator, state);
+    errdefer program.deinit();
     _ = program.configureOutput(.{
         .writeOut = &stdout.writer,
         .writeErr = &stderr.writer,
@@ -88,25 +110,56 @@ fn parse(allocator: std.mem.Allocator, args: []const []const u8) !IParsed {
         .writeOut = &stdout.writer,
         .writeErr = &stderr.writer,
     });
-    const outcome = try parseCommandLine(program, state, args);
+    var outcome = try parseCommandLine(program, state, args);
+    const stdoutText = try allocator.dupe(u8, stdout.written());
+    errdefer allocator.free(stdoutText);
+    const stderrText = try allocator.dupe(u8, stderr.written());
+    errdefer allocator.free(stderrText);
+    var ownedFailureMessage: ?[]const u8 = null;
+    if (outcome == .failure) {
+        ownedFailureMessage = try allocator.dupe(u8, outcome.failure.message);
+        outcome.failure.message = ownedFailureMessage.?;
+    }
     return .{
         .outcome = outcome,
         .state = state.*,
-        .stdout = stdout.written(),
-        .stderr = stderr.written(),
+        .stdout = stdoutText,
+        .stderr = stderrText,
+        .ownedFailureMessage = ownedFailureMessage,
+        .program = program,
     };
 }
 
+//
+// Parses a command line with the psi program and returns only the outcome, freeing what the parse captured.
+//
+fn parseOutcome(allocator: std.mem.Allocator, args: []const []const u8) !cli.ParseOutcome {
+    const parsed = try parse(allocator, args);
+    defer parsed.deinit(allocator);
+    return parsed.outcome;
+}
+
+//
+// Parses a command line with the psi program and returns only what the hook left for run(), freeing what the
+// parse captured.
+//
+fn parseState(allocator: std.mem.Allocator, args: []const []const u8) !cli.IProgramState {
+    const parsed = try parse(allocator, args);
+    defer parsed.deinit(allocator);
+    return parsed.state;
+}
+
 test "command lines parse exactly like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const fixture = try helpers.loadFixture(allocator, "command-line.json");
-    for (fixture.array.items) |commandCase| {
+    defer fixture.deinit();
+    for (fixture.value.array.items) |commandCase| {
         const args = try helpers.stringArray(allocator, commandCase.object.get("args").?);
+        defer allocator.free(args);
         const expected = commandCase.object.get("outcome").?.object;
         const kind = expected.get("kind").?.string;
         const parsed = try parse(allocator, args);
+        defer parsed.deinit(allocator);
         const outcome = parsed.outcome;
         errdefer std.debug.print("args={f}\n", .{std.json.fmt(args, .{})});
         if (std.mem.eql(u8, kind, "replicate")) {
@@ -173,22 +226,23 @@ test "command lines parse exactly like commander" {
 //
 fn expectCommanderError(allocator: std.mem.Allocator, args: []const []const u8, code: []const u8, stderr: []const u8) !void {
     const parsed = try parse(allocator, args);
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .failure);
     try std.testing.expectEqualStrings(code, parsed.outcome.failure.code);
     try std.testing.expectEqualStrings(stderr, parsed.stderr);
 }
 
 test "unknown commands are unknown, and empty command lines show the help" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const empty = try parse(allocator, &.{});
+    defer empty.deinit(allocator);
     try std.testing.expect(empty.outcome == .failure);
     try std.testing.expectEqualStrings("commander.help", empty.outcome.failure.code);
     try std.testing.expect(std.mem.startsWith(u8, empty.stderr, "Usage: psi "));
 
     const help = try parse(allocator, &.{"--help"});
+    defer help.deinit(allocator);
     try std.testing.expect(help.outcome == .failure);
     try std.testing.expectEqualStrings("commander.helpDisplayed", help.outcome.failure.code);
     try std.testing.expect(std.mem.startsWith(u8, help.stdout, "Usage: psi "));
@@ -196,8 +250,10 @@ test "unknown commands are unknown, and empty command lines show the help" {
     // The secrets and dbs groups are not created with .exitOverride(), so they call process.exit themselves. They
     // are added with addCommand, so they have outputs of their own (parse points them at the captures).
     const secretsOption = try parse(allocator, &.{ "secrets", "--db", "x" });
+    defer secretsOption.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), secretsOption.outcome.processExit);
     const secretsAlone = try parse(allocator, &.{"secrets"});
+    defer secretsAlone.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), secretsAlone.outcome.processExit);
 
     try expectCommanderError(allocator, &.{ "--db", "x", "replicate" }, "commander.unknownOption", "error: unknown option '--db'\n");
@@ -206,38 +262,39 @@ test "unknown commands are unknown, and empty command lines show the help" {
 }
 
 test "examples and help command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const examples = try parse(allocator, &.{"examples"});
+    defer examples.deinit(allocator);
     try std.testing.expect(examples.outcome == .examples);
     try std.testing.expectEqual(@as(?bool, false), examples.state.notificationsQuiet);
-    try std.testing.expect((try parse(allocator, &.{ "-q", "examples", "--yes" })).outcome == .examples);
-    try std.testing.expect((try parse(allocator, &.{ "examples", "-y" })).outcome == .examples);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "-q", "examples", "--yes" })) == .examples);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "examples", "-y" })) == .examples);
     try expectCommanderError(allocator, &.{ "examples", "extra" }, "commander.excessArguments", "error: too many arguments for 'examples'. Expected 0 arguments but got 1.\n");
     try expectCommanderError(allocator, &.{ "examples", "--db", "d" }, "commander.unknownOption", "error: unknown option '--db'\n");
 
     const helpAlone = try parse(allocator, &.{"help"});
+    defer helpAlone.deinit(allocator);
     try std.testing.expect(helpAlone.outcome == .help);
     try std.testing.expect(helpAlone.outcome.help == null);
-    try std.testing.expectEqualStrings("replicate", (try parse(allocator, &.{ "help", "replicate" })).outcome.help.?);
-    try std.testing.expectEqualStrings("bogus", (try parse(allocator, &.{ "-q", "help", "bogus" })).outcome.help.?);
+    try std.testing.expectEqualStrings("replicate", (try parseOutcome(allocator, &.{ "help", "replicate" })).help.?);
+    try std.testing.expectEqualStrings("bogus", (try parseOutcome(allocator, &.{ "-q", "help", "bogus" })).help.?);
     try expectCommanderError(allocator, &.{ "help", "replicate", "extra" }, "commander.excessArguments", "error: too many arguments for 'help'. Expected 1 argument but got 2.\n");
     try expectCommanderError(allocator, &.{ "help", "--bogus" }, "commander.unknownOption", "error: unknown option '--bogus'\n");
 }
 
 test "helpCommand shows the help of the named command, or of the program" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var state: cli.IProgramState = .{
         .allocator = allocator,
     };
 
     var stdout = std.Io.Writer.Allocating.init(allocator);
+    defer stdout.deinit();
     var stderr = std.Io.Writer.Allocating.init(allocator);
+    defer stderr.deinit();
     const program = try createProgram(allocator, &state);
+    defer program.deinit();
     _ = program.configureOutput(.{
         .writeOut = &stdout.writer,
         .writeErr = &stderr.writer,
@@ -252,13 +309,12 @@ test "helpCommand shows the help of the named command, or of the program" {
 }
 
 test "the help of the program ends with the main examples and the resources" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     // picocolors turns colour on for every process on Windows; the expected text has none.
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     const text = try cli.mainHelpText(allocator);
+    defer allocator.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, "\n\nGetting help:\n  psi <command> --help    Shows help for a particular command.\n"));
     try std.testing.expect(std.mem.indexOf(u8, text, "\nExamples:\n  psi init --db ./photos                         Creates a new database in the ./photos directory.\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "  psi compare --db ./photos --dest ./backup      Compares two databases for differences.\n\nResources:\n") != null);
@@ -266,22 +322,19 @@ test "the help of the program ends with the main examples and the resources" {
 }
 
 test "the preAction hook asks for the notifications with the program's quiet flag" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqual(@as(?bool, true), (try parse(allocator, &.{ "-q", "ver" })).state.notificationsQuiet);
-    try std.testing.expectEqual(@as(?bool, false), (try parse(allocator, &.{"ver"})).state.notificationsQuiet);
-    try std.testing.expectEqual(@as(?bool, null), (try parse(allocator, &.{ "ver", "--help" })).state.notificationsQuiet);
+    const allocator = std.testing.allocator;
+    try std.testing.expectEqual(@as(?bool, true), (try parseState(allocator, &.{ "-q", "ver" })).notificationsQuiet);
+    try std.testing.expectEqual(@as(?bool, false), (try parseState(allocator, &.{"ver"})).notificationsQuiet);
+    try std.testing.expectEqual(@as(?bool, null), (try parseState(allocator, &.{ "ver", "--help" })).notificationsQuiet);
 }
 
 test "the command definitions match the expected definitions" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var state: cli.IProgramState = .{
         .allocator = allocator,
     };
     const program = try createProgram(allocator, &state);
+    defer program.deinit();
     try std.testing.expectEqualStrings("psi", program.getName());
     try std.testing.expectEqual(@as(usize, 3), program.options.items.len);
     const addDefinition = program.findCommand("a").?;
@@ -317,12 +370,11 @@ test "the command definitions match the expected definitions" {
 }
 
 test "add command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The files are the variadic [files...] argument; --dry-run, --watch and --cleanup default to false.
     const plain = try parse(allocator, &.{ "add", "--db", "a", "x.jpg", "dir", "--yes" });
+    defer plain.deinit(allocator);
     try std.testing.expect(plain.outcome == .add);
     try std.testing.expectEqual(@as(usize, 2), plain.outcome.add.paths.len);
     try std.testing.expectEqualStrings("x.jpg", plain.outcome.add.paths[0]);
@@ -337,6 +389,7 @@ test "add command lines parse like commander" {
 
     // The alias, every option of the command, and no files.
     const everything = try parse(allocator, &.{ "-q", "a", "-k", "key1", "-v", "--tools", "--cwd", "/tmp", "--session-id", "s1", "--dry-run", "--workers", "3", "--watch", "--cleanup" });
+    defer everything.deinit(allocator);
     try std.testing.expect(everything.outcome == .add);
     try std.testing.expectEqual(@as(usize, 0), everything.outcome.add.paths.len);
     try std.testing.expectEqual(@as(?[]const u8, null), everything.outcome.add.options.base.db);
@@ -354,10 +407,12 @@ test "add command lines parse like commander" {
 
     // Each flag sets only its own option.
     const cleanupOnly = try parse(allocator, &.{ "add", "--cleanup" });
+    defer cleanupOnly.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, true), cleanupOnly.outcome.add.options.cleanup);
     try std.testing.expectEqual(@as(?bool, false), cleanupOnly.outcome.add.options.watch);
     try std.testing.expectEqual(@as(?bool, false), cleanupOnly.outcome.add.options.dryRun);
     const watchOnly = try parse(allocator, &.{ "add", "--watch" });
+    defer watchOnly.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), watchOnly.outcome.add.options.cleanup);
     try std.testing.expectEqual(@as(?bool, true), watchOnly.outcome.add.options.watch);
     try std.testing.expectEqual(@as(?bool, false), watchOnly.outcome.add.options.dryRun);
@@ -365,15 +420,14 @@ test "add command lines parse like commander" {
     // add has no --timeout option, and --help shows the help of the command.
     try expectCommanderError(allocator, &.{ "add", "--timeout", "5" }, "commander.unknownOption", "error: unknown option '--timeout'\n");
     const help = try parse(allocator, &.{ "add", "--help" });
+    defer help.deinit(allocator);
     try std.testing.expect(help.outcome == .failure);
     try std.testing.expectEqualStrings("commander.helpDisplayed", help.outcome.failure.code);
     try std.testing.expect(std.mem.startsWith(u8, help.stdout, "Usage: psi add|a [options] [files...]\n\nAdds files and directories to the media file database"));
 }
 
 test "handleError reports fatal errors in red without the bug report hint" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -382,7 +436,9 @@ test "handleError reports fatal errors in red without the bug report hint" {
     defer memory.deinit();
     const utils = @import("utils-zig");
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
     cli.picocolors.setColorSupportOverride(false);
@@ -395,9 +451,7 @@ test "handleError reports fatal errors in red without the bug report hint" {
 }
 
 test "handleError reports other errors with the bug report hint" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -406,7 +460,9 @@ test "handleError reports other errors with the bug report hint" {
     defer memory.deinit();
     const utils = @import("utils-zig");
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
     cli.picocolors.setColorSupportOverride(false);
@@ -424,20 +480,17 @@ test "handleError reports other errors with the bug report hint" {
 }
 
 test "--version is handled in Zig wherever it is given" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expect((try parse(allocator, &.{"--version"})).outcome == .versionOption);
-    try std.testing.expect((try parse(allocator, &.{ "rep", "--version" })).outcome == .versionOption);
-    try std.testing.expect((try parse(allocator, &.{ "version", "--version" })).outcome == .versionOption);
+    const allocator = std.testing.allocator;
+    try std.testing.expect((try parseOutcome(allocator, &.{"--version"})) == .versionOption);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "rep", "--version" })) == .versionOption);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "version", "--version" })) == .versionOption);
 }
 
 test "summary command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "sum", "--db", "a", "--key", "k", "--verbose", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .summary);
     const options = parsed.outcome.summary.base;
     try std.testing.expectEqualStrings("a", options.db.?);
@@ -447,16 +500,16 @@ test "summary command lines parse like commander" {
     try std.testing.expectEqualStrings("c", options.cwd.?);
 
     const unknown = try parse(allocator, &.{ "summary", "--full" });
+    defer unknown.deinit(allocator);
     try std.testing.expect(unknown.outcome == .failure);
     try std.testing.expectEqualStrings("commander.unknownOption", unknown.outcome.failure.code);
 }
 
 test "list command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "ls", "--db", "a", "--key", "k", "--verbose", "--yes", "--cwd", "c", "--page-size", "10" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .list);
     const options = parsed.outcome.list;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -468,20 +521,21 @@ test "list command lines parse like commander" {
 
     // The page size defaults to "20".
     const defaulted = try parse(allocator, &.{"l"});
+    defer defaulted.deinit(allocator);
     try std.testing.expect(defaulted.outcome == .list);
     try std.testing.expectEqualStrings("20", defaulted.outcome.list.pageSize.?);
 
     const unknown = try parse(allocator, &.{ "list", "--full" });
+    defer unknown.deinit(allocator);
     try std.testing.expect(unknown.outcome == .failure);
     try std.testing.expectEqualStrings("commander.unknownOption", unknown.outcome.failure.code);
 }
 
 test "info command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "inf", "a.jpg", "b.jpg", "--db", "d", "--verbose", "--tools", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .info);
     const info = parsed.outcome.info;
     try std.testing.expectEqual(@as(usize, 2), info.inputs.len);
@@ -497,6 +551,7 @@ test "info command lines parse like commander" {
     try expectCommanderError(allocator, &.{"info"}, "commander.missingArgument", "error: missing required argument 'files'\n");
 
     const unknown = try parse(allocator, &.{ "info", "a.jpg", "--key", "k" });
+    defer unknown.deinit(allocator);
     try std.testing.expect(unknown.outcome == .failure);
     try std.testing.expectEqualStrings("commander.unknownOption", unknown.outcome.failure.code);
 }
@@ -513,16 +568,16 @@ test "info classifies inputs as paths, asset IDs or hashes" {
 }
 
 test "origin, set-origin, root-hash and database-id command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const origin = try parse(allocator, &.{ "origin", "--db", "a", "--key", "k", "--yes" });
+    defer origin.deinit(allocator);
     try std.testing.expect(origin.outcome == .origin);
     try std.testing.expectEqualStrings("a", origin.outcome.origin.base.db.?);
     try std.testing.expectEqualStrings("k", origin.outcome.origin.base.key.?);
 
     const setOrigin = try parse(allocator, &.{ "set-origin", "s3:b/p", "--db", "a", "--verbose" });
+    defer setOrigin.deinit(allocator);
     try std.testing.expect(setOrigin.outcome == .setOrigin);
     try std.testing.expectEqualStrings("s3:b/p", setOrigin.outcome.setOrigin.path);
     try std.testing.expectEqualStrings("a", setOrigin.outcome.setOrigin.options.base.db.?);
@@ -530,20 +585,21 @@ test "origin, set-origin, root-hash and database-id command lines parse like com
     try expectCommanderError(allocator, &.{"set-origin"}, "commander.missingArgument", "error: missing required argument 'path'\n");
 
     const rootHash = try parse(allocator, &.{ "root-hash", "--cwd", "c" });
+    defer rootHash.deinit(allocator);
     try std.testing.expect(rootHash.outcome == .rootHash);
     try std.testing.expectEqualStrings("c", rootHash.outcome.rootHash.base.cwd.?);
 
     const databaseId = try parse(allocator, &.{ "database-id", "--db", "d" });
+    defer databaseId.deinit(allocator);
     try std.testing.expect(databaseId.outcome == .databaseId);
     try std.testing.expectEqualStrings("d", databaseId.outcome.databaseId.base.db.?);
 }
 
 test "export command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "exp", "id-1", "out.jpg", "--db", "d", "--key", "k", "-t", "thumb", "--verbose", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .@"export");
     const exported = parsed.outcome.@"export";
     try std.testing.expectEqualStrings("id-1", exported.assetId);
@@ -556,17 +612,17 @@ test "export command lines parse like commander" {
 
     // The type defaults to "original".
     const defaulted = try parse(allocator, &.{ "export", "id-1", "out.jpg" });
+    defer defaulted.deinit(allocator);
     try std.testing.expectEqualStrings("original", defaulted.outcome.@"export".options.type.?);
 
     try expectCommanderError(allocator, &.{ "export", "id-1" }, "commander.missingArgument", "error: missing required argument 'output-path'\n");
 }
 
 test "compare command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "cmp", "--db", "a", "--dest", "b", "--key", "k", "--dk", "dk", "--full", "--max", "20", "--yes" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .compare);
     const options = parsed.outcome.compare;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -577,17 +633,17 @@ test "compare command lines parse like commander" {
     try std.testing.expectEqualStrings("20", options.max.?);
 
     const longKey = try parse(allocator, &.{ "compare", "--dest-key", "x" });
+    defer longKey.deinit(allocator);
     try std.testing.expectEqualStrings("x", longKey.outcome.compare.destKey.?);
     try std.testing.expectEqual(@as(?bool, false), longKey.outcome.compare.full);
     try std.testing.expect(longKey.outcome.compare.max == null);
 }
 
 test "repair command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "repair", "--db", "a", "--source", "b", "--key", "k", "--sk", "sk", "--full", "--yes" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .repair);
     const options = parsed.outcome.repair;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -597,17 +653,17 @@ test "repair command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), options.full);
 
     const longKey = try parse(allocator, &.{ "repair", "--source-key", "x" });
+    defer longKey.deinit(allocator);
     try std.testing.expectEqualStrings("x", longKey.outcome.repair.sourceKey.?);
     try std.testing.expectEqual(@as(?bool, false), longKey.outcome.repair.full);
     try std.testing.expect(longKey.outcome.repair.source == null);
 }
 
 test "find-orphans command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "find-orphans", "--db", "a", "--key", "k", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .findOrphans);
     const options = parsed.outcome.findOrphans;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -618,11 +674,10 @@ test "find-orphans command lines parse like commander" {
 }
 
 test "remove-orphans command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "remove-orphans", "--db", "a", "--key", "k", "--yes", "--verbose" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .removeOrphans);
     const options = parsed.outcome.removeOrphans;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -633,11 +688,10 @@ test "remove-orphans command lines parse like commander" {
 }
 
 test "upgrade command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "upgrade", "--db", "a", "--key", "k", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .upgrade);
     const options = parsed.outcome.upgrade;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -648,11 +702,10 @@ test "upgrade command lines parse like commander" {
 }
 
 test "sync command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "sync", "--db", "a", "--dest", "b", "--key", "k", "--dk", "dk", "--watch", "--interval", "60", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .sync);
     const options = parsed.outcome.sync;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -665,6 +718,7 @@ test "sync command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), options.base.yes);
 
     const defaults = try parse(allocator, &.{ "sync", "--dest-key", "x" });
+    defer defaults.deinit(allocator);
     try std.testing.expectEqualStrings("x", defaults.outcome.sync.destKey.?);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.sync.watch);
     try std.testing.expect(defaults.outcome.sync.interval == null);
@@ -674,11 +728,10 @@ test "sync command lines parse like commander" {
 }
 
 test "consolidate command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "consolidate", "s3:b/p", "--db", "a", "--key", "k", "--dk", "dk", "--verbose", "--yes", "--cwd", "c", "--session-id", "s1" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .consolidate);
     const consolidate = parsed.outcome.consolidate;
     try std.testing.expectEqualStrings("s3:b/p", consolidate.remote);
@@ -691,6 +744,7 @@ test "consolidate command lines parse like commander" {
     try std.testing.expectEqualStrings("s1", consolidate.options.base.sessionId.?);
 
     const defaults = try parse(allocator, &.{ "consolidate", "./remote", "--dest-key", "x" });
+    defer defaults.deinit(allocator);
     try std.testing.expectEqualStrings("./remote", defaults.outcome.consolidate.remote);
     try std.testing.expectEqualStrings("x", defaults.outcome.consolidate.options.destKey.?);
     try std.testing.expect(defaults.outcome.consolidate.options.base.db == null);
@@ -699,11 +753,10 @@ test "consolidate command lines parse like commander" {
 }
 
 test "encrypt command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "encrypt", "--db", "a", "--key", "k", "--generate-key", "--yes", "--cwd", "c", "--verbose" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .encrypt);
     const options = parsed.outcome.encrypt;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -714,12 +767,14 @@ test "encrypt command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), options.base.verbose);
 
     const short = try parse(allocator, &.{ "encrypt", "-k", "new,old", "-g", "-y", "-v" });
+    defer short.deinit(allocator);
     try std.testing.expectEqualStrings("new,old", short.outcome.encrypt.base.key.?);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.encrypt.generateKey);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.encrypt.base.yes);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.encrypt.base.verbose);
 
     const defaults = try parse(allocator, &.{"encrypt"});
+    defer defaults.deinit(allocator);
     try std.testing.expect(defaults.outcome.encrypt.base.db == null);
     try std.testing.expect(defaults.outcome.encrypt.base.key == null);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.encrypt.generateKey);
@@ -730,11 +785,10 @@ test "encrypt command lines parse like commander" {
 }
 
 test "decrypt command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "decrypt", "--db", "a", "--key", "k", "--yes", "--cwd", "c", "--verbose" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .decrypt);
     const options = parsed.outcome.decrypt;
     try std.testing.expectEqualStrings("a", options.base.db.?);
@@ -744,11 +798,13 @@ test "decrypt command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), options.base.verbose);
 
     const short = try parse(allocator, &.{ "decrypt", "-k", "new,old", "-y", "-v" });
+    defer short.deinit(allocator);
     try std.testing.expectEqualStrings("new,old", short.outcome.decrypt.base.key.?);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.decrypt.base.yes);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.decrypt.base.verbose);
 
     const defaults = try parse(allocator, &.{"decrypt"});
+    defer defaults.deinit(allocator);
     try std.testing.expect(defaults.outcome.decrypt.base.db == null);
     try std.testing.expect(defaults.outcome.decrypt.base.key == null);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.decrypt.base.yes);
@@ -758,11 +814,10 @@ test "decrypt command lines parse like commander" {
 }
 
 test "hash command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "hash", "photo.jpg", "--key", "k", "--verbose", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .hash);
     const hashed = parsed.outcome.hash;
     try std.testing.expectEqualStrings("photo.jpg", hashed.filePath);
@@ -771,17 +826,20 @@ test "hash command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), hashed.options.yes);
 
     const short = try parse(allocator, &.{ "hash", "-k", "new,old", "-y", "-v", "s3:bucket/photo.jpg" });
+    defer short.deinit(allocator);
     try std.testing.expectEqualStrings("s3:bucket/photo.jpg", short.outcome.hash.filePath);
     try std.testing.expectEqualStrings("new,old", short.outcome.hash.options.key.?);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.hash.options.yes);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.hash.options.verbose);
 
     const defaults = try parse(allocator, &.{ "hash", "photo.jpg" });
+    defer defaults.deinit(allocator);
     try std.testing.expect(defaults.outcome.hash.options.key == null);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.hash.options.yes);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.hash.options.verbose);
 
     const onlyYes = try parse(allocator, &.{ "hash", "--yes", "photo.jpg" });
+    defer onlyYes.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, true), onlyYes.outcome.hash.options.yes);
     try std.testing.expectEqual(@as(?bool, false), onlyYes.outcome.hash.options.verbose);
 
@@ -792,18 +850,19 @@ test "hash command lines parse like commander" {
 }
 
 test "tools command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "tools", "--yes" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .tools);
     try std.testing.expectEqual(@as(?bool, true), parsed.outcome.tools.yes);
 
     const short = try parse(allocator, &.{ "tools", "-y" });
+    defer short.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.tools.yes);
 
     const defaults = try parse(allocator, &.{"tools"});
+    defer defaults.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.tools.yes);
     try expectCommanderError(allocator, &.{ "tools", "extra" }, "commander.excessArguments", "error: too many arguments for 'tools'. Expected 0 arguments but got 1.\n");
     try expectCommanderError(allocator, &.{ "tools", "--db", "d" }, "commander.unknownOption", "error: unknown option '--db'\n");
@@ -811,12 +870,11 @@ test "tools command lines parse like commander" {
 }
 
 test "check command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The files are the required variadic <files...> argument.
     const plain = try parse(allocator, &.{ "check", "--db", "a", "x.jpg", "dir", "--yes" });
+    defer plain.deinit(allocator);
     try std.testing.expect(plain.outcome == .check);
     try std.testing.expectEqual(@as(usize, 2), plain.outcome.check.paths.len);
     try std.testing.expectEqualStrings("x.jpg", plain.outcome.check.paths[0]);
@@ -828,6 +886,7 @@ test "check command lines parse like commander" {
 
     // The alias and every option of the command.
     const everything = try parse(allocator, &.{ "chk", "-k", "key1", "-v", "--tools", "--workers", "3", "--timeout", "1000", "--cwd", "/tmp", "x.jpg" });
+    defer everything.deinit(allocator);
     try std.testing.expect(everything.outcome == .check);
     try std.testing.expectEqual(@as(usize, 1), everything.outcome.check.paths.len);
     try std.testing.expectEqual(@as(?[]const u8, null), everything.outcome.check.options.base.db);
@@ -845,11 +904,10 @@ test "check command lines parse like commander" {
 }
 
 test "remove command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "rm", "id-1", "--db", "d", "--key", "k", "--yes" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .remove);
     try std.testing.expectEqualStrings("id-1", parsed.outcome.remove.assetId);
     try std.testing.expectEqualStrings("d", parsed.outcome.remove.options.base.db.?);
@@ -864,17 +922,17 @@ test "remove command lines parse like commander" {
 //
 fn expectSecretsExit(allocator: std.mem.Allocator, args: []const []const u8, exitCode: u8, stderr: []const u8) !void {
     const parsed = try parse(allocator, args);
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .processExit);
     try std.testing.expectEqual(exitCode, parsed.outcome.processExit);
     try std.testing.expectEqualStrings(stderr, parsed.stderr);
 }
 
 test "secrets command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const add = try parse(allocator, &.{ "secrets", "add", "--yes", "--name", "n", "--type", "plain", "--value", "v" });
+    defer add.deinit(allocator);
     try std.testing.expect(add.outcome == .secretsAdd);
     try std.testing.expectEqual(@as(?bool, true), add.outcome.secretsAdd.yes);
     try std.testing.expectEqualStrings("n", add.outcome.secretsAdd.name.?);
@@ -884,21 +942,24 @@ test "secrets command lines parse like commander" {
 
     // The options have no defaults: an option not given is undefined.
     const addDefaults = try parse(allocator, &.{ "-q", "sec", "add" });
+    defer addDefaults.deinit(allocator);
     try std.testing.expect(addDefaults.outcome.secretsAdd.yes == null);
     try std.testing.expect(addDefaults.outcome.secretsAdd.name == null);
     try std.testing.expectEqual(@as(?bool, true), addDefaults.state.notificationsQuiet);
 
-    try std.testing.expect((try parse(allocator, &.{ "secrets", "list" })).outcome == .secretsList);
-    try std.testing.expect((try parse(allocator, &.{ "s", "l" })).outcome == .secretsList);
-    try std.testing.expect((try parse(allocator, &.{ "sec", "ls" })).outcome == .secretsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "secrets", "list" })) == .secretsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "s", "l" })) == .secretsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "sec", "ls" })) == .secretsList);
 
     const view = try parse(allocator, &.{ "secrets", "v", "--name", "k", "--yes", "--raw" });
+    defer view.deinit(allocator);
     try std.testing.expect(view.outcome == .secretsView);
     try std.testing.expectEqualStrings("k", view.outcome.secretsView.name.?);
     try std.testing.expectEqual(@as(?bool, true), view.outcome.secretsView.yes);
     try std.testing.expectEqual(@as(?bool, true), view.outcome.secretsView.raw);
 
     const edit = try parse(allocator, &.{ "secrets", "e", "--name", "k", "--new-name", "k2", "--value", "v", "--value-file", "f", "--yes" });
+    defer edit.deinit(allocator);
     try std.testing.expect(edit.outcome == .secretsEdit);
     try std.testing.expectEqualStrings("k", edit.outcome.secretsEdit.name.?);
     try std.testing.expectEqualStrings("k2", edit.outcome.secretsEdit.newName.?);
@@ -907,25 +968,30 @@ test "secrets command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), edit.outcome.secretsEdit.yes);
 
     const remove = try parse(allocator, &.{ "secrets", "remove", "--name", "k" });
+    defer remove.deinit(allocator);
     try std.testing.expect(remove.outcome == .secretsRemove);
     try std.testing.expectEqualStrings("k", remove.outcome.secretsRemove.name.?);
     try std.testing.expect(remove.outcome.secretsRemove.yes == null);
 
     const clear = try parse(allocator, &.{ "secrets", "clear", "--yes" });
+    defer clear.deinit(allocator);
     try std.testing.expect(clear.outcome == .secretsClear);
     try std.testing.expectEqual(@as(?bool, true), clear.outcome.secretsClear.yes);
 
     const import = try parse(allocator, &.{ "secrets", "import", "--private-key", "a.key", "--yes" });
+    defer import.deinit(allocator);
     try std.testing.expect(import.outcome == .secretsImport);
     try std.testing.expectEqualStrings("a.key", import.outcome.secretsImport.privateKey.?);
 
     const send = try parse(allocator, &.{ "secrets", "send", "--name", "k", "--code", "1234", "--timeout", "5", "--yes" });
+    defer send.deinit(allocator);
     try std.testing.expect(send.outcome == .secretsSend);
     try std.testing.expectEqualStrings("k", send.outcome.secretsSend.name.?);
     try std.testing.expectEqualStrings("1234", send.outcome.secretsSend.code.?);
     try std.testing.expectEqualStrings("5", send.outcome.secretsSend.timeout.?);
 
     const receive = try parse(allocator, &.{ "secrets", "receive", "--code", "1234", "--timeout", "5", "--yes" });
+    defer receive.deinit(allocator);
     try std.testing.expect(receive.outcome == .secretsReceive);
     try std.testing.expectEqualStrings("1234", receive.outcome.secretsReceive.code.?);
     try std.testing.expectEqualStrings("5", receive.outcome.secretsReceive.timeout.?);
@@ -939,9 +1005,7 @@ test "secrets command lines parse like commander" {
 }
 
 test "the secrets group shows its help like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const expectedHelp =
         \\Usage: psi secrets|sec [options] [command]
         \\
@@ -967,23 +1031,24 @@ test "the secrets group shows its help like commander" {
 
     // --help writes the help to stdout and exits with 0.
     const help = try parse(allocator, &.{ "secrets", "--help" });
+    defer help.deinit(allocator);
     try std.testing.expect(help.outcome == .processExit);
     try std.testing.expectEqual(@as(u8, 0), help.outcome.processExit);
     try std.testing.expectEqualStrings(expectedHelp, help.stdout);
 
     // With no subcommand the help goes to stderr and the exit code is 1.
     const bare = try parse(allocator, &.{"secrets"});
+    defer bare.deinit(allocator);
     try std.testing.expect(bare.outcome == .processExit);
     try std.testing.expectEqual(@as(u8, 1), bare.outcome.processExit);
     try std.testing.expectEqualStrings(expectedHelp, bare.stderr);
 }
 
 test "debug command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const merkleTree = try parse(allocator, &.{ "debug", "merkle-tree", "--db", "a", "--key", "k", "--yes", "--cwd", "c", "--verbose", "--records", "--all" });
+    defer merkleTree.deinit(allocator);
     try std.testing.expect(merkleTree.outcome == .debugMerkleTree);
     try std.testing.expectEqualStrings("a", merkleTree.outcome.debugMerkleTree.base.db.?);
     try std.testing.expectEqualStrings("k", merkleTree.outcome.debugMerkleTree.base.key.?);
@@ -995,71 +1060,84 @@ test "debug command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, false), merkleTree.state.notificationsQuiet);
 
     const merkleTreeDefaults = try parse(allocator, &.{ "debug", "merkle-tree" });
+    defer merkleTreeDefaults.deinit(allocator);
     try std.testing.expect(merkleTreeDefaults.outcome.debugMerkleTree.base.db == null);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.records);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.all);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.base.yes);
 
     const recordsOnly = try parse(allocator, &.{ "debug", "merkle-tree", "--records" });
+    defer recordsOnly.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, true), recordsOnly.outcome.debugMerkleTree.records);
     try std.testing.expectEqual(@as(?bool, false), recordsOnly.outcome.debugMerkleTree.all);
     const allOnly = try parse(allocator, &.{ "debug", "merkle-tree", "--all" });
+    defer allOnly.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), allOnly.outcome.debugMerkleTree.records);
     try std.testing.expectEqual(@as(?bool, true), allOnly.outcome.debugMerkleTree.all);
 
     const findCollisions = try parse(allocator, &.{ "debug", "find-collisions", "--db", "a", "-o", "out.json" });
+    defer findCollisions.deinit(allocator);
     try std.testing.expect(findCollisions.outcome == .debugFindCollisions);
     try std.testing.expectEqualStrings("a", findCollisions.outcome.debugFindCollisions.base.db.?);
     try std.testing.expectEqualStrings("out.json", findCollisions.outcome.debugFindCollisions.output.?);
-    try std.testing.expectEqualStrings("collisions.json", (try parse(allocator, &.{ "debug", "find-collisions" })).outcome.debugFindCollisions.output.?);
+    try std.testing.expectEqualStrings("collisions.json", (try parseOutcome(allocator, &.{ "debug", "find-collisions" })).debugFindCollisions.output.?);
 
     const findDuplicates = try parse(allocator, &.{ "debug", "find-duplicates", "--input", "in.json", "--output", "out.json", "-y" });
+    defer findDuplicates.deinit(allocator);
     try std.testing.expect(findDuplicates.outcome == .debugFindDuplicates);
     try std.testing.expectEqualStrings("in.json", findDuplicates.outcome.debugFindDuplicates.input.?);
     try std.testing.expectEqualStrings("out.json", findDuplicates.outcome.debugFindDuplicates.output.?);
     try std.testing.expectEqual(@as(?bool, true), findDuplicates.outcome.debugFindDuplicates.base.yes);
     const findDuplicatesDefaults = try parse(allocator, &.{ "debug", "find-duplicates" });
+    defer findDuplicatesDefaults.deinit(allocator);
     try std.testing.expectEqualStrings("collisions.json", findDuplicatesDefaults.outcome.debugFindDuplicates.input.?);
     try std.testing.expectEqualStrings("duplicates.json", findDuplicatesDefaults.outcome.debugFindDuplicates.output.?);
 
     const removeDuplicates = try parse(allocator, &.{ "debug", "remove-duplicates", "-i", "in.json", "-k", "k" });
+    defer removeDuplicates.deinit(allocator);
     try std.testing.expect(removeDuplicates.outcome == .debugRemoveDuplicates);
     try std.testing.expectEqualStrings("in.json", removeDuplicates.outcome.debugRemoveDuplicates.input.?);
     try std.testing.expectEqualStrings("k", removeDuplicates.outcome.debugRemoveDuplicates.base.key.?);
-    try std.testing.expectEqualStrings("duplicates.json", (try parse(allocator, &.{ "debug", "remove-duplicates" })).outcome.debugRemoveDuplicates.input.?);
+    try std.testing.expectEqualStrings("duplicates.json", (try parseOutcome(allocator, &.{ "debug", "remove-duplicates" })).debugRemoveDuplicates.input.?);
 
     const buildSortIndex = try parse(allocator, &.{ "debug", "build-sort-index", "--db", "a", "-v" });
+    defer buildSortIndex.deinit(allocator);
     try std.testing.expect(buildSortIndex.outcome == .debugBuildSortIndex);
     try std.testing.expectEqualStrings("a", buildSortIndex.outcome.debugBuildSortIndex.db.?);
     try std.testing.expectEqual(@as(?bool, true), buildSortIndex.outcome.debugBuildSortIndex.verbose);
 
     const buildFilesTree = try parse(allocator, &.{ "-q", "debug", "build-files-tree", "--db", "a" });
+    defer buildFilesTree.deinit(allocator);
     try std.testing.expect(buildFilesTree.outcome == .debugBuildFilesTree);
     try std.testing.expectEqualStrings("a", buildFilesTree.outcome.debugBuildFilesTree.db.?);
     try std.testing.expectEqual(@as(?bool, true), buildFilesTree.state.notificationsQuiet);
 
     const record = try parse(allocator, &.{ "debug", "record", "rec-1", "--db", "a", "--all" });
+    defer record.deinit(allocator);
     try std.testing.expect(record.outcome == .debugRecord);
     try std.testing.expectEqualStrings("rec-1", record.outcome.debugRecord.recordId);
     try std.testing.expectEqualStrings("a", record.outcome.debugRecord.options.base.db.?);
     try std.testing.expectEqual(@as(?bool, true), record.outcome.debugRecord.options.all);
-    try std.testing.expectEqual(@as(?bool, false), (try parse(allocator, &.{ "debug", "record", "rec-1" })).outcome.debugRecord.options.all);
+    try std.testing.expectEqual(@as(?bool, false), (try parseOutcome(allocator, &.{ "debug", "record", "rec-1" })).debugRecord.options.all);
 
     const setField = try parse(allocator, &.{ "debug", "set-field", "rec-1", "description", "new text", "--db", "a" });
+    defer setField.deinit(allocator);
     try std.testing.expect(setField.outcome == .debugSetField);
     try std.testing.expectEqualStrings("rec-1", setField.outcome.debugSetField.recordId);
     try std.testing.expectEqualStrings("description", setField.outcome.debugSetField.fieldName);
     try std.testing.expectEqualStrings("new text", setField.outcome.debugSetField.value);
     try std.testing.expectEqualStrings("a", setField.outcome.debugSetField.options.base.db.?);
     try std.testing.expectEqual(@as(?bool, false), setField.outcome.debugSetField.options.json);
-    try std.testing.expectEqual(@as(?bool, true), (try parse(allocator, &.{ "debug", "set-field", "rec-1", "rating", "5", "--json" })).outcome.debugSetField.options.json);
+    try std.testing.expectEqual(@as(?bool, true), (try parseOutcome(allocator, &.{ "debug", "set-field", "rec-1", "rating", "5", "--json" })).debugSetField.options.json);
 
     const checkMerkleTree = try parse(allocator, &.{ "debug", "check-merkle-tree", "--db", "a" });
+    defer checkMerkleTree.deinit(allocator);
     try std.testing.expect(checkMerkleTree.outcome == .debugCheckMerkleTree);
     try std.testing.expectEqualStrings("a", checkMerkleTree.outcome.debugCheckMerkleTree.db.?);
 
     // With no subcommand the group shows its help, like commander does for a command with subcommands and no action.
     const group = try parse(allocator, &.{"debug"});
+    defer group.deinit(allocator);
     try std.testing.expect(group.outcome == .failure);
     try std.testing.expectEqualStrings("commander.help", group.outcome.failure.code);
     try std.testing.expect(std.mem.startsWith(u8, group.stderr, "Usage: psi debug [options] [command]\n\nDebug commands for inspecting database internals.\n"));
@@ -1071,11 +1149,10 @@ test "debug command lines parse like commander" {
 }
 
 test "hash-cache command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const show = try parse(allocator, &.{ "hash-cache", "show", "--db", "a", "--key", "k", "--yes", "--cwd", "c", "--verbose" });
+    defer show.deinit(allocator);
     try std.testing.expect(show.outcome == .hashCacheShow);
     try std.testing.expectEqualStrings("a", show.outcome.hashCacheShow.base.db.?);
     try std.testing.expectEqualStrings("k", show.outcome.hashCacheShow.base.key.?);
@@ -1084,6 +1161,7 @@ test "hash-cache command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), show.outcome.hashCacheShow.base.verbose);
 
     const clear = try parse(allocator, &.{ "hash-cache", "clear", "-k", "k", "-y", "-v" });
+    defer clear.deinit(allocator);
     try std.testing.expect(clear.outcome == .hashCacheClear);
     try std.testing.expect(clear.outcome.hashCacheClear.base.db == null);
     try std.testing.expectEqualStrings("k", clear.outcome.hashCacheClear.base.key.?);
@@ -1091,37 +1169,44 @@ test "hash-cache command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), clear.outcome.hashCacheClear.base.verbose);
 
     const hashFile = try parse(allocator, &.{ "hash-cache", "hash-file", "f.jpg" });
+    defer hashFile.deinit(allocator);
     try std.testing.expectEqualStrings("f.jpg", hashFile.outcome.hashCacheHashFile);
 
     const add = try parse(allocator, &.{ "hash-cache", "add", "f.jpg", "--db", "d" });
+    defer add.deinit(allocator);
     try std.testing.expectEqualStrings("f.jpg", add.outcome.hashCacheAdd.file);
     try std.testing.expectEqualStrings("d", add.outcome.hashCacheAdd.options.db);
 
     const set = try parse(allocator, &.{ "hash-cache", "set", "--db", "d", "p", "h", "12" });
+    defer set.deinit(allocator);
     try std.testing.expectEqualStrings("p", set.outcome.hashCacheSet.key);
     try std.testing.expectEqualStrings("h", set.outcome.hashCacheSet.hash);
     try std.testing.expectEqualStrings("12", set.outcome.hashCacheSet.length);
     try std.testing.expectEqualStrings("d", set.outcome.hashCacheSet.options.db);
 
     const setSource = try parse(allocator, &.{ "hash-cache", "set-source", "s", "h", "7", "--db", "d" });
+    defer setSource.deinit(allocator);
     try std.testing.expectEqualStrings("s", setSource.outcome.hashCacheSetSource.key);
     try std.testing.expectEqualStrings("h", setSource.outcome.hashCacheSetSource.hash);
     try std.testing.expectEqualStrings("7", setSource.outcome.hashCacheSetSource.length);
     try std.testing.expectEqualStrings("d", setSource.outcome.hashCacheSetSource.options.db);
 
     const get = try parse(allocator, &.{ "hash-cache", "get", "p", "--db", "d" });
+    defer get.deinit(allocator);
     try std.testing.expectEqualStrings("p", get.outcome.hashCacheGet.key);
     try std.testing.expectEqualStrings("d", get.outcome.hashCacheGet.options.db);
     const getAssetId = try parse(allocator, &.{ "hash-cache", "get-asset-id", "p", "--db", "d" });
+    defer getAssetId.deinit(allocator);
     try std.testing.expectEqualStrings("p", getAssetId.outcome.hashCacheGetAssetId.key);
     try std.testing.expectEqualStrings("d", getAssetId.outcome.hashCacheGetAssetId.options.db);
     const remove = try parse(allocator, &.{ "hash-cache", "remove", "p", "--db", "d" });
+    defer remove.deinit(allocator);
     try std.testing.expectEqualStrings("p", remove.outcome.hashCacheRemove.key);
     try std.testing.expectEqualStrings("d", remove.outcome.hashCacheRemove.options.db);
 
-    try std.testing.expectEqualStrings("d", (try parse(allocator, &.{ "hash-cache", "list", "--db", "d" })).outcome.hashCacheList.db);
-    try std.testing.expectEqualStrings("d", (try parse(allocator, &.{ "hash-cache", "count", "--db", "d" })).outcome.hashCacheCount.db);
-    try std.testing.expectEqualStrings("d", (try parse(allocator, &.{ "hash-cache", "dir", "--db", "d" })).outcome.hashCacheDir.db);
+    try std.testing.expectEqualStrings("d", (try parseOutcome(allocator, &.{ "hash-cache", "list", "--db", "d" })).hashCacheList.db);
+    try std.testing.expectEqualStrings("d", (try parseOutcome(allocator, &.{ "hash-cache", "count", "--db", "d" })).hashCacheCount.db);
+    try std.testing.expectEqualStrings("d", (try parseOutcome(allocator, &.{ "hash-cache", "dir", "--db", "d" })).hashCacheDir.db);
 
     try expectCommanderError(allocator, &.{ "hash-cache", "bogus" }, "commander.unknownCommand", "error: unknown command 'bogus'\n");
     try expectCommanderError(allocator, &.{ "hash-cache", "hash-file" }, "commander.missingArgument", "error: missing required argument 'file'\n");
@@ -1160,24 +1245,26 @@ const hash_cache_help =
 ;
 
 test "the hash-cache command group shows its help like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Without a subcommand the help goes to stderr, with --help and the help subcommand to stdout.
     const bare = try parse(allocator, &.{"hash-cache"});
+    defer bare.deinit(allocator);
     try std.testing.expect(bare.outcome == .failure);
     try std.testing.expectEqualStrings("commander.help", bare.outcome.failure.code);
     try std.testing.expectEqualStrings(hash_cache_help, bare.stderr);
 
     const help = try parse(allocator, &.{ "hash-cache", "--help" });
+    defer help.deinit(allocator);
     try std.testing.expectEqualStrings("commander.helpDisplayed", help.outcome.failure.code);
     try std.testing.expectEqualStrings(hash_cache_help, help.stdout);
 
     const helpCommand = try parse(allocator, &.{ "hash-cache", "help" });
+    defer helpCommand.deinit(allocator);
     try std.testing.expectEqualStrings(hash_cache_help, helpCommand.stdout);
 
     const helpGet = try parse(allocator, &.{ "hash-cache", "help", "get" });
+    defer helpGet.deinit(allocator);
     try std.testing.expectEqualStrings(
         \\Usage: psi hash-cache get [options] <path>
         \\
@@ -1191,19 +1278,19 @@ test "the hash-cache command group shows its help like commander" {
 
     // The group is hidden from the program help.
     const programHelp = try parse(allocator, &.{"--help"});
+    defer programHelp.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, programHelp.stdout, "hash-cache") == null);
 }
 
 test "dbs command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expect((try parse(allocator, &.{ "dbs", "list" })).outcome == .dbsList);
-    try std.testing.expect((try parse(allocator, &.{ "d", "l" })).outcome == .dbsList);
-    try std.testing.expect((try parse(allocator, &.{ "dbs", "ls" })).outcome == .dbsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "dbs", "list" })) == .dbsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "d", "l" })) == .dbsList);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "dbs", "ls" })) == .dbsList);
 
     const add = try parse(allocator, &.{ "dbs", "add", "--yes", "--name", "n", "--description", "d", "--path", "/p", "--s3-cred", "s3", "--encryption-key", "enc", "--geocoding-key", "geo" });
+    defer add.deinit(allocator);
     try std.testing.expect(add.outcome == .dbsAdd);
     try std.testing.expectEqual(@as(?bool, true), add.outcome.dbsAdd.yes);
     try std.testing.expectEqualStrings("n", add.outcome.dbsAdd.name.?);
@@ -1216,18 +1303,21 @@ test "dbs command lines parse like commander" {
 
     // The options have no defaults: an option not given is undefined.
     const addDefaults = try parse(allocator, &.{ "-q", "d", "add" });
+    defer addDefaults.deinit(allocator);
     try std.testing.expect(addDefaults.outcome.dbsAdd.yes == null);
     try std.testing.expect(addDefaults.outcome.dbsAdd.name == null);
     try std.testing.expect(addDefaults.outcome.dbsAdd.s3Cred == null);
     try std.testing.expectEqual(@as(?bool, true), addDefaults.state.notificationsQuiet);
 
     const view = try parse(allocator, &.{ "d", "v", "--name", "x", "--path", "/p", "--yes" });
+    defer view.deinit(allocator);
     try std.testing.expect(view.outcome == .dbsView);
     try std.testing.expectEqualStrings("x", view.outcome.dbsView.name.?);
     try std.testing.expectEqualStrings("/p", view.outcome.dbsView.path.?);
     try std.testing.expectEqual(@as(?bool, true), view.outcome.dbsView.yes);
 
     const edit = try parse(allocator, &.{ "dbs", "e", "--name", "a", "--new-name", "b", "--description", "d", "--path", "/p", "--s3-cred", "s3", "--encryption-key", "enc", "--geocoding-key", "geo", "--yes" });
+    defer edit.deinit(allocator);
     try std.testing.expect(edit.outcome == .dbsEdit);
     try std.testing.expectEqualStrings("a", edit.outcome.dbsEdit.name.?);
     try std.testing.expectEqualStrings("b", edit.outcome.dbsEdit.newName.?);
@@ -1239,16 +1329,19 @@ test "dbs command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), edit.outcome.dbsEdit.yes);
 
     const remove = try parse(allocator, &.{ "dbs", "remove", "--path", "/p" });
+    defer remove.deinit(allocator);
     try std.testing.expect(remove.outcome == .dbsRemove);
     try std.testing.expectEqualStrings("/p", remove.outcome.dbsRemove.path.?);
     try std.testing.expect(remove.outcome.dbsRemove.name == null);
     try std.testing.expect(remove.outcome.dbsRemove.yes == null);
 
     const clear = try parse(allocator, &.{ "dbs", "clear", "--yes" });
+    defer clear.deinit(allocator);
     try std.testing.expect(clear.outcome == .dbsClear);
     try std.testing.expectEqual(@as(?bool, true), clear.outcome.dbsClear.yes);
 
     const send = try parse(allocator, &.{ "dbs", "send", "--name", "a", "--path", "/p", "--code", "1234", "--timeout", "5", "--yes" });
+    defer send.deinit(allocator);
     try std.testing.expect(send.outcome == .dbsSend);
     try std.testing.expectEqualStrings("a", send.outcome.dbsSend.name.?);
     try std.testing.expectEqualStrings("/p", send.outcome.dbsSend.path.?);
@@ -1257,6 +1350,7 @@ test "dbs command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), send.outcome.dbsSend.yes);
 
     const receive = try parse(allocator, &.{ "d", "receive", "--code", "1234", "--timeout", "5", "--yes" });
+    defer receive.deinit(allocator);
     try std.testing.expect(receive.outcome == .dbsReceive);
     try std.testing.expectEqualStrings("1234", receive.outcome.dbsReceive.code.?);
     try std.testing.expectEqualStrings("5", receive.outcome.dbsReceive.timeout.?);
@@ -1271,9 +1365,7 @@ test "dbs command lines parse like commander" {
 }
 
 test "the dbs group shows its help like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const expectedHelp =
         \\Usage: psi dbs|d [options] [command]
         \\
@@ -1299,17 +1391,20 @@ test "the dbs group shows its help like commander" {
 
     // --help writes the help to stdout and exits with 0.
     const help = try parse(allocator, &.{ "dbs", "--help" });
+    defer help.deinit(allocator);
     try std.testing.expect(help.outcome == .processExit);
     try std.testing.expectEqual(@as(u8, 0), help.outcome.processExit);
     try std.testing.expectEqualStrings(expectedHelp, help.stdout);
 
     // With no subcommand the help goes to stderr and the exit code is 1.
     const bare = try parse(allocator, &.{"d"});
+    defer bare.deinit(allocator);
     try std.testing.expect(bare.outcome == .processExit);
     try std.testing.expectEqual(@as(u8, 1), bare.outcome.processExit);
     try std.testing.expectEqualStrings(expectedHelp, bare.stderr);
 
     const addHelp = try parse(allocator, &.{ "dbs", "add", "--help" });
+    defer addHelp.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), addHelp.outcome.processExit);
     try std.testing.expectEqualStrings(
         \\Usage: psi dbs add [options]
@@ -1330,11 +1425,10 @@ test "the dbs group shows its help like commander" {
 }
 
 test "bug command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "bug", "--verbose", "--yes" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .bug);
     try std.testing.expectEqual(@as(?bool, true), parsed.outcome.bug.verbose);
     try std.testing.expectEqual(@as(?bool, true), parsed.outcome.bug.yes);
@@ -1342,20 +1436,24 @@ test "bug command lines parse like commander" {
 
     // The preAction hook skips the notifications for bug.
     try std.testing.expectEqual(@as(?bool, null), parsed.state.notificationsQuiet);
-    try std.testing.expectEqual(@as(?bool, null), (try parse(allocator, &.{ "-q", "bug" })).state.notificationsQuiet);
+    try std.testing.expectEqual(@as(?bool, null), (try parseState(allocator, &.{ "-q", "bug" })).notificationsQuiet);
 
     const short = try parse(allocator, &.{ "bug", "-v", "-y" });
+    defer short.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.bug.verbose);
     try std.testing.expectEqual(@as(?bool, true), short.outcome.bug.yes);
 
     const yesOnly = try parse(allocator, &.{ "bug", "--yes" });
+    defer yesOnly.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), yesOnly.outcome.bug.verbose);
     try std.testing.expectEqual(@as(?bool, true), yesOnly.outcome.bug.yes);
 
     const noBrowser = try parse(allocator, &.{ "bug", "--no-browser" });
+    defer noBrowser.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), noBrowser.outcome.bug.browser);
 
     const defaults = try parse(allocator, &.{"bug"});
+    defer defaults.deinit(allocator);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.bug.verbose);
     try std.testing.expectEqual(@as(?bool, false), defaults.outcome.bug.yes);
     try std.testing.expectEqual(@as(?bool, true), defaults.outcome.bug.browser);
@@ -1364,26 +1462,24 @@ test "bug command lines parse like commander" {
 }
 
 test "news command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{"news"});
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .news);
 
     // The preAction hook skips the notifications for news.
     try std.testing.expectEqual(@as(?bool, null), parsed.state.notificationsQuiet);
-    try std.testing.expect((try parse(allocator, &.{ "-q", "news" })).outcome == .news);
+    try std.testing.expect((try parseOutcome(allocator, &.{ "-q", "news" })) == .news);
     try expectCommanderError(allocator, &.{ "news", "extra" }, "commander.excessArguments", "error: too many arguments for 'news'. Expected 0 arguments but got 1.\n");
     try expectCommanderError(allocator, &.{ "news", "--yes" }, "commander.unknownOption", "error: unknown option '--yes'\n");
 }
 
 test "mcp command lines parse like commander" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const parsed = try parse(allocator, &.{ "mcp", "--verbose", "--yes", "--cwd", "c" });
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .mcp);
     const options = parsed.outcome.mcp.base;
     try std.testing.expectEqual(@as(?bool, true), options.verbose);
@@ -1392,6 +1488,7 @@ test "mcp command lines parse like commander" {
     try std.testing.expectEqual(@as(?[]const u8, null), options.db);
 
     const bare = try parse(allocator, &.{"mcp"});
+    defer bare.deinit(allocator);
     try std.testing.expect(bare.outcome == .mcp);
     try std.testing.expectEqual(@as(?bool, false), bare.outcome.mcp.base.yes);
 

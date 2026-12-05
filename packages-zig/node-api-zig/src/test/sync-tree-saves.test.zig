@@ -49,7 +49,9 @@ fn namesFrom(allocator: std.mem.Allocator, count: usize, prefix: []const u8, suf
 fn pushCountingTreeWrites(allocator: std.mem.Allocator, io: std.Io, log: ILog, source: *MemoryStorage, targetStore: *MemoryStorage) !*SpyStorage {
     const target = try allocator.create(SpyStorage);
     target.* = .{ .allocator = allocator, .inner = targetStore.asStorage() };
-    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage()), throughTheDatabases(source.asStorage(), target.storage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.storage()));
     return target;
 }
 
@@ -61,24 +63,38 @@ fn pushCountingTreeWrites(allocator: std.mem.Allocator, io: std.Io, log: ILog, s
 //
 test "a push that copies nothing does not write the tree back" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     const shared = try namesFrom(allocator, 3, "asset/shared-", ".jpg", false);
+    defer {
+        for (shared) |name| {
+            allocator.free(name);
+        }
+        allocator.free(shared);
+    }
 
     // The target holds everything the source does and more, so the trees differ (the push is not
     // skipped) and yet there is nothing for the push to copy.
+    const sourceFiles = try sync_helpers.filesNamed(allocator, shared);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, shared), &.{});
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
+    const targetNames = try std.mem.concat(allocator, []const u8, &.{ shared, &.{"asset/only-at-the-target.jpg"} });
+    defer allocator.free(targetNames);
+    const targetFiles = try sync_helpers.filesNamed(allocator, targetNames);
+    defer allocator.free(targetFiles);
     var target = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, try sync_helpers.filesNamed(allocator, try std.mem.concat(allocator, []const u8, &.{ shared, &.{"asset/only-at-the-target.jpg"} })), &.{});
+    defer target.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, targetFiles, &.{});
 
     const counted = try pushCountingTreeWrites(allocator, io, log, &source, &target);
+    defer allocator.destroy(counted);
+    defer counted.deinit(allocator);
 
     try std.testing.expectEqual(@as(u32, 0), counted.treeWrites);
 }
@@ -91,13 +107,11 @@ test "a push that copies nothing does not write the tree back" {
 //
 test "a run of leaves that copy nothing after the hundredth file does not write the tree again" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     // A hundred files to copy, named so they sort first, and then a long run of leaves the push
     // walks and copies nothing for because their assets are deleted. That is the count resting on
@@ -105,15 +119,41 @@ test "a run of leaves that copy nothing after the hundredth file does not write 
     // pushing to an origin it shares most of its photos with walked 479 leaves and copied 98.
     // (A real BsonDatabase only takes ids that are hex, so the deleted ids are hex ids that sort after `a-`.)
     const toCopy = try namesFrom(allocator, 100, "asset/a-", ".jpg", true);
+    defer {
+        for (toCopy) |name| {
+            allocator.free(name);
+        }
+        allocator.free(toCopy);
+    }
     const deleted = try namesFrom(allocator, 50, "fe000000-0000-0000-0000-000000000", "", true);
+    defer {
+        for (deleted) |name| {
+            allocator.free(name);
+        }
+        allocator.free(deleted);
+    }
     const deletedPaths = try namesFrom(allocator, 50, "asset/fe000000-0000-0000-0000-000000000", "", true);
+    defer {
+        for (deletedPaths) |name| {
+            allocator.free(name);
+        }
+        allocator.free(deletedPaths);
+    }
 
+    const sourceNames = try std.mem.concat(allocator, []const u8, &.{ toCopy, deletedPaths });
+    defer allocator.free(sourceNames);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, sourceNames);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, try std.mem.concat(allocator, []const u8, &.{ toCopy, deletedPaths })), deleted);
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, deleted);
     var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{}, &.{});
 
     const counted = try pushCountingTreeWrites(allocator, io, log, &source, &target);
+    defer allocator.destroy(counted);
+    defer counted.deinit(allocator);
 
     // The hundredth file's save, and the one at the end of the push.
     try std.testing.expectEqual(@as(u32, 2), counted.treeWrites);
@@ -121,21 +161,31 @@ test "a run of leaves that copy nothing after the hundredth file does not write 
 
 test "a push that copies files still saves the tree, so an interrupted one does not start again from nothing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     const fileNames = try namesFrom(allocator, 5, "asset/new-", ".jpg", false);
+    defer {
+        for (fileNames) |name| {
+            allocator.free(name);
+        }
+        allocator.free(fileNames);
+    }
+    const sourceFiles = try sync_helpers.filesNamed(allocator, fileNames);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, fileNames), &.{});
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
     var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{}, &.{});
 
     const counted = try pushCountingTreeWrites(allocator, io, log, &source, &target);
+    defer allocator.destroy(counted);
+    defer counted.deinit(allocator);
 
     try std.testing.expect(counted.treeWrites >= 1);
     for (fileNames) |fileName| {
@@ -147,7 +197,8 @@ test "a push that copies files still saves the tree, so an interrupted one does 
 // Counts the originals a files tree records.
 //
 fn assetsInTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, store: *MemoryStorage, names: []const []const u8) !u64 {
-    const tree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", store.asStorage(), "FTRE")).?;
+    var tree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", store.asStorage(), "FTRE")).?;
+    defer tree.deinit(allocator);
     var count: u64 = 0;
     for (names) |name| {
         if (try merkle_tree.getItemInfo(&tree, name) != null) {
@@ -161,7 +212,8 @@ fn assetsInTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, store: *Mem
 // Reads the imported count from the files tree saved in a store.
 //
 fn savedFilesImported(allocator: std.mem.Allocator, io: std.Io, log: ILog, store: *MemoryStorage) !u64 {
-    const tree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", store.asStorage(), "FTRE")).?;
+    var tree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", store.asStorage(), "FTRE")).?;
+    defer tree.deinit(allocator);
     return getFilesImported(tree.databaseMetadata);
 }
 
@@ -176,21 +228,37 @@ fn savedFilesImported(allocator: std.mem.Allocator, io: std.Io, log: ILog, store
 //
 test "a push cut off part way through keeps its imported count in step with the files it saved" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     // Originals sort before thumbnails, so the save at the hundredth file holds only originals and
     // the thumbnails come after it. Thumbnails are not imports and must not be counted.
     const assets = try namesFrom(allocator, 150, "asset/a-", ".jpg", true);
+    defer {
+        for (assets) |name| {
+            allocator.free(name);
+        }
+        allocator.free(assets);
+    }
     const thumbs = try namesFrom(allocator, 20, "thumb/a-", ".jpg", true);
+    defer {
+        for (thumbs) |name| {
+            allocator.free(name);
+        }
+        allocator.free(thumbs);
+    }
+    const sourceNames = try std.mem.concat(allocator, []const u8, &.{ assets, thumbs });
+    defer allocator.free(sourceNames);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, sourceNames);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, try std.mem.concat(allocator, []const u8, &.{ assets, thumbs })), &.{});
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
     var targetStore = MemoryStorage.init(allocator);
+    defer targetStore.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, log, targetStore.asStorage(), dbId, &.{}, &.{});
 
     var interrupted: SpyStorage = .{
@@ -198,7 +266,10 @@ test "a push cut off part way through keeps its imported count in step with the 
         .inner = targetStore.asStorage(),
         .treeWritesAllowed = 1,
     };
-    const interruptedPush = pushFiles(allocator, io, log, source.asStorage(), interrupted.storage(), try sync_helpers.makeBsonDatabase(allocator, interrupted.storage()), throughTheDatabases(source.asStorage(), interrupted.storage()));
+    defer interrupted.deinit(allocator);
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, interrupted.storage());
+    defer bsonDatabase.deinit(allocator);
+    const interruptedPush = pushFiles(allocator, io, log, source.asStorage(), interrupted.storage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), interrupted.storage()));
     // The retry around the final save gives up and throws, naming the save it was making.
     try std.testing.expectError(error.Thrown, interruptedPush);
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "Failed to save the target merkle tree after a push") != null);
@@ -207,7 +278,9 @@ test "a push cut off part way through keeps its imported count in step with the 
     try std.testing.expectEqual(@as(u64, 100), savedAssets);
     try std.testing.expectEqual(savedAssets, try savedFilesImported(allocator, io, log, &targetStore));
 
-    _ = try pushCountingTreeWrites(allocator, io, log, &source, &targetStore);
+    const counted = try pushCountingTreeWrites(allocator, io, log, &source, &targetStore);
+    defer allocator.destroy(counted);
+    defer counted.deinit(allocator);
 
     try std.testing.expectEqual(@as(u64, 150), try assetsInTree(allocator, io, log, &targetStore, assets));
     try std.testing.expectEqual(@as(u64, 150), try savedFilesImported(allocator, io, log, &targetStore));

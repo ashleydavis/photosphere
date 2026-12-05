@@ -9,6 +9,7 @@ const IImportRecordEntry = import_record.IImportRecordEntry;
 const addImportEntries = import_record.addImportEntries;
 const createImportRecord = import_record.createImportRecord;
 const parseImportRecord = import_record.parseImportRecord;
+const freeImportRecord = import_record.freeImportRecord;
 const serializeImportRecord = import_record.serializeImportRecord;
 const updateFileOptimistic = node_utils.fs.updateFileOptimistic;
 const getImportRecordPath = database_cache_dir.getImportRecordPath;
@@ -42,11 +43,14 @@ const SAVE_RETRIES = 5;
 // Reads this machine's import record for a database, returning an empty one when there is not a
 // readable record.
 //
+// The record is allocated for the caller, which frees it with freeImportRecord once it is done.
+//
 // Never throws. This is a log of what happened rather than the photos themselves, so an unreadable
 // one is worth losing, and is not worth failing an import or refusing to open a database over.
 //
 pub fn loadImportRecord(allocator: std.mem.Allocator, io: std.Io, databasePath: []const u8) !IImportRecord {
     const recordPath = try getImportRecordPath(allocator, databasePath);
+    defer allocator.free(recordPath);
     const fileContents = std.Io.Dir.cwd().readFileAlloc(io, recordPath, allocator, .unlimited) catch |err| {
         if (err == error.OutOfMemory) {
             return err;
@@ -55,6 +59,7 @@ pub fn loadImportRecord(allocator: std.mem.Allocator, io: std.Io, databasePath: 
         // Missing, unreadable or not a record. Either way there is nothing to show.
         return createImportRecord();
     };
+    defer allocator.free(fileContents);
     return parseImportRecord(allocator, fileContents);
 }
 
@@ -71,6 +76,22 @@ const AddEntriesMutator = struct {
     pub fn run(self: *const AddEntriesMutator, allocator: std.mem.Allocator, record: IImportRecord) !IImportRecord {
         return addImportEntries(allocator, record, self.newEntries);
     }
+
+    //
+    // Frees the entries slice run allocated, once it has been serialized.
+    //
+    // The entries borrow their strings from the record it was given and from the new imports, so only the slice is
+    // freed here: the parse frees its own strings through ParseRecord.freeValue, and the new imports belong to the caller.
+    //
+    // With nothing to add, addImportEntries hands back the record it was given, so its slice belongs to the parse and is
+    // not freed here either.
+    //
+    pub fn freeValue(self: *const AddEntriesMutator, allocator: std.mem.Allocator, record: *IImportRecord) void {
+        if (self.newEntries.len == 0) {
+            return;
+        }
+        allocator.free(record.entries);
+    }
 };
 
 //
@@ -83,6 +104,14 @@ const ParseRecord = struct {
     pub fn run(self: *const ParseRecord, allocator: std.mem.Allocator, fileContents: []const u8) !IImportRecord {
         _ = self;
         return parseImportRecord(allocator, fileContents);
+    }
+
+    //
+    // Frees the record run parsed, and everything its entries own.
+    //
+    pub fn freeValue(self: *const ParseRecord, allocator: std.mem.Allocator, record: *IImportRecord) void {
+        _ = self;
+        freeImportRecord(allocator, record.*);
     }
 };
 
@@ -143,11 +172,13 @@ const UpdateImportRecordOperation = struct {
         const mutator: AddEntriesMutator = .{ .newEntries = self.newEntries };
         const parse: ParseRecord = .{};
         const serialize: SerializeRecord = .{};
+        const recordPath = try getImportRecordPath(self.allocator, self.databasePath);
+        defer self.allocator.free(recordPath);
         try updateFileOptimistic(
             IImportRecord,
             self.allocator,
             io,
-            try getImportRecordPath(self.allocator, self.databasePath),
+            recordPath,
             createImportRecord(),
             &mutator,
             &parse,

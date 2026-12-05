@@ -282,6 +282,7 @@ pub fn parseKeypress(allocator: std.mem.Allocator, bytes: []const u8, complete: 
     if (escaped and (std.mem.eql(u8, ch, "O") or std.mem.eql(u8, ch, "["))) {
         // ANSI escape sequence
         var code: std.ArrayList(u8) = .empty;
+        defer code.deinit(allocator);
         try code.appendSlice(allocator, ch);
         var modifier: u32 = 0;
 
@@ -407,6 +408,7 @@ pub fn parseKeypress(allocator: std.mem.Allocator, bytes: []const u8, complete: 
     if (sequence.len != 0 and string_width.decodeAt(sequence, 0).length == sequence.len) {
         return .{ .keypress = .{ .char = key.sequence, .key = key }, .length = sequence.len };
     }
+    allocator.free(key.sequence);
     return .{ .keypress = null, .length = @max(sequence.len, 1) };
 }
 
@@ -474,6 +476,13 @@ pub const Interface = struct {
     //
     pub fn close(self: *Interface) void {
         self.closed = true;
+    }
+
+    //
+    // Frees the line the interface holds. The interface must be closed first.
+    //
+    pub fn deinit(self: *Interface) void {
+        self.line.deinit(self.allocator);
     }
 
     //

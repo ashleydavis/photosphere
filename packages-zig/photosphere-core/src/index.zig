@@ -4,6 +4,10 @@
 // import it to reach each part.
 //
 
+const std = @import("std");
+const ziggy = @import("ziggy");
+const node_api = @import("node-api-zig");
+
 pub const background_work = @import("lib/background-work.zig");
 pub const config = @import("lib/config.zig");
 pub const reset_app_storage = @import("lib/reset-app-storage.zig");
@@ -34,4 +38,51 @@ pub const vault = @import("lib/vault.zig");
 // Each task that runs ImageMagick or FFmpeg makes the tools built into the program on its own thread, and each registers the media
 // sources the platform serves on its thread first.
 //
-pub const node_api_task_entries = @import("node-api-zig").task_handlers.taskEntries(@import("media-tools-zig").ThreadTools, main_state.registerMediaSources);
+pub const node_api_task_entries = blk: {
+    const entries = [_]ziggy.task_runner.TaskHandlerEntry{
+    // Does nothing but take a while, so the job manager can be driven from the developer section of the sidebar without staging a
+    // database first.
+    .{ .name = "verify-file", .handler = node_api.verify_worker.verifyFileHandler },
+    .{ .name = "load-assets", .handler = node_api.load_assets_worker.loadAssetsHandler },
+    .{ .name = "prefetch-database", .handler = node_api.prefetch_database_worker.prefetchDatabaseHandler },
+    .{ .name = "sync-database", .handler = node_api.sync_database_worker.syncDatabaseHandler },
+    .{ .name = "replicate-database", .handler = node_api.replicate_database_worker.replicateDatabaseHandler },
+    .{ .name = "save-asset", .handler = node_api.save_asset_worker.saveAssetHandler },
+    .{ .name = "save-assets-batch", .handler = node_api.save_assets_batch_worker.saveAssetsBatchHandler },
+    .{ .name = "create-database", .handler = node_api.create_database_worker.createDatabaseHandler },
+    .{ .name = "create-default-database", .handler = node_api.create_default_database_worker.createDefaultDatabaseHandler },
+    .{ .name = "import-assets", .handler = node_api.import_assets_worker.importAssetsHandler },
+    .{ .name = "get-database-summary", .handler = node_api.get_database_summary_worker.getDatabaseSummaryHandler },
+    .{ .name = "get-import-record", .handler = node_api.get_import_record_worker.getImportRecordHandler },
+    .{ .name = "set-database-origin", .handler = node_api.set_database_origin_worker.setDatabaseOriginHandler },
+    .{ .name = "move-assets", .handler = node_api.move_assets_worker.moveAssetsHandler },
+    .{ .name = "receive-share", .handler = node_api.lan_share_worker.receiveShareHandler },
+    .{ .name = "find-receiver", .handler = node_api.lan_share_worker.findReceiverHandler },
+    .{ .name = "send-payload", .handler = node_api.lan_share_worker.sendPayloadHandler },
+    .{ .name = "check-database-exists", .handler = node_api.check_database_exists_worker.checkDatabaseExistsHandler },
+    .{ .name = "evict-originals", .handler = node_api.evict_originals_worker.evictOriginalsHandler },
+    .{ .name = "cleanup-sources", .handler = node_api.cleanup_sources_worker.cleanupSourcesHandler },
+    .{ .name = "consolidate-database", .handler = node_api.consolidate_database_worker.consolidateDatabaseHandler },
+    .{ .name = "reset-app-storage", .handler = node_api.reset_app_storage_worker.resetAppStorageHandler },
+    .{ .name = "check-file", .handler = node_api.check_worker.checkFileHandler },
+    .{ .name = "upload-asset", .handler = node_api.upload_asset_worker.uploadAssetHandler },
+    .{ .name = "hash-file", .handler = node_api.hash_file_worker.hashFileHandler },
+    };
+    var wrapped: [entries.len]ziggy.task_runner.TaskHandlerEntry = undefined;
+    for (entries, 0..) |entry, index| {
+        wrapped[index] = .{
+            .name = entry.name,
+            .handler = node_api.media_source_registry.withMediaSources(main_state.registerMediaSources, entry.handler),
+            .kind = entry.kind,
+        };
+    }
+    break :blk wrapped;
+};
+
+//
+// Frees the shared hash caches a Ziggy worker thread loaded from disk, so the thread's allocator does not report them when the thread
+// ends. Ziggy calls this as each worker thread ends (the app's `on_worker_end`).
+//
+pub fn forgetWorkerThreadHashCaches(allocator: std.mem.Allocator) void {
+    node_api.hash_cache.forgetSharedHashCaches(allocator);
+}

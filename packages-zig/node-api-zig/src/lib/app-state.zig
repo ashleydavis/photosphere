@@ -44,6 +44,27 @@ pub fn loadAppState(allocator: std.mem.Allocator, io: std.Io, log: ILog, state_p
 }
 
 //
+// Frees the strings and lists a loaded state owns.
+//
+pub fn deinitAppState(allocator: std.mem.Allocator, state: *IAppState) void {
+    if (state.lastFolder) |text| {
+        allocator.free(text);
+    }
+    if (state.lastDownloadFolder) |text| {
+        allocator.free(text);
+    }
+    if (state.recentSearches) |searches| {
+        for (searches) |search| {
+            allocator.free(search);
+        }
+        allocator.free(searches);
+    }
+    if (state.gallerySort) |text| {
+        allocator.free(text);
+    }
+}
+
+//
 // The state keys that remember a folder chosen in a folder picker.
 //
 pub const FolderStateKey = enum {
@@ -230,17 +251,27 @@ const AddRecentSearchChange = struct {
     //
     // Puts the search first, dropping an earlier copy of it and anything past MAX_RECENT_SEARCHES.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
         var searches: std.ArrayList([]const u8) = .empty;
-        try searches.append(arena, self.searchText);
-        if (try values.get(?[]const []const u8, "searches.recent")) |existing| {
-            for (existing) |item| {
+        defer searches.deinit(allocator);
+        const existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "searches.recent");
+        defer {
+            if (existing) |found| {
+                for (found) |item| {
+                    allocator.free(item);
+                }
+                allocator.free(found);
+            }
+        }
+        try searches.append(allocator, self.searchText);
+        if (existing) |found| {
+            for (found) |item| {
                 if (!std.mem.eql(u8, item, self.searchText)) {
-                    try searches.append(arena, item);
+                    try searches.append(allocator, item);
                 }
             }
         }
-        try values.set("searches.recent", searches.items[0..@min(searches.items.len, app_state_format.MAX_RECENT_SEARCHES)]);
+        try values.set(allocator, "searches.recent", searches.items[0..@min(searches.items.len, app_state_format.MAX_RECENT_SEARCHES)]);
     }
 };
 
@@ -282,15 +313,25 @@ const RemoveRecentSearchChange = struct {
     //
     // Keeps every search but that one.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
         var searches: std.ArrayList([]const u8) = .empty;
-        if (try values.get(?[]const []const u8, "searches.recent")) |existing| {
-            for (existing) |item| {
+        defer searches.deinit(allocator);
+        const existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "searches.recent");
+        defer {
+            if (existing) |found| {
+                for (found) |item| {
+                    allocator.free(item);
+                }
+                allocator.free(found);
+            }
+        }
+        if (existing) |found| {
+            for (found) |item| {
                 if (!std.mem.eql(u8, item, self.searchText)) {
-                    try searches.append(arena, item);
+                    try searches.append(allocator, item);
                 }
             }
         }
-        try values.set("searches.recent", searches.items);
+        try values.set(allocator, "searches.recent", searches.items);
     }
 };

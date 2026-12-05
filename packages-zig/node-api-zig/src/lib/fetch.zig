@@ -34,6 +34,6 @@ pub fn fetch(allocator: std.mem.Allocator, io: std.Io, url: []const u8) !IFetchR
     return .{
         .status = status,
         .ok = status >= 200 and status <= 299,
-        .body = body.written(),
+        .body = try body.toOwnedSlice(),
     };
 }

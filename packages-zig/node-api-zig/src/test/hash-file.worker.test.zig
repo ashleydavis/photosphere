@@ -3,9 +3,8 @@ const ILog = @import("utils-zig").log.ILog;
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const recording_task_context = @import("recording-task-context.zig");
 const node_api = @import("node-api-zig");
-const media_tools = @import("media-tools-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
@@ -15,34 +14,15 @@ const IHashFileData = hash_file_worker.IHashFileData;
 const IHashFileResult = hash_file_worker.IHashFileResult;
 const HashCache = node_api.hash_cache.HashCache;
 const forgetSharedHashCaches = node_api.hash_cache.forgetSharedHashCaches;
-const TaskContext = task_queue_zig.task_context.TaskContext;
-const MediaTools = media_tools.MediaTools;
-const InProcessRunner = node_utils.in_process_tools.InProcessRunner;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const errors = utils.errors;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 //
 // These tests give the handler a real file and a real hash cache and check what it made of them.
 //
-
-//
-// Counts the events the handler sends.
-//
-const MessageCounter = struct {
-    // How many messages were sent.
-    count: usize = 0,
-
-    //
-    // Counts one message.
-    //
-    fn send(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-        _ = message;
-        const self: *MessageCounter = @ptrCast(@alignCast(context.?));
-        self.count += 1;
-    }
-};
 
 //
 // The state each test starts from.
@@ -52,7 +32,6 @@ const HandlerTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -72,28 +51,17 @@ const HandlerTest = struct {
     // Provides the time.
     timestampProvider: TestTimestampProvider,
 
-    // Counts the events sent.
-    messages: MessageCounter,
-
-    // The task context.
-    context: TaskContext,
-
-    // The tools built into the program, whose runner the handler is given.
-    mediaTools: MediaTools,
-
-    // The runner the handler is given: the runner of mediaTools, or null for a test of a task run with
-    // none.
-    toolRunner: ?InProcessRunner,
+    // The task the handler runs as.
+    context: RecordingTaskContext,
 
     //
     // Copies the test photo into a directory of the test's own.
     //
     fn init(self: *HandlerTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
-        forgetSharedHashCaches();
+        forgetSharedHashCaches(std.testing.allocator);
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "hash-file-worker");
         self.contents = try test_files.readFile(allocator, io, "../test/test.png");
         self.filePath = try std.fs.path.join(allocator, &.{ self.tempDir, "photos", "img.png" });
@@ -101,23 +69,22 @@ const HandlerTest = struct {
         self.hashCacheDir = try std.fs.path.join(allocator, &.{ self.tempDir, "hash-cache" });
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
         self.timestampProvider = .{};
-        self.messages = .{};
-        self.context = TaskContext.init(self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider(), "session-1", "task-1", .{
-            .context = &self.messages,
-            .function = MessageCounter.send,
-        }, 10, "", "");
-        self.mediaTools = try MediaTools.init();
-        self.toolRunner = self.mediaTools.runner();
+        try self.context.init(allocator, null, null);
+        self.context.useUuidGenerator(self.uuidGenerator.uuidGenerator());
     }
 
     //
     // Removes the directory.
     //
     fn deinit(self: *HandlerTest, log: ILog) void {
-        forgetSharedHashCaches();
+        forgetSharedHashCaches(std.testing.allocator);
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.mediaTools.deinit();
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.contents);
+        std.testing.allocator.free(self.filePath);
+        std.testing.allocator.free(self.hashCacheDir);
+        self.context.deinit();
+        self.uuidGenerator.deinit(std.testing.allocator);
         self.test_env.deinit(log);
     }
 
@@ -148,27 +115,32 @@ const HandlerTest = struct {
     // Puts a hash in the cache on disk under a key.
     //
     fn cacheHash(self: *HandlerTest, log: ILog, key: []const u8, hash: []const u8, length: u64, lastModified: i64) !void {
-        var cache = try HashCache.init(self.hashCacheDir, false);
-        defer cache.deinit();
-        _ = try cache.load(std.testing.io, log);
-        try cache.addHash(key, .{
+        var cache = try HashCache.init(std.testing.allocator, self.hashCacheDir, false);
+        defer cache.deinit(std.testing.allocator);
+        _ = try cache.load(std.testing.allocator, std.testing.io, log);
+        try cache.addHash(std.testing.allocator, key, .{
             .hash = hash,
             .length = length,
             .lastModified = lastModified,
         });
-        try cache.save(std.testing.io, log);
+        try cache.save(std.testing.allocator, std.testing.io, log);
     }
 
     //
     // Runs the handler and reads its result.
     //
-    fn run(self: *HandlerTest, log: ILog, data: IHashFileData) !IHashFileResult {
-        const allocator = self.arena.allocator();
+    fn run(self: *HandlerTest, log: ILog, data: IHashFileData) !std.json.Parsed(IHashFileResult) {
+        const allocator = std.testing.allocator;
         const text = try std.json.Stringify.valueAlloc(allocator, data, .{ .emit_null_optional_fields = false });
-        const taskData = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-        const taskContext = self.context.taskContext();
-        const output = try hashFileHandler(allocator, std.testing.io, test_timers.timers(), log, taskData, taskContext, self.toolRunner);
-        return std.json.parseFromValueLeaky(IHashFileResult, allocator, output, .{});
+        defer allocator.free(text);
+        const taskData_parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+        defer taskData_parsed.deinit();
+        const taskData = taskData_parsed.value;
+        const resultJson = try hashFileHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), taskData);
+        defer if (resultJson) |json| allocator.free(json);
+        const output = try test_environment.parseResult(allocator, resultJson);
+        defer output.deinit();
+        return std.json.parseFromValue(IHashFileResult, allocator, output.value, .{});
     }
 
     //
@@ -190,7 +162,9 @@ test "returns hash from cache when cache hit" {
     const cachedHash = [_]u8{0xaa} ** 32;
     try context.cacheHash(log, data.filePath, &cachedHash, data.fileStat.length, data.fileStat.lastModified);
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(true, result.hashFromCache);
     try std.testing.expectEqualStrings(&std.fmt.bytesToHex(cachedHash, .lower), result.hash);
@@ -204,7 +178,9 @@ test "computes hash via validateAndHash when not in cache" {
     defer context.deinit(log);
     const data = context.makeData();
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(false, result.hashFromCache);
     try std.testing.expectEqualStrings(&context.photoHash(), result.hash);
@@ -220,7 +196,9 @@ test "does not ask the database whether the hash is already there" {
     // starts. (The database named in the data does not exist, so any attempt to open it would fail.)
     const data = context.makeData();
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqualStrings(&context.photoHash(), result.hash);
     try std.testing.expect(!test_files.fileExists(std.testing.io, "/test/db"));
@@ -250,10 +228,14 @@ test "dryRun true does not change the return value (hash-file is read-only regar
     const cachedHash = [_]u8{0xaa} ** 32;
     try context.cacheHash(log, data.filePath, &cachedHash, data.fileStat.length, data.fileStat.lastModified);
 
-    const resultNoDryRun = try context.run(log, data);
+    const resultNoDryRun_parsed = try context.run(log, data);
+    defer resultNoDryRun_parsed.deinit();
+    const resultNoDryRun = resultNoDryRun_parsed.value;
     var dryRunData = data;
     dryRunData.dryRun = true;
-    const resultDryRun = try context.run(log, dryRunData);
+    const resultDryRun_parsed = try context.run(log, dryRunData);
+    defer resultDryRun_parsed.deinit();
+    const resultDryRun = resultDryRun_parsed.value;
 
     try std.testing.expectEqualStrings(resultNoDryRun.hash, resultDryRun.hash);
     try std.testing.expectEqual(resultNoDryRun.hashFromCache, resultDryRun.hashFromCache);
@@ -273,17 +255,19 @@ test "looks a photo library item up by the identity it was given, not by its tem
         .lastModified = 1700000000000,
     };
     const cachedHash = [_]u8{0xbb} ** 32;
-    var cache = try HashCache.init(context.hashCacheDir, false);
-    defer cache.deinit();
-    _ = try cache.load(std.testing.io, log);
-    try cache.addSourceHash("1000000042", .{
+    var cache = try HashCache.init(std.testing.allocator, context.hashCacheDir, false);
+    defer cache.deinit(std.testing.allocator);
+    _ = try cache.load(std.testing.allocator, std.testing.io, log);
+    try cache.addSourceHash(std.testing.allocator, "1000000042", .{
         .hash = &cachedHash,
         .length = 4096,
         .lastModified = 1700000000000,
     });
-    try cache.save(std.testing.io, log);
+    try cache.save(std.testing.allocator, std.testing.io, log);
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(true, result.hashFromCache);
     try std.testing.expectEqualStrings(&std.fmt.bytesToHex(cachedHash, .lower), result.hash);
@@ -299,7 +283,9 @@ test "looks an ordinary file up by nothing but its own path, which is what keeps
     const cachedHash = [_]u8{0xcc} ** 32;
     try context.cacheHash(log, "1000000042", &cachedHash, data.fileStat.length, data.fileStat.lastModified);
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(false, result.hashFromCache);
     try std.testing.expectEqualStrings(&context.photoHash(), result.hash);
@@ -314,19 +300,8 @@ test "does not send any messages" {
     const cachedHash = [_]u8{0xaa} ** 32;
     try context.cacheHash(log, data.filePath, &cachedHash, data.fileStat.length, data.fileStat.lastModified);
 
-    _ = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    result_parsed.deinit();
 
-    try std.testing.expectEqual(@as(usize, 0), context.messages.count);
-}
-
-test "fails when the task was run with no runner" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: HandlerTest = undefined;
-    try context.init();
-    defer context.deinit(log);
-    context.toolRunner = null;
-
-    try std.testing.expectError(error.Thrown, context.run(log, context.makeData()));
-
-    try std.testing.expectEqualStrings("ImageMagick and FFmpeg are built into the program, and this task was run with no runner for them", errors.lastErrorMessage());
+    try std.testing.expectEqual(@as(usize, 0), context.context.events().len);
 }

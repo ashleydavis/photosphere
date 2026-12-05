@@ -88,20 +88,24 @@ pub fn findDifferingNodes(allocator: std.mem.Allocator, treeA: *MerkleNode, tree
     // Map of hash counts from tree B (lazily populated)
     // Tracks how many times each hash appears in tree B
     var mapB = BufferMap(u64).init(allocator);
+    defer mapB.deinit();
 
     // Queue for traversing tree A breadth-first
     var queueA: std.ArrayList(*MerkleNode) = .empty;
+    defer queueA.deinit(allocator);
     try queueA.append(allocator, treeA);
 
     // Queue for expanding tree B level by level
     var queueB: std.ArrayList(*MerkleNode) = .empty;
+    defer queueB.deinit(allocator);
     try queueB.append(allocator, treeB);
 
     while (queueA.items.len > 0 and queueB.items.len > 0) {
         // Expand the next level of tree B into the map.
         if (queueB.items.len > 0) {
-            const currentLevelB = queueB;
+            var currentLevelB = queueB;
             queueB = .empty;
+            defer currentLevelB.deinit(allocator);
 
             for (currentLevelB.items) |nodeB| {
                 // Track hash counts
@@ -125,8 +129,9 @@ pub fn findDifferingNodes(allocator: std.mem.Allocator, treeA: *MerkleNode, tree
             }
         }
 
-        const currentLevelA = queueA; // Process the current level of tree A.
+        var currentLevelA = queueA; // Process the current level of tree A.
         queueA = .empty; // Clear the queue for the next level.
+        defer currentLevelA.deinit(allocator);
 
         for (currentLevelA.items) |nodeA| {
             // Check if this node exists in tree B
@@ -164,13 +169,14 @@ pub fn findDifferingNodes(allocator: std.mem.Allocator, treeA: *MerkleNode, tree
     }
 
     var onlyInTree1: std.ArrayList(*MerkleNode) = .empty;
+    errdefer onlyInTree1.deinit(allocator);
 
     // Process any remaining nodes in queueA after the main loop completes
     if (queueA.items.len > 0) {
         try processRemainingNodes(allocator, queueA.items, &mapB, &onlyInTree1);
     }
 
-    return onlyInTree1.items;
+    return try onlyInTree1.toOwnedSlice(allocator);
 }
 
 //
@@ -221,6 +227,7 @@ pub fn findMerkleTreeDifferences(
     }
 
     const onlyInTree1 = try findDifferingNodes(allocator, firstTree, secondTree); //todo: This could be done in a single pass.
+    errdefer allocator.free(onlyInTree1);
     const onlyInTree2 = try findDifferingNodes(allocator, secondTree, firstTree);
     return .{
         .identical = false,

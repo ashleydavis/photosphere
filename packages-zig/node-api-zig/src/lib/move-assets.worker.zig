@@ -1,5 +1,6 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const storage_zig = @import("storage-zig");
@@ -68,7 +69,7 @@ const GetMetadataOperation = struct {
     //
     // Gets the record.
     //
-    pub fn run(self: *GetMetadataOperation, io: std.Io, log: ILog) !?BsonDocument {
+    pub fn run(self: *GetMetadataOperation, _: std.mem.Allocator, io: std.Io, log: ILog) !?BsonDocument {
         return self.metadataCollection.getOne(io, log, self.assetId);
     }
 };
@@ -92,7 +93,7 @@ const UpsertMetadataOperation = struct {
     //
     // Writes the record, creating it when it does not exist.
     //
-    pub fn run(self: *UpsertMetadataOperation, io: std.Io, log: ILog) !bool {
+    pub fn run(self: *UpsertMetadataOperation, _: std.mem.Allocator, io: std.Io, log: ILog) !bool {
         return self.metadataCollection.updateOne(io, log, self.newAssetId, self.updates, .{
             .upsert = true,
         });
@@ -108,35 +109,52 @@ const UpsertMetadataOperation = struct {
 // sentence, not a bare parser error name.)
 //
 pub fn moveAssetsHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    const data = std.json.parseFromValueLeaky(IMoveAssetsData, allocator, taskData, .{
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = std.json.parseFromValue(IMoveAssetsData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The move-assets task data is not valid: sourceDatabasePath and destDatabasePath must be strings, and assetIds must be a list of strings", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     const sourceDatabasePath = data.sourceDatabasePath;
     const destDatabasePath = data.destDatabasePath;
     const assetIds = data.assetIds;
-    const uuidGenerator = context.uuidGenerator;
-    const timestampProvider = context.timestampProvider;
-    const sessionId = context.sessionId;
+    const uuidGenerator = services.task.worker.uuid_generator;
+    const timestampProvider = services.task.worker.timestamp_provider;
+    const sessionId = services.task.worker.session_id;
 
-    const source = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), sourceDatabasePath, null, null, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    const source = try openStorage(allocator, io, log, base_dir, sourceDatabasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer source.deinit(allocator);
     const sourceStorage = source.storage;
     const sourceRawStorage = source.rawStorage;
-    const sourceDb = try createMediaFileDatabase(allocator, sourceStorage, uuidGenerator, timestampProvider);
+    var sourceDb = try createMediaFileDatabase(allocator, sourceStorage, uuidGenerator, timestampProvider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer sourceDb.deinit();
     try loadSortIndexes(allocator, log, sourceStorage, sourceDb.metadataCollection);
 
-    const dest = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), destDatabasePath, null, null, context.nativeCaller);
+    const dest = try openStorage(allocator, io, log, base_dir, destDatabasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer dest.deinit(allocator);
     const destStorage = dest.storage;
     const destRawStorage = dest.rawStorage;
-    const destDb = try createMediaFileDatabase(allocator, destStorage, uuidGenerator, timestampProvider);
+    var destDb = try createMediaFileDatabase(allocator, destStorage, uuidGenerator, timestampProvider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer destDb.deinit();
     try loadSortIndexes(allocator, log, destStorage, destDb.metadataCollection);
 
     for (assetIds) |assetId| {
@@ -144,24 +162,27 @@ pub fn moveAssetsHandler(
             .metadataCollection = sourceDb.metadataCollection,
             .assetId = assetId,
         };
-        const metadata = try retry(io, log, &getMetadataOperation, 3, 1_000, 2, 30_000, null) orelse {
+        var metadata = try retry(allocator, io, log, &getMetadataOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwError("Asset \"{s}\" not found in source database \"{s}\".", .{ assetId, sourceDatabasePath });
         };
+        // The record's array is this function's; its keys and values borrow the collection's cache.
+        defer metadata.deinitFields(allocator);
 
         const newAssetId = try uuidGenerator.generate(allocator, io);
+        defer allocator.free(newAssetId);
 
         for ([_][]const u8{ "thumb", "display", "asset" }) |assetType| {
             const assetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, assetId });
+            defer allocator.free(assetPath);
             const exists = try sourceStorage.fileExists(allocator, io, assetPath);
             if (exists) {
                 var infoOperation: retry_operations.InfoOperation("() => sourceStorage.info(assetPath)") = .{
-                    .allocator = allocator,
                     .storage = sourceStorage,
                     .fileName = assetPath,
                 };
-                const info = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
+                const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
                 const stream = try streamAsset(allocator, io, log, sourceStorage, assetId, assetType);
-                defer stream.destroy(io);
+                defer stream.destroy(allocator, io);
                 try writeAssetStreamVerified(
                     allocator,
                     io,
@@ -184,13 +205,15 @@ pub fn moveAssetsHandler(
         var newMetadata: BsonDocument = .{
             .fields = try metadata.fields.clone(allocator),
         };
+        // The field array is this function's; the keys and values are the source record's, which outlives it.
+        defer newMetadata.deinitFields(allocator);
         try newMetadata.put(allocator, "_id", .{ .string = newAssetId });
         var upsertOperation: UpsertMetadataOperation = .{
             .metadataCollection = destDb.metadataCollection,
             .newAssetId = newAssetId,
             .updates = newMetadata,
         };
-        _ = try retry(io, log, &upsertOperation, 3, 1_000, 2, 30_000, null);
+        _ = try retry(allocator, io, log, &upsertOperation, 3, 1_000, 2, 30_000, null);
         try destDb.bsonDatabase.commit(io, log);
 
         try removeAsset(
@@ -210,6 +233,5 @@ pub fn moveAssetsHandler(
     const result: IMoveAssetsResult = .{
         .movedCount = assetIds.len,
     };
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return try std.json.Stringify.valueAlloc(allocator, result, .{});
 }

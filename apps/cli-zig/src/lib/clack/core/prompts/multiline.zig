@@ -93,6 +93,11 @@ pub const MultilinePrompt = struct {
     currentLine: []const u8,
 
     //
+    // True when currentLine was allocated and must be freed.
+    //
+    _currentLineOwned: bool,
+
+    //
     // Cursor position within the current line (in bytes).
     //
     cursorPos: usize,
@@ -116,6 +121,9 @@ pub const MultilinePrompt = struct {
     // The previously rendered frame.
     _prevFrame: []const u8,
 
+    // True when _prevFrame was allocated by render and must be freed.
+    _prevFrameOwned: bool,
+
     //
     // Creates the prompt.
     //
@@ -126,13 +134,33 @@ pub const MultilinePrompt = struct {
             .output = opts.output,
             .completedLines = .empty,
             .currentLine = "",
+            ._currentLineOwned = false,
             .cursorPos = 0,
             .state = .initial,
             .@"error" = "",
             ._validate = opts.validate,
             ._render = opts.render,
             ._prevFrame = "",
+            ._prevFrameOwned = false,
         };
+    }
+
+    //
+    // Frees the lines and frames the prompt owns.
+    //
+    pub fn deinit(self: *MultilinePrompt) void {
+        if (self._currentLineOwned) {
+            self.allocator.free(self.currentLine);
+            self._currentLineOwned = false;
+        }
+        for (self.completedLines.items) |line| {
+            self.allocator.free(line);
+        }
+        self.completedLines.deinit(self.allocator);
+        if (self._prevFrameOwned) {
+            self.allocator.free(self._prevFrame);
+            self._prevFrameOwned = false;
+        }
     }
 
     //
@@ -141,6 +169,7 @@ pub const MultilinePrompt = struct {
     //
     pub fn getValue(self: *MultilinePrompt) ![]const u8 {
         var all_lines: std.ArrayList([]const u8) = .empty;
+        defer all_lines.deinit(self.allocator);
         try all_lines.appendSlice(self.allocator, self.completedLines.items);
         try all_lines.append(self.allocator, self.currentLine);
         return std.mem.join(self.allocator, "\n", all_lines.items);
@@ -158,6 +187,7 @@ pub const MultilinePrompt = struct {
         const is_ctrl_d = (key.ctrl and std.mem.eql(u8, name, "d")) or (char != null and std.mem.eql(u8, char.?, "\x04"));
         if (is_ctrl_d) {
             const value = try self.getValue();
+            defer self.allocator.free(value);
             if (self._validate) |validate| {
                 if (validate.function(validate.context, value)) |problem| {
                     self.@"error" = problem;
@@ -175,8 +205,14 @@ pub const MultilinePrompt = struct {
             self.state = .cancel;
         }
         else if (std.mem.eql(u8, name, "return")) {
-            try self.completedLines.append(self.allocator, self.currentLine);
+            const lineCopy = try self.allocator.dupe(u8, self.currentLine);
+            errdefer self.allocator.free(lineCopy);
+            try self.completedLines.append(self.allocator, lineCopy);
+            if (self._currentLineOwned) {
+                self.allocator.free(self.currentLine);
+            }
             self.currentLine = "";
+            self._currentLineOwned = false;
             self.cursorPos = 0;
         }
         else if (std.mem.eql(u8, name, "backspace")) {
@@ -185,18 +221,36 @@ pub const MultilinePrompt = struct {
                 while (start > 0 and (self.currentLine[start] & 0xC0) == 0x80) {
                     start -= 1;
                 }
-                self.currentLine = try std.mem.concat(self.allocator, u8, &.{ self.currentLine[0..start], self.currentLine[self.cursorPos..] });
+                const joined = try std.mem.concat(self.allocator, u8, &.{ self.currentLine[0..start], self.currentLine[self.cursorPos..] });
+                if (self._currentLineOwned) {
+                    self.allocator.free(self.currentLine);
+                }
+                self.currentLine = joined;
+                self._currentLineOwned = true;
                 self.cursorPos = start;
             }
             else if (self.completedLines.items.len > 0) {
                 const prevLine = self.completedLines.pop() orelse "";
-                self.cursorPos = prevLine.len;
-                self.currentLine = try std.mem.concat(self.allocator, u8, &.{ prevLine, self.currentLine });
+                const prevLength = prevLine.len;
+                errdefer self.allocator.free(prevLine);
+                const joined = try std.mem.concat(self.allocator, u8, &.{ prevLine, self.currentLine });
+                self.allocator.free(prevLine);
+                if (self._currentLineOwned) {
+                    self.allocator.free(self.currentLine);
+                }
+                self.currentLine = joined;
+                self._currentLineOwned = true;
+                self.cursorPos = prevLength;
             }
         }
         else if (char != null and !key.ctrl and !key.meta and string_width.decodeAt(char.?, 0).length == char.?.len) {
             const text = char.?;
-            self.currentLine = try std.mem.concat(self.allocator, u8, &.{ self.currentLine[0..self.cursorPos], text, self.currentLine[self.cursorPos..] });
+            const joined = try std.mem.concat(self.allocator, u8, &.{ self.currentLine[0..self.cursorPos], text, self.currentLine[self.cursorPos..] });
+            if (self._currentLineOwned) {
+                self.allocator.free(self.currentLine);
+            }
+            self.currentLine = joined;
+            self._currentLineOwned = true;
             self.cursorPos += text.len;
         }
 
@@ -208,8 +262,15 @@ pub const MultilinePrompt = struct {
     //
     fn render(self: *MultilinePrompt) !void {
         const rendered = try self._render.function(self._render.context, self);
+        defer if (rendered) |text| {
+            self.allocator.free(text);
+        };
         const frame = try wrap(self.allocator, rendered orelse "", utils.stdoutColumns());
+        var frame_owned = true;
+        errdefer if (frame_owned) self.allocator.free(frame);
         if (std.mem.eql(u8, frame, self._prevFrame)) {
+            self.allocator.free(frame);
+            frame_owned = false;
             return;
         }
 
@@ -218,6 +279,7 @@ pub const MultilinePrompt = struct {
         }
         else {
             const previous = try wrap(self.allocator, self._prevFrame, utils.stdoutColumns());
+            defer self.allocator.free(previous);
             const prevLineCount = std.mem.count(u8, previous, "\n");
             try cursor.move(self.output, -999, -@as(i64, @intCast(prevLineCount)));
             try erase.down(self.output, 1);
@@ -229,7 +291,12 @@ pub const MultilinePrompt = struct {
             self.state = .active;
         }
 
+        if (self._prevFrameOwned) {
+            self.allocator.free(self._prevFrame);
+        }
         self._prevFrame = frame;
+        self._prevFrameOwned = true;
+        frame_owned = false;
         try self.output.flush();
     }
 
@@ -255,6 +322,7 @@ pub const MultilinePrompt = struct {
         while (true) {
             try self.output.flush();
             const keypress = try self.input.nextKeypress();
+            defer self.input.allocator.free(keypress.key.sequence);
             try self.onKeypress(keypress.char, keypress.key);
             if (self.state == .submit) {
                 try self.close();

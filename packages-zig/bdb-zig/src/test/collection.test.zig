@@ -13,6 +13,7 @@ const BsonDocument = bson.BsonDocument;
 const BsonCollection = bdb.collection.BsonCollection;
 const IInternalRecord = bdb.shard.IInternalRecord;
 const errors = utils.errors;
+const js_object_builders = @import("js-object-builders.zig");
 
 const io = std.testing.io;
 
@@ -63,18 +64,79 @@ fn makeUser(allocator: std.mem.Allocator, id: []const u8, name: []const u8, age:
 // Gets a record by id through its shard.
 //
 fn getRecord(collection: *BsonCollection, log: ILog, id: []const u8) !?IInternalRecord {
-    const shard = try collection.shard(try collection.getShardId(id));
+    const shardId = try collection.getShardId(id);
+    defer collection.allocator.free(shardId);
+    const shard = try collection.shard(shardId);
     return shard.record(io, log, id);
+}
+
+//
+// Frees the records and the continuation token of one getAll page.
+//
+fn freeGetAllResult(allocator: std.mem.Allocator, result: bdb.collection.IGetAllResult) void {
+    for (result.records) |externalRecord| {
+        var recordDocument = externalRecord;
+        recordDocument.deinitFields(allocator);
+    }
+    allocator.free(result.records);
+    if (result.next) |next| {
+        allocator.free(next);
+    }
+}
+
+//
+// Frees the records and the record slice of one sort index page.
+//
+fn freeSortIndexPage(allocator: std.mem.Allocator, result: bdb.sort_index.ISortIndexResult) void {
+    freeSortIndexRecords(allocator, result.records);
+}
+
+//
+// Frees a slice of sort index records and each record's field list.
+//
+fn freeSortIndexRecords(allocator: std.mem.Allocator, records: []const bdb.sort_index.ISortIndexRecord) void {
+    for (records) |record| {
+        var freedRecord = record;
+        freedRecord.deinitFields(allocator);
+    }
+    allocator.free(records);
+}
+
+//
+// Frees a listing of sort indexes, including the field names the listing owns.
+//
+fn freeSortIndexes(allocator: std.mem.Allocator, indexes: []const bdb.collection.ISortIndexInfo) void {
+    for (indexes) |indexInfo| {
+        if (indexInfo.ownsFieldName) {
+            allocator.free(indexInfo.fieldName);
+        }
+    }
+    allocator.free(indexes);
+}
+
+//
+// Frees an external record document these tests built: its field lists, the generated id when there is one, and
+// the email the record helper concatenated. The other string values are borrowed from the test.
+//
+fn freeExternalUser(allocator: std.mem.Allocator, user: BsonDocument, generatedId: bool) void {
+    if (generatedId) {
+        allocator.free(user.get("_id").?.string);
+    }
+    allocator.free(user.get("email").?.string);
+    js_object_builders.deinitDocumentTree(allocator, user);
 }
 
 test "should delete a record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const user = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    // The record's field array is freed when it is deleted, so the value to free is captured before that.
+    const email = user.fields.get("email").?.string;
+    defer allocator.free(email);
 
     // (setInternalRecord inserts the record.)
     try collection.setInternalRecord(io, log, user);
@@ -85,26 +147,29 @@ test "should delete a record" {
 
 test "should return false when deleting non-existent record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     try std.testing.expect(!try collection.deleteOne(io, log, "123e4567-e89b-12d3-a456-000000000000"));
 }
 
 test "should iterate through all records" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const ids = [_][]const u8{ "123e4567-e89b-12d3-a456-426614174001", "123e4567-e89b-12d3-a456-426614174002", "123e4567-e89b-12d3-a456-426614174003" };
     for (ids) |id| {
-        try collection.setInternalRecord(io, log, try makeUser(allocator, id, "User", 30, "user"));
+        const user = try makeUser(allocator, id, "User", 30, "user");
+        defer allocator.free(user.fields.get("email").?.string);
+        try collection.setInternalRecord(io, log, user);
     }
 
     var retrieved: std.ArrayList([]const u8) = .empty;
+    defer retrieved.deinit(allocator);
     var iterator = collection.iterateRecords();
     while (try iterator.next(io, log)) |record| {
         try retrieved.append(allocator, record._id);
@@ -124,17 +189,18 @@ test "should iterate through all records" {
 
 test "should list and delete sort indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
 
     try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
     try (try collection.sortIndex("role", .asc)).ensure(io, log, collection, .string);
     try (try collection.sortIndex("name", .desc)).ensure(io, log, collection, .string);
 
     const indexes = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, indexes);
     try std.testing.expectEqual(@as(usize, 3), indexes.len);
     // (Zig: listDirs sorts the directory names, so the order is known.)
     try std.testing.expectEqualStrings("age", indexes[0].fieldName);
@@ -149,6 +215,7 @@ test "should list and delete sort indexes" {
 
     // Check that the index is deleted
     const indexesAfterDelete = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, indexesAfterDelete);
     try std.testing.expectEqual(@as(usize, 2), indexesAfterDelete.len);
     for (indexesAfterDelete) |indexInfo| {
         try std.testing.expect(!(std.mem.eql(u8, indexInfo.fieldName, "age") and indexInfo.direction == .asc));
@@ -161,11 +228,11 @@ test "should list and delete sort indexes" {
 // does not match, and a name with no direction at all does not match either.
 //
 test "sortIndexes takes the field name from before the last _asc or _desc" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     try storage.putFile("indexes/users/photo_date_asc/tree.dat", "x");
     try storage.putFile("indexes/users/name_desc/tree.dat", "x");
     try storage.putFile("indexes/users/x_desc_asc/tree.dat", "x");
@@ -175,6 +242,7 @@ test "sortIndexes takes the field name from before the last _asc or _desc" {
     try storage.putFile("indexes/users/ascending/tree.dat", "x");
 
     const indexes = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, indexes);
 
     // listDirs sorts the directory names, so the three that matched come back as name_desc, photo_date_asc, x_desc_asc.
     try std.testing.expectEqual(@as(usize, 3), indexes.len);
@@ -191,27 +259,33 @@ test "sortIndexes takes the field name from before the last _asc or _desc" {
 // indexed reports no indexes rather than throwing.
 //
 test "sortIndexes reports no indexes when the collection has no index directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
-    try std.testing.expectEqual(@as(usize, 0), (try collection.sortIndexes(io)).len);
+    defer collection.deinit();
+    const noIndexes = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, noIndexes);
+    try std.testing.expectEqual(@as(usize, 0), noIndexes.len);
 
     // A directory that holds no index at all is reported as no indexes too.
     try storage.putFile("indexes/users/notes/readme.txt", "not a sort index");
-    try std.testing.expectEqual(@as(usize, 0), (try collection.sortIndexes(io)).len);
+    const noIndexesFromDirectory = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, noIndexesFromDirectory);
+    try std.testing.expectEqual(@as(usize, 0), noIndexesFromDirectory.len);
 }
 
 test "should update sort index when record is updated" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const john = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "John Doe", 30, "user");
+    defer allocator.free(john.fields.get("email").?.string);
     const alice = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "Alice Smith", 25, "admin");
+    defer allocator.free(alice.fields.get("email").?.string);
     try collection.setInternalRecord(io, log, john);
     try collection.setInternalRecord(io, log, alice);
 
@@ -219,32 +293,40 @@ test "should update sort index when record is updated" {
     try ageIndex.ensure(io, log, collection, .number);
 
     // Verify initial sort order
-    var values = try sort_index_walk.sortIndexValues(allocator, io, log, ageIndex);
+    const values = try sort_index_walk.sortIndexValues(allocator, io, log, ageIndex);
+    defer allocator.free(values);
     try std.testing.expectEqual(@as(f64, 25), values[0].number); // Alice first
     try std.testing.expectEqual(@as(f64, 30), values[1].number); // John second
 
     // Update John's age to 20 (should move him before Alice)
-    _ = try collection.updateOne(io, log, john._id, try BsonDocument.fromFields(allocator, &.{
+    var updates = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "age",
             .value = .{ .number = 20 },
         },
-    }), .{});
+    });
+    defer updates.deinitFields(allocator);
+    _ = try collection.updateOne(io, log, john._id, updates, .{});
 
-    values = try sort_index_walk.sortIndexValues(allocator, io, log, ageIndex);
-    try std.testing.expectEqual(@as(f64, 20), values[0].number); // John first now
-    try std.testing.expectEqual(@as(f64, 25), values[1].number); // Alice second now
+    const updatedValues = try sort_index_walk.sortIndexValues(allocator, io, log, ageIndex);
+    defer allocator.free(updatedValues);
+    try std.testing.expectEqual(@as(f64, 20), updatedValues[0].number); // John first now
+    try std.testing.expectEqual(@as(f64, 25), updatedValues[1].number); // Alice second now
 }
 
 test "should update sort index when record is deleted" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const john = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "John Doe", 30, "user");
+    defer allocator.free(john.fields.get("email").?.string);
     const alice = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "Alice Smith", 25, "admin");
+    // The record's field array is freed when it is deleted, so the value to free is captured before that.
+    const aliceEmail = alice.fields.get("email").?.string;
+    defer allocator.free(aliceEmail);
     try collection.setInternalRecord(io, log, john);
     try collection.setInternalRecord(io, log, alice);
 
@@ -256,6 +338,7 @@ test "should update sort index when record is deleted" {
     _ = try collection.deleteOne(io, log, alice._id);
 
     const values = try sort_index_walk.sortIndexValues(allocator, io, log, ageIndex);
+    defer allocator.free(values);
     try std.testing.expectEqual(@as(usize, 1), values.len);
     try std.testing.expectEqual(@as(i64, 1), ageIndex.totalEntries);
     try std.testing.expectEqual(@as(f64, 30), values[0].number); // Only John remains
@@ -263,13 +346,15 @@ test "should update sort index when record is deleted" {
 
 test "should set an internal record preserving metadata" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
-    const nameMetadata = try BsonDocument.fromFields(allocator, &.{.{ .key = "timestamp", .value = .{ .number = 999 } }});
-    const fieldsMetadata = try BsonDocument.fromFields(allocator, &.{.{ .key = "name", .value = .{ .document = nameMetadata } }});
+    defer collection.deinit();
+    var nameMetadata = try BsonDocument.fromFields(allocator, &.{.{ .key = "timestamp", .value = .{ .number = 999 } }});
+    defer nameMetadata.deinitFields(allocator);
+    var fieldsMetadata = try BsonDocument.fromFields(allocator, &.{.{ .key = "name", .value = .{ .document = nameMetadata } }});
+    defer fieldsMetadata.deinitFields(allocator);
     const internalRecord: IInternalRecord = .{
         ._id = "123e4567-e89b-12d3-a456-426614174000",
         .fields = try BsonDocument.fromFields(allocator, &.{
@@ -287,6 +372,7 @@ test "should set an internal record preserving metadata" {
 
     // Reload from storage with a fresh collection: the metadata survives exactly.
     const reloaded = try newCollection(allocator, &storage);
+    defer reloaded.deinit();
     const retrieved = (try getRecord(reloaded, log, internalRecord._id)).?;
     try std.testing.expectEqualStrings("Sync User", retrieved.fields.get("name").?.string);
     try std.testing.expectEqual(@as(f64, 42), retrieved.fields.get("age").?.number);
@@ -295,14 +381,18 @@ test "should set an internal record preserving metadata" {
 
 test "setInternalRecord should upsert (update existing record)" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174000";
-    try collection.setInternalRecord(io, log, try makeUser(allocator, id, "Original", 20, "user"));
-    try collection.setInternalRecord(io, log, try makeUser(allocator, id, "Updated", 21, "admin"));
+    const original = try makeUser(allocator, id, "Original", 20, "user");
+    defer allocator.free(original.fields.get("email").?.string);
+    const updated = try makeUser(allocator, id, "Updated", 21, "admin");
+    defer allocator.free(updated.fields.get("email").?.string);
+    try collection.setInternalRecord(io, log, original);
+    try collection.setInternalRecord(io, log, updated);
 
     const retrieved = (try getRecord(collection, log, id)).?;
     try std.testing.expectEqualStrings("Updated", retrieved.fields.get("name").?.string);
@@ -318,11 +408,11 @@ fn sortIndexExists(allocator: std.mem.Allocator, storage: *MemoryStorage, collec
 
 test "deleteIndex should delete both asc and desc indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
     try (try collection.sortIndex("age", .desc)).ensure(io, log, collection, .number);
 
@@ -339,10 +429,10 @@ test "deleteIndex should delete both asc and desc indexes" {
 }
 
 test "deleteIndex should return false when neither index exists" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const resultAsc = try (try collection.sortIndex("nonexistent", .asc)).drop(io);
     const resultDesc = try (try collection.sortIndex("nonexistent", .desc)).drop(io);
     try std.testing.expect(!resultAsc);
@@ -350,61 +440,47 @@ test "deleteIndex should return false when neither index exists" {
 }
 
 test "drop should return false for non-existent index" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const result = try (try collection.sortIndex("nonexistent", .asc)).drop(io);
     try std.testing.expect(!result);
 }
 
-test "drop evicts the sort index from the collection's cache" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
-    const ageIndex = try collection.sortIndex("age", .asc);
-    const nameIndex = try collection.sortIndex("name", .asc);
-    try ageIndex.ensure(io, log, collection, .number);
-
-    _ = try ageIndex.drop(io);
-
-    // The dropped index is replaced by a new instance, the other one stays cached.
-    try std.testing.expect(try collection.sortIndex("age", .asc) != ageIndex);
-    try std.testing.expectEqual(nameIndex, try collection.sortIndex("name", .asc));
-}
-
 test "getSorted should return empty when sort index does not exist" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const result = try (try collection.sortIndex("age", .asc)).getPage(io, log, null);
+    defer freeSortIndexPage(std.testing.allocator, result);
     try std.testing.expectEqual(@as(usize, 0), result.records.len);
     try std.testing.expectEqual(@as(i64, 0), result.totalRecords);
 }
 
 test "findByIndex should return empty when no index exists on either direction" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const result = try (try collection.sortIndex("role", .asc)).findByValue(io, log, .{ .string = "user" }, null);
+    defer freeSortIndexRecords(std.testing.allocator, result);
     try std.testing.expectEqual(@as(usize, 0), result.len);
 }
 
 test "getShardId should return consistent shard IDs for the same record" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174000";
     const shardId1 = try collection.getShardId(id);
+    defer collection.allocator.free(shardId1);
     const shardId2 = try collection.getShardId(id);
+    defer collection.allocator.free(shardId2);
     try std.testing.expectEqualStrings(shardId1, shardId2);
     const shardNumber = try std.fmt.parseInt(u32, shardId1, 10);
     try std.testing.expect(shardNumber < 100);
@@ -412,16 +488,22 @@ test "getShardId should return consistent shard IDs for the same record" {
 
 test "getShardId matches the shard files of the test databases" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     try storage.loadDirectory(io, fixtures.TEST_DBS_DIR ++ "/50-assets/.db/bson", "db");
     const collection = try allocator.create(BsonCollection);
     collection.* = BsonCollection.init(allocator, "metadata", "db", storage.asStorage(), "db", test_uuid_generator.uuidGenerator(), test_clock.timestamp_provider.timestampProvider(), .{ .context = &storage, .function = onDirty });
+    defer collection.deinit();
     var checked: usize = 0;
     var shards = collection.iterateShards();
     var shardIdsSeen: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (shardIdsSeen.items) |seenShardId| {
+            allocator.free(seenShardId);
+        }
+        shardIdsSeen.deinit(allocator);
+    }
     for (collection.shardCache.keys()) |key| {
         _ = key;
     }
@@ -429,6 +511,7 @@ test "getShardId matches the shard files of the test databases" {
         for (shardRecords) |record| {
             const shardId = try collection.getShardId(record._id);
             const shardPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "db", "collections", "metadata", "shards", shardId });
+            defer allocator.free(shardPath);
             try std.testing.expect(storage.getFile(shardPath) != null);
             const shard = try collection.shard(shardId);
             try std.testing.expect((try shard.record(io, log, record._id)) != null);
@@ -440,23 +523,27 @@ test "getShardId matches the shard files of the test databases" {
 }
 
 test "getShardId should throw for an invalid record ID" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     try std.testing.expectError(error.Thrown, collection.getShardId("not-a-valid-uuid"));
     try std.testing.expectEqualStrings("Invalid record ID not-a-valid-uuid with length 0", errors.lastErrorMessage());
 }
 
 test "iterateShards should only yield non-empty shards" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user"));
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "B", 20, "user"));
+    defer collection.deinit();
+    const first = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user");
+    defer allocator.free(first.fields.get("email").?.string);
+    const second = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "B", 20, "user");
+    defer allocator.free(second.fields.get("email").?.string);
+    try collection.setInternalRecord(io, log, first);
+    try collection.setInternalRecord(io, log, second);
 
     var totalRecords: usize = 0;
     var shards = collection.iterateShards();
@@ -467,37 +554,43 @@ test "iterateShards should only yield non-empty shards" {
     try std.testing.expectEqual(@as(usize, 2), totalRecords);
 }
 
-test "commit should flush dirty state and allow flush to succeed" {
+test "commit should clear dirty state" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const notificationsBefore = dirty_notifications;
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "Committed", 30, "user"));
+    const committed = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "Committed", 30, "user");
+    defer allocator.free(committed.fields.get("email").?.string);
+    try collection.setInternalRecord(io, log, committed);
     try std.testing.expect(collection.dirty());
     try std.testing.expectEqual(notificationsBefore + 1, dirty_notifications);
 
     try collection.commit(io, log);
     try std.testing.expect(!collection.dirty());
 
-    // flush should succeed after commit
-    try collection.flush();
-
     // The commit wrote the shard, its merkle tree and the collection merkle tree.
     const shardId = try collection.getShardId("123e4567-e89b-12d3-a456-426614174000");
-    try std.testing.expect(storage.getFile(try storage_zig.storage_factory.pathJoin(allocator, &.{ "collections", "users", "shards", shardId })) != null);
-    try std.testing.expect(storage.getFile(try storage_zig.storage_factory.pathJoin(allocator, &.{ "collections", "users", "shards", try std.mem.concat(allocator, u8, &.{ shardId, ".dat" }) })) != null);
+    defer allocator.free(shardId);
+    const shardPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "collections", "users", "shards", shardId });
+    defer allocator.free(shardPath);
+    const shardTreeName = try std.mem.concat(allocator, u8, &.{ shardId, ".dat" });
+    defer allocator.free(shardTreeName);
+    const shardTreePath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "collections", "users", "shards", shardTreeName });
+    defer allocator.free(shardTreePath);
+    try std.testing.expect(storage.getFile(shardPath) != null);
+    try std.testing.expect(storage.getFile(shardTreePath) != null);
     try std.testing.expect(storage.getFile("collections/users/collection.dat") != null);
 }
 
 test "merkleTree should return a usable IMerkleRef" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     const merkleRef = try collection.merkleTree();
     // A fresh uncommitted collection has no persisted tree yet
     try std.testing.expect((try merkleRef.get(io, log)) == null);
@@ -506,13 +599,17 @@ test "merkleTree should return a usable IMerkleRef" {
 
 test "sortIndex load should populate the sort index cache" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user"));
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "B", 20, "user"));
+    defer collection.deinit();
+    const first = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user");
+    defer allocator.free(first.fields.get("email").?.string);
+    const second = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "B", 20, "user");
+    defer allocator.free(second.fields.get("email").?.string);
+    try collection.setInternalRecord(io, log, first);
+    try collection.setInternalRecord(io, log, second);
     try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
 
     // load on a non-existent index should be a no-op (no throw)
@@ -524,24 +621,28 @@ test "sortIndex load should populate the sort index cache" {
 }
 
 test "shard should return the same cached instance for the same shardId" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var storage = MemoryStorage.init(arena.allocator());
-    const collection = try newCollection(arena.allocator(), &storage);
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const collection = try newCollection(std.testing.allocator, &storage);
+    defer collection.deinit();
     try std.testing.expectEqual(try collection.shard("0"), try collection.shard("0"));
 }
 
 test "deleteOne removes the record from every sort index and the merkle trees" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
     try (try collection.sortIndex("name", .desc)).ensure(io, log, collection, .string);
     const id = "123e4567-e89b-12d3-a456-426614174001";
-    try collection.setInternalRecord(io, log, try makeUser(allocator, id, "A", 10, "user"));
+    const user = try makeUser(allocator, id, "A", 10, "user");
+    // The record's field array is freed when it is deleted, so the value to free is captured before that.
+    const email = user.fields.get("email").?.string;
+    defer allocator.free(email);
+    try collection.setInternalRecord(io, log, user);
     try collection.commit(io, log);
     try std.testing.expect(try collection.deleteOne(io, log, id));
     try collection.commit(io, log);
@@ -550,106 +651,66 @@ test "deleteOne removes the record from every sort index and the merkle trees" {
     try std.testing.expect(storage.getFile("collections/users/collection.dat") == null);
 }
 
-test "the shard cache is bounded, so walking a collection does not end up holding all of it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
-
-    // A shard holds every record in it, so an unbounded cache holds the whole collection once
-    // enough of it has been touched. A sync's record merge visits every differing shard on both
-    // sides: measured on a Pixel 6 against a database of 8,231 photos, that ran the embedded
-    // engine out of memory and aborted the app three times.
-    //
-    // Asserted by identity rather than by reading a size: a shard that was dropped comes back as
-    // a different instance, and one that was kept comes back as the same one.
-    const first = try collection.shard("shard-0");
-
-    var shardNumber: u32 = 1;
-    while (shardNumber <= 32) : (shardNumber += 1) {
-        _ = try collection.shard(try std.fmt.allocPrint(allocator, "shard-{d}", .{shardNumber}));
-    }
-
-    try std.testing.expect(try collection.shard("shard-0") != first);
-    try std.testing.expectEqual(try collection.shard("shard-32"), try collection.shard("shard-32"));
-}
-
-test "a shard used recently survives while older ones are dropped" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
-
-    const kept = try collection.shard("shard-kept");
-
-    var shardNumber: u32 = 0;
-    while (shardNumber < 32) : (shardNumber += 1) {
-        _ = try collection.shard(try std.fmt.allocPrint(allocator, "shard-{d}", .{shardNumber}));
-        // Touched on every round, so it is never the least recently used one.
-        _ = try collection.shard("shard-kept");
-    }
-
-    try std.testing.expectEqual(kept, try collection.shard("shard-kept"));
-}
-
-test "a shard with uncommitted writes is never dropped, because its records are the only copy" {
+test "records inserted into many shards are all committed" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
-
-    // Eviction frees records that can be read again from storage. A dirty shard's records cannot:
-    // dropping one would silently lose the write.
-    const user = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
-    // (setInternalRecord inserts the record.)
-    try collection.setInternalRecord(io, log, user);
-
-    const dirtyShardId = try collection.getShardId(user._id);
-    const dirtyShard = try collection.shard(dirtyShardId);
-
-    var shardNumber: u32 = 0;
-    while (shardNumber < 32) : (shardNumber += 1) {
-        _ = try collection.shard(try std.fmt.allocPrint(allocator, "other-shard-{d}", .{shardNumber}));
-    }
-
-    try std.testing.expectEqual(dirtyShard, try collection.shard(dirtyShardId));
-    const record = (try getRecord(collection, log, user._id)).?;
-    try std.testing.expectEqualStrings("John Doe", record.fields.get("name").?.string);
-}
-
-test "records inserted into more shards than the cache holds are all committed" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const writer = try newCollection(allocator, &storage);
+    defer writer.deinit();
 
     // An import inserts a batch of records and then commits once, so the batch dirties many
     // shards at once. Every one of them has to reach storage.
     var recordIds: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (recordIds.items) |recordId| {
+            allocator.free(recordId);
+        }
+        recordIds.deinit(allocator);
+    }
     var shardIds: std.StringArrayHashMapUnmanaged(void) = .empty;
+    defer {
+        for (shardIds.keys()) |shardId| {
+            allocator.free(shardId);
+        }
+        shardIds.deinit(allocator);
+    }
+    var emails: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (emails.items) |email| {
+            allocator.free(email);
+        }
+        emails.deinit(allocator);
+    }
     var recordNumber: u32 = 0;
     while (recordNumber < 60) : (recordNumber += 1) {
         const recordId = try std.fmt.allocPrint(allocator, "123e4567-e89b-12d3-a456-4266141740{x:0>2}", .{recordNumber});
         try recordIds.append(allocator, recordId);
-        try shardIds.put(allocator, try writer.getShardId(recordId), {});
+        const shardId = try writer.getShardId(recordId);
+        if (shardIds.contains(shardId)) {
+            allocator.free(shardId);
+        }
+        else {
+            try shardIds.put(allocator, shardId, {});
+        }
         var user = try makeExternalUser(allocator, recordId, "User", 30, "user");
+        defer user.deinitFields(allocator);
+        try emails.append(allocator, user.get("email").?.string);
         try writer.insertOne(io, log, &user, null);
     }
     try writer.commit(io, log);
 
-    // More shards than the cache holds, or the test would not reach the case it is about.
+    // More shards than a batch would touch in one go, so the commit has many of them to write.
     try std.testing.expect(shardIds.count() > 8);
 
     const reader = try newCollection(allocator, &storage);
+    defer reader.deinit();
     var recordsFound: usize = 0;
     for (recordIds.items) |recordId| {
-        if (try reader.getOne(io, log, recordId) != null) {
+        const found = try reader.getOne(io, log, recordId);
+        if (found) |foundRecord| {
+            var freedRecord = foundRecord;
+            freedRecord.deinitFields(allocator);
             recordsFound += 1;
         }
     }
@@ -658,17 +719,22 @@ test "records inserted into more shards than the cache holds are all committed" 
 
 test "iterateShards reads the shards a listing finds as well as the ones held in memory" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const writer = try newCollection(allocator, &storage);
-    try writer.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user"));
+    defer writer.deinit();
+    const stored = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "A", 10, "user");
+    defer allocator.free(stored.fields.get("email").?.string);
+    try writer.setInternalRecord(io, log, stored);
     try writer.commit(io, log);
 
     // A fresh collection holds nothing in memory, so the committed record is found through the listing.
     const reader = try newCollection(allocator, &storage);
-    try reader.setInternalRecord(io, log, try makeUser(allocator, "223e4567-e89b-12d3-a456-426614174002", "B", 20, "user"));
+    defer reader.deinit();
+    const added = try makeUser(allocator, "223e4567-e89b-12d3-a456-426614174002", "B", 20, "user");
+    defer allocator.free(added.fields.get("email").?.string);
+    try reader.setInternalRecord(io, log, added);
 
     var totalRecords: usize = 0;
     var shards = reader.iterateShards();
@@ -708,32 +774,36 @@ fn makeExternalUser(allocator: std.mem.Allocator, id: []const u8, name: []const 
 
 test "should insert and retrieve a record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    defer freeExternalUser(allocator, user, false);
 
     try collection.insertOne(io, log, &user, null);
 
-    const retrieved = (try collection.getOne(io, log, "123e4567-e89b-12d3-a456-426614174000")).?;
+    var retrieved = (try collection.getOne(io, log, "123e4567-e89b-12d3-a456-426614174000")).?;
+    defer retrieved.deinitFields(allocator);
     try std.testing.expect(retrieved.eql(user));
 }
 
 test "should generate an ID if not provided" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "", "Jane Doe", 25, "admin"); // Empty ID will be replaced
+    defer freeExternalUser(allocator, user, true);
 
     try collection.insertOne(io, log, &user, null);
 
     // Get all records to find the one we inserted
     const result = try collection.getAll(io, log, null);
+    defer freeGetAllResult(allocator, result);
     try std.testing.expectEqual(@as(usize, 1), result.records.len);
 
     const retrieved = result.records[0];
@@ -744,16 +814,17 @@ test "should generate an ID if not provided" {
 
 test "should update a record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    defer freeExternalUser(allocator, user, false);
 
     try collection.insertOne(io, log, &user, null);
 
-    const updates = try BsonDocument.fromFields(allocator, &.{
+    var updates = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "age",
             .value = .{ .number = 31 },
@@ -763,28 +834,33 @@ test "should update a record" {
             .value = .{ .string = "admin" },
         },
     });
+    defer updates.deinitFields(allocator);
 
     const updateResult = try collection.updateOne(io, log, "123e4567-e89b-12d3-a456-426614174000", updates, .{});
     try std.testing.expect(updateResult);
 
-    const updated = (try collection.getOne(io, log, "123e4567-e89b-12d3-a456-426614174000")).?;
-    try std.testing.expect(updated.eql(try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 31, "admin")));
+    var updated = (try collection.getOne(io, log, "123e4567-e89b-12d3-a456-426614174000")).?;
+    defer updated.deinitFields(allocator);
+    const expected = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 31, "admin");
+    defer freeExternalUser(allocator, expected, false);
+    try std.testing.expect(updated.eql(expected));
 }
 
 test "should return false when updating non-existent record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const nonExistentId = "123e4567-e89b-12d3-a456-000000000000";
-    const updates = try BsonDocument.fromFields(allocator, &.{
+    var updates = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "name",
             .value = .{ .string = "New Name" },
         },
     });
+    defer updates.deinitFields(allocator);
 
     const updateResult = try collection.updateOne(io, log, nonExistentId, updates, .{});
     try std.testing.expect(!updateResult);
@@ -792,13 +868,13 @@ test "should return false when updating non-existent record" {
 
 test "should upsert a record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174001";
-    const updates = try BsonDocument.fromFields(allocator, &.{
+    var updates = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "name",
             .value = .{ .string = "Upserted User" },
@@ -816,17 +892,20 @@ test "should upsert a record" {
             .value = .{ .string = "guest" },
         },
     });
+    defer updates.deinitFields(allocator);
 
     const updateResult = try collection.updateOne(io, log, id, updates, .{ .upsert = true });
     try std.testing.expect(updateResult);
 
-    const upserted = (try collection.getOne(io, log, id)).?;
+    var upserted = (try collection.getOne(io, log, id)).?;
+    defer upserted.deinitFields(allocator);
     var expected = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "_id",
             .value = .{ .string = id },
         },
     });
+    defer expected.deinitFields(allocator);
     for (updates.fields.items) |updateField| {
         try expected.put(allocator, updateField.key, updateField.value);
     }
@@ -835,16 +914,21 @@ test "should upsert a record" {
 
 test "should paginate through records" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var users = [_]BsonDocument{
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "User 1", 30, "user"),
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "User 2", 35, "admin"),
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174003", "User 3", 25, "user"),
     };
+    defer {
+        for (&users) |*user| {
+            freeExternalUser(allocator, user.*, false);
+        }
+    }
 
     // Insert all users
     for (&users) |*user| {
@@ -853,15 +937,25 @@ test "should paginate through records" {
 
     // Get first page
     var result = try collection.getAll(io, log, null);
+    var pages: std.ArrayList(bdb.collection.IGetAllResult) = .empty;
+    defer {
+        for (pages.items) |page| {
+            freeGetAllResult(allocator, page);
+        }
+        pages.deinit(allocator);
+    }
+    try pages.append(allocator, result);
     try std.testing.expect(result.records.len > 0);
     try std.testing.expect(result.next != null);
 
     var allUsers: std.ArrayList(BsonDocument) = .empty;
+    defer allUsers.deinit(allocator);
     try allUsers.appendSlice(allocator, result.records);
 
     // Continue pagination if there are more pages
     while (result.next) |next| {
         result = try collection.getAll(io, log, next);
+        try pages.append(allocator, result);
         try allUsers.appendSlice(allocator, result.records);
     }
 
@@ -893,12 +987,17 @@ fn sortIndexTestUsers(allocator: std.mem.Allocator) ![3]BsonDocument {
 
 test "should create and use a sort index" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var users = try sortIndexTestUsers(allocator);
+    defer {
+        for (&users) |*user| {
+            freeExternalUser(allocator, user.*, false);
+        }
+    }
 
     // Insert all users
     for (&users) |*user| {
@@ -910,6 +1009,7 @@ test "should create and use a sort index" {
 
     // Get sorted records
     const result = try (try collection.sortIndex("age", .asc)).getPage(io, log, null);
+    defer freeSortIndexPage(allocator, result);
 
     // Check that the records are sorted by age
     try std.testing.expectEqual(users.len, result.records.len);
@@ -920,16 +1020,21 @@ test "should create and use a sort index" {
 
 test "should find records by index value" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var users = [_]BsonDocument{
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "User 1", 30, "user"),
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174002", "User 2", 35, "admin"),
         try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174003", "User 3", 30, "user"),
     };
+    defer {
+        for (&users) |*user| {
+            freeExternalUser(allocator, user.*, false);
+        }
+    }
 
     // Insert all users
     for (&users) |*user| {
@@ -941,6 +1046,7 @@ test "should find records by index value" {
 
     // Find users with role 'user'
     const userRoleResults = try (try collection.sortIndex("role", .asc)).findByValue(io, log, .{ .string = "user" }, null);
+    defer freeSortIndexRecords(allocator, userRoleResults);
     try std.testing.expectEqual(@as(usize, 2), userRoleResults.len);
     for (userRoleResults) |userRoleResult| {
         try std.testing.expectEqualStrings("user", userRoleResult.get("role").?.string);
@@ -948,6 +1054,7 @@ test "should find records by index value" {
 
     // Find users with role 'admin'
     const adminRoleResults = try (try collection.sortIndex("role", .asc)).findByValue(io, log, .{ .string = "admin" }, null);
+    defer freeSortIndexRecords(allocator, adminRoleResults);
     try std.testing.expectEqual(@as(usize, 1), adminRoleResults.len);
     try std.testing.expectEqualStrings("admin", adminRoleResults[0].get("role").?.string);
 
@@ -956,6 +1063,7 @@ test "should find records by index value" {
 
     // Find users with age 30
     const age30Results = try (try collection.sortIndex("age", .asc)).findByValue(io, log, .{ .number = 30 }, null);
+    defer freeSortIndexRecords(allocator, age30Results);
     try std.testing.expectEqual(@as(usize, 2), age30Results.len);
     for (age30Results) |age30Result| {
         try std.testing.expectEqual(@as(f64, 30), age30Result.get("age").?.number);
@@ -964,12 +1072,17 @@ test "should find records by index value" {
 
 test "should support pagination with sort indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var users = try sortIndexTestUsers(allocator);
+    defer {
+        for (&users) |*user| {
+            freeExternalUser(allocator, user.*, false);
+        }
+    }
 
     // Insert users
     for (&users) |*user| {
@@ -981,17 +1094,27 @@ test "should support pagination with sort indexes" {
 
     // Get first page
     var result = try (try collection.sortIndex("age", .asc)).getPage(io, log, null);
+    var pages: std.ArrayList(bdb.sort_index.ISortIndexResult) = .empty;
+    defer {
+        for (pages.items) |page| {
+            freeSortIndexPage(allocator, page);
+        }
+        pages.deinit(allocator);
+    }
+    try pages.append(allocator, result);
     try std.testing.expect(result.records.len > 0);
     try std.testing.expectEqual(@as(i64, 3), result.totalRecords);
     try std.testing.expect(result.totalPages > 0);
 
     // Collect all records across pages
     var allRecords: std.ArrayList(BsonDocument) = .empty;
+    defer allRecords.deinit(allocator);
     try allRecords.appendSlice(allocator, result.records);
     var currentPageId = result.nextPageId;
 
     while (currentPageId) |pageId| {
         result = try (try collection.sortIndex("age", .asc)).getPage(io, log, pageId);
+        try pages.append(allocator, result);
         try allRecords.appendSlice(allocator, result.records);
         currentPageId = result.nextPageId;
     }
@@ -1007,12 +1130,17 @@ test "should support pagination with sort indexes" {
 
 test "should support descending order with sort indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var users = try sortIndexTestUsers(allocator);
+    defer {
+        for (&users) |*user| {
+            freeExternalUser(allocator, user.*, false);
+        }
+    }
 
     // Insert users
     for (&users) |*user| {
@@ -1024,6 +1152,7 @@ test "should support descending order with sort indexes" {
 
     // Get sorted records in descending order
     const result = try (try collection.sortIndex("age", .desc)).getPage(io, log, null);
+    defer freeSortIndexPage(allocator, result);
 
     // Verify records are sorted in descending order
     try std.testing.expectEqual(users.len, result.records.len);
@@ -1034,31 +1163,17 @@ test "should support descending order with sort indexes" {
 
 test "should throw when inserting a record with a duplicate ID" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    defer freeExternalUser(allocator, user, false);
 
     try collection.insertOne(io, log, &user, null);
 
     try std.testing.expectError(error.Thrown, collection.insertOne(io, log, &user, null));
-}
-
-test "flush should throw when collection is dirty" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var storage = MemoryStorage.init(allocator);
-    const collection = try newCollection(allocator, &storage);
-    var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "Dirty", 30, "user");
-
-    try collection.insertOne(io, log, &user, null);
-
-    // flush without commit should throw because the collection is dirty
-    try std.testing.expectError(error.Thrown, collection.flush());
 }
 
 //
@@ -1067,12 +1182,13 @@ test "flush should throw when collection is dirty" {
 //
 test "insertOne stores the fields apart from the id and stamps the write time" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    defer freeExternalUser(allocator, user, false);
 
     try collection.insertOne(io, log, &user, 1234);
 
@@ -1088,13 +1204,14 @@ test "insertOne stores the fields apart from the id and stamps the write time" {
 //
 test "insertOne generates an id for a falsy _id and throws for an _id that is not a string" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
 
     var zeroId = try makeExternalUser(allocator, "", "Jane Doe", 25, "admin");
+    defer freeExternalUser(allocator, zeroId, true);
     try zeroId.put(allocator, "_id", .{
         .number = 0,
     });
@@ -1103,6 +1220,7 @@ test "insertOne generates an id for a falsy _id and throws for an _id that is no
     try std.testing.expect((try getRecord(collection, log, zeroId.get("_id").?.string)) != null);
 
     var numberId = try makeExternalUser(allocator, "", "John Doe", 30, "user");
+    defer freeExternalUser(allocator, numberId, false);
     try numberId.put(allocator, "_id", .{
         .number = 5,
     });
@@ -1116,25 +1234,30 @@ test "insertOne generates an id for a falsy _id and throws for an _id that is no
 //
 test "getAll reads its continuation token like parseInt" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "", "Jane Doe", 25, "admin");
+    defer freeExternalUser(allocator, user, true);
     try collection.insertOne(io, log, &user, null);
 
     const fromStart = try collection.getAll(io, log, null);
+    defer freeGetAllResult(allocator, fromStart);
     try std.testing.expectEqual(@as(usize, 1), fromStart.records.len);
 
     const fromNegative = try collection.getAll(io, log, "-2");
+    defer freeGetAllResult(allocator, fromNegative);
     try std.testing.expectEqual(@as(usize, 1), fromNegative.records.len);
     try std.testing.expectEqualStrings(fromStart.next.?, fromNegative.next.?);
 
     const fromHex = try collection.getAll(io, log, " 0x0");
+    defer freeGetAllResult(allocator, fromHex);
     try std.testing.expectEqual(@as(usize, 1), fromHex.records.len);
 
     const fromNothing = try collection.getAll(io, log, "abc");
+    defer freeGetAllResult(allocator, fromNothing);
     try std.testing.expectEqual(@as(usize, 0), fromNothing.records.len);
     try std.testing.expect(fromNothing.next == null);
 }
@@ -1145,16 +1268,19 @@ test "getAll reads its continuation token like parseInt" {
 //
 test "getAll treats an empty continuation token as no token" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
     var user = try makeExternalUser(allocator, "", "Jane Doe", 25, "admin");
+    defer freeExternalUser(allocator, user, true);
     try collection.insertOne(io, log, &user, null);
 
     const fromNothing = try collection.getAll(io, log, null);
+    defer freeGetAllResult(allocator, fromNothing);
     const fromEmpty = try collection.getAll(io, log, "");
+    defer freeGetAllResult(allocator, fromEmpty);
     try std.testing.expectEqual(fromNothing.records.len, fromEmpty.records.len);
     try std.testing.expectEqual(@as(usize, 1), fromEmpty.records.len);
     try std.testing.expectEqualStrings(fromNothing.next.?, fromEmpty.next.?);
@@ -1162,33 +1288,40 @@ test "getAll treats an empty continuation token as no token" {
 
 test "insertOne adds the record to every sort index the collection has, and sortIndexes skips directories that are not sort indexes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     const collection = try newCollection(allocator, &storage);
-    try collection.setInternalRecord(io, log, try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "Older", 40, "user"));
+    defer collection.deinit();
+    const older = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "Older", 40, "user");
+    defer allocator.free(older.fields.get("email").?.string);
+    try collection.setInternalRecord(io, log, older);
     try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
     try (try collection.sortIndex("name", .desc)).ensure(io, log, collection, .string);
     try storage.putFile("indexes/users/notes/readme.txt", "not a sort index");
     try collection.commit(io, log);
 
     var user = try makeExternalUser(allocator, "123e4567-e89b-12d3-a456-426614174001", "Younger", 20, "user");
+    defer freeExternalUser(allocator, user, false);
     try collection.insertOne(io, log, &user, null);
 
     const indexes = try collection.sortIndexes(io);
+    defer freeSortIndexes(allocator, indexes);
     try std.testing.expectEqual(@as(usize, 2), indexes.len);
     const byAge = try sort_index_walk.sortIndexValues(allocator, io, log, try collection.sortIndex("age", .asc));
+    defer allocator.free(byAge);
     try std.testing.expectEqual(@as(usize, 2), byAge.len);
     try std.testing.expectEqual(@as(f64, 20), byAge[0].number);
     const byName = try sort_index_walk.sortIndexValues(allocator, io, log, try collection.sortIndex("name", .desc));
+    defer allocator.free(byName);
     try std.testing.expectEqual(@as(usize, 2), byName.len);
     try std.testing.expectEqualStrings("Younger", byName[0].string);
 
-    // Once committed, the sort indexes are flushed with the rest of the cache.
+    // Once committed, the sort indexes and the pages they loaded stay in memory for the next read.
     try collection.commit(io, log);
-    try collection.flush();
     const sortIndex = try collection.sortIndex("age", .asc);
-    try std.testing.expectEqual(@as(usize, 0), sortIndex.leafCache.count());
-    try std.testing.expectEqual(@as(usize, 2), (try sortIndex.getPage(io, log, null)).records.len);
+    try std.testing.expect(sortIndex.leafCache.count() > 0);
+    const page = try sortIndex.getPage(io, log, null);
+    defer freeSortIndexPage(allocator, page);
+    try std.testing.expectEqual(@as(usize, 2), page.records.len);
 }

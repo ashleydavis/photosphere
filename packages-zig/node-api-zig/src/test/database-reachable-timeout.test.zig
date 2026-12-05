@@ -104,7 +104,9 @@ const SilentServer = struct {
             .answers = answers,
         });
         self.thread = try std.Thread.spawn(.{}, serve, .{ &self.orders, &self.events, &self.moves });
-        self.port = (try thread_messages.take(Listening, &self.events, io, allocator)).port;
+        const listening = try thread_messages.take(Listening, &self.events, io, allocator);
+        defer listening.deinit();
+        self.port = listening.value.port;
     }
 
     //
@@ -150,15 +152,17 @@ const SilentServer = struct {
     //
     // Holds a connection until the client's clock has moved by 30 seconds, as its moves say, or until the moves are closed.
     //
-    fn holdUntilClientGivesUp(io: std.Io, arena: std.mem.Allocator, moves: *MessageQueue) void {
+    fn holdUntilClientGivesUp(io: std.Io, allocator: std.mem.Allocator, moves: *MessageQueue) void {
         while (true) {
-            const message = moves.take(io, arena, .none) orelse {
+            const message = moves.take(io, allocator, .none) orelse {
                 return;
             };
-            const parsed = std.json.parseFromSliceLeaky(Move, arena, message.text, .{}) catch |err| {
+            defer allocator.free(message.text);
+            var parsed = std.json.parseFromSlice(Move, allocator, message.text, .{}) catch |err| {
                 std.debug.panic("The server could not read a move of the client's clock: {s}", .{@errorName(err)});
             };
-            if (parsed.jumped_nanoseconds >= 30_000 * std.time.ns_per_ms) {
+            defer parsed.deinit();
+            if (parsed.value.jumped_nanoseconds >= 30_000 * std.time.ns_per_ms) {
                 return;
             }
         }
@@ -172,16 +176,16 @@ const SilentServer = struct {
     fn serve(orders: *MessageQueue, events: *MessageQueue, moves: *MessageQueue) void {
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init_single_threaded;
         threaded.allocator = thread_allocator.allocator();
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(Order, orders, io, arena) catch |err| {
+        const parsed_order = thread_messages.take(Order, orders, io, allocator) catch |err| {
             std.debug.panic("The server got no order: {s}", .{@errorName(err)});
         };
+        defer parsed_order.deinit();
+        const order = parsed_order.value;
         const address = std.Io.net.IpAddress.parse("127.0.0.1", 0) catch unreachable;
         var server = address.listen(io, .{
             .reuse_address = true,
@@ -189,7 +193,7 @@ const SilentServer = struct {
             std.debug.panic("The server could not listen: {s}", .{@errorName(err)});
         };
         defer server.deinit(io);
-        thread_messages.post(events, io, arena, Listening{
+        thread_messages.post(events, io, allocator, Listening{
             .port = server.socket.address.getPort(),
         }) catch @panic("out of memory telling the test the port");
         while (true) {
@@ -200,11 +204,14 @@ const SilentServer = struct {
                 answerOnce(io, stream);
             }
             else {
-                holdUntilClientGivesUp(io, arena, moves);
+                holdUntilClientGivesUp(io, allocator, moves);
             }
             stream.close(io);
-            const stopped = thread_messages.tryTake(Stop, orders, io, arena) catch |err| {
+            const stopped = thread_messages.tryTake(Stop, orders, io, allocator) catch |err| {
                 std.debug.panic("The server could not read its orders: {s}", .{@errorName(err)});
+            };
+            defer if (stopped) |parsed_stop| {
+                parsed_stop.deinit();
             };
             if (stopped != null) {
                 return;
@@ -215,9 +222,7 @@ const SilentServer = struct {
 
 test "checkDatabaseExists gives up when the storage never answers, rather than waiting on the client's ten minute ceiling" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -229,12 +234,16 @@ test "checkDatabaseExists gives up when the storage never answers, rather than w
     try server.start(io, allocator, false, &virtual_time);
     defer server.stop(io, allocator);
     const previous = try allocator.dupe(u8, test_environment.getEnvironment().get("PHOTOSPHERE_CONFIG_DIR").?);
+    defer allocator.free(previous);
     const configDir = try temp_dirs.makeTempDir(allocator, io, "database-reachable-timeout-config");
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     defer test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", previous) catch |err| {
         std.debug.panic("PHOTOSPHERE_CONFIG_DIR could not be put back: {s}", .{@errorName(err)});
     };
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" }), "[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"s3:bucket/unreachable\"\ns3_key = \"database-reachable-timeout-s3\"\n");
+    const databasesTomlPath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(databasesTomlPath);
+    try test_files.writeFile(io, databasesTomlPath, "[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"s3:bucket/unreachable\"\ns3_key = \"database-reachable-timeout-s3\"\n");
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", configDir);
     const credentials: IS3CredentialsValue = .{
         .region = "us-east-1",
@@ -242,11 +251,14 @@ test "checkDatabaseExists gives up when the storage never answers, rather than w
         .secretAccessKey = "SECRET",
         .endpoint = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{server.port}),
     };
+    defer allocator.free(credentials.endpoint);
     const vault = try vault_zig.get_vault.getVault("plaintext");
+    const secretValue = try std.json.Stringify.valueAlloc(allocator, credentials, .{ .emit_null_optional_fields = false });
+    defer allocator.free(secretValue);
     try vault.set(allocator, io, .{
         .name = "database-reachable-timeout-s3",
         .type = "s3-credentials",
-        .value = try utils.json.stringify(allocator, credentials),
+        .value = secretValue,
     });
 
     const started = std.Io.Clock.awake.now(clientIo);
@@ -260,9 +272,7 @@ test "checkDatabaseExists gives up when the storage never answers, rather than w
 
 test "checkDatabaseExists answers normally when the storage does answer" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -270,12 +280,16 @@ test "checkDatabaseExists answers normally when the storage does answer" {
     try server.start(io, allocator, true, null);
     defer server.stop(io, allocator);
     const previous = try allocator.dupe(u8, test_environment.getEnvironment().get("PHOTOSPHERE_CONFIG_DIR").?);
+    defer allocator.free(previous);
     const configDir = try temp_dirs.makeTempDir(allocator, io, "database-reachable-answers-config");
+    defer allocator.free(configDir);
     defer temp_dirs.removeTempDir(io, configDir);
     defer test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", previous) catch |err| {
         std.debug.panic("PHOTOSPHERE_CONFIG_DIR could not be put back: {s}", .{@errorName(err)});
     };
-    try test_files.writeFile(io, try std.fs.path.join(allocator, &.{ configDir, "databases.toml" }), "[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"s3:bucket/reachable\"\ns3_key = \"database-reachable-answers-s3\"\n");
+    const databasesTomlPath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
+    defer allocator.free(databasesTomlPath);
+    try test_files.writeFile(io, databasesTomlPath, "[[databases]]\nname = \"db\"\ndescription = \"\"\npath = \"s3:bucket/reachable\"\ns3_key = \"database-reachable-answers-s3\"\n");
     try test_environment.setEnv("PHOTOSPHERE_CONFIG_DIR", configDir);
     const credentials: IS3CredentialsValue = .{
         .region = "us-east-1",
@@ -283,11 +297,14 @@ test "checkDatabaseExists answers normally when the storage does answer" {
         .secretAccessKey = "SECRET",
         .endpoint = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{server.port}),
     };
+    defer allocator.free(credentials.endpoint);
     const vault = try vault_zig.get_vault.getVault("plaintext");
+    const secretValue = try std.json.Stringify.valueAlloc(allocator, credentials, .{ .emit_null_optional_fields = false });
+    defer allocator.free(secretValue);
     try vault.set(allocator, io, .{
         .name = "database-reachable-answers-s3",
         .type = "s3-credentials",
-        .value = try utils.json.stringify(allocator, credentials),
+        .value = secretValue,
     });
 
     const exists = try media_file_database.checkDatabaseExists(allocator, io, log, "", "s3:bucket/reachable", null);

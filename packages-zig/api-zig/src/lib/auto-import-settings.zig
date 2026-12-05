@@ -158,24 +158,26 @@ pub fn normaliseAutoImportSource(rawSource: ?IRawAutoImportSource) ?IAutoImportS
 // settings blob cannot crash the auto-import task.
 //
 pub fn normaliseAutoImportSettings(allocator: std.mem.Allocator, rawSettings: ?IRawAutoImportSettings) !IAutoImportSettings {
+    // The sources slice is owned by the caller, who frees it along with the settings, so an empty list is an owned
+    // empty slice too rather than a literal the caller would have to tell apart.
+    var sources: std.ArrayList(IAutoImportSource) = .empty;
     const settings = rawSettings orelse {
         return .{
             .enabled = DEFAULT_AUTO_IMPORT_SETTINGS.enabled,
-            .sources = &.{},
+            .sources = try sources.toOwnedSlice(allocator),
         };
     };
     if (settings != .object) {
         // (Zig: a JSON null, which is `!rawSettings`, or a value that is not an object and so has no fields.)
         return .{
             .enabled = DEFAULT_AUTO_IMPORT_SETTINGS.enabled,
-            .sources = &.{},
+            .sources = try sources.toOwnedSlice(allocator),
         };
     }
     const fields = settings.object;
 
     const rawSourcesValue = fields.get("sources");
     const rawSources: []const std.json.Value = if (rawSourcesValue != null and rawSourcesValue.? == .array) rawSourcesValue.?.array.items else &.{};
-    var sources: std.ArrayList(IAutoImportSource) = .empty;
     for (rawSources) |rawSource| {
         if (normaliseAutoImportSource(rawSource)) |source| {
             try sources.append(allocator, source);
@@ -184,7 +186,7 @@ pub fn normaliseAutoImportSettings(allocator: std.mem.Allocator, rawSettings: ?I
 
     return .{
         .enabled = if (isBoolean(fields.get("enabled"))) fields.get("enabled").?.bool else DEFAULT_AUTO_IMPORT_SETTINGS.enabled,
-        .sources = sources.items,
+        .sources = try sources.toOwnedSlice(allocator),
     };
 }
 
@@ -214,6 +216,28 @@ pub fn autoImportSourceToJson(allocator: std.mem.Allocator, source: IAutoImportS
     return .{
         .object = object,
     };
+}
+
+//
+// Frees the maps and lists of a JSON value built by autoImportSourceToJson, autoImportSourcesToJson or autoImportSettingsToJson. The
+// strings in it belong to the sources, not to the value, so they are not freed.
+//
+pub fn deinitAutoImportJson(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .object => |*object| {
+            for (object.values()) |*item| {
+                deinitAutoImportJson(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        .array => |*array| {
+            for (array.items) |*item| {
+                deinitAutoImportJson(allocator, item);
+            }
+            array.deinit();
+        },
+        else => {},
+    }
 }
 
 //

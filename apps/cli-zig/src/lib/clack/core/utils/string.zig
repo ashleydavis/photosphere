@@ -9,16 +9,19 @@ pub fn diffLines(allocator: std.mem.Allocator, previous: []const u8, next: []con
     }
 
     var aLines: std.ArrayList([]const u8) = .empty;
+    defer aLines.deinit(allocator);
     var aIterator = std.mem.splitScalar(u8, previous, '\n');
     while (aIterator.next()) |line| {
         try aLines.append(allocator, line);
     }
     var bLines: std.ArrayList([]const u8) = .empty;
+    defer bLines.deinit(allocator);
     var bIterator = std.mem.splitScalar(u8, next, '\n');
     while (bIterator.next()) |line| {
         try bLines.append(allocator, line);
     }
     var diff: std.ArrayList(usize) = .empty;
+    errdefer diff.deinit(allocator);
 
     const count = @max(aLines.items.len, bLines.items.len);
     var index: usize = 0;
@@ -32,5 +35,5 @@ pub fn diffLines(allocator: std.mem.Allocator, previous: []const u8, next: []con
         index += 1;
     }
 
-    return diff.items;
+    return try diff.toOwnedSlice(allocator);
 }

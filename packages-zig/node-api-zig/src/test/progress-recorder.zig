@@ -20,4 +20,14 @@ pub const ProgressRecorder = struct {
         };
         self.messages.append(self.allocator, copy) catch {};
     }
+
+    //
+    // Frees the recorded messages.
+    //
+    pub fn deinit(self: *ProgressRecorder) void {
+        for (self.messages.items) |message| {
+            self.allocator.free(message);
+        }
+        self.messages.deinit(self.allocator);
+    }
 };

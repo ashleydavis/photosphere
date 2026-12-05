@@ -33,12 +33,35 @@ pub const MemoryStorage = struct {
     }
 
     //
+    // Frees the stored paths and data.
+    //
+    pub fn deinit(self: *MemoryStorage) void {
+        for (self.files.keys()) |key| {
+            self.allocator.free(key);
+        }
+        for (self.files.values()) |value| {
+            self.allocator.free(value);
+        }
+        self.files.deinit(self.allocator);
+    }
+
+    //
     // Stores a file directly (test setup).
     //
     pub fn putFile(self: *MemoryStorage, filePath: []const u8, data: []const u8) !void {
         const ownedPath = try self.allocator.dupe(u8, filePath);
+        errdefer self.allocator.free(ownedPath);
         const ownedData = try self.allocator.dupe(u8, data);
-        try self.files.put(self.allocator, ownedPath, ownedData);
+        errdefer self.allocator.free(ownedData);
+        const entry = try self.files.getOrPut(self.allocator, filePath);
+        if (entry.found_existing) {
+            self.allocator.free(entry.value_ptr.*);
+            self.allocator.free(ownedPath);
+        }
+        else {
+            entry.key_ptr.* = ownedPath;
+        }
+        entry.value_ptr.* = ownedData;
     }
 
     //
@@ -239,7 +262,11 @@ pub const MemoryStorage = struct {
     fn deleteFile(pointer: *anyopaque, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) anyerror!void {
         _ = allocator;
         _ = io;
-        _ = fromPointer(pointer).files.orderedRemove(filePath);
+        const self = fromPointer(pointer);
+        if (self.files.fetchOrderedRemove(filePath)) |entry| {
+            self.allocator.free(entry.key);
+            self.allocator.free(entry.value);
+        }
     }
 
     //
@@ -348,8 +375,9 @@ pub const MemoryStream = struct {
     //
     // Closes the stream (nothing to release).
     //
-    fn destroy(pointer: *anyopaque, io: std.Io) void {
-        _ = pointer;
+    fn destroy(pointer: *anyopaque, allocator: std.mem.Allocator, io: std.Io) void {
         _ = io;
+        const self: *MemoryStream = @ptrCast(@alignCast(pointer));
+        allocator.destroy(self);
     }
 };

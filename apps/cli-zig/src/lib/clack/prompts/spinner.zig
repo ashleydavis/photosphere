@@ -208,12 +208,15 @@ pub const Spinner = struct {
         try self.clearPrevMessage();
         self.prevMessage = self.currentMessage;
         const frame = try color.magenta(self.allocator, self.frames[self.frameIndex]);
+        defer self.allocator.free(frame);
 
         if (self.isCI) {
             try self.output.print("{s}  {s}...", .{ frame, self.currentMessage });
         }
         else if (self.opts.indicator == .timer) {
-            try self.output.print("{s}  {s} {s}", .{ frame, self.currentMessage, try self.formatTimer(self.origin) });
+            const timer = try self.formatTimer(self.origin);
+            defer self.allocator.free(timer);
+            try self.output.print("{s}  {s} {s}", .{ frame, self.currentMessage, timer });
         }
         else {
             const dotCount: usize = @min(@as(usize, @intFromFloat(@floor(self.indicatorTimer))), 3);
@@ -253,10 +256,12 @@ pub const Spinner = struct {
     //
     pub fn start(self: *Spinner, msg: []const u8) !void {
         self.isSpinnerActive = true;
-        self.unblocker = try block(self.io, .{ .output = self.output });
+        self.unblocker = try block(self.allocator, self.io, .{ .output = self.output });
         self.currentMessage = removeTrailingDots(msg);
         self.origin = std.Io.Clock.awake.now(self.io).toMilliseconds();
-        try self.output.print("{s}\n", .{try color.gray(self.allocator, S_BAR())});
+        const bar = try color.gray(self.allocator, S_BAR());
+        defer self.allocator.free(bar);
+        try self.output.print("{s}\n", .{bar});
         try self.output.flush();
         self.frameIndex = 0;
         self.indicatorTimer = 0;
@@ -287,9 +292,12 @@ pub const Spinner = struct {
             1 => try color.red(self.allocator, S_STEP_CANCEL()),
             else => try color.red(self.allocator, S_STEP_ERROR()),
         };
+        defer self.allocator.free(step);
         self.currentMessage = msg;
         if (self.opts.indicator == .timer) {
-            try self.output.print("{s}  {s} {s}\n", .{ step, self.currentMessage, try self.formatTimer(self.origin) });
+            const timer = try self.formatTimer(self.origin);
+            defer self.allocator.free(timer);
+            try self.output.print("{s}  {s} {s}\n", .{ step, self.currentMessage, timer });
         }
         else {
             try self.output.print("{s}  {s}\n", .{ step, self.currentMessage });
@@ -298,7 +306,7 @@ pub const Spinner = struct {
         try self.clearHooks();
         if (self.unblocker) |unblocker| {
             self.unblocker = null;
-            try unblocker.unblock();
+            try unblocker.unblock(self.allocator);
         }
     }
 
@@ -354,4 +362,11 @@ pub fn spinner(allocator: std.mem.Allocator, io: std.Io, opts: SpinnerOptions) !
         .indicatorTimer = 0,
     };
     return created;
+}
+
+//
+// Frees a spinner made by spinner(). It must have been stopped first.
+//
+pub fn deinitSpinner(allocator: std.mem.Allocator, spinnerValue: *Spinner) void {
+    allocator.destroy(spinnerValue);
 }

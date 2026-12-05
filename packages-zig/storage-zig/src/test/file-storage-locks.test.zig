@@ -21,55 +21,98 @@ const ThreadAllocator = thread_messages.ThreadAllocator;
 // The fixture every test works on: a file storage and a directory of the test's own.
 //
 const Fixture = struct {
-    // The arena for the test.
-    arena: std.heap.ArenaAllocator,
-
     // The storage under test.
     storage: FileStorage,
 
     // The temporary directory.
     tempDir: []const u8,
 
+    // Every allocation a test takes from the fixture, freed by deinit.
+    ownedAllocations: std.ArrayList([]const u8),
+
     //
     // Creates the fixture.
     //
     fn init(fixture: *Fixture) !void {
-        fixture.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        fixture.tempDir = try test_files.makeTempDir(fixture.arena.allocator(), std.testing.io, "temp-test-locks");
+        fixture.ownedAllocations = .empty;
+        const tempDir = try test_files.makeTempDir(std.testing.allocator, std.testing.io, "temp-test-locks");
+        fixture.tempDir = tempDir;
+        try fixture.keep(tempDir);
         fixture.storage = FileStorage.init(fixture.tempDir);
     }
 
     //
-    // Deletes the temporary directory and frees the arena.
+    // Deletes the temporary directory and frees everything the test took.
     //
     fn deinit(fixture: *Fixture) void {
         test_files.removeTempDir(std.testing.io, fixture.tempDir);
-        fixture.arena.deinit();
+        for (fixture.ownedAllocations.items) |allocation| {
+            std.testing.allocator.free(allocation);
+        }
+        fixture.ownedAllocations.deinit(std.testing.allocator);
+    }
+
+    //
+    // Records an allocation so deinit frees it.
+    //
+    fn keep(fixture: *Fixture, allocation: []const u8) !void {
+        try fixture.ownedAllocations.append(std.testing.allocator, allocation);
     }
 
     //
     // Gets a path inside the temporary directory.
     //
     fn path(fixture: *Fixture, relativePath: []const u8) ![]const u8 {
-        return std.fs.path.join(fixture.arena.allocator(), &.{ fixture.tempDir, relativePath });
+        const joinedPath = try std.fs.path.join(std.testing.allocator, &.{ fixture.tempDir, relativePath });
+        try fixture.keep(joinedPath);
+        return joinedPath;
     }
 
     //
     // Reads and parses a lock file.
     //
-    fn readLockFile(fixture: *Fixture, lockFilePath: []const u8) !LockFileContent {
-        const allocator = fixture.arena.allocator();
+    fn readLockFile(_: *Fixture, lockFilePath: []const u8) !LockFileContent {
+        const allocator = std.testing.allocator;
         const lockContent = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, lockFilePath, allocator, .unlimited);
-        return std.json.parseFromSliceLeaky(LockFileContent, allocator, lockContent, .{ .allocate = .alloc_always });
+        defer allocator.free(lockContent);
+        var parsed = try std.json.parseFromSlice(LockFileContent, allocator, lockContent, .{ .allocate = .alloc_always });
+        defer parsed.deinit();
+        const owner = try allocator.dupe(u8, parsed.value.owner);
+        errdefer allocator.free(owner);
+        return .{
+            .owner = owner,
+            .acquiredAt = try allocator.dupe(u8, parsed.value.acquiredAt),
+            .timestamp = parsed.value.timestamp,
+        };
     }
 };
+
+//
+// Frees the strings a parsed lock file owns.
+//
+fn freeLockData(allocator: std.mem.Allocator, lockData: LockFileContent) void {
+    allocator.free(lockData.owner);
+    allocator.free(lockData.acquiredAt);
+}
+
+//
+// Returns true when a lock file is present and readable, freeing what it parsed to answer.
+//
+fn lockExists(storage: anytype, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !bool {
+    const lock = try storage.checkWriteLock(allocator, io, filePath) orelse {
+        return false;
+    };
+    allocator.free(lock.owner);
+    return true;
+}
 
 test "should return undefined for non-existent lock" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
     const filePath = try fixture.path("test-file-1.txt");
-    const lockInfo = try fixture.storage.checkWriteLock(fixture.arena.allocator(), std.testing.io, filePath);
+    const lockInfo = try fixture.storage.checkWriteLock(std.testing.allocator, std.testing.io, filePath);
+    defer if (lockInfo) |info| { std.testing.allocator.free(info.owner); };
     try std.testing.expect(lockInfo == null);
 }
 
@@ -78,13 +121,14 @@ test "should return lock info for existing lock" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const owner = "user123";
     const filePath = try fixture.path("test-file-2.txt");
 
     _ = try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, filePath, owner);
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, filePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expect(lockInfo != null);
     try std.testing.expectEqualStrings(owner, lockInfo.?.owner);
     try std.testing.expect(lockInfo.?.acquiredAt.epochMilliseconds > 0);
@@ -99,7 +143,8 @@ test "should handle corrupted lock files gracefully" {
     // Create an invalid JSON lock file (at the path that is checked)
     try test_files.writeFile(std.testing.io, filePath, "invalid json");
 
-    const lockInfo = try fixture.storage.checkWriteLock(fixture.arena.allocator(), std.testing.io, filePath);
+    const lockInfo = try fixture.storage.checkWriteLock(std.testing.allocator, std.testing.io, filePath);
+    defer if (lockInfo) |info| { std.testing.allocator.free(info.owner); };
     try std.testing.expect(lockInfo == null);
 }
 
@@ -109,7 +154,8 @@ test "should handle missing lock files gracefully" {
     defer fixture.deinit();
     const filePath = try fixture.path("non/existent/file-4.txt");
 
-    const lockInfo = try fixture.storage.checkWriteLock(fixture.arena.allocator(), std.testing.io, filePath);
+    const lockInfo = try fixture.storage.checkWriteLock(std.testing.allocator, std.testing.io, filePath);
+    defer if (lockInfo) |info| { std.testing.allocator.free(info.owner); };
     try std.testing.expect(lockInfo == null);
 }
 
@@ -121,7 +167,7 @@ test "should successfully acquire a lock for new file" {
     const owner = "user123";
     const lockFilePath = try fixture.path("test-file-5.txt.lock");
 
-    const result = try fixture.storage.acquireWriteLock(fixture.arena.allocator(), std.testing.io, log, lockFilePath, owner);
+    const result = try fixture.storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockFilePath, owner);
     try std.testing.expect(result);
 
     // Verify lock file was created
@@ -129,6 +175,7 @@ test "should successfully acquire a lock for new file" {
 
     // Verify lock content
     const lockData = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, lockData);
     try std.testing.expectEqualStrings(owner, lockData.owner);
     try std.testing.expect(lockData.acquiredAt.len > 0);
 }
@@ -138,7 +185,7 @@ test "should fail to acquire lock if one already exists" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-6.txt.lock");
 
     const firstResult = try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "user1");
@@ -156,7 +203,7 @@ test "should create lock file in nested directories" {
     const lockFilePath = try fixture.path("nested/dir/test-file-7.txt.lock");
     const owner = "user123";
 
-    const result = try fixture.storage.acquireWriteLock(fixture.arena.allocator(), std.testing.io, log, lockFilePath, owner);
+    const result = try fixture.storage.acquireWriteLock(std.testing.allocator, std.testing.io, log, lockFilePath, owner);
     try std.testing.expect(result);
 
     try std.testing.expect(pathExists(std.testing.io, lockFilePath));
@@ -216,21 +263,20 @@ const LockAttempt = struct {
         const log = utils.mute_log.MuteLog.init();
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init_single_threaded;
         threaded.allocator = thread_allocator.allocator();
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(Order, orders, io, arena) catch |err| @panic(@errorName(err));
-        if (order.delayMicroseconds > 0) {
-            io.sleep(.fromNanoseconds(@intCast(order.delayMicroseconds * std.time.ns_per_us)), .awake) catch |err| @panic(@errorName(err));
+        const order = thread_messages.take(Order, orders, io, allocator) catch |err| @panic(@errorName(err));
+        defer order.deinit();
+        if (order.value.delayMicroseconds > 0) {
+            io.sleep(.fromNanoseconds(@intCast(order.value.delayMicroseconds * std.time.ns_per_us)), .awake) catch |err| @panic(@errorName(err));
         }
-        var storage = FileStorage.init(order.root);
-        const success = storage.acquireWriteLock(arena, io, log, order.lockFilePath, order.owner) catch false;
-        thread_messages.post(outcomes, io, arena, Outcome{
-            .index = order.index,
+        var storage = FileStorage.init(order.value.root);
+        const success = storage.acquireWriteLock(allocator, io, log, order.value.lockFilePath, order.value.owner) catch false;
+        thread_messages.post(outcomes, io, allocator, Outcome{
+            .index = order.value.index,
             .success = success,
         }) catch |err| @panic(@errorName(err));
     }
@@ -251,6 +297,7 @@ fn ignoreVerbose(ptr: *anyopaque, message: []const u8) void {
 fn runAttempts(allocator: std.mem.Allocator, root: []const u8, lockFilePath: []const u8, attempts: []LockAttempt) !void {
     const io = std.testing.io;
     const orders = try allocator.alloc(MessageQueue, attempts.len);
+    defer allocator.free(orders);
     for (orders) |*queue| {
         queue.* = MessageQueue.init();
     }
@@ -262,6 +309,7 @@ fn runAttempts(allocator: std.mem.Allocator, root: []const u8, lockFilePath: []c
     var outcomes = MessageQueue.init();
     defer outcomes.deinit();
     const threads = try allocator.alloc(std.Thread, attempts.len);
+    defer allocator.free(threads);
     for (attempts, orders, threads, 0..) |attempt, *queue, *thread, index| {
         try thread_messages.post(queue, io, allocator, LockAttempt.Order{
             .index = index,
@@ -277,7 +325,8 @@ fn runAttempts(allocator: std.mem.Allocator, root: []const u8, lockFilePath: []c
     }
     for (attempts) |_| {
         const outcome = try thread_messages.take(LockAttempt.Outcome, &outcomes, io, allocator);
-        attempts[outcome.index].success = outcome.success;
+        defer outcome.deinit();
+        attempts[outcome.value.index].success = outcome.value.success;
     }
 }
 
@@ -285,7 +334,7 @@ test "should handle race conditions properly" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-8.txt.lock");
 
     // Create multiple storage instances to simulate different processes
@@ -317,6 +366,7 @@ test "should handle race conditions properly" {
 
     // Verify the lock has one of the expected owners
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expect(lockInfo != null);
     var ownerFound = false;
     for (attempts) |attempt| {
@@ -331,18 +381,20 @@ test "should handle aggressive race conditions with many concurrent attempts" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("race-test-file.txt.lock");
     const numAttempts = 50;
 
     // Create many storage instances
     const attempts = try allocator.alloc(LockAttempt, numAttempts);
+    defer allocator.free(attempts);
     for (attempts, 0..) |*attempt, index| {
         attempt.* = .{
             .owner = try std.fmt.allocPrint(allocator, "user-{d}", .{index}),
         };
     }
 
+        defer { for (attempts) |attempt| { allocator.free(attempt.owner); } }
     try runAttempts(allocator, fixture.tempDir, lockFilePath, attempts);
 
     // Exactly one should succeed
@@ -361,6 +413,7 @@ test "should handle aggressive race conditions with many concurrent attempts" {
 
     // Verify the lock exists and belongs to the successful user
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expect(lockInfo != null);
     try std.testing.expectEqualStrings(winner, lockInfo.?.owner);
 
@@ -373,16 +426,19 @@ test "should handle race conditions with realistic timing delays" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
 
     // This test repeats the race condition multiple times to increase the chance of catching timing-related bugs
     const numTests = 10;
     var testRun: usize = 0;
     while (testRun < numTests) : (testRun += 1) {
-        const lockFilePath = try fixture.path(try std.fmt.allocPrint(allocator, "race-timing-test-{d}.txt.lock", .{testRun}));
+        const lockName = try std.fmt.allocPrint(allocator, "race-timing-test-{d}.txt.lock", .{testRun});
+        defer allocator.free(lockName);
+        const lockFilePath = try fixture.path(lockName);
         const numAttempts = 20;
 
         const attempts = try allocator.alloc(LockAttempt, numAttempts);
+    defer allocator.free(attempts);
         for (attempts, 0..) |*attempt, index| {
             // Add small random delays to create more realistic race conditions (0 to 2ms)
             var randomBytes: [2]u8 = undefined;
@@ -393,6 +449,7 @@ test "should handle race conditions with realistic timing delays" {
             };
         }
 
+        defer { for (attempts) |attempt| { allocator.free(attempt.owner); } }
         try runAttempts(allocator, fixture.tempDir, lockFilePath, attempts);
 
         // Exactly one should succeed in each test run
@@ -408,6 +465,7 @@ test "should handle race conditions with realistic timing delays" {
 
         // Verify the winner has a valid lock
         const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
         try std.testing.expect(lockInfo != null);
         try std.testing.expectEqualStrings(winner, lockInfo.?.owner);
 
@@ -421,7 +479,7 @@ test "should demonstrate atomic lock file creation prevents race conditions" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("atomic-test-file.txt.lock");
 
     // First process acquires lock normally
@@ -434,10 +492,12 @@ test "should demonstrate atomic lock file creation prevents race conditions" {
 
     // Verify the first user still owns the lock
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("first-user", lockInfo.?.owner);
 
     // Verify only one lock file exists (no corruption from failed attempts)
     const lockData = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, lockData);
     try std.testing.expectEqualStrings("first-user", lockData.owner);
 }
 
@@ -446,7 +506,7 @@ test "should store timestamp accurately" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-10.txt.lock");
     const owner = "user123";
     const beforeTime = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
@@ -458,6 +518,7 @@ test "should store timestamp accurately" {
 
     const afterTime = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
 
     try std.testing.expect(lockInfo != null);
     try std.testing.expect(lockInfo.?.acquiredAt.epochMilliseconds >= beforeTime);
@@ -469,12 +530,12 @@ test "should successfully release an existing lock" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-11.txt.lock");
     const owner = "user123";
 
     _ = try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, owner);
-    try std.testing.expect((try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath)) != null);
+    try std.testing.expect(try lockExists(&fixture.storage, allocator, std.testing.io, lockFilePath));
 
     try fixture.storage.releaseWriteLock(allocator, std.testing.io, log, lockFilePath);
     try std.testing.expect((try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath)) == null);
@@ -491,7 +552,7 @@ test "should handle releasing non-existent lock gracefully" {
     const lockFilePath = try fixture.path("non-existent-file-12.txt.lock");
 
     // Should not throw error
-    try fixture.storage.releaseWriteLock(fixture.arena.allocator(), std.testing.io, log, lockFilePath);
+    try fixture.storage.releaseWriteLock(std.testing.allocator, std.testing.io, log, lockFilePath);
 }
 
 test "should allow reacquisition after release" {
@@ -499,7 +560,7 @@ test "should allow reacquisition after release" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-14.txt.lock");
 
     // Acquire, release, then acquire again
@@ -509,6 +570,7 @@ test "should allow reacquisition after release" {
 
     // Verify new owner
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("user2", lockInfo.?.owner);
 }
 
@@ -517,7 +579,7 @@ test "should create valid JSON lock files" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-15.txt.lock");
     const owner = "user123";
 
@@ -525,19 +587,24 @@ test "should create valid JSON lock files" {
 
     // Should be valid JSON
     const lockData = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, lockData);
     try std.testing.expectEqualStrings(owner, lockData.owner);
 
     // acquiredAt should be a valid ISO date string
     const acquiredAt = parseISOString(lockData.acquiredAt).?;
-    try std.testing.expectEqualStrings(lockData.acquiredAt, try acquiredAt.toISOString(allocator));
+    const acquiredAtText = try acquiredAt.toISOString(allocator);
+    defer allocator.free(acquiredAtText);
+    try std.testing.expectEqualStrings(lockData.acquiredAt, acquiredAtText);
 
     // The keys are in the order JSON.stringify writes them.
     const lockContent = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, lockFilePath, allocator, .unlimited);
+    defer allocator.free(lockContent);
     const expected = try utils.json.stringify(allocator, .{
         .owner = "user123",
         .acquiredAt = lockData.acquiredAt,
         .timestamp = lockData.timestamp,
     });
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, lockContent);
 }
 
@@ -546,13 +613,14 @@ test "should handle special characters in owner names" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("test-file-16.txt.lock");
     const specialOwner = "user@domain.com with spaces & symbols!";
 
     _ = try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, specialOwner);
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings(specialOwner, lockInfo.?.owner);
 }
 
@@ -561,7 +629,7 @@ test "should handle full lock lifecycle" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("important-file-17.txt.lock");
     const owner = "critical-process";
 
@@ -573,6 +641,7 @@ test "should handle full lock lifecycle" {
 
     // 3. Verify lock exists and has correct details
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings(owner, lockInfo.?.owner);
 
     // 4. Other processes cannot acquire lock
@@ -593,7 +662,7 @@ test "should work with complex file paths" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const complexPaths = [_][]const u8{
         "simple-18.txt.lock",
         "path/with/slashes-19.txt.lock",
@@ -605,10 +674,12 @@ test "should work with complex file paths" {
     for (complexPaths) |relativePath| {
         const lockFilePath = try fixture.path(relativePath);
         const owner = try std.mem.concat(allocator, u8, &.{ "owner-", relativePath });
+        defer allocator.free(owner);
 
         try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, owner));
 
         const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
         try std.testing.expectEqualStrings(owner, lockInfo.?.owner);
 
         try fixture.storage.releaseWriteLock(allocator, std.testing.io, log, lockFilePath);
@@ -621,18 +692,21 @@ test "a lock older than the timeout is broken and taken" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("stale.lock");
     const staleTimestamp = std.Io.Clock.real.now(std.testing.io).toMilliseconds() - 60_000;
-    try test_files.writeFile(std.testing.io, lockFilePath, try utils.json.stringify(allocator, .{
+    const staleLockContent = try utils.json.stringify(allocator, .{
         .owner = "old-owner",
         .acquiredAt = "2020-01-01T00:00:00.000Z",
         .timestamp = staleTimestamp,
-    }));
+    });
+    defer allocator.free(staleLockContent);
+    try test_files.writeFile(std.testing.io, lockFilePath, staleLockContent);
 
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "new-owner"));
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("new-owner", lockInfo.?.owner);
 }
 
@@ -641,13 +715,14 @@ test "a corrupted lock file is broken and the lock taken" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("corrupt.lock");
     try test_files.writeFile(std.testing.io, lockFilePath, "invalid json");
 
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "new-owner"));
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("new-owner", lockInfo.?.owner);
 }
 
@@ -660,13 +735,14 @@ test "an empty lock file that was just created is held, not broken" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("being-written.lock");
     try test_files.writeFile(std.testing.io, lockFilePath, "");
 
     try std.testing.expect(!try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "new-owner"));
 
     const lockContent = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, lockFilePath, allocator, .unlimited);
+    defer allocator.free(lockContent);
     try std.testing.expectEqualStrings("", lockContent);
 }
 
@@ -679,7 +755,7 @@ test "an empty lock file older than the lock timeout is broken and the lock take
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("abandoned.lock");
     try test_files.writeFile(std.testing.io, lockFilePath, "");
     const lockFile = try std.Io.Dir.cwd().openFile(std.testing.io, lockFilePath, .{ .mode = .read_write });
@@ -692,20 +768,21 @@ test "an empty lock file older than the lock timeout is broken and the lock take
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "new-owner"));
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("new-owner", lockInfo.?.owner);
 }
 
 test "parseISOString reads what toISOString writes and rejects anything else" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The milliseconds since the epoch that each text stands for.
     try std.testing.expectEqual(@as(i64, 0), parseISOString("1970-01-01T00:00:00.000Z").?.epochMilliseconds);
     try std.testing.expectEqual(@as(i64, 1709251199999), parseISOString("2024-02-29T23:59:59.999Z").?.epochMilliseconds);
     try std.testing.expectEqual(@as(i64, 1000000000123), parseISOString("2001-09-09T01:46:40.123Z").?.epochMilliseconds);
     try std.testing.expectEqual(@as(i64, -1), parseISOString("1969-12-31T23:59:59.999Z").?.epochMilliseconds);
-    try std.testing.expectEqualStrings("2026-09-25T01:02:03.456Z", try parseISOString("2026-09-25T01:02:03.456Z").?.toISOString(allocator));
+    const isoText = try parseISOString("2026-09-25T01:02:03.456Z").?.toISOString(allocator);
+    defer allocator.free(isoText);
+    try std.testing.expectEqualStrings("2026-09-25T01:02:03.456Z", isoText);
     try std.testing.expect(parseISOString("invalid") == null);
     try std.testing.expect(parseISOString("2026-13-25T01:02:03.456Z") == null);
     try std.testing.expect(parseISOString("2026-09-25 01:02:03.456Z") == null);
@@ -734,7 +811,7 @@ test "a lock file surrounded by Unicode whitespace is read and held, not broken"
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("bom.lock");
     const timestamp = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
     const lock: IBomLockFile = .{
@@ -742,12 +819,16 @@ test "a lock file surrounded by Unicode whitespace is read and held, not broken"
         .acquiredAt = "2020-01-01T00:00:00.000Z",
         .timestamp = timestamp,
     };
-    const lockJson = try utils.json.stringify(allocator, lock);
-    try test_files.writeFile(std.testing.io, lockFilePath, try std.mem.concat(allocator, u8, &.{ "\u{FEFF}", lockJson, "\u{3000}" }));
+    const lockJson = try std.json.Stringify.valueAlloc(allocator, lock, .{ .emit_null_optional_fields = false });
+    defer allocator.free(lockJson);
+    const lockText = try std.mem.concat(allocator, u8, &.{ "\u{FEFF}", lockJson, "\u{3000}" });
+    defer allocator.free(lockText);
+    try test_files.writeFile(std.testing.io, lockFilePath, lockText);
 
     try std.testing.expect(!try fixture.storage.acquireWriteLock(allocator, std.testing.io, log, lockFilePath, "second-owner"));
 
     const lockInfo = try fixture.storage.checkWriteLock(allocator, std.testing.io, lockFilePath);
+    defer if (lockInfo) |info| { allocator.free(info.owner); };
     try std.testing.expectEqualStrings("first-owner", lockInfo.?.owner);
 }
 
@@ -755,7 +836,7 @@ test "every step of taking a lock is written to the verbose log, and a lock that
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A log that asks for the [LOCK] lines and writes nothing.
@@ -781,11 +862,13 @@ test "every step of taking a lock is written to the verbose log, and a lock that
     // A stale lock and a corrupt one are broken; an empty one being written is left alone.
     const staleTimestamp = std.Io.Clock.real.now(io).toMilliseconds() - 60_000;
     const stalePath = try fixture.path("verbose-stale.lock");
-    try test_files.writeFile(io, stalePath, try utils.json.stringify(allocator, .{
+    const staleContent = try utils.json.stringify(allocator, .{
         .owner = "old",
         .acquiredAt = "2020-01-01T00:00:00.000Z",
         .timestamp = staleTimestamp,
-    }));
+    });
+    defer allocator.free(staleContent);
+    try test_files.writeFile(io, stalePath, staleContent);
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, io, log, stalePath, "new"));
     const corruptPath = try fixture.path("verbose-corrupt.lock");
     try test_files.writeFile(io, corruptPath, "invalid json");
@@ -900,11 +983,10 @@ const RecordingLog = struct {
 // is in the way and for how long.
 //
 test "a refused lock is logged with the age and the owner of the lock in the way" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-lock-log");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
@@ -912,9 +994,11 @@ test "a refused lock is logged with the age and the owner of the lock in the way
         .messages = std.Io.Writer.Allocating.init(allocator),
         .verbose_enabled = true,
     };
+    defer recordingLog.messages.deinit();
     const log = recordingLog.ilog();
 
     const lockFilePath = try std.fs.path.join(allocator, &.{ tempDir, "logged.lock" });
+    defer allocator.free(lockFilePath);
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, lockFilePath, "first-owner"));
     try std.testing.expect(!try storage.acquireWriteLock(allocator, io, log, lockFilePath, "second-owner"));
 
@@ -931,15 +1015,15 @@ test "a refused lock is logged with the age and the owner of the lock in the way
 //
 test "a lock whose acquiredAt is not a date reads as corrupt and the lock is taken" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-lock-bad-date");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
     const lockFilePath = try std.fs.path.join(allocator, &.{ tempDir, "bad-date.lock" });
+    defer allocator.free(lockFilePath);
     try test_files.writeFile(io, lockFilePath, "{\"owner\":\"old-owner\",\"acquiredAt\":\"not a date\",\"timestamp\":1}");
 
     // The lock cannot be read as one.
@@ -948,6 +1032,7 @@ test "a lock whose acquiredAt is not a date reads as corrupt and the lock is tak
     // So it is broken as corrupt and the lock is taken.
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, lockFilePath, "new-owner"));
     const lockInfo = (try storage.checkWriteLock(allocator, io, lockFilePath)).?;
+    defer allocator.free(lockInfo.owner);
     try std.testing.expectEqualStrings("new-owner", lockInfo.owner);
 }
 
@@ -956,19 +1041,22 @@ test "refreshWriteLock updates the timestamp of a lock the owner holds and keeps
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const lockFilePath = try fixture.path("refresh.lock");
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, io, log, lockFilePath, "owner-1"));
     const before = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, before);
 
     try io.sleep(.fromMilliseconds(20), .awake);
     try fixture.storage.refreshWriteLock(allocator, io, log, lockFilePath, "owner-1");
 
     const after = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, after);
     try std.testing.expectEqualStrings("owner-1", after.owner);
     try std.testing.expect(after.timestamp > before.timestamp);
     const lockInfo = (try fixture.storage.checkWriteLock(allocator, io, lockFilePath)).?;
+    defer allocator.free(lockInfo.owner);
     try std.testing.expectEqualStrings("owner-1", lockInfo.owner);
 }
 
@@ -977,11 +1065,12 @@ test "refreshWriteLock fails when there is no lock" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const lockFilePath = try fixture.path("none.lock");
 
     try std.testing.expectError(error.Thrown, fixture.storage.refreshWriteLock(allocator, std.testing.io, log, lockFilePath, "owner-1"));
     const message = try std.fmt.allocPrint(allocator, "Cannot refresh write lock: lock does not exist for {s}", .{lockFilePath});
+    defer allocator.free(message);
     try std.testing.expectEqualStrings(message, utils.errors.errorMessage(error.Thrown));
     try std.testing.expect(!pathExists(std.testing.io, lockFilePath));
 }
@@ -991,27 +1080,29 @@ test "refreshWriteLock fails when another owner holds the lock, and leaves the l
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const lockFilePath = try fixture.path("other.lock");
     try std.testing.expect(try fixture.storage.acquireWriteLock(allocator, io, log, lockFilePath, "owner-1"));
     const before = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, before);
 
     try std.testing.expectError(error.Thrown, fixture.storage.refreshWriteLock(allocator, io, log, lockFilePath, "owner-2"));
     const message = try std.fmt.allocPrint(allocator, "Cannot refresh write lock: lock is owned by owner-1, not owner-2 for {s}", .{lockFilePath});
+    defer allocator.free(message);
     try std.testing.expectEqualStrings(message, utils.errors.errorMessage(error.Thrown));
 
     const after = try fixture.readLockFile(lockFilePath);
+    defer freeLockData(std.testing.allocator, after);
     try std.testing.expectEqualStrings("owner-1", after.owner);
     try std.testing.expectEqual(before.timestamp, after.timestamp);
 }
 
 test "refreshWriteLock logs the attempt, the success and the failure" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-refresh-log");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
@@ -1019,9 +1110,11 @@ test "refreshWriteLock logs the attempt, the success and the failure" {
         .messages = std.Io.Writer.Allocating.init(allocator),
         .verbose_enabled = true,
     };
+    defer recordingLog.messages.deinit();
     const log = recordingLog.ilog();
 
     const lockFilePath = try std.fs.path.join(allocator, &.{ tempDir, "logged-refresh.lock" });
+    defer allocator.free(lockFilePath);
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, lockFilePath, "owner-1"));
     try storage.refreshWriteLock(allocator, io, log, lockFilePath, "owner-1");
     try std.testing.expectError(error.Thrown, storage.refreshWriteLock(allocator, io, log, lockFilePath, "owner-2"));
@@ -1088,15 +1181,15 @@ const FailFirstAllocator = struct {
 //
 test "a lock that is refused to be read once, and then reads fine, is held and not broken as corrupt" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-lock-read-twice");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
     const lockFilePath = try std.fmt.allocPrint(allocator, "{s}/held.lock", .{tempDir});
+    defer allocator.free(lockFilePath);
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, lockFilePath, "first-owner"));
 
     // The first allocation acquireWriteLock makes is the room to read the lock file into, and it is refused.
@@ -1108,6 +1201,7 @@ test "a lock that is refused to be read once, and then reads fine, is held and n
     try std.testing.expect(failFirstAllocator.refused);
 
     const lockInfo = (try storage.checkWriteLock(allocator, io, lockFilePath)).?;
+    defer allocator.free(lockInfo.owner);
     try std.testing.expectEqualStrings("first-owner", lockInfo.owner);
 }
 
@@ -1122,15 +1216,15 @@ test "a lock path that is a dangling symbolic link is refused as taken, and the 
         // Creating a symbolic link on Windows needs a privilege a test run does not have.
         return error.SkipZigTest;
     }
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const tempDir = try test_files.makeTempDir(allocator, io, "temp-test-lock-dangling-link");
+    defer allocator.free(tempDir);
     defer test_files.removeTempDir(io, tempDir);
     var storage = FileStorage.init(tempDir);
 
     const lockFilePath = try std.fmt.allocPrint(allocator, "{s}/linked.lock", .{tempDir});
+    defer allocator.free(lockFilePath);
     try std.Io.Dir.cwd().symLink(io, "nothing-is-here", lockFilePath, .{});
 
     try std.testing.expect(!try storage.acquireWriteLock(allocator, io, log, lockFilePath, "new-owner"));

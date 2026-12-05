@@ -104,19 +104,18 @@ const Events = struct {
     // Counts one event read from the queue.
     //
     fn count(self: *Events, text: []const u8) !void {
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        const parsed = try std.json.parseFromSliceLeaky(struct { event: []const u8 }, arena_state.allocator(), text, .{});
-        if (std.mem.eql(u8, parsed.event, "begun")) {
+        var parsed = try std.json.parseFromSlice(struct { event: []const u8 }, std.testing.allocator, text, .{});
+        defer parsed.deinit();
+        if (std.mem.eql(u8, parsed.value.event, "begun")) {
             self.begun += 1;
         }
-        else if (std.mem.eql(u8, parsed.event, "answered")) {
+        else if (std.mem.eql(u8, parsed.value.event, "answered")) {
             self.answered += 1;
         }
-        else if (std.mem.eql(u8, parsed.event, "state-made")) {
+        else if (std.mem.eql(u8, parsed.value.event, "state-made")) {
             self.states_made += 1;
         }
-        else if (std.mem.eql(u8, parsed.event, "state-freed")) {
+        else if (std.mem.eql(u8, parsed.value.event, "state-freed")) {
             self.states_freed += 1;
         }
     }
@@ -160,8 +159,8 @@ fn echoPath(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, _: std.mem.Al
 //
 // Answers with the method and the path.
 //
-fn echoMethod(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
-    try request.http.respond(try std.fmt.allocPrint(allocator, "{s} {s}", .{ @tagName(request.method), request.path }), .{
+fn echoMethod(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    try request.http.respond(try std.fmt.allocPrint(request_arena, "{s} {s}", .{ @tagName(request.method), request.path }), .{
         .keep_alive = false,
     });
 }
@@ -169,8 +168,8 @@ fn echoMethod(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: 
 //
 // Answers 404 with the method and the path.
 //
-fn notFound(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
-    try request.http.respond(try std.fmt.allocPrint(allocator, "no route for {s} {s}", .{ @tagName(request.method), request.path }), .{
+fn notFound(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    try request.http.respond(try std.fmt.allocPrint(request_arena, "no route for {s} {s}", .{ @tagName(request.method), request.path }), .{
         .status = .not_found,
         .keep_alive = false,
     });
@@ -180,17 +179,17 @@ fn notFound(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: st
 // Holds the key its query parameter "key" names, tells the test it has begun, answers once the owner's message for the key comes, and
 // tells the test it has answered. The context is the address of the test's queue.
 //
-fn answerWhenReleased(context: ?*anyopaque, request: *Request, request_io: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+fn answerWhenReleased(context: ?*anyopaque, request: *Request, request_io: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
     const events = @intFromPtr(context.?);
-    const key = (try request.queryParameter(allocator, "key")) orelse {
+    const key = (try request.queryParameter(request_arena, "key")) orelse {
         return error.NoKey;
     };
-    try request.hold(request_io, allocator, key);
+    try request.hold(request_io, request_arena, key);
     postEvent(events, "begun");
-    const message = request.waitForMessage(request_io, allocator, 5000) orelse {
+    const message = request.waitForMessage(request_io, request_arena, 5000) orelse {
         return error.NotReleased;
     };
-    allocator.free(message.text);
+    request_arena.free(message.text);
     try request.http.respond("slow", .{
         .keep_alive = false,
     });
@@ -212,11 +211,11 @@ fn failForBoom(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, _: std.mem
 //
 // Answers with the query parameter "name", the header "x-thing" and the body.
 //
-fn echoParts(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
-    const name = (try request.queryParameter(allocator, "name")) orelse "none";
-    const thing = try allocator.dupe(u8, request.header("x-thing") orelse "none");
-    const body = try request.readBody(allocator, 1024);
-    try request.http.respond(try std.fmt.allocPrint(allocator, "{s}|{s}|{s}", .{ name, thing, body }), .{
+fn echoParts(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    const name = (try request.queryParameter(request_arena, "name")) orelse "none";
+    const thing = try request_arena.dupe(u8, request.header("x-thing") orelse "none");
+    const body = try request.readBody(request_arena, 1024);
+    try request.http.respond(try std.fmt.allocPrint(request_arena, "{s}|{s}|{s}", .{ name, thing, body }), .{
         .keep_alive = false,
     });
 }
@@ -225,10 +224,10 @@ fn echoParts(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, allocator: s
 // Holds the key "call-1", tells the test it has begun, waits for the owner's message for it and answers with it. The context is the
 // address of the test's queue.
 //
-fn holdAndAnswer(context: ?*anyopaque, request: *Request, request_io: std.Io, _: ILog, allocator: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
-    try request.hold(request_io, allocator, "call-1");
+fn holdAndAnswer(context: ?*anyopaque, request: *Request, request_io: std.Io, _: ILog, request_arena: std.mem.Allocator, _: std.mem.Allocator) anyerror!void {
+    try request.hold(request_io, request_arena, "call-1");
     postEvent(@intFromPtr(context.?), "begun");
-    const message = request.waitForMessage(request_io, allocator, 5000) orelse {
+    const message = request.waitForMessage(request_io, request_arena, 5000) orelse {
         return error.NoMessageForTheKey;
     };
     try request.http.respond(message.text, .{
@@ -326,14 +325,15 @@ fn clientThread(orders: *MessageQueue, replies: *MessageQueue) void {
     var thread_allocator: ThreadAllocator = .init;
     defer thread_allocator.deinit();
     const allocator = thread_allocator.allocator();
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
     var threaded: std.Io.Threaded = .init_single_threaded;
     threaded.allocator = allocator;
     defer threaded.deinit();
     const client_io = threaded.io();
-    const message = orders.take(client_io, arena_state.allocator(), .none) orelse @panic("the client got no order");
-    const order = std.json.parseFromSliceLeaky(ClientOrder, arena_state.allocator(), message.text, .{}) catch @panic("the client could not read its order");
+    const message = orders.take(client_io, std.testing.allocator, .none) orelse @panic("the client got no order");
+    defer std.testing.allocator.free(message.text);
+    var parsed = std.json.parseFromSlice(ClientOrder, allocator, message.text, .{}) catch @panic("the client could not read its order");
+    defer parsed.deinit();
+    const order = parsed.value;
     const request = getRequest(allocator, order.path) catch @panic("out of memory making a request");
     defer allocator.free(request);
     const reply = exchange(client_io, allocator, order.port, request) catch allocator.dupe(u8, "") catch @panic("out of memory");
@@ -390,16 +390,17 @@ fn takeReply(replies: *MessageQueue, allocator: std.mem.Allocator) ![]const u8 {
 }
 
 test "open listens on the loopback address on a port the operating system chooses, and the server answers a route" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{
         .{ .method = .GET, .path = "/hello", .handle = echoPath },
     }), 2, null);
     defer stopServer(server);
     try std.testing.expect(server.port != 0);
 
-    const reply = try exchange(io, allocator, server.port, try getRequest(allocator, "/hello"));
+    const request = try getRequest(allocator, "/hello");
+    defer allocator.free(request);
+    const reply = try exchange(io, allocator, server.port, request);
+    defer allocator.free(reply);
 
     try std.testing.expect(std.mem.startsWith(u8, reply, "HTTP/1.1 200 OK\r\n"));
     try std.testing.expect(std.mem.endsWith(u8, reply, "\r\n\r\n/hello"));
@@ -416,9 +417,7 @@ fn echoEnvironment(_: ?*anyopaque, request: *Request, _: std.Io, _: ILog, _: std
 }
 
 test "a connection thread reads the environment the server was started with" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environment = std.process.Environ.Map.init(std.testing.allocator);
     defer environment.deinit();
     try environment.put("TEST_HTTP_SERVER_VALUE", "from-the-server");
@@ -432,25 +431,34 @@ test "a connection thread reads the environment the server was started with" {
     });
     defer stopServer(server);
 
-    const reply = try exchange(io, allocator, server.port, try getRequest(allocator, "/environment"));
+    const request = try getRequest(allocator, "/environment");
+    defer allocator.free(request);
+    const reply = try exchange(io, allocator, server.port, request);
+    defer allocator.free(reply);
 
     try std.testing.expect(std.mem.endsWith(u8, reply, "\r\n\r\nfrom-the-server"));
 }
 
 test "routes are matched by method and by path, without regard to case or a trailing slash, and anything else is not found" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{
         .{ .method = .GET, .path = "/thing", .handle = echoMethod },
         .{ .method = .POST, .path = "/thing", .handle = echoMethod },
     }), 2, null);
     defer stopServer(server);
 
-    const get = try exchange(io, allocator, server.port, try getRequest(allocator, "/Thing/"));
+    const getRequestText = try getRequest(allocator, "/Thing/");
+    defer allocator.free(getRequestText);
+    const get = try exchange(io, allocator, server.port, getRequestText);
+    defer allocator.free(get);
     const post = try exchange(io, allocator, server.port, "POST /thing HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 0\r\n\r\n");
+    defer allocator.free(post);
     const put = try exchange(io, allocator, server.port, "PUT /thing HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 0\r\n\r\n");
-    const other = try exchange(io, allocator, server.port, try getRequest(allocator, "/other"));
+    defer allocator.free(put);
+    const otherRequest = try getRequest(allocator, "/other");
+    defer allocator.free(otherRequest);
+    const other = try exchange(io, allocator, server.port, otherRequest);
+    defer allocator.free(other);
 
     try std.testing.expect(std.mem.endsWith(u8, get, "\r\n\r\nGET /Thing/"));
     try std.testing.expect(std.mem.endsWith(u8, post, "\r\n\r\nPOST /thing"));
@@ -460,15 +468,14 @@ test "routes are matched by method and by path, without regard to case or a trai
 }
 
 test "a request gives its query parameters, its headers and its body" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{
         .{ .method = .POST, .path = "/parts", .handle = echoParts },
     }), 2, null);
     defer stopServer(server);
 
     const reply = try exchange(io, allocator, server.port, "POST /parts?name=a%20b+c HTTP/1.1\r\nhost: 127.0.0.1\r\nx-thing: here\r\ncontent-length: 4\r\n\r\nbody");
+    defer allocator.free(reply);
 
     try std.testing.expect(std.mem.endsWith(u8, reply, "\r\n\r\na b c|here|body"));
 }
@@ -507,9 +514,7 @@ test "stop waits for a request that is being answered" {
 }
 
 test "stop does not wait for a connection that never sent a request, and that connection is answered nothing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{
         .{ .method = .GET, .path = "/late", .handle = echoPath },
     }), 2, null);
@@ -529,18 +534,18 @@ test "stop does not wait for a connection that never sent a request, and that co
     var write_buffer: [1024]u8 = undefined;
     var writer = idle.writer(io, &write_buffer);
     const request = try getRequest(allocator, "/late");
+    defer allocator.free(request);
     writer.interface.writeAll(request) catch {};
     writer.interface.flush() catch {};
     var read_buffer: [4096]u8 = undefined;
     var reader = idle.reader(io, &read_buffer);
     const reply = reader.interface.allocRemaining(allocator, .unlimited) catch try allocator.dupe(u8, "");
+    defer allocator.free(reply);
     try std.testing.expectEqual(@as(usize, 0), reply.len);
 }
 
 test "a handler that fails closes its connection and the server answers the next request" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const listener = try http_server.open(io, "127.0.0.1", 0);
     const server = try HttpServer.start(io, std.testing.allocator, listener, .{
         .router = routerFor(null, &.{
@@ -550,8 +555,14 @@ test "a handler that fails closes its connection and the server answers the next
         .maxConnectionThreads = 1,
     });
 
-    const failed = try exchange(io, allocator, server.port, try getRequest(allocator, "/boom"));
-    const fine = try exchange(io, allocator, server.port, try getRequest(allocator, "/ok"));
+    const boomRequest = try getRequest(allocator, "/boom");
+    defer allocator.free(boomRequest);
+    const failed = try exchange(io, allocator, server.port, boomRequest);
+    defer allocator.free(failed);
+    const okRequest = try getRequest(allocator, "/ok");
+    defer allocator.free(okRequest);
+    const fine = try exchange(io, allocator, server.port, okRequest);
+    defer allocator.free(fine);
     stopServer(server);
 
     try std.testing.expectEqual(@as(usize, 0), failed.len);
@@ -559,45 +570,46 @@ test "a handler that fails closes its connection and the server answers the next
 }
 
 test "a request that is not HTTP is answered 400 Bad Request" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{}), 2, null);
     defer stopServer(server);
 
     const invalid = try exchange(io, allocator, server.port, "this is not a request\r\n\r\n");
+    defer allocator.free(invalid);
 
     try std.testing.expect(std.mem.startsWith(u8, invalid, "HTTP/1.1 400 Bad Request\r\n"));
 }
 
 test "a request head that is too big is answered 431" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const server = try startServer(routerFor(null, &.{}), 2, null);
     defer stopServer(server);
     const huge = try allocator.alloc(u8, 20 * 1024);
+    defer allocator.free(huge);
     @memset(huge, 'a');
 
-    const oversize = try exchange(io, allocator, server.port, try std.fmt.allocPrint(allocator, "GET / HTTP/1.1\r\nhost: 127.0.0.1\r\nx-big: {s}\r\n\r\n", .{huge}));
+    const oversizeRequest = try std.fmt.allocPrint(allocator, "GET / HTTP/1.1\r\nhost: 127.0.0.1\r\nx-big: {s}\r\n\r\n", .{huge});
+    defer allocator.free(oversizeRequest);
+    const oversize = try exchange(io, allocator, server.port, oversizeRequest);
+    defer allocator.free(oversize);
 
     try std.testing.expect(std.mem.startsWith(u8, oversize, "HTTP/1.1 431 Request Header Fields Too Large\r\n"));
 }
 
 test "one connection thread starts up front, more start as connections arrive up to the limit, and they are used again after it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var events: Events = undefined;
     events.init();
     defer events.deinit();
     var replies = MessageQueue.init();
     defer replies.deinit();
+    const config = try eventsConfig(allocator, &events);
+    defer allocator.free(config);
     const server = try startServer(routerFor(@ptrFromInt(events.address()), &.{
         .{ .method = .GET, .path = "/slow", .handle = answerWhenReleased },
         .{ .method = .GET, .path = "/fast", .handle = echoPath },
     }), 2, .{
-        .config = try eventsConfig(allocator, &events),
+        .config = config,
         .create = makeState,
         .destroy = freeState,
     });
@@ -619,12 +631,16 @@ test "one connection thread starts up front, more start as connections arrive up
     second.join();
     for (0..2) |_| {
         const reply = try takeReply(&replies, allocator);
+        defer allocator.free(reply);
         try std.testing.expect(std.mem.endsWith(u8, reply, "\r\n\r\nslow"));
     }
 
     // Later connections are served by the threads already there.
     for (0..4) |_| {
-        _ = try exchange(io, allocator, server.port, try getRequest(allocator, "/fast"));
+        const request = try getRequest(allocator, "/fast");
+        defer allocator.free(request);
+        const reply = try exchange(io, allocator, server.port, request);
+        defer allocator.free(reply);
     }
     try events.read();
     try std.testing.expectEqual(@as(u32, 2), events.states_made);
@@ -635,9 +651,7 @@ test "one connection thread starts up front, more start as connections arrive up
 }
 
 test "a connection waits while every connection thread is busy, and is served once one is free" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var events: Events = undefined;
     events.init();
     defer events.deinit();
@@ -664,14 +678,14 @@ test "a connection waits while every connection thread is busy, and is served on
     slow.join();
     fast.join();
     const fast_reply = try takeReply(&fast_replies, allocator);
+    defer allocator.free(fast_reply);
     try std.testing.expect(std.mem.endsWith(u8, fast_reply, "\r\n\r\n/fast"));
-    _ = try takeReply(&slow_replies, allocator);
+    const slow_reply = try takeReply(&slow_replies, allocator);
+    defer allocator.free(slow_reply);
 }
 
 test "the owner's message for a key reaches the connection thread that holds the key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var events: Events = undefined;
     events.init();
     defer events.deinit();
@@ -690,5 +704,6 @@ test "the owner's message for a key reaches the connection thread that holds the
 
     client.join();
     const reply = try takeReply(&replies, allocator);
+    defer allocator.free(reply);
     try std.testing.expect(std.mem.endsWith(u8, reply, "\r\n\r\n{\"type\":\"answer\",\"key\":\"call-1\",\"text\":\"this\"}"));
 }

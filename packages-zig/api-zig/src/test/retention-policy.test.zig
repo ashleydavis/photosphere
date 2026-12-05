@@ -79,9 +79,11 @@ fn select(allocator: std.mem.Allocator, policy: RetentionPolicy, candidates: []c
 }
 
 //
-// Expects the selected ids to be the expected ones, in order.
+// Expects the selected ids to be the expected ones, in order, and frees the selected list, which the policy allocated with
+// the test's allocator.
 //
 fn expectIds(expected: []const []const u8, actual: []const []const u8) !void {
+    defer std.testing.allocator.free(actual);
     try std.testing.expectEqual(expected.len, actual.len);
     for (expected, actual) |expectedId, actualId| {
         try std.testing.expectEqualStrings(expectedId, actualId);
@@ -107,22 +109,16 @@ const sizeBudgetPolicy: RetentionPolicy = .{
 };
 
 test "SizeBudgetRetentionPolicy evicts nothing when the originals already fit" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{ candidate("a"), candidate("b") };
-    try expectIds(&.{}, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(2 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(2 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 test "SizeBudgetRetentionPolicy evicts nothing when the originals exactly fill the budget" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{candidate("a")};
-    try expectIds(&.{}, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(10 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(10 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 test "SizeBudgetRetentionPolicy evicts the oldest first, and only as many as it takes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{
         importedDaysAgo("newest", 1),
         importedDaysAgo("oldest", 100),
@@ -131,38 +127,32 @@ test "SizeBudgetRetentionPolicy evicts the oldest first, and only as many as it 
 
     // Thirteen megabytes held, a ten megabyte budget: three megabytes have to go, which is three
     // one-megabyte originals.
-    try expectIds(&.{ "oldest", "middle", "newest" }, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(13 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{ "oldest", "middle", "newest" }, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(13 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 test "SizeBudgetRetentionPolicy stops as soon as the remainder fits" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{
         importedDaysAgo("oldest", 100),
         importedDaysAgo("middle", 50),
         importedDaysAgo("newest", 1),
     };
 
-    try expectIds(&.{"oldest"}, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(11 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{"oldest"}, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(11 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 test "SizeBudgetRetentionPolicy counts the size of each original it drops" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{
         withSize(importedDaysAgo("big", 100), 5 * MEGABYTE),
         withSize(importedDaysAgo("small", 50), MEGABYTE),
     };
 
-    try expectIds(&.{"big"}, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(14 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{"big"}, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(14 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 test "SizeBudgetRetentionPolicy evicts everything it can when that still is not enough" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{ importedDaysAgo("a", 3), importedDaysAgo("b", 2) };
 
-    try expectIds(&.{ "a", "b" }, try select(arena.allocator(), sizeBudgetPolicy, &candidates, context(100 * MEGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{ "a", "b" }, try select(std.testing.allocator, sizeBudgetPolicy, &candidates, context(100 * MEGABYTE, 100 * GIGABYTE)));
 }
 
 const recentDaysPolicy: RetentionPolicy = .{
@@ -172,35 +162,27 @@ const recentDaysPolicy: RetentionPolicy = .{
 };
 
 test "RecentDaysRetentionPolicy keeps originals inside the window" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{ importedDaysAgo("recent", 1), importedDaysAgo("also-recent", 29) };
-    try expectIds(&.{}, try select(arena.allocator(), recentDaysPolicy, &candidates, defaultContext()));
+    try expectIds(&.{}, try select(std.testing.allocator, recentDaysPolicy, &candidates, defaultContext()));
 }
 
 test "RecentDaysRetentionPolicy evicts originals outside the window, oldest first" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{
         importedDaysAgo("old", 31),
         importedDaysAgo("recent", 1),
         importedDaysAgo("ancient", 400),
     };
 
-    try expectIds(&.{ "ancient", "old" }, try select(arena.allocator(), recentDaysPolicy, &candidates, defaultContext()));
+    try expectIds(&.{ "ancient", "old" }, try select(std.testing.allocator, recentDaysPolicy, &candidates, defaultContext()));
 }
 
 test "RecentDaysRetentionPolicy an original exactly on the boundary is kept" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{importedDaysAgo("boundary", 30)};
-    try expectIds(&.{}, try select(arena.allocator(), recentDaysPolicy, &candidates, defaultContext()));
+    try expectIds(&.{}, try select(std.testing.allocator, recentDaysPolicy, &candidates, defaultContext()));
 }
 
 test "RecentDaysRetentionPolicy evicts nothing from an empty library" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try expectIds(&.{}, try select(arena.allocator(), recentDaysPolicy, &.{}, defaultContext()));
+    try expectIds(&.{}, try select(std.testing.allocator, recentDaysPolicy, &.{}, defaultContext()));
 }
 
 const freeSpacePolicy: RetentionPolicy = .{
@@ -210,22 +192,16 @@ const freeSpacePolicy: RetentionPolicy = .{
 };
 
 test "FreeSpaceRetentionPolicy evicts nothing when there is already enough free space" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{candidate("a")};
-    try expectIds(&.{}, try select(arena.allocator(), freeSpacePolicy, &candidates, context(0, 20 * MEGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, freeSpacePolicy, &candidates, context(0, 20 * MEGABYTE)));
 }
 
 test "FreeSpaceRetentionPolicy evicts nothing when free space is exactly at the threshold" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{candidate("a")};
-    try expectIds(&.{}, try select(arena.allocator(), freeSpacePolicy, &candidates, context(0, 10 * MEGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, freeSpacePolicy, &candidates, context(0, 10 * MEGABYTE)));
 }
 
 test "FreeSpaceRetentionPolicy evicts the oldest until there is enough room" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{
         importedDaysAgo("newest", 1),
         importedDaysAgo("oldest", 100),
@@ -233,15 +209,13 @@ test "FreeSpaceRetentionPolicy evicts the oldest until there is enough room" {
     };
 
     // Seven megabytes free, ten needed: three one-megabyte originals.
-    try expectIds(&.{ "oldest", "middle", "newest" }, try select(arena.allocator(), freeSpacePolicy, &candidates, context(0, 7 * MEGABYTE)));
+    try expectIds(&.{ "oldest", "middle", "newest" }, try select(std.testing.allocator, freeSpacePolicy, &candidates, context(0, 7 * MEGABYTE)));
 }
 
 test "FreeSpaceRetentionPolicy counts the size of each original it frees" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{withSize(importedDaysAgo("big", 100), 8 * MEGABYTE)};
 
-    try expectIds(&.{"big"}, try select(arena.allocator(), freeSpacePolicy, &candidates, context(0, 3 * MEGABYTE)));
+    try expectIds(&.{"big"}, try select(std.testing.allocator, freeSpacePolicy, &candidates, context(0, 3 * MEGABYTE)));
 }
 
 const dropWhenConfirmedPolicy: RetentionPolicy = .{
@@ -249,16 +223,12 @@ const dropWhenConfirmedPolicy: RetentionPolicy = .{
 };
 
 test "DropWhenConfirmedRetentionPolicy evicts every confirmed original" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{ importedDaysAgo("b", 1), importedDaysAgo("a", 2) };
-    try expectIds(&.{ "a", "b" }, try select(arena.allocator(), dropWhenConfirmedPolicy, &candidates, defaultContext()));
+    try expectIds(&.{ "a", "b" }, try select(std.testing.allocator, dropWhenConfirmedPolicy, &candidates, defaultContext()));
 }
 
 test "DropWhenConfirmedRetentionPolicy evicts nothing from an empty library" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try expectIds(&.{}, try select(arena.allocator(), dropWhenConfirmedPolicy, &.{}, defaultContext()));
+    try expectIds(&.{}, try select(std.testing.allocator, dropWhenConfirmedPolicy, &.{}, defaultContext()));
 }
 
 //
@@ -322,14 +292,13 @@ fn policiesUnderPressure() [4]PolicyUnderPressure {
 test "every retention policy never evicts an original the origin does not hold" {
     for (policiesUnderPressure()) |underPressure| {
         errdefer std.debug.print("policy: {s}\n", .{underPressure.name});
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
         const candidates = [_]IEvictionCandidate{
             unconfirmed(importedDaysAgo("not-on-origin", 500)),
             importedDaysAgo("on-origin", 400),
         };
 
-        const selected = try select(arena.allocator(), underPressure.policy, &candidates, underPressure.context);
+        const selected = try select(std.testing.allocator, underPressure.policy, &candidates, underPressure.context);
+        defer std.testing.allocator.free(selected);
 
         try std.testing.expect(!contains(selected, "not-on-origin"));
         try std.testing.expect(contains(selected, "on-origin"));
@@ -339,40 +308,32 @@ test "every retention policy never evicts an original the origin does not hold" 
 test "every retention policy evicts nothing when nothing is confirmed" {
     for (policiesUnderPressure()) |underPressure| {
         errdefer std.debug.print("policy: {s}\n", .{underPressure.name});
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
         const candidates = [_]IEvictionCandidate{
             unconfirmed(importedDaysAgo("a", 500)),
             unconfirmed(importedDaysAgo("b", 400)),
         };
 
-        try expectIds(&.{}, try select(arena.allocator(), underPressure.policy, &candidates, underPressure.context));
+        try expectIds(&.{}, try select(std.testing.allocator, underPressure.policy, &candidates, underPressure.context));
     }
 }
 
 test "ACTIVE_RETENTION_POLICY is the two gigabyte size budget" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{withSize(importedDaysAgo("old", 100), GIGABYTE)};
 
     // Under the cap, so nothing goes.
-    try expectIds(&.{}, try select(arena.allocator(), retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(2 * GIGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(2 * GIGABYTE, 100 * GIGABYTE)));
 
     // Over the cap, so the oldest goes.
-    try expectIds(&.{"old"}, try select(arena.allocator(), retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(3 * GIGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{"old"}, try select(std.testing.allocator, retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(3 * GIGABYTE, 100 * GIGABYTE)));
 }
 
 test "ACTIVE_RETENTION_POLICY never evicts an original the origin does not hold" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{unconfirmed(withSize(importedDaysAgo("not-on-origin", 100), GIGABYTE))};
 
-    try expectIds(&.{}, try select(arena.allocator(), retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(100 * GIGABYTE, 100 * GIGABYTE)));
+    try expectIds(&.{}, try select(std.testing.allocator, retention_policy.ACTIVE_RETENTION_POLICY, &candidates, context(100 * GIGABYTE, 100 * GIGABYTE)));
 }
 
 test "candidates imported at the same moment are ordered by asset id" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const candidates = [_]IEvictionCandidate{ importedDaysAgo("b", 5), importedDaysAgo("c", 5), importedDaysAgo("a", 5) };
-    try expectIds(&.{ "a", "b", "c" }, try select(arena.allocator(), dropWhenConfirmedPolicy, &candidates, defaultContext()));
+    try expectIds(&.{ "a", "b", "c" }, try select(std.testing.allocator, dropWhenConfirmedPolicy, &candidates, defaultContext()));
 }

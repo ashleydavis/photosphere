@@ -54,6 +54,9 @@ const CannedServer = struct {
     // The length of the target in `target`.
     targetLength: usize,
 
+    // The endpoint strings handed out, freed when the server stops.
+    endpoints: std.ArrayList([]const u8),
+
     //
     // One answer, as the server's thread is given it: the method by its name (null for any) and the status by its number.
     //
@@ -110,9 +113,7 @@ const CannedServer = struct {
     // Starts the server on a free port of 127.0.0.1, answering with the answers, and waits for its port.
     //
     fn startWithAnswers(self: *CannedServer, io: std.Io, answers: []const ICannedAnswer) !void {
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         self.* = .{
             .thread = undefined,
             .orders = MessageQueue.init(),
@@ -120,8 +121,10 @@ const CannedServer = struct {
             .port = 0,
             .target = undefined,
             .targetLength = 0,
+            .endpoints = .empty,
         };
-        const answerOrders = try arena.alloc(AnswerOrder, answers.len);
+        const answerOrders = try allocator.alloc(AnswerOrder, answers.len);
+        defer allocator.free(answerOrders);
         for (answers, answerOrders) |candidate, *answerOrder| {
             answerOrder.* = .{
                 .method = if (candidate.method) |method| @tagName(method) else null,
@@ -130,20 +133,20 @@ const CannedServer = struct {
                 .headers = candidate.headers,
             };
         }
-        try thread_messages.post(&self.orders, io, arena, Order{
+        try thread_messages.post(&self.orders, io, allocator, Order{
             .answers = answerOrders,
         });
         self.thread = try std.Thread.spawn(.{}, serve, .{ &self.orders, &self.events });
-        self.port = (try thread_messages.take(Listening, &self.events, io, arena)).port;
+        const listening = try thread_messages.take(Listening, &self.events, io, allocator);
+        defer listening.deinit();
+        self.port = listening.value.port;
     }
 
     //
     // Tells the server's thread to stop, makes a last connection to wake its accept, and waits for it to end.
     //
     fn stop(self: *CannedServer, io: std.Io) void {
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        thread_messages.post(&self.orders, io, arena_state.allocator(), Stop{
+        thread_messages.post(&self.orders, io, std.testing.allocator, Stop{
             .stop = true,
         }) catch @panic("out of memory stopping the server");
         const address = std.Io.net.IpAddress.parse("127.0.0.1", self.port) catch unreachable;
@@ -156,6 +159,10 @@ const CannedServer = struct {
         self.thread.join();
         self.orders.deinit();
         self.events.deinit();
+        for (self.endpoints.items) |endpointUrl| {
+            std.testing.allocator.free(endpointUrl);
+        }
+        self.endpoints.deinit(std.testing.allocator);
     }
 
     //
@@ -164,18 +171,18 @@ const CannedServer = struct {
     fn serve(orders: *MessageQueue, events: *MessageQueue) void {
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init_single_threaded;
         threaded.allocator = thread_allocator.allocator();
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(Order, orders, io, arena) catch |err| {
+        const order = thread_messages.take(Order, orders, io, allocator) catch |err| {
             std.debug.panic("The server got no order: {s}", .{@errorName(err)});
         };
-        const answers = arena.alloc(ICannedAnswer, order.answers.len) catch @panic("out of memory reading the answers");
-        for (order.answers, answers) |answerOrder, *candidate| {
+        defer order.deinit();
+        const answers = allocator.alloc(ICannedAnswer, order.value.answers.len) catch @panic("out of memory reading the answers");
+        defer allocator.free(answers);
+        for (order.value.answers, answers) |answerOrder, *candidate| {
             candidate.* = .{
                 .method = if (answerOrder.method) |name| std.meta.stringToEnum(std.http.Method, name).? else null,
                 .status = @enumFromInt(answerOrder.status),
@@ -190,7 +197,7 @@ const CannedServer = struct {
             std.debug.panic("The server could not listen: {s}", .{@errorName(err)});
         };
         defer server.deinit(io);
-        thread_messages.post(events, io, arena, Listening{
+        thread_messages.post(events, io, allocator, Listening{
             .port = server.socket.address.getPort(),
         }) catch @panic("out of memory telling the test the port");
         while (true) {
@@ -198,10 +205,11 @@ const CannedServer = struct {
                 return;
             };
             answer(io, events, answers, stream);
-            const stopped = thread_messages.tryTake(Stop, orders, io, arena) catch |err| {
+            const stopped = thread_messages.tryTake(Stop, orders, io, allocator) catch |err| {
                 std.debug.panic("The server could not read its orders: {s}", .{@errorName(err)});
             };
-            if (stopped != null) {
+            if (stopped) |stopOrder| {
+                stopOrder.deinit();
                 return;
             }
         }
@@ -264,21 +272,22 @@ const CannedServer = struct {
     //
     // Gets a copy of the target of the last request.
     //
-    fn lastTarget(self: *CannedServer, io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
-        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena_state.deinit();
-        while (try thread_messages.tryTake(Target, &self.events, io, arena_state.allocator())) |event| {
-            self.targetLength = @min(event.target.len, self.target.len);
-            @memcpy(self.target[0..self.targetLength], event.target[0..self.targetLength]);
+    fn lastTarget(self: *CannedServer, io: std.Io) ![]const u8 {
+        while (try thread_messages.tryTake(Target, &self.events, io, std.testing.allocator)) |event| {
+            defer event.deinit();
+            self.targetLength = @min(event.value.target.len, self.target.len);
+            @memcpy(self.target[0..self.targetLength], event.value.target[0..self.targetLength]);
         }
-        return allocator.dupe(u8, self.target[0..self.targetLength]);
+        return self.target[0..self.targetLength];
     }
 
     //
     // The endpoint of the server.
     //
     fn endpoint(self: *CannedServer, allocator: std.mem.Allocator) ![]const u8 {
-        return std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{self.port});
+        const endpointUrl = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{self.port});
+        try self.endpoints.append(std.testing.allocator, endpointUrl);
+        return endpointUrl;
     }
 };
 
@@ -316,9 +325,7 @@ fn expectFailure(result: anytype, expectedMessage: []const u8, expectedCauseName
 
 test "an S3 error response without a body is thrown as Unknown with a message naming its status" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .bad_request, "");
@@ -338,9 +345,7 @@ test "an S3 error response without a body is thrown as Unknown with a message na
 
 test "an S3 404 without a body is NotFound, so info and fileExists report a missing file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .not_found, "");
@@ -355,9 +360,7 @@ test "an S3 404 without a body is NotFound, so info and fileExists report a miss
 
 test "an S3 error response is thrown with the Code and Message of its body" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code><Message>Access &amp; Denied</Message></Error>");
@@ -377,9 +380,7 @@ test "an S3 error response is thrown with the Code and Message of its body" {
 
 test "an S3 error response without a Message is thrown with the message UnknownError" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "<Error><Code>AccessDenied</Code></Error>");
@@ -392,9 +393,7 @@ test "an S3 error response without a Message is thrown with the message UnknownE
 
 test "an S3 error response without a Code is thrown as Unknown with its Message" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .bad_request, "<Error><Message>Bad thing.</Message></Error>");
@@ -412,9 +411,7 @@ test "an S3 error response without a Code is thrown as Unknown with its Message"
 //
 test "an S3 500 or 503 fails with the error aws-c-s3 gives it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var internalErrorServer: CannedServer = undefined;
     try internalErrorServer.start(io, .internal_server_error, "<Error><Code>InternalError</Code><Message>We encountered an internal error. Please try again.</Message></Error>");
@@ -433,9 +430,7 @@ test "an S3 500 or 503 fails with the error aws-c-s3 gives it" {
 }
 
 test "writeStream and writeStreamHashed report the error of the server, for a stream in one part or in several" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>");
@@ -449,6 +444,7 @@ test "writeStream and writeStreamHashed report the error of the server, for a st
 
     // More than the 5MB of one part, so it goes up as a multipart upload of a stream.
     const large = try allocator.alloc(u8, 6 * 1024 * 1024);
+    defer allocator.free(large);
     @memset(large, 'x');
     var largeReader = std.Io.Reader.fixed(large);
     try expectFailure(storage.writeStream(allocator, io, "dir/file.txt", "text/plain", &largeReader, null), expected, "AccessDenied", 403);
@@ -476,19 +472,22 @@ fn environmentOf(allocator: std.mem.Allocator, variables: []const [2][]const u8)
 }
 
 test "a storage given no credentials, where the environment has none either, cannot load any, like the SDK" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "");
     defer server.stop(io);
     const previous = node_utils.process_env.getEnvironMap();
-    defer node_utils.process_env.setEnvironMap(previous);
-    node_utils.process_env.setEnvironMap(try environmentOf(allocator, &.{
+    const environment = try environmentOf(allocator, &.{
         .{ "AWS_REGION", "us-east-1" },
         .{ "AWS_ENDPOINT_URL", try server.endpoint(allocator) },
-    }));
+    });
+    node_utils.process_env.setEnvironMap(environment);
+    defer node_utils.process_env.setEnvironMap(previous);
+    defer {
+        environment.deinit();
+        allocator.destroy(environment);
+    }
     var storage = CloudStorage.init("bucket", null);
     defer storage.s3.deinit();
 
@@ -496,21 +495,24 @@ test "a storage given no credentials, where the environment has none either, can
 }
 
 test "a storage given no region, where the environment has none either, fails with Region is missing, like the SDK" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "");
     defer server.stop(io);
     const previous = node_utils.process_env.getEnvironMap();
-    defer node_utils.process_env.setEnvironMap(previous);
-    node_utils.process_env.setEnvironMap(try environmentOf(allocator, &.{
+    const environment = try environmentOf(allocator, &.{
         .{ "AWS_ACCESS_KEY_ID", "key" },
         .{ "AWS_SECRET_ACCESS_KEY", "secret" },
         .{ "AWS_SESSION_TOKEN", "token" },
         .{ "AWS_ENDPOINT_URL", try server.endpoint(allocator) },
-    }));
+    });
+    node_utils.process_env.setEnvironMap(environment);
+    defer node_utils.process_env.setEnvironMap(previous);
+    defer {
+        environment.deinit();
+        allocator.destroy(environment);
+    }
     var storage = CloudStorage.init("bucket", null);
     defer storage.s3.deinit();
 
@@ -519,34 +521,35 @@ test "a storage given no region, where the environment has none either, fails wi
 
 test "a storage given no credentials uses those of the environment, session token included, like the SDK" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>");
     defer server.stop(io);
     const previous = node_utils.process_env.getEnvironMap();
-    defer node_utils.process_env.setEnvironMap(previous);
-    node_utils.process_env.setEnvironMap(try environmentOf(allocator, &.{
+    const environment = try environmentOf(allocator, &.{
         .{ "AWS_ACCESS_KEY_ID", "key" },
         .{ "AWS_SECRET_ACCESS_KEY", "secret" },
         .{ "AWS_SESSION_TOKEN", "token" },
         .{ "AWS_REGION", "us-east-1" },
         .{ "AWS_ENDPOINT_URL", try server.endpoint(allocator) },
-    }));
+    });
+    node_utils.process_env.setEnvironMap(environment);
+    defer node_utils.process_env.setEnvironMap(previous);
+    defer {
+        environment.deinit();
+        allocator.destroy(environment);
+    }
     var storage = CloudStorage.init("bucket", null);
     defer storage.s3.deinit();
 
     // The request was signed and sent, so the server's answer is the error.
     try expectFailure(storage.read(allocator, io, log, "dir/file.txt"), "Failed to read dir/file.txt: Access Denied: Access Denied", "AccessDenied", 403);
-    try std.testing.expectEqualStrings("/dir/file.txt", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/dir/file.txt", try server.lastTarget(io));
 }
 
 test "an endpoint that is not a URL is a TypeError, and one the endpoint rules refuse is named by its href, like the SDK" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var notAUrl = CloudStorage.init("bucket", .{
         .accessKeyId = "key",
@@ -568,17 +571,29 @@ test "an endpoint that is not a URL is a TypeError, and one the endpoint rules r
 }
 
 test "endpointHref gives the WHATWG URL href: a path of / for a special scheme without one, and the endpoint otherwise" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("http://127.0.0.1:9000/", try s3_client.endpointHref(allocator, "http://127.0.0.1:9000"));
-    try std.testing.expectEqualStrings("HTTPS://example.com/", try s3_client.endpointHref(allocator, "HTTPS://example.com"));
-    try std.testing.expectEqualStrings("http://127.0.0.1:9000/path", try s3_client.endpointHref(allocator, "http://127.0.0.1:9000/path"));
-    try std.testing.expectEqualStrings("http://127.0.0.1:9000?query", try s3_client.endpointHref(allocator, "http://127.0.0.1:9000?query"));
-    try std.testing.expectEqualStrings("http://127.0.0.1:9000#fragment", try s3_client.endpointHref(allocator, "http://127.0.0.1:9000#fragment"));
-    try std.testing.expectEqualStrings("custom://example.com", try s3_client.endpointHref(allocator, "custom://example.com"));
-    try std.testing.expectEqualStrings("localhost:9000", try s3_client.endpointHref(allocator, "localhost:9000"));
+    const httpRoot = try s3_client.endpointHref(allocator, "http://127.0.0.1:9000");
+    defer allocator.free(httpRoot);
+    try std.testing.expectEqualStrings("http://127.0.0.1:9000/", httpRoot);
+    const httpsRoot = try s3_client.endpointHref(allocator, "HTTPS://example.com");
+    defer allocator.free(httpsRoot);
+    try std.testing.expectEqualStrings("HTTPS://example.com/", httpsRoot);
+    const httpPath = try s3_client.endpointHref(allocator, "http://127.0.0.1:9000/path");
+    defer allocator.free(httpPath);
+    try std.testing.expectEqualStrings("http://127.0.0.1:9000/path", httpPath);
+    const httpQuery = try s3_client.endpointHref(allocator, "http://127.0.0.1:9000?query");
+    defer allocator.free(httpQuery);
+    try std.testing.expectEqualStrings("http://127.0.0.1:9000?query", httpQuery);
+    const httpFragment = try s3_client.endpointHref(allocator, "http://127.0.0.1:9000#fragment");
+    defer allocator.free(httpFragment);
+    try std.testing.expectEqualStrings("http://127.0.0.1:9000#fragment", httpFragment);
+    const custom = try s3_client.endpointHref(allocator, "custom://example.com");
+    defer allocator.free(custom);
+    try std.testing.expectEqualStrings("custom://example.com", custom);
+    const localhost = try s3_client.endpointHref(allocator, "localhost:9000");
+    defer allocator.free(localhost);
+    try std.testing.expectEqualStrings("localhost:9000", localhost);
     try std.testing.expectError(error.Thrown, s3_client.endpointHref(allocator, "not a url"));
     try std.testing.expectEqualStrings("TypeError", errors.lastErrorName());
     try std.testing.expectEqualStrings("\"not a url\" cannot be parsed as a URL.", errors.lastErrorMessage());
@@ -586,9 +601,7 @@ test "endpointHref gives the WHATWG URL href: a path of / for a special scheme w
 
 test "an S3 error is named by its Code even when the client does not list the Code" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .conflict, "<Error><Code>OperationAborted</Code><Message>A conflicting operation is in progress.</Message></Error>");
@@ -619,9 +632,7 @@ test "staticErrorName keeps one copy of each code, and names the codes past its 
 }
 
 test "the root of a bucket, a path ending in //, is listed with the prefix of the whole bucket" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .ok, "<ListBucketResult><Contents><Key>top.txt</Key></Contents><CommonPrefixes><Prefix>dir/</Prefix></CommonPrefixes></ListBucketResult>");
@@ -630,23 +641,24 @@ test "the root of a bucket, a path ending in //, is listed with the prefix of th
     defer storage.s3.deinit();
 
     const files = try storage.listFiles(allocator, io, "bucket//", 10, null);
+    defer files.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), files.names.len);
     try std.testing.expectEqualStrings("top.txt", files.names[0]);
-    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=", try server.lastTarget(io));
     const dirs = try storage.listDirs(allocator, io, "bucket//", 10, null);
+    defer dirs.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), dirs.names.len);
     try std.testing.expectEqualStrings("dir", dirs.names[0]);
-    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=", try server.lastTarget(io));
     try std.testing.expect(try storage.dirExists(allocator, io, "bucket//"));
-    try std.testing.expectEqualStrings("/bucket/?list-type=2&max-keys=1&prefix=", try server.lastTarget(io, allocator));
-    _ = try storage.listFiles(allocator, io, "bucket//", 10, "next/token");
-    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=&continuation-token=next%2Ftoken", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/?list-type=2&max-keys=1&prefix=", try server.lastTarget(io));
+    const nextPage = try storage.listFiles(allocator, io, "bucket//", 10, "next/token");
+    defer nextPage.deinit(allocator);
+    try std.testing.expectEqualStrings("/bucket/?list-type=2&delimiter=%2F&max-keys=10&prefix=&continuation-token=next%2Ftoken", try server.lastTarget(io));
 }
 
 test "a directory with only subdirectories is not empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .ok, "<ListBucketResult><CommonPrefixes><Prefix>dir/sub/</Prefix></CommonPrefixes></ListBucketResult>");
@@ -658,9 +670,7 @@ test "a directory with only subdirectories is not empty" {
 }
 
 test "info fails for a file whose HEAD response has no Last-Modified" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .ok, "");
@@ -672,9 +682,7 @@ test "info fails for a file whose HEAD response has no Last-Modified" {
 }
 
 test "storedHash reports an error of the server other than not found" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var server: CannedServer = undefined;
     try server.start(io, .forbidden, "");
@@ -686,9 +694,7 @@ test "storedHash reports an error of the server other than not found" {
 }
 
 test "writeStream reports the error of a stream that cannot be read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // A multipart upload is started and its parts are taken, until it is aborted.
     const answers = [_]ICannedAnswer{
@@ -801,6 +807,16 @@ const RecordingLog = struct {
     }
 
     //
+    // Frees the kept lines.
+    //
+    fn deinit(self: *RecordingLog) void {
+        for (self.lines.items) |line| {
+            self.allocator.free(line);
+        }
+        self.lines.deinit(self.allocator);
+    }
+
+    //
     // Whether a line containing the text was logged.
     //
     fn logged(self: *RecordingLog, text: []const u8) bool {
@@ -903,14 +919,13 @@ fn staleLock(allocator: std.mem.Allocator) ![]const u8 {
 }
 
 test "a lock is taken, released, and refused when the server fails, and the verbose log says each, for a key with a leading slash" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var recordingLog: RecordingLog = .{
         .allocator = allocator,
         .lines = .empty,
     };
+    defer recordingLog.deinit();
     const log = recordingLog.ilog();
     var server: CannedServer = undefined;
     try server.start(io, .ok, "");
@@ -924,12 +939,12 @@ test "a lock is taken, released, and refused when the server fails, and the verb
     defer failingStorage.s3.deinit();
 
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, log, "bucket//dir/file.lock", "owner"));
-    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io));
     try std.testing.expect(recordingLog.logged(",ACQUIRE_SUCCESS,"));
     try std.testing.expectEqual(null, try storage.checkWriteLock(allocator, io, "bucket//dir/file.lock"));
-    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io));
     try storage.releaseWriteLock(allocator, io, log, "bucket//dir/file.lock");
-    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try server.lastTarget(io));
     try std.testing.expect(recordingLog.logged(",RELEASE_SUCCESS,"));
 
     try expectFailure(failingStorage.acquireWriteLock(allocator, io, log, "bucket/dir/file.lock", "owner"), "Failed to acquire write lock for bucket/dir/file.lock: Access Denied: Access Denied", "AccessDenied", 403);
@@ -939,14 +954,13 @@ test "a lock is taken, released, and refused when the server fails, and the verb
 }
 
 test "a lock that exists but reads back as nothing is refused, not broken" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var recordingLog: RecordingLog = .{
         .allocator = allocator,
         .lines = .empty,
     };
+    defer recordingLog.deinit();
     const log = recordingLog.ilog();
     const answers = [_]ICannedAnswer{
         .{
@@ -973,16 +987,16 @@ test "a lock that exists but reads back as nothing is refused, not broken" {
 }
 
 test "a stale lock that cannot be deleted, or cannot be written again once deleted, is not taken" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var recordingLog: RecordingLog = .{
         .allocator = allocator,
         .lines = .empty,
     };
+    defer recordingLog.deinit();
     const log = recordingLog.ilog();
     const lock = try staleLock(allocator);
+    defer allocator.free(lock);
     const undeletableAnswers = [_]ICannedAnswer{
         .{
             .method = .PUT,
@@ -1037,8 +1051,11 @@ test "a stale lock that cannot be deleted, or cannot be written again once delet
     try std.testing.expect(!try undeletableStorage.acquireWriteLock(allocator, io, log, "bucket/dir/file.lock", "owner"));
     try std.testing.expect(recordingLog.logged(",ACQUIRE_TIMEOUT_BREAK,"));
     try std.testing.expect(recordingLog.logged(",ACQUIRE_FAILED_RETRY,"));
-    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try undeletableServer.lastTarget(io, allocator));
+    try std.testing.expectEqualStrings("/bucket/dir/file.lock", try undeletableServer.lastTarget(io));
 
+    for (recordingLog.lines.items) |line| {
+        allocator.free(line);
+    }
     recordingLog.lines.clearRetainingCapacity();
     try std.testing.expect(!try unwritableStorage.acquireWriteLock(allocator, io, log, "bucket/dir/file.lock", "owner"));
     try std.testing.expect(recordingLog.logged(",ACQUIRE_FAILED_RETRY,"));

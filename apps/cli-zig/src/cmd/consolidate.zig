@@ -77,7 +77,8 @@ pub fn consolidateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
 
     const nonInteractive = options.base.yes orelse false;
 
-    const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
+    var loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
+    defer loaded.deinit(allocator);
     const databaseDir = loaded.databaseDir;
     const localStorage = loaded.assetStorage;
     const localRawStorage = loaded.rawAssetStorage;
@@ -86,12 +87,24 @@ pub fn consolidateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
         _ = try configureS3IfNeeded(allocator, io, log, nonInteractive);
     }
 
-    const remoteStorage = (try createStorageForPath(allocator, io, remotePath, null)).storage;
+    var remoteStorageCreated = try createStorageForPath(allocator, io, remotePath, null);
+    defer remoteStorageCreated.deinit(allocator);
+    const remoteStorage = remoteStorageCreated.storage;
     const remoteExists = try merkleTreeExists(allocator, io, remoteStorage);
 
-    log.info(try pc.bold(allocator, "Connecting to a remote database."));
-    log.info(try std.fmt.allocPrint(allocator, "  Database:  {s}", .{try pc.cyan(allocator, databaseDir)}));
-    log.info(try std.fmt.allocPrint(allocator, "  Remote:    {s}", .{try pc.cyan(allocator, remotePath)}));
+    const message_92_1 = try pc.bold(allocator, "Connecting to a remote database.");
+    defer allocator.free(message_92_1);
+    log.info(message_92_1);
+    const message_93_1 = try pc.cyan(allocator, databaseDir);
+    defer allocator.free(message_93_1);
+    const message_93_2 = try std.fmt.allocPrint(allocator, "  Database:  {s}", .{message_93_1});
+    defer allocator.free(message_93_2);
+    log.info(message_93_2);
+    const message_94_1 = try pc.cyan(allocator, remotePath);
+    defer allocator.free(message_94_1);
+    const message_94_2 = try std.fmt.allocPrint(allocator, "  Remote:    {s}", .{message_94_1});
+    defer allocator.free(message_94_2);
+    log.info(message_94_2);
     log.info("");
 
     if (!remoteExists) {
@@ -118,33 +131,51 @@ pub fn consolidateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
             .origin = remotePath,
         });
 
-        log.info(try pc.green(allocator, "\u{2713} Created the remote database and set it as this database's origin."));
-        exit(io, log, 0);
+        const message_121_1 = try pc.green(allocator, "\u{2713} Created the remote database and set it as this database's origin.");
+        defer allocator.free(message_121_1);
+        log.info(message_121_1);
+        exit(io, allocator, log, 0);
         return;
     }
 
     const localTree = try loadMerkleTree(allocator, io, log, localStorage);
     const remoteTree = try loadMerkleTree(allocator, io, log, remoteStorage);
     if (localTree == null or remoteTree == null) {
-        log.err(try pc.red(allocator, "\u{2717} Could not read the merkle tree of one of the databases."));
-        exit(io, log, 1);
+        const message_129_1 = try pc.red(allocator, "\u{2717} Could not read the merkle tree of one of the databases.");
+        defer allocator.free(message_129_1);
+        log.err(message_129_1);
+        exit(io, allocator, log, 1);
         return;
     }
 
     if (std.mem.eql(u8, localTree.?.id, remoteTree.?.id)) {
         // Already the same database, so nothing has to move: recording the origin is the whole job.
         const existingConfig = try loadDatabaseConfig(allocator, io, log, localRawStorage);
-        const existingOrigin = configOrigin(existingConfig);
+        defer {
+            if (existingConfig) |parsed| {
+                parsed.deinit();
+            }
+        }
+        var existingOrigin: ?[]const u8 = null;
+        if (existingConfig) |parsed| {
+            existingOrigin = configOrigin(parsed.value);
+        }
         if (existingOrigin != null and std.mem.eql(u8, existingOrigin.?, remotePath)) {
-            log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Already joined to {s}.", .{remotePath})));
+            const message_139_1 = try std.fmt.allocPrint(allocator, "\u{2713} Already joined to {s}.", .{remotePath});
+            defer allocator.free(message_139_1);
+            const message_139_2 = try pc.green(allocator, message_139_1);
+            defer allocator.free(message_139_2);
+            log.info(message_139_2);
         }
         else {
             try updateDatabaseConfig(allocator, io, log, localRawStorage, .{
                 .origin = remotePath,
             });
-            log.info(try pc.green(allocator, "\u{2713} The remote is the same database, so it has been set as this database's origin."));
+            const message_145_1 = try pc.green(allocator, "\u{2713} The remote is the same database, so it has been set as this database's origin.");
+            defer allocator.free(message_145_1);
+            log.info(message_145_1);
         }
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
         return;
     }
 
@@ -154,7 +185,9 @@ pub fn consolidateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
 
     // The block's defers shut the queue down before the exit below.
     {
-        const queue = try TaskQueue.init(allocator, uuidGenerator, try std.mem.concat(allocator, u8, &.{ "consolidate-", sessionId }));
+        const queueSource = try std.mem.concat(allocator, u8, &.{ "consolidate-", sessionId });
+        defer allocator.free(queueSource);
+        const queue = try TaskQueue.init(allocator, uuidGenerator, queueSource);
         var timer_list = TimerList.init();
         defer queue.deinit(io, allocator, log);
         defer queue.shutdown(io, allocator, log);
@@ -164,24 +197,49 @@ pub fn consolidateCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, c
             .remotePath = remotePath,
             .sessionId = sessionId,
         }), null, null);
-        const taskResult = try queue.awaitTask(io, allocator, timer_list.interface(), log, taskId);
+        defer allocator.free(taskId);
+        var task_result_parsed = try queue.awaitTask(io, allocator, timer_list.interface(), log, taskId);
+        defer {
+            if (task_result_parsed) |*parsed| {
+                parsed.deinit();
+            }
+        }
+        const taskResult = if (task_result_parsed) |parsed| parsed.value else null;
 
         if (taskResult == null or taskResult.?.status != TaskStatus.Succeeded) {
             const errorMessage = if (taskResult) |failedResult| failedResult.errorMessage orelse "the task did not finish" else "the task did not finish";
-            log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} Consolidation failed: {s}", .{errorMessage})));
-            exit(io, log, 1);
+            const message_177_1 = try std.fmt.allocPrint(allocator, "\u{2717} Consolidation failed: {s}", .{errorMessage});
+            defer allocator.free(message_177_1);
+            const message_177_2 = try pc.red(allocator, message_177_1);
+            defer allocator.free(message_177_2);
+            log.err(message_177_2);
+            exit(io, allocator, log, 1);
             return;
         }
 
-        const result = try std.json.parseFromValueLeaky(IConsolidationResult, allocator, taskResult.?.outputs orelse .null, .{ .ignore_unknown_fields = true });
-        log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Connected to {s}.", .{remotePath})));
-        log.info(try std.fmt.allocPrint(allocator, "Assets pushed to the remote:      {d}", .{result.pushedCount}));
-        log.info(try std.fmt.allocPrint(allocator, "Assets the remote already had:    {d}", .{result.alreadyPresentCount}));
+        const result_parsed = try std.json.parseFromValue(IConsolidationResult, allocator, taskResult.?.outputs orelse .null, .{ .ignore_unknown_fields = true });
+        defer result_parsed.deinit();
+        const result = result_parsed.value;
+        const message_185_1 = try std.fmt.allocPrint(allocator, "\u{2713} Connected to {s}.", .{remotePath});
+        defer allocator.free(message_185_1);
+        const message_185_2 = try pc.green(allocator, message_185_1);
+        defer allocator.free(message_185_2);
+        log.info(message_185_2);
+        const message_186_1 = try std.fmt.allocPrint(allocator, "Assets pushed to the remote:      {d}", .{result.pushedCount});
+        defer allocator.free(message_186_1);
+        log.info(message_186_1);
+        const message_187_1 = try std.fmt.allocPrint(allocator, "Assets the remote already had:    {d}", .{result.alreadyPresentCount});
+        defer allocator.free(message_187_1);
+        log.info(message_187_1);
         log.info("");
-        log.info(try pc.bold(allocator, "Next steps:"));
+        const message_189_1 = try pc.bold(allocator, "Next steps:");
+        defer allocator.free(message_189_1);
+        log.info(message_189_1);
         log.info("    # Bring down everything the remote has that this database does not");
-        log.info(try std.fmt.allocPrint(allocator, "    psi sync --db {s}", .{databaseDir}));
+        const message_191_1 = try std.fmt.allocPrint(allocator, "    psi sync --db {s}", .{databaseDir});
+        defer allocator.free(message_191_1);
+        log.info(message_191_1);
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

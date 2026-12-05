@@ -21,7 +21,7 @@ const serialization_zig = @import("serialization-zig");
 //
 // Gets the absolute path of the built Zig CLI.
 //
-fn zigCliPath(allocator: std.mem.Allocator) ![]const u8 {
+fn zigCliPath(allocator: std.mem.Allocator) ![:0]u8 {
     return std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, helpers.psi_path, allocator);
 }
 
@@ -30,7 +30,10 @@ fn zigCliPath(allocator: std.mem.Allocator) ![]const u8 {
 //
 fn runZig(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8) !helpers.CliResult {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try zigCliPath(allocator));
+    defer argv.deinit(allocator);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try argv.append(allocator, program);
     try argv.appendSlice(allocator, args);
     return helpers.runCli(allocator, argv.items, environment);
 }
@@ -39,6 +42,7 @@ fn runZig(allocator: std.mem.Allocator, environment: *const std.process.Environ.
 // Expects the CLI to exit with the code and write the output.
 //
 fn expectResult(result: helpers.CliResult, expectedStdout: []const u8, expectedStderr: []const u8, expectedExitCode: u8) !void {
+    defer result.deinit(std.testing.allocator);
     // Stderr is checked before stdout so that a command that failed shows the error it wrote. The Windows unit test job
     // failed in "secrets send and receive transfer a secret over the local network" with a stdout that stopped at the
     // wait and ended in the bug report text, and the error behind it was in stderr, which was never reached.
@@ -52,7 +56,9 @@ fn expectResult(result: helpers.CliResult, expectedStdout: []const u8, expectedS
 //
 fn setup(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     const root = try helpers.makeTempDir(allocator, name);
-    try helpers.copyDirectory(allocator, "../../test/dbs/v6", try std.fs.path.join(allocator, &.{ root, "db" }));
+    const dbDir = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(dbDir);
+    try helpers.copyDirectory(allocator, "../../test/dbs/v6", dbDir);
     return root;
 }
 
@@ -78,7 +84,7 @@ fn normalizeTaskIds(allocator: std.mem.Allocator, text: []const u8) ![]const u8 
         try result.append(allocator, text[index]);
         index += 1;
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }
 
 //
@@ -88,20 +94,41 @@ fn normalizeTaskIds(allocator: std.mem.Allocator, text: []const u8) ![]const u8 
 fn maskRetainedSessionDir(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     const label = "Temporary files retained for inspection: ";
     const start = std.mem.indexOf(u8, text, label) orelse {
-        return text;
+        return allocator.dupe(u8, text);
     };
     const end = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
     return std.mem.concat(allocator, u8, &.{ text[0 .. start + label.len], "<session dir>", text[end..] });
 }
 
 //
-// Replaces every occurrence of a path in the output.
+// Masks the session directory of the result's stdout, freeing the stdout it replaces.
+//
+fn maskResultStdout(allocator: std.mem.Allocator, result: *helpers.CliResult) !void {
+    const masked = try maskRetainedSessionDir(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = masked;
+}
+
+//
+// Replaces every occurrence of a path in the output. The caller frees the returned result, and the input result
+// is freed here.
 //
 fn normalize(allocator: std.mem.Allocator, result: helpers.CliResult, path: []const u8, placeholder: []const u8) !helpers.CliResult {
+    const replacedStdout = try std.mem.replaceOwned(u8, allocator, result.stdout, path, placeholder);
+    errdefer allocator.free(replacedStdout);
+    const replacedStderr = try std.mem.replaceOwned(u8, allocator, result.stderr, path, placeholder);
+    errdefer allocator.free(replacedStderr);
+    const normalizedStdout = try normalizeTaskIds(allocator, replacedStdout);
+    errdefer allocator.free(normalizedStdout);
+    const normalizedStderr = try normalizeTaskIds(allocator, replacedStderr);
+    allocator.free(replacedStdout);
+    allocator.free(replacedStderr);
+    allocator.free(result.stdout);
+    allocator.free(result.stderr);
     return .{
         .exitCode = result.exitCode,
-        .stdout = try normalizeTaskIds(allocator, try std.mem.replaceOwned(u8, allocator, result.stdout, path, placeholder)),
-        .stderr = try normalizeTaskIds(allocator, try std.mem.replaceOwned(u8, allocator, result.stderr, path, placeholder)),
+        .stdout = normalizedStdout,
+        .stderr = normalizedStderr,
     };
 }
 
@@ -181,13 +208,14 @@ const verify_v6_asset_path_report =
 ++ "\n" ++ verify_next_steps_healthy;
 
 test "verify prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-verify");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", db, "--yes" }), db, "<db>");
     try expectResult(result, verify_v6_report, "", 0);
@@ -230,22 +258,36 @@ const summary_v6_report =
 
 test "summary prints the report" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-summary");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // The root hashes stored in the database's trees, and their combination.
-    const storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
-    const filesTree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
-    const databaseHash = (try @import("bdb-zig").merkle_tree.getDatabaseRootHash(allocator, std.testing.io, log, storage.storage, ".db/bson")).?;
+    var storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
+    defer storage.deinit(allocator);
+    var filesTree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+    defer filesTree.deinit(allocator);
+    var databaseTree = (try bdb.merkle_tree.loadDatabaseMerkleTree(allocator, std.testing.io, log, storage.storage, ".db/bson")).?;
+    defer databaseTree.deinit(allocator);
+    const databaseHash = databaseTree.merkle.?.hash;
     const fullHash = merkle_tree_zig.merkle_tree.combineHashes(filesTree.merkle.?.hash, databaseHash);
-    var expected = try std.mem.replaceOwned(u8, allocator, summary_v6_report, "{files}", try std.fmt.allocPrint(allocator, "{x}", .{filesTree.merkle.?.hash}));
-    expected = try std.mem.replaceOwned(u8, allocator, expected, "{database}", try std.fmt.allocPrint(allocator, "{x}", .{databaseHash}));
-    expected = try std.mem.replaceOwned(u8, allocator, expected, "{full}", try std.fmt.allocPrint(allocator, "{x}", .{&fullHash}));
+    const filesHashText = try std.fmt.allocPrint(allocator, "{x}", .{filesTree.merkle.?.hash});
+    defer allocator.free(filesHashText);
+    const databaseHashText = try std.fmt.allocPrint(allocator, "{x}", .{databaseHash});
+    defer allocator.free(databaseHashText);
+    const fullHashText = try std.fmt.allocPrint(allocator, "{x}", .{&fullHash});
+    defer allocator.free(fullHashText);
+    const withFilesText = try std.mem.replaceOwned(u8, allocator, summary_v6_report, "{files}", filesHashText);
+    defer allocator.free(withFilesText);
+    const withDatabaseText = try std.mem.replaceOwned(u8, allocator, withFilesText, "{database}", databaseHashText);
+    defer allocator.free(withDatabaseText);
+    const expected = try std.mem.replaceOwned(u8, allocator, withDatabaseText, "{full}", fullHashText);
+    defer allocator.free(expected);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "summary", "--db", db, "--yes" }), db, "<db>");
     try expectResult(result, expected, "", 0);
@@ -277,15 +319,17 @@ const list_v6_report =
 ;
 
 test "list prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-list");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const expected = try std.mem.replaceOwned(u8, allocator, list_v6_report, "{encryption}", "unencrypted");
+    defer allocator.free(expected);
     try expectResult(try runZig(allocator, environment, &.{ "list", "--db", db, "--yes" }), expected, "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "ls", "--db", db, "--yes" }), expected, "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "l", "--db", db, "--page-size", "1", "--yes" }), expected, "", 0);
@@ -309,32 +353,42 @@ test "list prints the report" {
     @memcpy(header[0..12], "PSEN\x01\x00\x00\x00A2CB");
     @memset(header[12..44], 0xab);
     @memcpy(header[44..48], "rest");
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ db, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" }), .data = &header });
+    const assetPath = try std.fs.path.join(allocator, &.{ db, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(assetPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = assetPath, .data = &header });
     const encrypted = try std.mem.replaceOwned(u8, allocator, list_v6_report, "{encryption}", "encrypted (key: abababababababababababababababababababababababababababababababab)");
+    defer allocator.free(encrypted);
     try expectResult(try runZig(allocator, environment, &.{ "list", "--db", db, "--yes" }), encrypted, "", 0);
 }
 
 test "list shows the size and location of an asset that has them" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const log = utils.mute_log.MuteLog.init();
     const root = try setup(allocator, "cmd-list-size-location");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // The fixture's asset already has coordinates. Give it a file size and a location, which is
     // what an import writes for a photo that has both.
-    const created = try storage_zig.storage_factory.createStorage(allocator, io, "", db, null, null);
+    var created = try storage_zig.storage_factory.createStorage(allocator, io, "", db, null, null);
+    defer created.deinit(allocator);
     var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer allocator.free(uuidGenerator.counterFilePath);
+    defer allocator.free(uuidGenerator.lockFilePath);
     var timestampProvider: node_utils.test_timestamp_provider.TestTimestampProvider = .{};
     const database = try bdb.database.BsonDatabase.init(allocator, created.storage, ".db/bson", uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider());
+    defer database.deinit();
     const collection = try database.collection("metadata");
     var properties: serialization_zig.bson.BsonDocument = .empty;
+    defer properties.deinitFields(allocator);
     try properties.put(allocator, "fileSize", .{ .number = 1024 });
     var updates: serialization_zig.bson.BsonDocument = .empty;
+    defer updates.deinitFields(allocator);
     try updates.put(allocator, "properties", .{ .document = properties });
     try updates.put(allocator, "location", .{ .string = "Sydney, Australia" });
     try std.testing.expect(try collection.updateOne(io, log, "89171cd9-a652-4047-b869-1154bf2c95a1", updates, .{}));
@@ -389,14 +443,16 @@ const compare_report =
 ;
 
 test "compare prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-compare");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const source = try std.mem.concat(allocator, u8, &.{ root, "/1-asset" });
+    defer allocator.free(source);
     const destination = try std.mem.concat(allocator, u8, &.{ root, "/1-asset-2" });
+    defer allocator.free(destination);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset", source);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset-2", destination);
 
@@ -404,20 +460,23 @@ test "compare prints the report" {
     try expectResult(result, compare_report, "", 0);
 
     // A database compared with itself (the destination comes from the origin of the source).
-    try expectResult(try runZig(allocator, environment, &.{ "set-origin", "--db", source, source, "--yes" }), try std.fmt.allocPrint(allocator, "\u{2713} Origin set to: {s}\n", .{source}), "", 0);
+    const originSet = try std.fmt.allocPrint(allocator, "\u{2713} Origin set to: {s}\n", .{source});
+    defer allocator.free(originSet);
+    try expectResult(try runZig(allocator, environment, &.{ "set-origin", "--db", source, source, "--yes" }), originSet, "", 0);
     const same = try normalize(allocator, try runZig(allocator, environment, &.{ "cmp", "--db", source, "--yes" }), root, "<root>");
     try expectResult(same, "\nComparing two databases:\n  Source:         <root>/1-asset\n  Destination:    <root>/1-asset\n\n\n\u{1F4CA} Comparison Results\n\nNo differences detected\n", "", 0);
 }
 
 test "remove deletes the asset" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-remove");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const assetId = "89171cd9-a652-4047-b869-1154bf2c95a1";
 
     try expectResult(try runZig(allocator, environment, &.{ "rm", "--db", db, assetId, "--yes" }), "\u{2713} Successfully removed asset 89171cd9-a652-4047-b869-1154bf2c95a1 from database\n", "", 0);
@@ -425,61 +484,98 @@ test "remove deletes the asset" {
     // The files are gone, and the tree holds only README.md with its hash.
     const cwd = std.Io.Dir.cwd();
     for ([_][]const u8{ "asset", "display", "thumb" }) |directory| {
-        try std.testing.expectError(error.FileNotFound, cwd.statFile(std.testing.io, try std.fs.path.join(allocator, &.{ db, directory, assetId }), .{}));
+        const assetPath = try std.fs.path.join(allocator, &.{ db, directory, assetId });
+        defer allocator.free(assetPath);
+        try std.testing.expectError(error.FileNotFound, cwd.statFile(std.testing.io, assetPath, .{}));
     }
     const summary = try runZig(allocator, environment, &.{ "summary", "--db", db, "--yes" });
+    defer summary.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, summary.stdout, "Files imported:   0\nTotal files:      1\nTotal size:       913 Bytes\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, summary.stdout, "Files hash:       94f27ca43db9c872cfa4a377f3731cb42811e82ec48f2426a541643145a777b7\n") != null);
 
     // The record is gone and its ID is recorded as deleted.
     const info = try runZig(allocator, environment, &.{ "info", assetId, "--db", db, "--yes" });
+    defer info.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, info.stdout, "Error: Asset not found in database") != null);
-    const storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
-    const filesTree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+    var storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
+    defer storage.deinit(allocator);
+    var filesTree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+    defer filesTree.deinit(allocator);
     const deletedAssetIds = filesTree.databaseMetadata.?.get("deletedAssetIds").?.array;
     try std.testing.expectEqual(@as(usize, 1), deletedAssetIds.len);
     try std.testing.expectEqualStrings(assetId, deletedAssetIds[0].string);
 }
 
 test "export writes the asset files and prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-export");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const assetId = "89171cd9-a652-4047-b869-1154bf2c95a1";
     const cwd = std.Io.Dir.cwd();
 
     // The original to a file path (its directory is created).
     const original = try std.fmt.allocPrint(allocator, "{s}/out/original.jpg", .{root});
-    try expectResult(try runZig(allocator, environment, &.{ "export", "--db", db, assetId, original, "--yes" }), try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported original version of asset {s} to {s}\n", .{ assetId, original }), "", 0);
-    try std.testing.expectEqualSlices(u8, try cwd.readFileAlloc(std.testing.io, try std.fmt.allocPrint(allocator, "{s}/asset/{s}", .{ db, assetId }), allocator, .unlimited), try cwd.readFileAlloc(std.testing.io, original, allocator, .unlimited));
+    defer allocator.free(original);
+    const originalExpected = try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported original version of asset {s} to {s}\n", .{ assetId, original });
+    defer allocator.free(originalExpected);
+    try expectResult(try runZig(allocator, environment, &.{ "export", "--db", db, assetId, original, "--yes" }), originalExpected, "", 0);
+    const storedOriginalPath = try std.fmt.allocPrint(allocator, "{s}/asset/{s}", .{ db, assetId });
+    defer allocator.free(storedOriginalPath);
+    const storedOriginal = try cwd.readFileAlloc(std.testing.io, storedOriginalPath, allocator, .unlimited);
+    defer allocator.free(storedOriginal);
+    const exportedOriginal = try cwd.readFileAlloc(std.testing.io, original, allocator, .unlimited);
+    defer allocator.free(exportedOriginal);
+    try std.testing.expectEqualSlices(u8, storedOriginal, exportedOriginal);
 
     // The display and thumb versions to a directory, named after the original file with the type.
     const outDir = try std.fs.path.join(allocator, &.{ root, "out" });
+    defer allocator.free(outDir);
     const display = try node_path.join(allocator, &.{ outDir, "test_display.jpg" });
-    try expectResult(try runZig(allocator, environment, &.{ "exp", "--db", db, assetId, outDir, "--type", "display", "--yes" }), try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported display version of asset {s} to {s}\n", .{ assetId, display }), "", 0);
-    try std.testing.expectEqualSlices(u8, try cwd.readFileAlloc(std.testing.io, try std.fmt.allocPrint(allocator, "{s}/display/{s}", .{ db, assetId }), allocator, .unlimited), try cwd.readFileAlloc(std.testing.io, display, allocator, .unlimited));
+    defer allocator.free(display);
+    const displayExpected = try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported display version of asset {s} to {s}\n", .{ assetId, display });
+    defer allocator.free(displayExpected);
+    try expectResult(try runZig(allocator, environment, &.{ "exp", "--db", db, assetId, outDir, "--type", "display", "--yes" }), displayExpected, "", 0);
+    const storedDisplayPath = try std.fmt.allocPrint(allocator, "{s}/display/{s}", .{ db, assetId });
+    defer allocator.free(storedDisplayPath);
+    const storedDisplay = try cwd.readFileAlloc(std.testing.io, storedDisplayPath, allocator, .unlimited);
+    defer allocator.free(storedDisplay);
+    const exportedDisplay = try cwd.readFileAlloc(std.testing.io, display, allocator, .unlimited);
+    defer allocator.free(exportedDisplay);
+    try std.testing.expectEqualSlices(u8, storedDisplay, exportedDisplay);
     const thumb = try node_path.join(allocator, &.{ outDir, "test_thumb.jpg" });
-    try expectResult(try runZig(allocator, environment, &.{ "export", "--db", db, assetId, outDir, "-t", "thumb", "--yes" }), try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported thumb version of asset {s} to {s}\n", .{ assetId, thumb }), "", 0);
-    try std.testing.expectEqualSlices(u8, try cwd.readFileAlloc(std.testing.io, try std.fmt.allocPrint(allocator, "{s}/thumb/{s}", .{ db, assetId }), allocator, .unlimited), try cwd.readFileAlloc(std.testing.io, thumb, allocator, .unlimited));
+    defer allocator.free(thumb);
+    const thumbExpected = try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported thumb version of asset {s} to {s}\n", .{ assetId, thumb });
+    defer allocator.free(thumbExpected);
+    try expectResult(try runZig(allocator, environment, &.{ "export", "--db", db, assetId, outDir, "-t", "thumb", "--yes" }), thumbExpected, "", 0);
+    const storedThumbPath = try std.fmt.allocPrint(allocator, "{s}/thumb/{s}", .{ db, assetId });
+    defer allocator.free(storedThumbPath);
+    const storedThumb = try cwd.readFileAlloc(std.testing.io, storedThumbPath, allocator, .unlimited);
+    defer allocator.free(storedThumb);
+    const exportedThumb = try cwd.readFileAlloc(std.testing.io, thumb, allocator, .unlimited);
+    defer allocator.free(exportedThumb);
+    try std.testing.expectEqualSlices(u8, storedThumb, exportedThumb);
 
     // An asset that is not in the database.
     const missing = try runZig(allocator, environment, &.{ "export", "--db", db, "00000000-0000-0000-0000-000000000000", original, "--yes" });
+    defer missing.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), missing.exitCode);
     try std.testing.expect(std.mem.startsWith(u8, missing.stderr, "Asset 00000000-0000-0000-0000-000000000000 not found in database.\n"));
 }
 
 test "root-hash and database-id print the values" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-root-hash");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // The values printed for test/dbs/v6.
     try expectResult(try runZig(allocator, environment, &.{ "root-hash", "--db", db, "--yes" }), "c18854777b06e1b0d499230db43f74b32bf937cd892c974b673621b979f40590\n", "", 0);
@@ -487,26 +583,30 @@ test "root-hash and database-id print the values" {
 }
 
 test "origin and set-origin read and write the origin" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-origin");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     try expectResult(try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), "(not set)\n", "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "set-origin", "--db", db, "s3:bucket/x", "--yes" }), "\u{2713} Origin set to: s3:bucket/x\n", "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), "s3:bucket/x\n", "", 0);
 
     // The config file that is written.
-    const config = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ db, ".db", "config.json" }), allocator, .unlimited);
+    const configPath = try std.fs.path.join(allocator, &.{ db, ".db", "config.json" });
+    defer allocator.free(configPath);
+    const config = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, configPath, allocator, .unlimited);
+    defer allocator.free(config);
     try std.testing.expectEqualStrings("{\n  \"origin\": \"s3:bucket/x\"\n}", config);
 
     // An origin that is not a string is logged as String() writes it.
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ db, ".db", "config.json" }), .data = "{\"origin\":1e21}" });
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = configPath, .data = "{\"origin\":1e21}" });
     try expectResult(try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), "1e+21\n", "", 0);
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ db, ".db", "config.json" }), .data = "{\"origin\":[0.0000001,null]}" });
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = configPath, .data = "{\"origin\":[0.0000001,null]}" });
     try expectResult(try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), "1e-7,\n", "", 0);
 }
 
@@ -579,19 +679,20 @@ const info_png_report =
 //
 fn normalizeModified(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     const marker = "   Modified:      ";
-    const start = (std.mem.indexOf(u8, text, marker) orelse return text) + marker.len;
+    const start = (std.mem.indexOf(u8, text, marker) orelse return allocator.dupe(u8, text)) + marker.len;
     const end = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
     return std.mem.concat(allocator, u8, &.{ text[0..start], "<modified>", text[end..] });
 }
 
 test "info prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-info");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const lookups = [_][]const u8{ "426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c", "89171cd9-a652-4047-b869-1154bf2c95a1", "00000000-0000-0000-0000-000000000000" };
     try expectResult(try runZig(allocator, environment, &.{ "info", lookups[0], lookups[1], lookups[2], "--db", db, "--yes" }), info_v6_report, "", 0);
@@ -599,16 +700,25 @@ test "info prints the report" {
 
     // A file path is hashed and analyzed.
     const file = try node_path.join(allocator, &.{ root, "test.png" });
+    defer allocator.free(file);
     try std.Io.Dir.cwd().copyFile("../../test/test.png", std.Io.Dir.cwd(), file, std.testing.io, .{});
     const expected = try std.mem.replaceOwned(u8, allocator, info_png_report, "<file>", file);
-    const result = try runZig(allocator, environment, &.{ "info", file, "--yes" });
-    try expectResult(.{ .stdout = try normalizeModified(allocator, result.stdout), .stderr = result.stderr, .exitCode = result.exitCode }, expected, "", 0);
+    defer allocator.free(expected);
+    var result = try runZig(allocator, environment, &.{ "info", file, "--yes" });
+    const normalizedStdout = try normalizeModified(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = normalizedStdout;
+    try expectResult(result, expected, "", 0);
 
     // A path that does not exist stops the command with exit code 1 before anything is reported, even with a
     // file that does exist beside it.
     const missing = try std.fs.path.join(allocator, &.{ root, "missing.jpg" });
+    defer allocator.free(missing);
     const missingResult = try runZig(allocator, environment, &.{ "info", file, missing, "--yes" });
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{missing}), missingResult.stderr);
+    defer missingResult.deinit(allocator);
+    const missingStderr = try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{missing});
+    defer allocator.free(missingStderr);
+    try std.testing.expectEqualStrings(missingStderr, missingResult.stderr);
     try std.testing.expect(std.mem.indexOf(u8, missingResult.stdout, "Info for") == null);
     try std.testing.expectEqual(@as(u8, 1), missingResult.exitCode);
 }
@@ -629,21 +739,25 @@ fn infoBlock(stdout: []const u8, file: []const u8) ![]const u8 {
 }
 
 test "info reads the dimensions of a photo and a video with the tools built into psi" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-info-built-in-tools");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // No tool on the PATH, so only the tools built into psi can read the files.
-    _ = try usePathOfEmptyDirectory(allocator, environment, root);
+    const binDir = try usePathOfEmptyDirectory(allocator, environment, root);
+    defer allocator.free(binDir);
     const photo = try node_path.join(allocator, &.{ root, "test.jpg" });
+    defer allocator.free(photo);
     try std.Io.Dir.cwd().copyFile("../../test/test.jpg", std.Io.Dir.cwd(), photo, std.testing.io, .{});
     const video = try node_path.join(allocator, &.{ root, "test.mp4" });
+    defer allocator.free(video);
     try std.Io.Dir.cwd().copyFile("../../test/multiple-files/test.mp4", std.Io.Dir.cwd(), video, std.testing.io, .{});
 
     const result = try runZig(allocator, environment, &.{ "info", photo, video, "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqualStrings("", result.stderr);
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
 
@@ -657,19 +771,21 @@ test "info reads the dimensions of a photo and a video with the tools built into
 }
 
 test "info shows the date a photo was taken, read from its EXIF" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-info-photo-date");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // test.jpg's EXIF DateTimeOriginal is "2025:05:27 09:54:16". The copy has a new modified time, so the date can
     // only come from the EXIF.
     const photo = try node_path.join(allocator, &.{ root, "test.jpg" });
+    defer allocator.free(photo);
     try std.Io.Dir.cwd().copyFile("../../test/test.jpg", std.Io.Dir.cwd(), photo, std.testing.io, .{});
 
     const result = try runZig(allocator, environment, &.{ "info", photo, "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqualStrings("", result.stderr);
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
     const photoBlock = try infoBlock(result.stdout, photo);
@@ -716,20 +832,23 @@ const verify_v6_modified_report =
 ;
 
 test "verify reports a modified file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-verify-modified");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+    const thumbPath = try std.fs.path.join(allocator, &.{ db, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(thumbPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ db, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" }),
+        .sub_path = thumbPath,
         .data = "changed",
     });
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", db, "--yes", "--full" }), db, "<db>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    try maskResultStdout(allocator, &result);
     try expectResult(result, verify_v6_modified_report, "", 1);
 }
 
@@ -749,15 +868,16 @@ const verify_missing_report =
 ;
 
 test "verify reports a missing database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-verify-missing");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const missing = try std.fs.path.join(allocator, &.{ root, "missing" });
+    defer allocator.free(missing);
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", missing, "--yes" }), missing, "<missing>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    try maskResultStdout(allocator, &result);
     try expectResult(result, verify_missing_report, "", 1);
 }
 
@@ -800,16 +920,19 @@ const repair_modified_report =
 ;
 
 test "repair restores a modified file and prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-repair");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const src = try std.fs.path.join(allocator, &.{ root, "src" });
+    defer allocator.free(src);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", src);
     const thumb = try std.fs.path.join(allocator, &.{ db, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(thumb);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
         .sub_path = thumb,
         .data = "changed",
@@ -818,21 +941,27 @@ test "repair restores a modified file and prints the report" {
     const result = try normalize(allocator, try normalize(allocator, try runZig(allocator, environment, &.{ "repair", "--db", db, "--source", src, "--yes" }), src, "<src>"), db, "<db>");
     try expectResult(result, repair_modified_report, "", 0);
 
-    const original = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ src, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" }), allocator, .unlimited);
+    const originalPath = try std.fs.path.join(allocator, &.{ src, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(originalPath);
+    const original = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, originalPath, allocator, .unlimited);
+    defer allocator.free(original);
     const repaired = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, thumb, allocator, .unlimited);
+    defer allocator.free(repaired);
     try std.testing.expectEqualSlices(u8, original, repaired);
 }
 
 test "repair without a source or an origin fails" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-repair-no-source");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--yes" });
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    defer result.deinit(allocator);
+    try maskResultStdout(allocator, &result);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expect(std.mem.startsWith(u8, result.stderr, "Source database path is required for repair command. Specify --source or set an origin (psi set-origin <path>).\n"));
     try std.testing.expect(std.mem.startsWith(u8, result.stdout, "\nErrors, warnings and exceptions were logged to: "));
@@ -874,25 +1003,32 @@ const find_orphans_none_report =
 ;
 
 test "find-orphans prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-find-orphans");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const clean = try normalize(allocator, try runZig(allocator, environment, &.{ "find-orphans", "--db", db, "--yes" }), db, "<db>");
     try expectResult(clean, find_orphans_none_report, "", 0);
 
     const cwd = std.Io.Dir.cwd();
-    try cwd.createDirPath(std.testing.io, try std.fs.path.join(allocator, &.{ db, "other" }));
+    const otherDir = try std.fs.path.join(allocator, &.{ db, "other" });
+    defer allocator.free(otherDir);
+    try cwd.createDirPath(std.testing.io, otherDir);
+    const orphanPath = try std.fs.path.join(allocator, &.{ db, "asset", "orphan-1" });
+    defer allocator.free(orphanPath);
     try cwd.writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ db, "asset", "orphan-1" }),
+        .sub_path = orphanPath,
         .data = "x",
     });
+    const otherFilePath = try std.fs.path.join(allocator, &.{ db, "other", "file" });
+    defer allocator.free(otherFilePath);
     try cwd.writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ db, "other", "file" }),
+        .sub_path = otherFilePath,
         .data = "x",
     });
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "find-orphans", "--db", db, "--yes" }), db, "<db>");
@@ -934,17 +1070,22 @@ const remove_orphans_none_report =
 ;
 
 test "remove-orphans deletes the orphans and prints the report" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-remove-orphans");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const cwd = std.Io.Dir.cwd();
     const orphan = try std.fs.path.join(allocator, &.{ db, "asset", "orphan-1" });
+    defer allocator.free(orphan);
     const other = try std.fs.path.join(allocator, &.{ db, "other", "file" });
-    try cwd.createDirPath(std.testing.io, try std.fs.path.join(allocator, &.{ db, "other" }));
+    defer allocator.free(other);
+    const otherDir = try std.fs.path.join(allocator, &.{ db, "other" });
+    defer allocator.free(otherDir);
+    try cwd.createDirPath(std.testing.io, otherDir);
     try cwd.writeFile(std.testing.io, .{
         .sub_path = orphan,
         .data = "x",
@@ -958,7 +1099,9 @@ test "remove-orphans deletes the orphans and prints the report" {
     try expectResult(result, remove_orphans_report, "", 0);
     try std.testing.expectError(error.FileNotFound, cwd.access(std.testing.io, orphan, .{}));
     try std.testing.expectError(error.FileNotFound, cwd.access(std.testing.io, other, .{}));
-    try cwd.access(std.testing.io, try std.fs.path.join(allocator, &.{ db, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" }), .{});
+    const keptAssetPath = try std.fs.path.join(allocator, &.{ db, "asset", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(keptAssetPath);
+    try cwd.access(std.testing.io, keptAssetPath, .{});
 
     const again = try normalize(allocator, try runZig(allocator, environment, &.{ "remove-orphans", "--db", db, "--yes" }), db, "<db>");
     try expectResult(again, remove_orphans_none_report, "", 0);
@@ -1028,29 +1171,35 @@ const upgrade_warnings_posix =
 //
 fn withoutErrorLogLine(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     const marker = "Errors, warnings and exceptions were logged to: ";
-    const start = std.mem.indexOf(u8, text, marker) orelse return text;
+    const start = std.mem.indexOf(u8, text, marker) orelse return allocator.dupe(u8, text);
     const end = (std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len - 1) + 1;
     return std.mem.concat(allocator, u8, &.{ text[0..start], text[end..] });
 }
 
 test "upgrade upgrades the v5 database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-upgrade");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     try helpers.copyDirectory(allocator, "../../test/dbs/v5", db);
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "upgrade", "--db", db, "--yes" }), db, "<db>");
-    result.stdout = try withoutErrorLogLine(allocator, result.stdout);
+    const withoutErrorLog = try withoutErrorLogLine(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = withoutErrorLog;
     try expectResult(result, upgrade_v5_report, upgrade_warnings, 0);
 
     // The root hash the upgrade of the same database gives.
     const rootHash = try runZig(allocator, environment, &.{ "root-hash", "--db", db, "--yes" });
+    defer rootHash.deinit(allocator);
     try std.testing.expectEqualStrings("c18854777b06e1b0d499230db43f74b32bf937cd892c974b673621b979f40590\n", rootHash.stdout);
-    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, try std.fs.path.join(allocator, &.{ db, "metadata" }), .{}));
+    const metadataPath = try std.fs.path.join(allocator, &.{ db, "metadata" });
+    defer allocator.free(metadataPath);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, metadataPath, .{}));
 
     const again = try normalize(allocator, try runZig(allocator, environment, &.{ "upgrade", "--db", db, "--yes" }), db, "<db>");
     try expectResult(again, "\nUpgrading media file database...\n✓ Found database version 6\n✓ Database is already at the latest version (6)\n", "", 0);
@@ -1074,7 +1223,7 @@ fn maskSyncTimings(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
         try result.append(allocator, text[index]);
         index += 1;
     }
-    return result.items;
+    return result.toOwnedSlice(allocator);
 }
 
 //
@@ -1097,39 +1246,49 @@ const sync_report =
 ;
 
 test "sync synchronizes two databases" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const dest = try std.mem.concat(allocator, u8, &.{ root, "/dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
     const assetId = "89171cd9-a652-4047-b869-1154bf2c95a1";
     try expectResult(try runZig(allocator, environment, &.{ "remove", "--db", dest, assetId, "--yes" }), "\u{2713} Successfully removed asset 89171cd9-a652-4047-b869-1154bf2c95a1 from database\n", "", 0);
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--yes" }), root, "<root>");
-    result.stdout = try maskSyncTimings(allocator, result.stdout);
+    const maskedTimings = try maskSyncTimings(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = maskedTimings;
     try expectResult(result, sync_report, "", 0);
 
     // The asset the destination removed is gone from the source too, and the two hold the same files.
-    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(std.testing.io, try std.fs.path.join(allocator, &.{ db, "asset", assetId }), .{}));
+    const removedAssetPath = try std.fs.path.join(allocator, &.{ db, "asset", assetId });
+    defer allocator.free(removedAssetPath);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(std.testing.io, removedAssetPath, .{}));
     const sourceHash = try runZig(allocator, environment, &.{ "root-hash", "--db", db, "--yes" });
+    defer sourceHash.deinit(allocator);
     const destHash = try runZig(allocator, environment, &.{ "root-hash", "--db", dest, "--yes" });
+    defer destHash.deinit(allocator);
     try std.testing.expectEqualStrings("94f27ca43db9c872cfa4a377f3731cb42811e82ec48f2426a541643145a777b7\n", sourceHash.stdout);
     try std.testing.expectEqualStrings(sourceHash.stdout, destHash.stdout);
 }
 
 test "sync does nothing for databases already in sync" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync-in-sync");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const dest = try std.mem.concat(allocator, u8, &.{ root, "/dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
 
     // Two copies of one database hold the same files and records, but have no state files yet, so the first
@@ -1142,21 +1301,26 @@ test "sync does nothing for databases already in sync" {
 }
 
 test "sync refuses an encrypted destination without a key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync-encrypted");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const dest = try std.mem.concat(allocator, u8, &.{ root, "/dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
 
     // The encryption marker is what says a database is encrypted.
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ dest, ".db", "encryption.pub" }), .data = "a public key\n" });
+    const markerPath = try std.fs.path.join(allocator, &.{ dest, ".db", "encryption.pub" });
+    defer allocator.free(markerPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = markerPath, .data = "a public key\n" });
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--yes" }), root, "<root>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    defer result.deinit(allocator);
+    try maskResultStdout(allocator, &result);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings(
         \\✗ The destination database is encrypted and requires a private key to access.
@@ -1172,17 +1336,20 @@ test "sync refuses an encrypted destination without a key" {
 }
 
 test "sync rejects a key for an unencrypted destination" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync-key");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const dest = try std.fs.path.join(allocator, &.{ root, "dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
 
     const result = try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--dest-key", "k", "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings(
         \\✗ You specified an encryption key, but the destination database is not encrypted.
@@ -1192,19 +1359,22 @@ test "sync rejects a key for an unencrypted destination" {
 }
 
 test "sync refuses databases that are not related" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync-unrelated");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const other = try std.mem.concat(allocator, u8, &.{ root, "/other" });
+    defer allocator.free(other);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset", other);
 
     // The stack of each error of the chain is not printed, because Zig errors do not have one.
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", other, "--yes" }), root, "<root>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    defer result.deinit(allocator);
+    try maskResultStdout(allocator, &result);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings(
         \\An unknown error occurred
@@ -1224,18 +1394,21 @@ test "sync refuses databases that are not related" {
 }
 
 test "sync --watch rejects an interval that is not a number" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-sync-interval");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const dest = try std.fs.path.join(allocator, &.{ root, "dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
 
     // The stack of the error is not printed, because Zig errors do not have one.
     const result = try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--watch", "--interval", "hourly", "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings("An unknown error occurred\nError: --interval must be a positive number of seconds, got \"hourly\".\n", result.stderr);
 }
@@ -1248,7 +1421,7 @@ test "sync --watch rejects an interval that is not a number" {
 fn maskLockHolder(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     const label = "Lock is currently held by ";
     const start = std.mem.indexOf(u8, text, label) orelse {
-        return text;
+        return allocator.dupe(u8, text);
     };
     const end = std.mem.indexOfPos(u8, text, start, ").") orelse text.len;
     return std.mem.concat(allocator, u8, &.{ text[0 .. start + label.len], "<holder>", text[end..] });
@@ -1268,74 +1441,107 @@ fn consolidateHeader(allocator: std.mem.Allocator, remote: []const u8) ![]const 
 }
 
 test "consolidate creates a remote that does not exist, then finds it already joined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-consolidate-create");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const remote = try std.mem.concat(allocator, u8, &.{ root, "/remote" });
+    defer allocator.free(remote);
 
     const created = try normalize(allocator, try runZig(allocator, environment, &.{ "consolidate", "--db", db, remote, "--yes" }), root, "<root>");
-    try expectResult(created, try std.mem.concat(allocator, u8, &.{ try consolidateHeader(allocator, "remote"),
+    const createdHeader = try consolidateHeader(allocator, "remote");
+    defer allocator.free(createdHeader);
+    const createdExpected = try std.mem.concat(allocator, u8, &.{ createdHeader,
         \\There is no database at the remote path, so it is being created as a copy of this one.
         \\[W1:<task>] Replication started from <root>/db to <root>/remote
         \\[W1:<task>] Replication completed from <root>/db to <root>/remote
         \\✓ Created the remote database and set it as this database's origin.
         \\
-    }), "", 0);
+    });
+    defer allocator.free(createdExpected);
+    try expectResult(created, createdExpected, "", 0);
 
     // The remote is a copy of the database, and is now its origin.
     const sourceHash = try runZig(allocator, environment, &.{ "root-hash", "--db", db, "--yes" });
+    defer sourceHash.deinit(allocator);
     const remoteHash = try runZig(allocator, environment, &.{ "root-hash", "--db", remote, "--yes" });
+    defer remoteHash.deinit(allocator);
     try std.testing.expectEqualStrings(sourceHash.stdout, remoteHash.stdout);
     const origin = try normalize(allocator, try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), root, "<root>");
+    defer origin.deinit(allocator);
     try std.testing.expectEqualStrings("<root>/remote\n", origin.stdout);
 
     const again = try normalize(allocator, try runZig(allocator, environment, &.{ "consolidate", "--db", db, remote, "--yes" }), root, "<root>");
-    try expectResult(again, try std.mem.concat(allocator, u8, &.{ try consolidateHeader(allocator, "remote"), "\u{2713} Already joined to <root>/remote.\n" }), "", 0);
+    const againHeader = try consolidateHeader(allocator, "remote");
+    defer allocator.free(againHeader);
+    const againExpected = try std.mem.concat(allocator, u8, &.{ againHeader, "\u{2713} Already joined to <root>/remote.\n" });
+    defer allocator.free(againExpected);
+    try expectResult(again, againExpected, "", 0);
 }
 
 test "consolidate records a remote that is the same database as the origin" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-consolidate-same");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const same = try std.mem.concat(allocator, u8, &.{ root, "/same" });
+    defer allocator.free(same);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", same);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "consolidate", "--db", db, same, "--yes" }), root, "<root>");
-    try expectResult(result, try std.mem.concat(allocator, u8, &.{ try consolidateHeader(allocator, "same"), "\u{2713} The remote is the same database, so it has been set as this database's origin.\n" }), "", 0);
+    const sameHeader = try consolidateHeader(allocator, "same");
+    defer allocator.free(sameHeader);
+    const sameExpected = try std.mem.concat(allocator, u8, &.{ sameHeader, "\u{2713} The remote is the same database, so it has been set as this database's origin.\n" });
+    defer allocator.free(sameExpected);
+    try expectResult(result, sameExpected, "", 0);
 
     const origin = try normalize(allocator, try runZig(allocator, environment, &.{ "origin", "--db", db, "--yes" }), root, "<root>");
+    defer origin.deinit(allocator);
     try std.testing.expectEqualStrings("<root>/same\n", origin.stdout);
 }
 
 test "consolidate joins an unrelated remote" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-consolidate-unrelated");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const other = try std.mem.concat(allocator, u8, &.{ root, "/other" });
+    defer allocator.free(other);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset-2", other);
 
     // The warning is the local write lock that replicating the remote down cannot take while consolidation holds it.
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "consolidate", "--db", db, other, "--yes" }), root, "<root>");
-    result.stderr = try maskLockHolder(allocator, result.stderr);
+    const maskedStderr = try maskLockHolder(allocator, result.stderr);
+    allocator.free(result.stderr);
+    result.stderr = maskedStderr;
     // The worker's warning is written to the error log file too, so the run ends naming it, after a blank line. The CLI joins the
     // path with node_path.join, which uses backslashes on Windows, so the expected path is joined the same way: written with
     // forward slashes, it failed the Release Windows zig-unit-tests job, the first to run this test on Windows.
-    const errorLogPrefix = try std.mem.replaceOwned(u8, allocator, try node_path.join(allocator, &.{ root, "tmp", "photosphere", "logs", "psi-" }), root, "<root>");
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, try std.mem.concat(allocator, u8, &.{ "\n\nErrors, warnings and exceptions were logged to: ", errorLogPrefix })) != null);
-    result.stdout = try withoutErrorLogLine(allocator, result.stdout);
-    try expectResult(result, try std.mem.concat(allocator, u8, &.{ try consolidateHeader(allocator, "other"),
+    const logDirPath = try node_path.join(allocator, &.{ root, "tmp", "photosphere", "logs", "psi-" });
+    defer allocator.free(logDirPath);
+    const errorLogPrefix = try std.mem.replaceOwned(u8, allocator, logDirPath, root, "<root>");
+    defer allocator.free(errorLogPrefix);
+    const logLineFound = try std.mem.concat(allocator, u8, &.{ "\n\nErrors, warnings and exceptions were logged to: ", errorLogPrefix });
+    defer allocator.free(logLineFound);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, logLineFound) != null);
+    const withoutErrorLog = try withoutErrorLogLine(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = withoutErrorLog;
+    const otherHeader = try consolidateHeader(allocator, "other");
+    defer allocator.free(otherHeader);
+    const otherExpected = try std.mem.concat(allocator, u8, &.{ otherHeader,
         \\The remote holds a different database, so the two are being consolidated.
         \\Content the remote already has is not pushed a second time.
         \\
@@ -1350,10 +1556,14 @@ test "consolidate joins an unrelated remote" {
         \\    psi sync --db <root>/db
         \\
         \\
-    }), "[W1:<task>] Failed to acquire write lock after 3 attempts. Lock is currently held by <holder>).\n", 0);
+    });
+    defer allocator.free(otherExpected);
+    try expectResult(result, otherExpected, "[W1:<task>] Failed to acquire write lock after 3 attempts. Lock is currently held by <holder>).\n", 0);
 
     // The remote holds its own photo and the one pushed, and the database is now a partial replica of it.
-    var assetDir = try std.Io.Dir.cwd().openDir(std.testing.io, try std.fs.path.join(allocator, &.{ other, "asset" }), .{ .iterate = true });
+    const assetDirPath = try std.fs.path.join(allocator, &.{ other, "asset" });
+    defer allocator.free(assetDirPath);
+    var assetDir = try std.Io.Dir.cwd().openDir(std.testing.io, assetDirPath, .{ .iterate = true });
     defer assetDir.close(std.testing.io);
     var assetCount: usize = 0;
     var assets = assetDir.iterate();
@@ -1363,46 +1573,59 @@ test "consolidate joins an unrelated remote" {
     }
     try std.testing.expectEqual(@as(usize, 2), assetCount);
     const dbHash = try runZig(allocator, environment, &.{ "root-hash", "--db", db, "--yes" });
+    defer dbHash.deinit(allocator);
     const otherHash = try runZig(allocator, environment, &.{ "root-hash", "--db", other, "--yes" });
+    defer otherHash.deinit(allocator);
     try std.testing.expectEqualStrings(otherHash.stdout, dbHash.stdout);
     const summary = try runZig(allocator, environment, &.{ "summary", "--db", db, "--yes" });
+    defer summary.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, summary.stdout, "Mode:             partial\n") != null);
 }
 
 test "consolidate reports a remote it cannot lock" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-consolidate-locked");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const locked = try std.mem.concat(allocator, u8, &.{ root, "/locked" });
+    defer allocator.free(locked);
     try helpers.copyDirectory(allocator, "../../test/dbs/1-asset-2", locked);
 
     // Another session holds the remote's write lock, with a timestamp that never times out.
+    const lockPath = try std.fs.path.join(allocator, &.{ locked, ".db", "write.lock" });
+    defer allocator.free(lockPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ locked, ".db", "write.lock" }),
+        .sub_path = lockPath,
         .data = "{\"owner\":\"other-session\",\"acquiredAt\":\"2026-01-01T00:00:00.000Z\",\"timestamp\":9999999999999}",
     });
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "consolidate", "--db", db, locked, "--yes" }), root, "<root>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
-    result.stderr = try maskLockHolder(allocator, result.stderr);
+    defer result.deinit(allocator);
+    try maskResultStdout(allocator, &result);
+    const maskedStderr = try maskLockHolder(allocator, result.stderr);
+    allocator.free(result.stderr);
+    result.stderr = maskedStderr;
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings(
         \\[W1:<task>] Failed to acquire write lock after 3 attempts. Lock is currently held by <holder>).
         \\✗ Consolidation failed: Failed to acquire the write lock on the remote database at <root>/locked.
         \\
     , result.stderr);
-    const expectedStart = try std.mem.concat(allocator, u8, &.{ try consolidateHeader(allocator, "locked"),
+    const lockedHeader = try consolidateHeader(allocator, "locked");
+    defer allocator.free(lockedHeader);
+    const expectedStart = try std.mem.concat(allocator, u8, &.{ lockedHeader,
         \\The remote holds a different database, so the two are being consolidated.
         \\Content the remote already has is not pushed a second time.
         \\
         \\[W1:<task>] Consolidating "<root>/db" into "<root>/locked".
         \\
-        \\Errors, warnings and exceptions were logged to: 
+        \\Errors, warnings and exceptions were logged to:
     });
+    defer allocator.free(expectedStart);
     try std.testing.expect(std.mem.startsWith(u8, result.stdout, expectedStart));
     try std.testing.expect(std.mem.endsWith(u8, result.stdout, "-errors.log\nTemporary files retained for inspection: <session dir>\n"));
 }
@@ -1449,56 +1672,73 @@ fn replicateReport(allocator: std.mem.Allocator, copiedFiles: []const u8, copied
 }
 
 test "replicate prints the report and copies the files" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-replicate");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const dest = try std.fs.path.join(allocator, &.{ root, "replica" });
+    defer allocator.free(dest);
 
     // The new replica already holds the README.md written when it is created, so the asset, display and thumb
     // files of the one asset are copied, with its one metadata record.
     const result = try normalize(allocator, try normalize(allocator, try runZig(allocator, environment, &.{ "replicate", "--db", db, "--dest", dest, "--yes" }), dest, "<dest>"), db, "<db>");
-    try expectResult(result, try replicateReport(allocator, "3", "1"), "", 0);
+    const resultExpected = try replicateReport(allocator, "3", "1");
+    defer allocator.free(resultExpected);
+    try expectResult(result, resultExpected, "", 0);
 
     const assetId = "89171cd9-a652-4047-b869-1154bf2c95a1";
-    const sourceAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ db, "asset", assetId }), allocator, .unlimited);
-    const replicaAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ dest, "asset", assetId }), allocator, .unlimited);
+    const sourceAssetPath = try std.fs.path.join(allocator, &.{ db, "asset", assetId });
+    defer allocator.free(sourceAssetPath);
+    const sourceAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, sourceAssetPath, allocator, .unlimited);
+    defer allocator.free(sourceAsset);
+    const replicaAssetPath = try std.fs.path.join(allocator, &.{ dest, "asset", assetId });
+    defer allocator.free(replicaAssetPath);
+    const replicaAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, replicaAssetPath, allocator, .unlimited);
+    defer allocator.free(replicaAsset);
     try std.testing.expectEqualSlices(u8, sourceAsset, replicaAsset);
 
     // Replicating again to an existing destination with --yes updates it, and it has nothing to copy.
     const again = try normalize(allocator, try normalize(allocator, try runZig(allocator, environment, &.{ "rep", "--db", db, "--dest", dest, "--yes", "--partial" }), dest, "<dest>"), db, "<db>");
-    try expectResult(again, try replicateReport(allocator, "0", "0"), "", 0);
+    const againExpected = try replicateReport(allocator, "0", "0");
+    defer allocator.free(againExpected);
+    try expectResult(again, againExpected, "", 0);
 }
 
 test "replicate rejects --partial with --full" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-replicate-flags");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const result = try runZig(allocator, environment, &.{ "replicate", "--db", db, "--dest", "/tmp/x", "--partial", "--full", "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings("✗ --partial and --full cannot be used together. Please specify only one.\n", result.stderr);
 }
 
 test "replicate rejects a key for an unencrypted destination" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-replicate-key");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const dest = try std.fs.path.join(allocator, &.{ root, "dest" });
+    defer allocator.free(dest);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", dest);
 
     // The destination is another (unencrypted) database.
     const result = try runZig(allocator, environment, &.{ "replicate", "--db", db, "--dest", dest, "--dest-key", "k", "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings(
         \\✗ You specified an encryption key, but the destination database is not encrypted.
@@ -1512,7 +1752,10 @@ test "replicate rejects a key for an unencrypted destination" {
 //
 fn runZigToFile(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8, outputPath: []const u8) !helpers.CliResult {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try zigCliPath(allocator));
+    defer argv.deinit(allocator);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try argv.append(allocator, program);
     try argv.appendSlice(allocator, args);
     return helpers.runCliToFile(allocator, argv.items, environment, outputPath);
 }
@@ -1547,7 +1790,19 @@ fn builtInToolVersions(log: ILog, allocator: std.mem.Allocator) !cli.tools_cmd.I
 //
 fn expectVersionReport(log: ILog, allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, root: []const u8, stdout: []const u8) !void {
     const toolVersions = try builtInToolVersions(log, allocator);
+    defer toolVersions.deinit(allocator);
     const tempDir = try std.fs.path.join(allocator, &.{ root, "tmp", "photosphere" });
+    defer allocator.free(tempDir);
+    const configDir = try std.fs.path.join(allocator, &.{ root, "config" });
+    defer allocator.free(configDir);
+    const configFile = try std.fs.path.join(allocator, &.{ root, "config", "config.toml" });
+    defer allocator.free(configFile);
+    const stateFile = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(stateFile);
+    const logsDir = try std.fs.path.join(allocator, &.{ tempDir, "logs" });
+    defer allocator.free(logsDir);
+    const cacheDir = try expectedCacheDir(allocator, environment);
+    defer allocator.free(cacheDir);
     const expected = try std.fmt.allocPrint(allocator,
         \\
         \\📋 Version Information
@@ -1572,32 +1827,35 @@ fn expectVersionReport(log: ILog, allocator: std.mem.Allocator, environment: *co
         toolVersions.magick,
         toolVersions.ffmpeg,
         toolVersions.ffprobe,
-        try std.fs.path.join(allocator, &.{ root, "config" }),
-        try std.fs.path.join(allocator, &.{ root, "config", "config.toml" }),
-        try std.fs.path.join(allocator, &.{ root, "config", "state.json" }),
+        configDir,
+        configFile,
+        stateFile,
         tempDir,
-        try std.fs.path.join(allocator, &.{ tempDir, "logs" }),
-        try expectedCacheDir(allocator, environment),
+        logsDir,
+        cacheDir,
     });
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, stdout);
 }
 
 test "version prints the report" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-version");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const result = try runZig(allocator, environment, &.{"version"});
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
     try std.testing.expectEqualStrings("", result.stderr);
     try expectVersionReport(log, allocator, environment, root, result.stdout);
 
     // The test environment has an empty news feed, so --quiet leaves the report as it is.
     const quiet = try runZig(allocator, environment, &.{ "-q", "version" });
+    defer quiet.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), quiet.exitCode);
     try std.testing.expectEqualStrings(result.stdout, quiet.stdout);
     try std.testing.expectEqualStrings("", quiet.stderr);
@@ -1605,25 +1863,28 @@ test "version prints the report" {
 
 test "version written to a file is the report" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-version-file");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
-    const result = try runZigToFile(allocator, environment, &.{"version"}, try std.fs.path.join(allocator, &.{ root, "zig.txt" }));
+    const outputPath = try std.fs.path.join(allocator, &.{ root, "zig.txt" });
+    defer allocator.free(outputPath);
+    const result = try runZigToFile(allocator, environment, &.{"version"}, outputPath);
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
     try expectVersionReport(log, allocator, environment, root, result.stdout);
 }
 
 test "--version prints the version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-version-option");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // The version of the config package, printed by the --version option of the program.
     for ([_][]const []const u8{ &.{"--version"}, &.{ "ver", "--version" }, &.{ "version", "--version" } }) |args| {
@@ -1651,12 +1912,15 @@ fn deterministicEnvironment(allocator: std.mem.Allocator, environment: *const st
 //
 fn expectedEmptySortIndexTree(allocator: std.mem.Allocator, indexDirName: []const u8, indexId: []const u8) ![]const u8 {
     const fixturePath = try std.fs.path.join(allocator, &.{ "..", "..", "test", "dbs", "no-assets", ".db", "bson", "indexes", "metadata", indexDirName, "tree.dat" });
+    defer allocator.free(fixturePath);
     const fixture = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, fixturePath, allocator, .unlimited);
+    defer allocator.free(fixture);
 
     // The index id is the first string of the header, after the version, the "IDXT" type code, a reserved word,
     // a count and the string length.
     const fixtureId = fixture[20..56];
     const body = try std.mem.replaceOwned(u8, allocator, fixture[0 .. fixture.len - 32], fixtureId, indexId);
+    defer allocator.free(body);
     var checksum: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(body, &checksum, .{});
     return std.mem.concat(allocator, u8, &.{ body, &checksum });
@@ -1670,12 +1934,35 @@ fn expectedEmptySortIndexTree(allocator: std.mem.Allocator, indexDirName: []cons
 fn expectCreatedDatabase(log: ILog, allocator: std.mem.Allocator, dbDir: []const u8, databaseId: []const u8, hashIndexId: []const u8, photoDateIndexId: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     const expectedReadme = try cwd.readFileAlloc(std.testing.io, "../../test/dbs/no-assets/README.md", allocator, .unlimited);
-    try std.testing.expectEqualStrings(expectedReadme, try cwd.readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ dbDir, "README.md" }), allocator, .unlimited));
-    try std.testing.expectEqualStrings("{}", try cwd.readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ dbDir, ".db/config.json" }), allocator, .unlimited));
-    try std.testing.expectEqualSlices(u8, try expectedEmptySortIndexTree(allocator, "hash_asc", hashIndexId), try cwd.readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ dbDir, ".db/bson/indexes/metadata/hash_asc/tree.dat" }), allocator, .unlimited));
-    try std.testing.expectEqualSlices(u8, try expectedEmptySortIndexTree(allocator, "photoDate_desc", photoDateIndexId), try cwd.readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ dbDir, ".db/bson/indexes/metadata/photoDate_desc/tree.dat" }), allocator, .unlimited));
-    const storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", dbDir, null, null);
-    const tree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+    defer allocator.free(expectedReadme);
+    const readmePath = try std.fs.path.join(allocator, &.{ dbDir, "README.md" });
+    defer allocator.free(readmePath);
+    const readme = try cwd.readFileAlloc(std.testing.io, readmePath, allocator, .unlimited);
+    defer allocator.free(readme);
+    try std.testing.expectEqualStrings(expectedReadme, readme);
+    const configPath = try std.fs.path.join(allocator, &.{ dbDir, ".db/config.json" });
+    defer allocator.free(configPath);
+    const config = try cwd.readFileAlloc(std.testing.io, configPath, allocator, .unlimited);
+    defer allocator.free(config);
+    try std.testing.expectEqualStrings("{}", config);
+    const expectedHashTree = try expectedEmptySortIndexTree(allocator, "hash_asc", hashIndexId);
+    defer allocator.free(expectedHashTree);
+    const hashTreePath = try std.fs.path.join(allocator, &.{ dbDir, ".db/bson/indexes/metadata/hash_asc/tree.dat" });
+    defer allocator.free(hashTreePath);
+    const hashTree = try cwd.readFileAlloc(std.testing.io, hashTreePath, allocator, .unlimited);
+    defer allocator.free(hashTree);
+    try std.testing.expectEqualSlices(u8, expectedHashTree, hashTree);
+    const expectedPhotoDateTree = try expectedEmptySortIndexTree(allocator, "photoDate_desc", photoDateIndexId);
+    defer allocator.free(expectedPhotoDateTree);
+    const photoDateTreePath = try std.fs.path.join(allocator, &.{ dbDir, ".db/bson/indexes/metadata/photoDate_desc/tree.dat" });
+    defer allocator.free(photoDateTreePath);
+    const photoDateTree = try cwd.readFileAlloc(std.testing.io, photoDateTreePath, allocator, .unlimited);
+    defer allocator.free(photoDateTree);
+    try std.testing.expectEqualSlices(u8, expectedPhotoDateTree, photoDateTree);
+    var storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", dbDir, null, null);
+    defer storage.deinit(allocator);
+    var tree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+    defer tree.deinit(allocator);
     try std.testing.expectEqualStrings(databaseId, tree.id);
 }
 
@@ -1707,14 +1994,18 @@ const init_report =
 
 test "init prints the report and creates the database it creates" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-init");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
-    const deterministic = try deterministicEnvironment(allocator, environment, try std.fs.path.join(allocator, &.{ root, "ids" }));
+    defer allocator.free(db);
+    const idsDir = try std.fs.path.join(allocator, &.{ root, "ids" });
+    defer allocator.free(idsDir);
+    const deterministic = try deterministicEnvironment(allocator, environment, idsDir);
+    defer helpers.freeEnvironment(allocator, deterministic);
 
     // The UUIDs are those the test UUID generator gives for each
     // counter, as recorded in packages-zig/utils-zig/src/test/fixtures/test-uuid-generator.json. The
@@ -1726,6 +2017,7 @@ test "init prints the report and creates the database it creates" {
     // A database with the identity of another database: the counter gives the session id (5) and the ids of the
     // two sort indexes (6 and 7).
     const related = try std.fs.path.join(allocator, &.{ root, "related" });
+    defer allocator.free(related);
     const databaseId = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     const relatedResult = try normalize(allocator, try runZig(allocator, deterministic, &.{ "i", "--db", related, "--database-id", databaseId, "-y" }), related, "<db>");
     try expectResult(relatedResult, init_report, "", 0);
@@ -1747,31 +2039,34 @@ const init_not_empty_report =
 ;
 
 test "init refuses a directory that is not empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-init-not-empty");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "init", "--db", db, "--yes" }), db, "<db>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    try maskResultStdout(allocator, &result);
     try expectResult(result, init_not_empty_report, "", 1);
 }
 
 test "init rejects a malformed --database-id" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-init-database-id");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // Normalising the database ID throws, and the error handler of the program logs
     // it and exits with 1.
     const result = try runZig(allocator, environment, &.{ "init", "--db", db, "--database-id", "not-a-uuid", "--yes" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "\"not-a-uuid\" is not a database id. It should be a UUID, as printed by \"psi database-id --db <database>\".") != null);
 }
@@ -1810,20 +2105,24 @@ const init_encrypted_report =
 ;
 
 test "init creates an encrypted database with a generated key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-init-encrypted");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "init", "--db", db, "--key", "zig-key", "--generate-key", "--yes" }), db, "<db>");
     try expectResult(result, init_encrypted_report, "", 0);
 
     // The public key marks the database as encrypted, and the database opens with the key.
-    _ = try std.Io.Dir.cwd().statFile(std.testing.io, try std.fs.path.join(allocator, &.{ db, ".db/encryption.pub" }), .{});
+    const publicKeyPath = try std.fs.path.join(allocator, &.{ db, ".db/encryption.pub" });
+    defer allocator.free(publicKeyPath);
+    _ = try std.Io.Dir.cwd().statFile(std.testing.io, publicKeyPath, .{});
     const verifyResult = try runZig(allocator, environment, &.{ "verify", "--db", db, "--key", "zig-key", "--yes" });
+    defer verifyResult.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), verifyResult.exitCode);
     try std.testing.expect(std.mem.indexOf(u8, verifyResult.stdout, "✅ Database verification passed - all files are intact") != null);
 }
@@ -1865,6 +2164,8 @@ const verify_v6_encrypted_report =
 //
 fn expectEncryptFailure(allocator: std.mem.Allocator, result: helpers.CliResult, expectedStderr: []const u8) !void {
     const stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    defer allocator.free(stdout);
+    defer result.deinit(allocator);
     try std.testing.expectEqualStrings(expectedStderr, result.stderr);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expect(std.mem.startsWith(u8, stdout, "\nErrors, warnings and exceptions were logged to: "));
@@ -1872,13 +2173,14 @@ fn expectEncryptFailure(allocator: std.mem.Allocator, result: helpers.CliResult,
 }
 
 test "encrypt encrypts the database in place, then skips what it already encrypted" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-encrypt");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // test/dbs/v6 holds 11 files that encryption yields: the asset,
     // display and thumb files, and 8 files under .db/bson.
@@ -1890,22 +2192,27 @@ test "encrypt encrypts the database in place, then skips what it already encrypt
 
     // The public key marks the database as encrypted, the asset is no longer stored in plain form, and the
     // database verifies with the key.
-    _ = try std.Io.Dir.cwd().statFile(std.testing.io, try std.fs.path.join(allocator, &.{ db, ".db/encryption.pub" }), .{});
+    const publicKeyPath = try std.fs.path.join(allocator, &.{ db, ".db/encryption.pub" });
+    defer allocator.free(publicKeyPath);
+    _ = try std.Io.Dir.cwd().statFile(std.testing.io, publicKeyPath, .{});
     const assetPath = try std.fs.path.join(allocator, &.{ db, "asset/89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(assetPath);
     const storedAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, assetPath, allocator, .unlimited);
+    defer allocator.free(storedAsset);
     try std.testing.expectEqualStrings("PSEN", storedAsset[0..4]);
     const verifyResult = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", db, "--key", "zig-key", "--yes" }), db, "<db>");
     try expectResult(verifyResult, verify_v6_encrypted_report, "", 0);
 }
 
 test "encrypt without a key fails" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-encrypt-no-key");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const withoutKey = try normalize(allocator, try runZig(allocator, environment, &.{ "encrypt", "--db", db, "--yes" }), root, "<root>");
     try expectEncryptFailure(allocator, withoutKey, "✗ Encryption requires --key.\n");
@@ -1916,38 +2223,40 @@ test "encrypt without a key fails" {
 }
 
 test "encrypt reports a missing database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-encrypt-no-db");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const missingDb = try std.mem.concat(allocator, u8, &.{ root, "/nodb" });
+    defer allocator.free(missingDb);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "encrypt", "--db", missingDb, "--key", "zig-key", "--generate-key", "--yes" }), root, "<root>");
     try expectEncryptFailure(allocator, result, "✗ No database found at: <root>/nodb\n");
 }
 
 test "encrypt requires a database directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-encrypt-empty-db");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "encrypt", "--db", "", "--key", "zig-key", "--yes" }), root, "<root>");
     try expectEncryptFailure(allocator, result, "✗ Database directory is required (--db).\n");
 }
 
 test "decrypt decrypts the database in place" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-decrypt");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
 
     const encrypted = try runZig(allocator, environment, &.{ "encrypt", "--db", db, "--key", "zig-key", "--generate-key", "--yes" });
     try expectResult(encrypted, "\n✅ Encrypted 11 files, 0 were already encrypted.\n", "", 0);
@@ -1960,10 +2269,17 @@ test "decrypt decrypts the database in place" {
     // The public key is gone, the asset is stored as it was before it was encrypted, and the database verifies
     // and hashes as the plain test/dbs/v6 does, without a key.
     const publicKeyPath = try std.fs.path.join(allocator, &.{ db, ".db", "encryption.pub" });
+    defer allocator.free(publicKeyPath);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(std.testing.io, publicKeyPath, .{}));
     const assetName = "asset/89171cd9-a652-4047-b869-1154bf2c95a1";
-    const storedAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ db, assetName }), allocator, .unlimited);
-    const originalAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ "../../test/dbs/v6", assetName }), allocator, .unlimited);
+    const storedAssetPath = try std.fs.path.join(allocator, &.{ db, assetName });
+    defer allocator.free(storedAssetPath);
+    const storedAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, storedAssetPath, allocator, .unlimited);
+    defer allocator.free(storedAsset);
+    const originalAssetPath = try std.fs.path.join(allocator, &.{ "../../test/dbs/v6", assetName });
+    defer allocator.free(originalAssetPath);
+    const originalAsset = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, originalAssetPath, allocator, .unlimited);
+    defer allocator.free(originalAsset);
     try std.testing.expectEqualSlices(u8, originalAsset, storedAsset);
     const verifyResult = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", db, "--yes" }), db, "<db>");
     try expectResult(verifyResult, verify_v6_report, "", 0);
@@ -1975,13 +2291,14 @@ test "decrypt decrypts the database in place" {
 }
 
 test "decrypt without a key fails" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-decrypt-no-key");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const withoutKey = try normalize(allocator, try runZig(allocator, environment, &.{ "decrypt", "--db", db, "--yes" }), root, "<root>");
     try expectEncryptFailure(allocator, withoutKey, "✗ Decryption requires --key.\n");
@@ -1992,17 +2309,20 @@ test "decrypt without a key fails" {
 }
 
 test "decrypt reports a database that is not encrypted" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-decrypt-plain");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(db);
     const missingDb = try std.mem.concat(allocator, u8, &.{ root, "/nodb" });
+    defer allocator.free(missingDb);
 
     // The key must be in the vault for the database to be checked, so it is generated by encrypting another copy.
     const other = try std.mem.concat(allocator, u8, &.{ root, "/other" });
+    defer allocator.free(other);
     try helpers.copyDirectory(allocator, "../../test/dbs/v6", other);
     const encryptOther = try runZig(allocator, environment, &.{ "encrypt", "--db", other, "--key", "zig-key", "--generate-key", "--yes" });
     try expectResult(encryptOther, "\n✅ Encrypted 11 files, 0 were already encrypted.\n", "", 0);
@@ -2015,12 +2335,12 @@ test "decrypt reports a database that is not encrypted" {
 }
 
 test "decrypt requires a database directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-decrypt-empty-db");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "decrypt", "--db", "", "--key", "zig-key", "--yes" }), root, "<root>");
     try expectEncryptFailure(allocator, result, "✗ Database directory is required (--db).\n");
@@ -2058,87 +2378,116 @@ fn storageOperationsPath(allocator: std.mem.Allocator, directory: []const u8) ![
 }
 
 test "hash prints the hash, date and size of a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const file = try node_path.join(allocator, &.{ root, "test.jpg" });
+    defer allocator.free(file);
     try std.Io.Dir.cwd().copyFile("../../test/test.jpg", std.Io.Dir.cwd(), file, std.testing.io, .{});
     try setHashTestModifiedTime(file);
 
     const report = "Hash: 426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\nDate: 2024-01-02 03:04:05\nSize: 2049800 bytes\n";
     const expected = try std.fmt.allocPrint(allocator, "File: {s}\n{s}", .{ file, report });
+    defer allocator.free(expected);
     try expectResult(try runZig(allocator, environment, &.{ "hash", file }), expected, "", 0);
 
     // --verbose first shows the storage the file is read from: the directory of the file.
-    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: fs\nPath for storage operations: {s}\nFile: {s}\n{s}", .{ try storageOperationsPath(allocator, root), file, report });
+    const storagePath = try storageOperationsPath(allocator, root);
+    defer allocator.free(storagePath);
+    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: fs\nPath for storage operations: {s}\nFile: {s}\n{s}", .{ storagePath, file, report });
+    defer allocator.free(expectedVerbose);
     try expectResult(try runZig(allocator, environment, &.{ "hash", "--verbose", file, "--yes" }), expectedVerbose, "", 0);
 
     // The file path is printed as it was given, with its prefix.
     const prefixed = try std.fmt.allocPrint(allocator, "fs:{s}", .{file});
+    defer allocator.free(prefixed);
     const expectedPrefixed = try std.fmt.allocPrint(allocator, "File: {s}\n{s}", .{ prefixed, report });
+    defer allocator.free(expectedPrefixed);
     try expectResult(try runZig(allocator, environment, &.{ "hash", prefixed }), expectedPrefixed, "", 0);
 }
 
 test "hash reports a file that is not there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash-missing");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const missing = try node_path.join(allocator, &.{ root, "missing.jpg" });
-    try expectResult(try runZig(allocator, environment, &.{ "hash", missing }), "", try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{missing}), 1);
+    defer allocator.free(missing);
+    const missingStderr = try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{missing});
+    defer allocator.free(missingStderr);
+    try expectResult(try runZig(allocator, environment, &.{ "hash", missing }), "", missingStderr, 1);
 
     // A file in a directory that is not there, and a directory, are not found either.
     const inMissingDirectory = try node_path.join(allocator, &.{ root, "nodir", "missing.jpg" });
-    try expectResult(try runZig(allocator, environment, &.{ "hash", inMissingDirectory }), "", try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{inMissingDirectory}), 1);
-    try expectResult(try runZig(allocator, environment, &.{ "hash", root }), "", try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{root}), 1);
+    defer allocator.free(inMissingDirectory);
+    const inMissingDirectoryStderr = try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{inMissingDirectory});
+    defer allocator.free(inMissingDirectoryStderr);
+    try expectResult(try runZig(allocator, environment, &.{ "hash", inMissingDirectory }), "", inMissingDirectoryStderr, 1);
+    const rootStderr = try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{root});
+    defer allocator.free(rootStderr);
+    try expectResult(try runZig(allocator, environment, &.{ "hash", root }), "", rootStderr, 1);
 
     // --verbose shows the storage before the file is looked up.
-    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: fs\nPath for storage operations: {s}\n", .{try storageOperationsPath(allocator, root)});
-    try expectResult(try runZig(allocator, environment, &.{ "hash", "-v", missing }), expectedVerbose, try std.fmt.allocPrint(allocator, "File not found: {s}\n", .{missing}), 1);
+    const storagePath = try storageOperationsPath(allocator, root);
+    defer allocator.free(storagePath);
+    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: fs\nPath for storage operations: {s}\n", .{storagePath});
+    defer allocator.free(expectedVerbose);
+    try expectResult(try runZig(allocator, environment, &.{ "hash", "-v", missing }), expectedVerbose, missingStderr, 1);
 
     try expectResult(try runZig(allocator, environment, &.{ "hash", "" }), "", "File path is required.\n", 1);
 }
 
 test "hash reads an encrypted file through its key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-hash-encrypted");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try node_path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const encrypted = try runZig(allocator, environment, &.{ "encrypt", "--db", db, "--key", "zig-key", "--generate-key", "--yes" });
     try expectResult(encrypted, "\n✅ Encrypted 11 files, 0 were already encrypted.\n", "", 0);
     const assetDirectory = try node_path.join(allocator, &.{ db, "asset" });
+    defer allocator.free(assetDirectory);
     const asset = try node_path.join(allocator, &.{ assetDirectory, "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(asset);
     try setHashTestModifiedTime(asset);
 
     // With the key the hash is of the decrypted file, the hash of test/dbs/v6's asset, while the size is still the
     // size of the stored (encrypted) file.
     const report = try std.fmt.allocPrint(allocator, "File: {s}\nHash: 426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\nDate: 2024-01-02 03:04:05\nSize: 2050380 bytes\n", .{asset});
+    defer allocator.free(report);
     try expectResult(try runZig(allocator, environment, &.{ "hash", "--key", "zig-key", asset }), report, "", 0);
-    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: encrypted-fs\nPath for storage operations: {s}\n{s}", .{ try storageOperationsPath(allocator, assetDirectory), report });
+    const storagePath = try storageOperationsPath(allocator, assetDirectory);
+    defer allocator.free(storagePath);
+    const expectedVerbose = try std.fmt.allocPrint(allocator, "Storage type: encrypted-fs\nPath for storage operations: {s}\n{s}", .{ storagePath, report });
+    defer allocator.free(expectedVerbose);
     try expectResult(try runZig(allocator, environment, &.{ "hash", "-k", "zig-key", "-v", asset }), expectedVerbose, "", 0);
 
     // Without the key, or with a key that is not in the vault, the stored bytes are hashed as they are.
     const stored = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, asset, allocator, .unlimited);
+    defer allocator.free(stored);
     var storedHash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(stored, &storedHash, .{});
     const storedReport = try std.fmt.allocPrint(allocator, "File: {s}\nHash: {s}\nDate: 2024-01-02 03:04:05\nSize: 2050380 bytes\n", .{ asset, &std.fmt.bytesToHex(storedHash, .lower) });
+    defer allocator.free(storedReport);
     try expectResult(try runZig(allocator, environment, &.{ "hash", asset }), storedReport, "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "hash", "--key", "missing", asset }), storedReport, "", 0);
 
     // A plain file is read as it is through the key too.
     const file = try node_path.join(allocator, &.{ root, "test.jpg" });
+    defer allocator.free(file);
     try std.Io.Dir.cwd().copyFile("../../test/test.jpg", std.Io.Dir.cwd(), file, std.testing.io, .{});
     try setHashTestModifiedTime(file);
     const plainReport = try std.fmt.allocPrint(allocator, "File: {s}\nHash: 426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\nDate: 2024-01-02 03:04:05\nSize: 2049800 bytes\n", .{file});
+    defer allocator.free(plainReport);
     try expectResult(try runZig(allocator, environment, &.{ "hash", "--key", "zig-key", file }), plainReport, "", 0);
 }
 
@@ -2155,10 +2504,17 @@ const tools_report_header = "\n📦 Media Processing Tools\n\nBuilt into psi:\n\
 fn runZigWithInput(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8, keys: []const u8) !helpers.CliResult {
     const terminalEnvironment = try allocator.create(std.process.Environ.Map);
     terminalEnvironment.* = try environment.clone(allocator);
+    defer {
+        terminalEnvironment.deinit();
+        allocator.destroy(terminalEnvironment);
+    }
     try terminalEnvironment.put("TERM", "xterm-256color");
     const io = std.testing.io;
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try zigCliPath(allocator));
+    defer argv.deinit(allocator);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try argv.append(allocator, program);
     try argv.appendSlice(allocator, args);
     const cliDir = try std.Io.Dir.cwd().openDir(io, ".", .{});
     defer cliDir.close(io);
@@ -2212,16 +2568,18 @@ fn usePathOfEmptyDirectory(allocator: std.mem.Allocator, environment: *std.proce
 
 test "tools reports the version of every tool built into psi" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-tools-available");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // No tool on the PATH: the tools psi reports are the ones built into it.
-    _ = try usePathOfEmptyDirectory(allocator, environment, root);
+    const binDir = try usePathOfEmptyDirectory(allocator, environment, root);
+    defer allocator.free(binDir);
     const toolVersions = try builtInToolVersions(log, allocator);
+    defer toolVersions.deinit(allocator);
     const expectedReport = try std.fmt.allocPrint(allocator, tools_report_header ++
         \\ImageMagick (magick): v{s}
         \\   Image processing - resizing, format conversion, metadata extraction
@@ -2238,6 +2596,7 @@ test "tools reports the version of every tool built into psi" {
         toolVersions.ffmpeg,
         toolVersions.ffprobe,
     });
+    defer allocator.free(expectedReport);
 
     for ([_][]const []const u8{ &.{ "tools", "--yes" }, &.{"tools"}, &.{ "tools", "-y" } }) |args| {
         try expectResult(try runZig(allocator, environment, args), expectedReport, "", 0);
@@ -2272,22 +2631,27 @@ fn checkNextSteps(allocator: std.mem.Allocator, hasFilesToAdd: bool) ![]const u8
 //
 fn setupCheck(allocator: std.mem.Allocator, name: []const u8) !*std.process.Environ.Map {
     const root = try setup(allocator, name);
+    defer allocator.free(root);
     const environment = try helpers.cliEnvironment(allocator, root);
-    try environment.put("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ root, "cache" }));
+    const cacheDir = try std.fs.path.join(allocator, &.{ root, "cache" });
+    defer allocator.free(cacheDir);
+    try environment.put("PHOTOSPHERE_CACHE_DIR", cacheDir);
     return environment;
 }
 
 test "check reports which files are already in the database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const environment = try setupCheck(allocator, "cmd-check");
+    defer helpers.freeEnvironment(allocator, environment);
     const root = std.fs.path.dirname(environment.get("PHOTOSPHERE_CACHE_DIR").?).?;
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // test/dbs/v6 holds test.jpg (its one asset) and not test.png.
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "check", "--db", db, "../../test/test.jpg", "../../test/test.png", "--yes" }), db, "<db>");
+    const nextSteps = try checkNextSteps(allocator, true);
+    defer allocator.free(nextSteps);
     const expected = try std.mem.concat(allocator, u8, &.{
         \\Checked 2 files.
         \\
@@ -2299,12 +2663,15 @@ test "check reports which files are already in the database" {
         \\Already added:    1
         \\
         ,
-        try checkNextSteps(allocator, true),
+        nextSteps,
     });
+    defer allocator.free(expected);
     try expectResult(result, expected, "", 0);
 
     // With the alias, and nothing left to add.
     const known = try normalize(allocator, try runZig(allocator, environment, &.{ "chk", "--db", db, "../../test/test.jpg", "--yes" }), db, "<db>");
+    const nextKnownSteps = try checkNextSteps(allocator, false);
+    defer allocator.free(nextKnownSteps);
     const expectedKnown = try std.mem.concat(allocator, u8, &.{
         \\Checked 1 files.
         \\
@@ -2316,22 +2683,25 @@ test "check reports which files are already in the database" {
         \\Already added:    1
         \\
         ,
-        try checkNextSteps(allocator, false),
+        nextKnownSteps,
     });
+    defer allocator.free(expectedKnown);
     try expectResult(known, expectedKnown, "", 0);
 }
 
 test "check scans a directory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const environment = try setupCheck(allocator, "cmd-check-directory");
+    defer helpers.freeEnvironment(allocator, environment);
     const root = std.fs.path.dirname(environment.get("PHOTOSPHERE_CACHE_DIR").?).?;
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // test/multiple-files holds 2 images and a video, and a zip of 2 more images, none of them in test/dbs/v6.
     const result = try normalize(allocator, try runZig(allocator, environment, &.{ "check", "--db", db, "../../test/multiple-files", "--yes" }), db, "<db>");
+    const nextSteps = try checkNextSteps(allocator, true);
+    defer allocator.free(nextSteps);
     const expected = try std.mem.concat(allocator, u8, &.{
         \\Checked 5 files.
         \\
@@ -2343,29 +2713,34 @@ test "check scans a directory" {
         \\Already added:    0
         \\
         ,
-        try checkNextSteps(allocator, true),
+        nextSteps,
     });
+    defer allocator.free(expected);
     try expectResult(result, expected, "", 0);
 }
 
 test "check reports a file it cannot hash" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const environment = try setupCheck(allocator, "cmd-check-failed");
+    defer helpers.freeEnvironment(allocator, environment);
     const root = std.fs.path.dirname(environment.get("PHOTOSPHERE_CACHE_DIR").?).?;
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     // The scanner resolves the path it is given, which gives it the separator of the
     // platform, so the path is joined with that separator to be the one the CLI reports.
     const broken = try std.fs.path.join(allocator, &.{ root, "broken.png" });
+    defer allocator.free(broken);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
         .sub_path = broken,
         .data = "not an image",
     });
 
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "check", "--db", db, broken, "../../test/test.jpg", "--yes" }), db, "<db>");
-    result.stdout = try withoutErrorLogLine(allocator, result.stdout);
+    defer result.deinit(allocator);
+    const withoutErrorLog = try withoutErrorLogLine(allocator, result.stdout);
+    allocator.free(result.stdout);
+    result.stdout = withoutErrorLog;
 
     // The log file is named after the time it was created, so only its directory is checked.
     const logLabel = "Check the log file for details:\n    ";
@@ -2375,10 +2750,16 @@ test "check reports a file it cannot hash" {
     const logEnd = std.mem.indexOfScalarPos(u8, result.stdout, logStart, '\n').?;
     // The CLI environment sets the temp directory to <root>/tmp, and the CLI joins the rest on with path.join, which
     // on Windows also normalizes the separators of the segments it is given, so the expectation is built the same way.
-    const logDir = try node_path.join(allocator, &.{ try std.fs.path.join(allocator, &.{ root, "tmp" }), "photosphere", "logs" });
+    const tempRoot = try std.fs.path.join(allocator, &.{ root, "tmp" });
+    defer allocator.free(tempRoot);
+    const logDir = try node_path.join(allocator, &.{ tempRoot, "photosphere", "logs" });
+    defer allocator.free(logDir);
     try std.testing.expect(std.mem.startsWith(u8, result.stdout[logStart..logEnd], logDir));
     const stdout = try std.mem.concat(allocator, u8, &.{ result.stdout[0..logStart], "<log file>", result.stdout[logEnd..] });
+    defer allocator.free(stdout);
 
+    const nextSteps = try checkNextSteps(allocator, false);
+    defer allocator.free(nextSteps);
     const expected = try std.mem.concat(allocator, u8, &.{
         \\Checked 1 files.
         \\
@@ -2393,29 +2774,32 @@ test "check reports a file it cannot hash" {
         \\    <log file>
         \\
         ,
-        try checkNextSteps(allocator, false),
+        nextSteps,
         // The blank line printed before the error log line, which is removed above.
         "\n",
     });
+    defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, stdout);
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
 
     // What the image tools say about the file differs between platforms, so only the line the check
     // writes is checked.
     const failedLine = try std.fmt.allocPrint(allocator, "Failed to get hash for file {s}\n", .{broken});
+    defer allocator.free(failedLine);
     try std.testing.expect(std.mem.endsWith(u8, result.stderr, failedLine));
 }
 
 test "check reports a missing database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-check-missing");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const missing = try std.fs.path.join(allocator, &.{ root, "missing" });
+    defer allocator.free(missing);
     var result = try normalize(allocator, try runZig(allocator, environment, &.{ "check", "--db", missing, "../../test/test.jpg", "--yes" }), missing, "<missing>");
-    result.stdout = try maskRetainedSessionDir(allocator, result.stdout);
+    try maskResultStdout(allocator, &result);
     try expectResult(result, verify_missing_report, "", 1);
 }
 
@@ -2575,24 +2959,24 @@ const examples_listing =
 ;
 
 test "examples prints the listing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-examples");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{"examples"}), examples_listing, "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "-q", "examples", "--yes" }), examples_listing, "", 0);
 }
 
 test "help prints the help of the program" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-help");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{"help"}), program_help, "", 0);
     try expectResult(try runZig(allocator, environment, &.{"--help"}), program_help, "", 0);
@@ -2602,12 +2986,12 @@ test "help prints the help of the program" {
 }
 
 test "help prints the help of a command" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-help-command");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const examplesHelp =
         \\Usage: psi examples [options]
@@ -2668,44 +3052,62 @@ fn jsonEscapedPath(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
 }
 
 test "mcp answers an MCP session" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-mcp");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const dbPath = try std.mem.concat(allocator, u8, &.{ root, "/db" });
+    defer allocator.free(dbPath);
+    const databasesToml = try helpers.databasesToml(allocator, "photos", "My photos", dbPath);
+    defer allocator.free(databasesToml);
+    const configPath = try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" });
+    defer allocator.free(configPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" }),
-        .data = try helpers.databasesToml(allocator, "photos", "My photos", try std.mem.concat(allocator, u8, &.{ root, "/db" })),
+        .sub_path = configPath,
+        .data = databasesToml,
     });
 
     // src/test/fixtures/mcp-session.jsonl is an MCP session with every tool of test/dbs/v6, <ROOT> standing for the
     // test root. mcp-session-expected.jsonl is what `psi -q mcp --yes` answers to
     // it, fed one message at a time.
     const escapedRoot = try jsonEscapedPath(allocator, root);
+    defer allocator.free(escapedRoot);
     const session = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/test/fixtures/mcp-session.jsonl", allocator, .unlimited);
+    defer allocator.free(session);
     const expected = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/test/fixtures/mcp-session-expected.jsonl", allocator, .unlimited);
-    const result = try helpers.runCliWithInput(allocator, &.{ try zigCliPath(allocator), "-q", "mcp", "--yes" }, try std.mem.replaceOwned(u8, allocator, session, "<ROOT>", escapedRoot), environment);
-    try expectResult(.{
-        .exitCode = result.exitCode,
-        .stdout = try std.mem.replaceOwned(u8, allocator, result.stdout, escapedRoot, "<ROOT>"),
-        .stderr = result.stderr,
-    }, expected, "Photosphere MCP server running\n", 0);
+    defer allocator.free(expected);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    const input = try std.mem.replaceOwned(u8, allocator, session, "<ROOT>", escapedRoot);
+    defer allocator.free(input);
+    var result = try helpers.runCliWithInput(allocator, &.{ program, "-q", "mcp", "--yes" }, input, environment);
+    const normalizedStdout = try std.mem.replaceOwned(u8, allocator, result.stdout, escapedRoot, "<ROOT>");
+    allocator.free(result.stdout);
+    result.stdout = normalizedStdout;
+    try expectResult(result, expected, "Photosphere MCP server running\n", 0);
 
     // save_media_file wrote the thumbnail of the asset (130,591 bytes).
-    const thumb = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "out", "thumb.jpg" }), allocator, .unlimited);
-    const storedThumb = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "db", "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" }), allocator, .unlimited);
+    const thumbPath = try std.fs.path.join(allocator, &.{ root, "out", "thumb.jpg" });
+    defer allocator.free(thumbPath);
+    const thumb = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, thumbPath, allocator, .unlimited);
+    defer allocator.free(thumb);
+    const storedThumbPath = try std.fs.path.join(allocator, &.{ root, "db", "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(storedThumbPath);
+    const storedThumb = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, storedThumbPath, allocator, .unlimited);
+    defer allocator.free(storedThumb);
     try std.testing.expectEqual(@as(usize, 130591), thumb.len);
     try std.testing.expectEqualSlices(u8, storedThumb, thumb);
 }
 
 test "mcp answers messages that are not JSON-RPC requests with the JSON-RPC errors, and ends when its input ends" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-mcp-errors");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // A line that is not JSON, JSON that is not a request, a request with no jsonrpc, a request whose params is not
     // an object, a notification (no answer), a CRLF line, and a last line with no newline, which is not a message.
@@ -2725,7 +3127,9 @@ test "mcp answers messages that are not JSON-RPC requests with the JSON-RPC erro
         \\{"result":{},"jsonrpc":"2.0","id":3}
         \\
     ;
-    try expectResult(try helpers.runCliWithInput(allocator, &.{ try zigCliPath(allocator), "-q", "mcp" }, input, environment), expected, "Photosphere MCP server running\n", 0);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try expectResult(try helpers.runCliWithInput(allocator, &.{ program, "-q", "mcp" }, input, environment), expected, "Photosphere MCP server running\n", 0);
 }
 
 //
@@ -2742,8 +3146,11 @@ const secrets_seed_vault =
 fn setupSecrets(allocator: std.mem.Allocator, root: []const u8) !*std.process.Environ.Map {
     const environment = try helpers.cliEnvironment(allocator, root);
     const vaultDir = try std.fs.path.join(allocator, &.{ root, "vault" });
+    defer allocator.free(vaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, vaultDir);
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" }), .data = secrets_seed_vault });
+    const vaultPath = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" });
+    defer allocator.free(vaultPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = vaultPath, .data = secrets_seed_vault });
     return environment;
 }
 
@@ -2753,7 +3160,9 @@ fn setupSecrets(allocator: std.mem.Allocator, root: []const u8) !*std.process.En
 //
 fn hashCacheEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.process.Environ.Map {
     const environment = try helpers.cliEnvironment(allocator, root);
-    try environment.put("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ root, "cache" }));
+    const cacheDir = try std.fs.path.join(allocator, &.{ root, "cache" });
+    defer allocator.free(cacheDir);
+    try environment.put("PHOTOSPHERE_CACHE_DIR", cacheDir);
     return environment;
 }
 
@@ -2763,12 +3172,12 @@ fn hashCacheEnvironment(allocator: std.mem.Allocator, root: []const u8) !*std.pr
 const secrets_list_rule = "\u{2500}" ** 80;
 
 test "secrets list, view and remove print the reports" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupSecrets(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "list" }), "\nName                                     Type                 Value\n" ++ secrets_list_rule ++ "\ns3a                                      s3-credentials       ****\nmy-secret                                plain                ****\n\n", "", 0);
 
@@ -2784,15 +3193,18 @@ test "secrets list, view and remove print the reports" {
 }
 
 test "secrets view shows S3 credentials entries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets-entries");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const vaultDir = try std.fs.path.join(allocator, &.{ root, "vault" });
+    defer allocator.free(vaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, vaultDir);
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" }), .data = 
+    const vaultPath = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" });
+    defer allocator.free(vaultPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = vaultPath, .data =
         \\{"keys":{"name":"keys","type":"s3-credentials","value":"{\"b\":1,\"2\":1e21,\"b\":\"last\",\"1\":[1,null,2]}"},"null":{"name":"null","type":"s3-credentials","value":"null"},"text":{"name":"text","type":"s3-credentials","value":"\"h\u00e9\ud83d\ude00\""}}
     });
 
@@ -2807,14 +3219,15 @@ test "secrets view shows S3 credentials entries" {
 // "secretsView --raw writes only the bare value to stdout" and
 // "without --raw the value is logged with labels rather than written to stdout".
 test "secrets view --raw writes only the bare value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets-raw");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const multiLineValue = "-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----";
     const keyFile = try std.mem.concat(allocator, u8, &.{ root, "/enc.key" });
+    defer allocator.free(keyFile);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = keyFile, .data = multiLineValue });
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "import", "--yes", "--private-key", keyFile }), "\u{2713} Key imported as \"enc\".\n", "", 0);
 
@@ -2826,12 +3239,12 @@ test "secrets view --raw writes only the bare value" {
 // suggestions exist" cases of secrets view, edit, remove and send, and "does not log hint when no
 // suggestions exist".
 test "secrets view, edit, remove and send suggest similar names for a missing secret" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets-similar");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupSecrets(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const hint = "Did you mean:\n  \u{2022} my-secret\n";
     const notFound = "\u{2717} No secret named \"my-secrt\" found.\n";
 
@@ -2839,6 +3252,7 @@ test "secrets view, edit, remove and send suggest similar names for a missing se
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "edit", "--yes", "--name", "my-secrt", "--value", "x" }), hint, notFound, 1);
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "remove", "--yes", "--name", "my-secrt" }), hint, notFound, 1);
     const sendResult = try runZig(allocator, environment, &.{ "secrets", "send", "--yes", "--name", "my-secrt" });
+    defer sendResult.deinit(allocator);
     try std.testing.expect(std.mem.endsWith(u8, sendResult.stdout, "   This does not work over the internet.                              \n" ++ (" " ** 70) ++ "\n" ++ hint));
     try std.testing.expectEqualStrings(notFound, sendResult.stderr);
     try std.testing.expectEqual(@as(u8, 1), sendResult.exitCode);
@@ -2849,12 +3263,12 @@ test "secrets view, edit, remove and send suggest similar names for a missing se
 // "secrets send does not look for similar secret names when no name
 // is provided".
 test "secrets send with no name and no secrets says so" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets-send-none");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const expected =
         \\
@@ -2872,12 +3286,12 @@ test "secrets send with no name and no secrets says so" {
 }
 
 test "secrets add and edit store and change secrets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-secrets-add");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "add", "--yes", "--name", "  test-secret ", "--type", "plain", "--value", "hello123" }), "\u{2713} Secret \"test-secret\" added.\n", "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "add", "--yes", "--name", "test-secret", "--type", "plain", "--value", "x" }), "", "\u{2717} A secret named \"test-secret\" already exists. Use \"secrets edit\" to update it.\n", 1);
@@ -2888,6 +3302,7 @@ test "secrets add and edit store and change secrets" {
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "edit", "--yes", "--name", "test-secret", "--value", "updated" }), "\u{2713} Secret \"test-secret\" updated.\n", "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "edit", "--yes", "--name", "test-secret", "--new-name", " renamed " }), "\u{2713} Secret \"renamed\" updated.\n", "", 0);
     const valueFile = try std.fs.path.join(allocator, &.{ root, "value.txt" });
+    defer allocator.free(valueFile);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = valueFile, .data = "line1\nline2\n" });
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "edit", "--yes", "--name", "renamed", "--value-file", valueFile }), "\u{2713} Secret \"renamed\" updated.\n", "", 0);
     try expectResult(try runZig(allocator, environment, &.{ "secrets", "view", "--yes", "--name", "renamed", "--raw" }), "line1\nline2\n", "", 0);
@@ -2895,15 +3310,17 @@ test "secrets add and edit store and change secrets" {
 }
 
 test "secrets send and receive transfer a secret over the local network" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const senderRoot = try helpers.makeTempDir(allocator, "cmd-secrets-sender");
+    defer allocator.free(senderRoot);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, senderRoot) catch {};
     const receiverRoot = try helpers.makeTempDir(allocator, "cmd-secrets-receiver");
+    defer allocator.free(receiverRoot);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, receiverRoot) catch {};
     const senderEnvironment = try setupSecrets(allocator, senderRoot);
+    defer helpers.freeEnvironment(allocator, senderEnvironment);
     const receiverEnvironment = try helpers.cliEnvironment(allocator, receiverRoot);
+    defer helpers.freeEnvironment(allocator, receiverEnvironment);
     // The sender and the receiver find each other on the discovery port, so both use the sender's.
     try receiverEnvironment.put("PHOTOSPHERE_LAN_SHARE_PORT", senderEnvironment.get("PHOTOSPHERE_LAN_SHARE_PORT").?);
 
@@ -2912,8 +3329,10 @@ test "secrets send and receive transfer a secret over the local network" {
     var randomBytes: [4]u8 = undefined;
     std.testing.io.random(&randomBytes);
     const code = try std.fmt.allocPrint(allocator, "{d}", .{1000 + std.mem.readInt(u32, &randomBytes, .little) % 9000});
+    defer allocator.free(code);
 
     const receiverOutput = try std.fs.path.join(allocator, &.{ receiverRoot, "receiver.txt" });
+    defer allocator.free(receiverOutput);
     const receiverThread = try std.Thread.spawn(.{}, runReceiver, .{ receiverEnvironment, "secrets", code, receiverOutput });
     const sendResult = try runZig(allocator, senderEnvironment, &.{ "secrets", "send", "--yes", "--name", "s3a", "--code", code });
     receiverThread.join();
@@ -2941,6 +3360,7 @@ test "secrets send and receive transfer a secret over the local network" {
         \\✓ Secret sent successfully!
         \\
     , .{code});
+    defer allocator.free(sendExpected);
     try expectResult(sendResult, sendExpected, "", 0);
 
     const receiveExpected =
@@ -2962,7 +3382,9 @@ test "secrets send and receive transfer a secret over the local network" {
         \\✓ Secret "s3a" imported successfully!
         \\exit 0
     ;
-    try std.testing.expectEqualStrings(receiveExpected, try std.Io.Dir.cwd().readFileAlloc(std.testing.io, receiverOutput, allocator, .unlimited));
+    const receiveOutput = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, receiverOutput, allocator, .unlimited);
+    defer allocator.free(receiveOutput);
+    try std.testing.expectEqualStrings(receiveExpected, receiveOutput);
     try expectResult(try runZig(allocator, receiverEnvironment, &.{ "secrets", "view", "--yes", "--name", "s3a", "--raw" }), "{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\"}", "", 0);
 }
 
@@ -2976,9 +3398,11 @@ fn runReceiver(environment: *const std.process.Environ.Map, group: []const u8, c
     const result = runZig(allocator, environment, &.{ group, "receive", "--yes", "--code", code }) catch |err| {
         std.debug.panic("Running the receiver failed: {s}", .{@errorName(err)});
     };
+    defer result.deinit(allocator);
     const text = std.fmt.allocPrint(allocator, "{s}{s}exit {d}", .{ result.stdout, result.stderr, result.exitCode }) catch |err| {
         std.debug.panic("Formatting the receiver's output failed: {s}", .{@errorName(err)});
     };
+    defer allocator.free(text);
     std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = outputPath, .data = text }) catch |err| {
         std.debug.panic("Writing the receiver's output failed: {s}", .{@errorName(err)});
     };
@@ -3176,13 +3600,14 @@ const debug_merkle_tree_v6_records =
 ;
 
 test "debug merkle-tree prints the trees and records" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-debug-merkle-tree");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     const result = try runZig(allocator, environment, &.{ "debug", "merkle-tree", "--db", db, "--yes", "--records" });
     try expectResult(result, debug_merkle_tree_v6_records, "", 0);
@@ -3194,6 +3619,7 @@ test "debug merkle-tree prints the trees and records" {
 
     // With --all the record is shown whole: its 16 fields, the long micro thumbnail included.
     const all = try runZig(allocator, environment, &.{ "debug", "merkle-tree", "--db", db, "--yes", "--records", "--all" });
+    defer all.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), all.exitCode);
     try std.testing.expect(std.mem.indexOf(u8, all.stdout, "\"...\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, all.stdout, "            \"photoDate\": \"2025-05-27T09:54:16.000Z\",\n") != null);
@@ -3207,108 +3633,144 @@ const debug_original_asset = "89171cd9-a652-4047-b869-1154bf2c95a1";
 const debug_duplicate_asset = "00000000-0000-0000-0000-000000000001";
 
 test "debug finds and removes a duplicate asset, then rebuilds the sort indexes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const root = try setup(allocator, "cmd-debug-duplicates");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // A second asset file with the same content as the first, both given the same modified time.
     const originalPath = try std.fs.path.join(allocator, &.{ db, "asset", debug_original_asset });
+    defer allocator.free(originalPath);
     const duplicatePath = try std.fs.path.join(allocator, &.{ db, "asset", debug_duplicate_asset });
+    defer allocator.free(duplicatePath);
     try std.Io.Dir.cwd().copyFile(originalPath, std.Io.Dir.cwd(), duplicatePath, io, .{});
     try setHashTestModifiedTime(originalPath);
     try setHashTestModifiedTime(duplicatePath);
 
     const rebuilt = try runZig(allocator, environment, &.{ "debug", "build-files-tree", "--db", db, "--yes" });
-    try expectResult(rebuilt, try std.fmt.allocPrint(allocator, "\nRebuilding files merkle tree from storage\n  Database: {s}\n\nRebuilt files merkle tree: 5 files.\n\n", .{db}), "", 0);
+    const rebuiltExpected = try std.fmt.allocPrint(allocator, "\nRebuilding files merkle tree from storage\n  Database: {s}\n\nRebuilt files merkle tree: 5 files.\n\n", .{db});
+    defer allocator.free(rebuiltExpected);
+    try expectResult(rebuilt, rebuiltExpected, "", 0);
 
     const collisionsPath = try node_path.join(allocator, &.{ db, "collisions.json" });
+    defer allocator.free(collisionsPath);
     const collisions = try runZig(allocator, environment, &.{ "debug", "find-collisions", "--db", db, "--yes" });
-    try expectResult(collisions, try std.fmt.allocPrint(allocator, "\nFinding hash collisions in database:\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 1\nTotal asset IDs in collisions: 2\nOutput file: {s}\n\n", .{ db, collisionsPath }), "", 0);
+    const collisionsExpected = try std.fmt.allocPrint(allocator, "\nFinding hash collisions in database:\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 1\nTotal asset IDs in collisions: 2\nOutput file: {s}\n\n", .{ db, collisionsPath });
+    defer allocator.free(collisionsExpected);
+    try expectResult(collisions, collisionsExpected, "", 0);
+    const collisionsFile = try std.Io.Dir.cwd().readFileAlloc(io, collisionsPath, allocator, .unlimited);
+    defer allocator.free(collisionsFile);
     try std.testing.expectEqualStrings(
         "{\n  \"426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\": [\n    {\n      \"assetId\": \"00000000-0000-0000-0000-000000000001\",\n      \"size\": 2049800,\n      \"time\": \"2024-01-02T03:04:05.678Z\"\n    },\n    {\n      \"assetId\": \"89171cd9-a652-4047-b869-1154bf2c95a1\",\n      \"size\": 2049800,\n      \"time\": \"2024-01-02T03:04:05.678Z\"\n    }\n  ]\n}",
-        try std.Io.Dir.cwd().readFileAlloc(io, collisionsPath, allocator, .unlimited),
+        collisionsFile,
     );
 
     const duplicatesPath = try node_path.join(allocator, &.{ db, "duplicates.json" });
+    defer allocator.free(duplicatesPath);
     const duplicates = try runZig(allocator, environment, &.{ "debug", "find-duplicates", "--db", db, "--yes" });
-    try expectResult(duplicates, try std.fmt.allocPrint(allocator, "\nFinding duplicate assets by comparing file sizes:\n  Input file: {s}\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 1\nTrue duplicates (same content): 1\nHash collisions (different content): 0\nOutput file: {s}\n\n", .{ collisionsPath, db, duplicatesPath }), "", 0);
+    const duplicatesExpected = try std.fmt.allocPrint(allocator, "\nFinding duplicate assets by comparing file sizes:\n  Input file: {s}\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 1\nTrue duplicates (same content): 1\nHash collisions (different content): 0\nOutput file: {s}\n\n", .{ collisionsPath, db, duplicatesPath });
+    defer allocator.free(duplicatesExpected);
+    try expectResult(duplicates, duplicatesExpected, "", 0);
+    const duplicatesFile = try std.Io.Dir.cwd().readFileAlloc(io, duplicatesPath, allocator, .unlimited);
+    defer allocator.free(duplicatesFile);
     try std.testing.expectEqualStrings(
         "{\n  \"426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\": [\n    {\n      \"assetIds\": [\n        \"00000000-0000-0000-0000-000000000001\",\n        \"89171cd9-a652-4047-b869-1154bf2c95a1\"\n      ]\n    }\n  ]\n}",
-        try std.Io.Dir.cwd().readFileAlloc(io, duplicatesPath, allocator, .unlimited),
+        duplicatesFile,
     );
 
     // The first asset of each group is kept and the rest are removed: here that is the asset of test/dbs/v6.
     const removed = try runZig(allocator, environment, &.{ "debug", "remove-duplicates", "--db", db, "--yes" });
-    try expectResult(removed, try std.fmt.allocPrint(allocator, "\nRemoving duplicate assets:\n  Input file: {s}\n  Database: {s}\n\nFound 1 duplicate asset to remove\n\n\n📊 Summary\nAssets removed: 1\n\n", .{ duplicatesPath, db }), "", 0);
+    const removedExpected = try std.fmt.allocPrint(allocator, "\nRemoving duplicate assets:\n  Input file: {s}\n  Database: {s}\n\nFound 1 duplicate asset to remove\n\n\n📊 Summary\nAssets removed: 1\n\n", .{ duplicatesPath, db });
+    defer allocator.free(removedExpected);
+    try expectResult(removed, removedExpected, "", 0);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, originalPath, .{}));
     _ = try std.Io.Dir.cwd().statFile(io, duplicatePath, .{});
 
     // Nothing is left to remove once the duplicates file lists no group with more than one asset.
     const emptyPath = try node_path.join(allocator, &.{ db, "empty.json" });
+    defer allocator.free(emptyPath);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = emptyPath,
         .data = "{}\n",
     });
     const nothing = try runZig(allocator, environment, &.{ "debug", "remove-duplicates", "--db", db, "--yes", "-i", "empty.json" });
-    try expectResult(nothing, try std.fmt.allocPrint(allocator, "\nRemoving duplicate assets:\n  Input file: {s}\n  Database: {s}\n\nNo duplicate assets to remove.\n\n", .{ emptyPath, db }), "", 0);
+    const nothingExpected = try std.fmt.allocPrint(allocator, "\nRemoving duplicate assets:\n  Input file: {s}\n  Database: {s}\n\nNo duplicate assets to remove.\n\n", .{ emptyPath, db });
+    defer allocator.free(nothingExpected);
+    try expectResult(nothing, nothingExpected, "", 0);
 
     const sortIndexes = try runZig(allocator, environment, &.{ "debug", "build-sort-index", "--db", db, "--yes" });
-    try expectResult(sortIndexes, try std.fmt.allocPrint(allocator, "\n🔨 Rebuilding Sort Indexes\n  Database: {s}\n\nFound 2 existing sort indexes:\n  - hash (asc)\n  - photoDate (desc)\n\nDeleted 2 sort indexes.\n\nRebuilding sort indexes...\n\n✅ Sort indexes rebuilt successfully.\n\nRebuilt indexes:\n  - hash (asc, string)\n  - photoDate (desc, date)\n\n", .{db}), "", 0);
+    const sortIndexesExpected = try std.fmt.allocPrint(allocator, "\n🔨 Rebuilding Sort Indexes\n  Database: {s}\n\nFound 2 existing sort indexes:\n  - hash (asc)\n  - photoDate (desc)\n\nDeleted 2 sort indexes.\n\nRebuilding sort indexes...\n\n✅ Sort indexes rebuilt successfully.\n\nRebuilt indexes:\n  - hash (asc, string)\n  - photoDate (desc, date)\n\n", .{db});
+    defer allocator.free(sortIndexesExpected);
+    try expectResult(sortIndexes, sortIndexesExpected, "", 0);
 }
 
 test "debug find-collisions writes an absolute --output path" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const root = try setup(allocator, "cmd-debug-collisions-output");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const outputPath = try std.Io.Dir.cwd().realPathFileAlloc(io, root, allocator);
+    defer allocator.free(outputPath);
     const absoluteOutput = try node_path.join(allocator, &.{ outputPath, "out.json" });
+    defer allocator.free(absoluteOutput);
 
     const result = try runZig(allocator, environment, &.{ "debug", "find-collisions", "--db", db, "--yes", "--output", absoluteOutput });
-    try expectResult(result, try std.fmt.allocPrint(allocator, "\nFinding hash collisions in database:\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 0\nTotal asset IDs in collisions: 0\nOutput file: {s}\n\n", .{ db, absoluteOutput }), "", 0);
-    try std.testing.expectEqualStrings("{}", try std.Io.Dir.cwd().readFileAlloc(io, absoluteOutput, allocator, .unlimited));
+    const resultExpected = try std.fmt.allocPrint(allocator, "\nFinding hash collisions in database:\n  Database: {s}\n\n\n📊 Summary\nTotal collisions: 0\nTotal asset IDs in collisions: 0\nOutput file: {s}\n\n", .{ db, absoluteOutput });
+    defer allocator.free(resultExpected);
+    try expectResult(result, resultExpected, "", 0);
+    const outputContents = try std.Io.Dir.cwd().readFileAlloc(io, absoluteOutput, allocator, .unlimited);
+    defer allocator.free(outputContents);
+    try std.testing.expectEqualStrings("{}", outputContents);
 }
 
 test "debug find-duplicates reports an input file it cannot read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const root = try setup(allocator, "cmd-debug-duplicates-missing");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const inputPath = try node_path.join(allocator, &.{ db, "collisions.json" });
+    defer allocator.free(inputPath);
 
     const missing = try runZig(allocator, environment, &.{ "debug", "find-duplicates", "--db", db, "--yes" });
+    defer missing.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), missing.exitCode);
     try std.testing.expectEqualStrings("", missing.stderr);
-    try std.testing.expectEqualStrings(
-        try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: ENOENT: no such file or directory, open '{s}'\nTemporary files retained for inspection: <session dir>\n", .{ inputPath, inputPath }),
-        try maskRetainedSessionDir(allocator, missing.stdout),
-    );
+    const missingStderr = try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: ENOENT: no such file or directory, open '{s}'\nTemporary files retained for inspection: <session dir>\n", .{ inputPath, inputPath });
+    defer allocator.free(missingStderr);
+    const missingStdout = try maskRetainedSessionDir(allocator, missing.stdout);
+    defer allocator.free(missingStdout);
+    try std.testing.expectEqualStrings(missingStderr, missingStdout);
 
     // The Zig CLI names the error of the JSON parser.
     const badPath = try node_path.join(allocator, &.{ db, "bad.json" });
+    defer allocator.free(badPath);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = badPath,
         .data = "not json\n",
     });
     const malformed = try runZig(allocator, environment, &.{ "debug", "remove-duplicates", "--db", db, "--yes", "-i", "bad.json" });
+    defer malformed.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), malformed.exitCode);
-    try std.testing.expectEqualStrings(
-        try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: JSON Parse error: SyntaxError\nTemporary files retained for inspection: <session dir>\n", .{badPath}),
-        try maskRetainedSessionDir(allocator, malformed.stdout),
-    );
+    const malformedStderr = try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: JSON Parse error: SyntaxError\nTemporary files retained for inspection: <session dir>\n", .{badPath});
+    defer allocator.free(malformedStderr);
+    const malformedStdout = try maskRetainedSessionDir(allocator, malformed.stdout);
+    defer allocator.free(malformedStdout);
+    try std.testing.expectEqualStrings(malformedStderr, malformedStdout);
 }
 
 //
@@ -3322,20 +3784,27 @@ const hash_cache_test_hash = "00112233445566778899aabbccddeeff001122334455667788
 const bug_report_hint = "\nIf you believe this behaviour is a bug, please report it with the following command:\n   psi bug\n";
 
 test "hash-cache tools record, read back and remove entries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash-cache-tools");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try hashCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // `hash-cache dir` prints the hash cache directory of the database: <cache>/<16 hex digits
     // of the database path's hash>/hash-cache.
     const dirResult = try runZig(allocator, environment, &.{ "hash-cache", "dir", "--db", db });
-    const cachePrefix = try std.mem.concat(allocator, u8, &.{ try std.fs.path.join(allocator, &.{ root, "cache" }), &.{std.fs.path.sep} });
+    defer dirResult.deinit(allocator);
+    const cacheDir = try std.fs.path.join(allocator, &.{ root, "cache" });
+    defer allocator.free(cacheDir);
+    const cachePrefix = try std.mem.concat(allocator, u8, &.{ cacheDir, &.{std.fs.path.sep} });
+    defer allocator.free(cachePrefix);
     try std.testing.expect(std.mem.startsWith(u8, dirResult.stdout, cachePrefix));
-    try std.testing.expect(std.mem.endsWith(u8, dirResult.stdout, try std.fmt.allocPrint(allocator, "{c}hash-cache\n", .{std.fs.path.sep})));
+    const hashCacheSuffix = try std.fmt.allocPrint(allocator, "{c}hash-cache\n", .{std.fs.path.sep});
+    defer allocator.free(hashCacheSuffix);
+    try std.testing.expect(std.mem.endsWith(u8, dirResult.stdout, hashCacheSuffix));
     try std.testing.expectEqual(cachePrefix.len + 16 + "/hash-cache\n".len, dirResult.stdout.len);
     try std.testing.expectEqualStrings("", dirResult.stderr);
     try std.testing.expectEqual(@as(u8, 0), dirResult.exitCode);
@@ -3366,13 +3835,14 @@ test "hash-cache tools record, read back and remove entries" {
 }
 
 test "hash-cache set fails for a hash or length the cache cannot hold" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash-cache-set-errors");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try hashCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // Buffer.from(hash, 'hex') stops at the first pair that is not hex, so this hash has no bytes.
     const badHash = try runZig(allocator, environment, &.{ "hash-cache", "set", "a.jpg", "zz" ++ hash_cache_test_hash, "1", "--db", db });
@@ -3390,13 +3860,14 @@ test "hash-cache set fails for a hash or length the cache cannot hold" {
 }
 
 test "hash-cache hash-file and add hash a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash-cache-add");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try hashCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
 
     // The SHA-256 hash of test/test.png. The CLI runs in apps/cli-zig.
     const pngHash = "3d9d6f073e60a13e6706bec322b47615f76b594b17bd64495614996b995908d9";
@@ -3411,7 +3882,9 @@ test "hash-cache hash-file and add hash a file" {
     // Reading a missing file fails with the path resolved against the cwd, and with no stack,
     // so the error shows its message alone.
     const missingPath = try std.fs.path.join(allocator, &.{ root, "missing.png" });
+    defer allocator.free(missingPath);
     const expectedError = try std.fmt.allocPrint(allocator, "An unknown error occurred\nENOENT: no such file or directory, open '{s}'\n", .{missingPath});
+    defer allocator.free(expectedError);
     try expectResult(try runZig(allocator, environment, &.{ "hash-cache", "hash-file", missingPath }), bug_report_hint, expectedError, 1);
     try expectResult(try runZig(allocator, environment, &.{ "hash-cache", "add", missingPath, "--db", db }), bug_report_hint, expectedError, 1);
     try expectResult(try runZig(allocator, environment, &.{ "hash-cache", "count", "--db", db }), "1\n", "", 0);
@@ -3419,6 +3892,7 @@ test "hash-cache hash-file and add hash a file" {
     // A file modified half a millisecond past -1001ms: its modification time is truncated towards zero to
     // -1000 whole milliseconds, which the hash cache refuses.
     const oldPath = try std.fs.path.join(allocator, &.{ root, "old.png" });
+    defer allocator.free(oldPath);
     try std.Io.Dir.cwd().copyFile("../../test/test.png", std.Io.Dir.cwd(), oldPath, std.testing.io, .{});
     const oldFile = try std.Io.Dir.cwd().openFile(std.testing.io, oldPath, .{ .mode = .write_only });
     const oldTime: std.Io.Timestamp = .{ .nanoseconds = -1000500000 };
@@ -3432,14 +3906,16 @@ test "hash-cache hash-file and add hash a file" {
 }
 
 test "hash-cache show and clear display and clear a database's hash cache" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try setup(allocator, "cmd-hash-cache-show");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try hashCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const dirResult = try runZig(allocator, environment, &.{ "hash-cache", "dir", "--db", db });
+    defer dirResult.deinit(allocator);
     const location = dirResult.stdout[0 .. dirResult.stdout.len - 1];
 
     const empty = try runZig(allocator, environment, &.{ "hash-cache", "show", "--db", db, "--yes" });
@@ -3477,10 +3953,13 @@ test "hash-cache show and clear display and clear a database's hash cache" {
         \\
         \\
     , .{ db, location, hash_cache_test_hash, hash_cache_test_hash });
+    defer allocator.free(expectedShown);
     try expectResult(shown, expectedShown, "", 0);
 
     const cleared = try runZig(allocator, environment, &.{ "hash-cache", "clear", "--db", db, "--yes" });
-    try expectResult(cleared, try std.fmt.allocPrint(allocator, "✓ Cleared hash cache at: {s}\n", .{location}), "", 0);
+    const clearedExpected = try std.fmt.allocPrint(allocator, "✓ Cleared hash cache at: {s}\n", .{location});
+    defer allocator.free(clearedExpected);
+    try expectResult(cleared, clearedExpected, "", 0);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(std.testing.io, location, .{}));
 
     const clearedAgain = try runZig(allocator, environment, &.{ "hash-cache", "clear", "--db", db, "--yes" });
@@ -3488,12 +3967,12 @@ test "hash-cache show and clear display and clear a database's hash cache" {
 }
 
 test "hash-cache commands without --db fail" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-hash-cache-no-db");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try hashCacheEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // Commander's missing mandatory option error is not one main() exits quietly for, so it is rethrown and
     // reported as the CommanderError it is.
@@ -3530,14 +4009,19 @@ const dbs_seed_config =
 //
 fn setupDbs(allocator: std.mem.Allocator, root: []const u8, vaultJson: []const u8) !*std.process.Environ.Map {
     const environment = try helpers.cliEnvironment(allocator, root);
+    const configPath = try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" });
+    defer allocator.free(configPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" }),
+        .sub_path = configPath,
         .data = dbs_seed_config,
     });
     const vaultDir = try std.fs.path.join(allocator, &.{ root, "vault" });
+    defer allocator.free(vaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, vaultDir);
+    const vaultPath = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" });
+    defer allocator.free(vaultPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" }),
+        .sub_path = vaultPath,
         .data = vaultJson,
     });
     return environment;
@@ -3555,7 +4039,9 @@ const dbs_seed_vault =
 // Reads databases.toml from a test root.
 //
 fn readDatabasesToml(allocator: std.mem.Allocator, root: []const u8) ![]const u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" }), allocator, .unlimited);
+    const path = try std.fs.path.join(allocator, &.{ root, "config", "databases.toml" });
+    defer allocator.free(path);
+    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .unlimited);
 }
 
 //
@@ -3569,12 +4055,12 @@ const dbs_list_rule = "\u{2500}" ** 70;
 const dbs_view_rule = "\u{2500}" ** 50;
 
 test "dbs list, view, remove and clear print the reports" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupDbs(allocator, root, dbs_seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "list" }), "\nName                      Path\n" ++ dbs_list_rule ++ "\nphotos                    /data/photos\nmy-db                     s3:bucket/db\n\n", "", 0);
 
@@ -3604,7 +4090,9 @@ test "dbs list, view, remove and clear print the reports" {
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "view", "--yes", "--path", "/nope" }), "", "\u{2717} No database matching the given name or path was found.\n", 1);
 
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "remove", "--yes", "--name", "photos" }), "\n\u{2713} Database \"photos\" removed from list.\n", "", 0);
-    try std.testing.expectEqualStrings("[[databases]]\nname = \"my-db\"\ndescription = \"\"\npath = \"s3:bucket/db\"\n", try readDatabasesToml(allocator, root));
+    const databasesToml = try readDatabasesToml(allocator, root);
+    defer allocator.free(databasesToml);
+    try std.testing.expectEqualStrings("[[databases]]\nname = \"my-db\"\ndescription = \"\"\npath = \"s3:bucket/db\"\n", databasesToml);
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "remove", "--yes", "--path", "s3:bucket/db" }), "\n\u{2713} Database \"my-db\" removed from list.\n", "", 0);
 
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "ls" }), "No databases configured.\nUse \"psi dbs add\" to add a database.\n", "", 0);
@@ -3613,27 +4101,29 @@ test "dbs list, view, remove and clear print the reports" {
 }
 
 test "dbs clear removes every database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs-clear");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupDbs(allocator, root, dbs_seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "clear", "--yes" }), "\n\u{2713} Removed 2 database(s) from the list.\n", "", 0);
-    try std.testing.expectEqualStrings("databases = []\n", try readDatabasesToml(allocator, root));
+    const databasesToml = try readDatabasesToml(allocator, root);
+    defer allocator.free(databasesToml);
+    try std.testing.expectEqualStrings("databases = []\n", databasesToml);
 }
 
 // The "logs Did you mean hint when name lookup fails and suggestions
 // exist" cases of dbs view, edit, remove and send, "does not look for similar database names when no name is
 // given" and "shows no hint when no similar names exist".
 test "dbs view, edit, remove and send suggest similar names for a missing database" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs-similar");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupDbs(allocator, root, dbs_seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
     const hint = "Did you mean:\n  \u{2022} my-db\n";
     const notMatched = "\u{2717} No database matching the given name or path was found.\n";
 
@@ -3641,6 +4131,7 @@ test "dbs view, edit, remove and send suggest similar names for a missing databa
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "edit", "--yes", "--name", "my-ddb" }), hint, "\u{2717} No database named \"my-ddb\" found.\n", 1);
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "remove", "--yes", "--name", "my-ddb" }), hint, notMatched, 1);
     const sendResult = try runZig(allocator, environment, &.{ "dbs", "send", "--yes", "--name", "my-ddb" });
+    defer sendResult.deinit(allocator);
     try std.testing.expect(std.mem.endsWith(u8, sendResult.stdout, "   This does not work over the internet.                              \n" ++ (" " ** 70) ++ "\n" ++ hint));
     try std.testing.expectEqualStrings(notMatched, sendResult.stderr);
     try std.testing.expectEqual(@as(u8, 1), sendResult.exitCode);
@@ -3657,12 +4148,12 @@ test "dbs view, edit, remove and send suggest similar names for a missing databa
 // "looks for similar key names and logs hint when encryption key is not
 // in vault" (dbs add and dbs edit) and "looks for similar secret names and logs hint when s3 credential is not in vault".
 test "dbs add and edit reject secrets missing from the vault with a hint" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs-missing-secret");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupDbs(allocator, root, dbs_seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "add", "--yes", "--name", "newdb", "--path", "/some/path", "--encryption-key", "my-kye" }), "Did you mean:\n  \u{2022} my-key\n", "\u{2717} Encryption key \"my-kye\" not found in vault.\n", 1);
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "add", "--yes", "--name", "newdb", "--path", "/some/path", "--s3-cred", "s3b" }), "Did you mean:\n  \u{2022} s3a\n", "\u{2717} S3 credential \"s3b\" not found in vault.\n", 1);
@@ -3670,20 +4161,25 @@ test "dbs add and edit reject secrets missing from the vault with a hint" {
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "edit", "--yes", "--name", "my-db", "--encryption-key", "my-kye" }), "Did you mean:\n  \u{2022} my-key\n", "\u{2717} Encryption key \"my-kye\" not found in vault.\n", 1);
 
     // Nothing was written.
-    try std.testing.expectEqualStrings(dbs_seed_config, try readDatabasesToml(allocator, root));
+    const databasesToml = try readDatabasesToml(allocator, root);
+    defer allocator.free(databasesToml);
+    try std.testing.expectEqualStrings(dbs_seed_config, databasesToml);
 }
 
 test "dbs add and edit store databases" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs-add");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const vaultDir = try std.fs.path.join(allocator, &.{ root, "vault" });
+    defer allocator.free(vaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, vaultDir);
+    const vaultPath = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" });
+    defer allocator.free(vaultPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ vaultDir, "vault.json" }),
+        .sub_path = vaultPath,
         .data = dbs_seed_vault,
     });
 
@@ -3694,6 +4190,8 @@ test "dbs add and edit store databases" {
     try expectResult(try runZig(allocator, environment, &.{ "dbs", "edit", "--yes", "--name", "my-db", "--new-name", " renamed ", "--description", "Changed", "--geocoding-key", "geo" }), "\u{2713} Database \"renamed\" updated.\n", "", 0);
 
     // What is written for the same commands.
+    const databasesToml = try readDatabasesToml(allocator, root);
+    defer allocator.free(databasesToml);
     try std.testing.expectEqualStrings(
         \\[[databases]]
         \\name = "photos"
@@ -3709,7 +4207,7 @@ test "dbs add and edit store databases" {
         \\path = "s3:bucket/db"
         \\geocoding_key = "geo"
         \\
-    , try readDatabasesToml(allocator, root));
+    , databasesToml);
 
     // A rename onto another entry's name is refused by the storage layer, which throws.
     // The stack of the error is not printed, because Zig errors do not have one.
@@ -3717,35 +4215,41 @@ test "dbs add and edit store databases" {
 }
 
 test "dbs remove asks before removing and dbs view picks from a list" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-dbs-interactive");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try setupDbs(allocator, root, dbs_seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const viewResult = try runZigWithInput(allocator, environment, &.{ "-q", "dbs", "view" }, "\r");
+    defer viewResult.deinit(allocator);
     try std.testing.expectEqualStrings("\x1b[?25l \n\u{25c6}  Select a database to view:\n   \u{25cf} photos (/data/photos)\n   \u{25cb} my-db (s3:bucket/db)\n \n\x1b[999D\x1b[5A\x1b[1B\x1b[J\u{25c7}  Select a database to view:\n   photos (/data/photos)\n\x1b[?25h\nDatabase Entry\n" ++ dbs_view_rule ++ "\nName:        photos\nDescription: My photos\nPath:        /data/photos\nS3 Creds:    s3a\nEncryption:  my-key\nGeocoding:   geo\nOrigin:      s3:bucket:/x\n\n", viewResult.stdout);
     try std.testing.expectEqual(@as(u8, 0), viewResult.exitCode);
 
     const removeResult = try runZigWithInput(allocator, environment, &.{ "-q", "dbs", "remove", "--name", "photos" }, "y");
+    defer removeResult.deinit(allocator);
     try std.testing.expectEqualStrings("\x1b[?25l \n\u{25c6}  Remove database \"photos\" (/data/photos)? This does not delete the database files.\n   \u{25cb} Yes / \u{25cf} No\n \n\x1b[1A\n\x1b[?25h\x1b[999D\x1b[4A\x1b[1B\x1b[J\u{25c7}  Remove database \"photos\" (/data/photos)? This does not delete the database files.\n   Yes\n\n\u{2713} Database \"photos\" removed from list.\n", removeResult.stdout);
     try std.testing.expectEqual(@as(u8, 0), removeResult.exitCode);
-    try std.testing.expectEqualStrings("[[databases]]\nname = \"my-db\"\ndescription = \"\"\npath = \"s3:bucket/db\"\n", try readDatabasesToml(allocator, root));
+    const databasesToml = try readDatabasesToml(allocator, root);
+    defer allocator.free(databasesToml);
+    try std.testing.expectEqualStrings("[[databases]]\nname = \"my-db\"\ndescription = \"\"\npath = \"s3:bucket/db\"\n", databasesToml);
 }
 
 test "dbs send and receive transfer a database and its secrets over the local network" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const senderRoot = try helpers.makeTempDir(allocator, "cmd-dbs-sender");
+    defer allocator.free(senderRoot);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, senderRoot) catch {};
     const receiverRoot = try helpers.makeTempDir(allocator, "cmd-dbs-receiver");
+    defer allocator.free(receiverRoot);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, receiverRoot) catch {};
 
     // The encryption key is shared with its public key, which the sender derives from it, so it must be a real one.
-    const privateKeyPem = (try encryption.node_crypto.generateKeyPairSync(allocator, std.testing.io, 2048)).privateKey;
-    const senderEnvironment = try setupDbs(allocator, senderRoot, try utils.json.stringify(allocator, .{
+    const keyPair = try encryption.node_crypto.generateKeyPairSync(allocator, std.testing.io, 2048);
+    defer keyPair.deinit(allocator);
+    const privateKeyPem = keyPair.privateKey;
+    const senderVaultJson = try utils.json.stringify(allocator, .{
         .s3a = .{
             .name = "s3a",
             .type = "s3-credentials",
@@ -3761,16 +4265,23 @@ test "dbs send and receive transfer a database and its secrets over the local ne
             .type = "api-key",
             .value = "geo-value",
         },
-    }));
+    });
+    defer allocator.free(senderVaultJson);
+    const senderEnvironment = try setupDbs(allocator, senderRoot, senderVaultJson);
+    defer helpers.freeEnvironment(allocator, senderEnvironment);
 
     // The receiver already holds a secret named geo, which is reused rather than overwritten.
     const receiverEnvironment = try helpers.cliEnvironment(allocator, receiverRoot);
+    defer helpers.freeEnvironment(allocator, receiverEnvironment);
     // The sender and the receiver find each other on the discovery port, so both use the sender's.
     try receiverEnvironment.put("PHOTOSPHERE_LAN_SHARE_PORT", senderEnvironment.get("PHOTOSPHERE_LAN_SHARE_PORT").?);
     const receiverVaultDir = try std.fs.path.join(allocator, &.{ receiverRoot, "vault" });
+    defer allocator.free(receiverVaultDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, receiverVaultDir);
+    const receiverVaultPath = try std.fs.path.join(allocator, &.{ receiverVaultDir, "vault.json" });
+    defer allocator.free(receiverVaultPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fs.path.join(allocator, &.{ receiverVaultDir, "vault.json" }),
+        .sub_path = receiverVaultPath,
         .data = "{\"geo\":{\"name\":\"geo\",\"type\":\"api-key\",\"value\":\"receiver-geo\"}}",
     });
 
@@ -3779,8 +4290,10 @@ test "dbs send and receive transfer a database and its secrets over the local ne
     var randomBytes: [4]u8 = undefined;
     std.testing.io.random(&randomBytes);
     const code = try std.fmt.allocPrint(allocator, "{d}", .{1000 + std.mem.readInt(u32, &randomBytes, .little) % 9000});
+    defer allocator.free(code);
 
     const receiverOutput = try std.fs.path.join(allocator, &.{ receiverRoot, "receiver.txt" });
+    defer allocator.free(receiverOutput);
     const receiverThread = try std.Thread.spawn(.{}, runReceiver, .{ receiverEnvironment, "dbs", code, receiverOutput });
     const sendResult = try runZig(allocator, senderEnvironment, &.{ "dbs", "send", "--yes", "--name", "photos", "--code", code });
     receiverThread.join();
@@ -3818,6 +4331,7 @@ test "dbs send and receive transfer a database and its secrets over the local ne
         \\✓ Database sent successfully!
         \\
     , .{code});
+    defer allocator.free(sendExpected);
     try expectResult(sendResult, sendExpected, "", 0);
 
     const receiveExpected =
@@ -3852,8 +4366,12 @@ test "dbs send and receive transfer a database and its secrets over the local ne
         \\✓ Database "photos" imported successfully!
         \\exit 0
     ;
-    try std.testing.expectEqualStrings(receiveExpected, try std.Io.Dir.cwd().readFileAlloc(std.testing.io, receiverOutput, allocator, .unlimited));
+    const receiveOutput = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, receiverOutput, allocator, .unlimited);
+    defer allocator.free(receiveOutput);
+    try std.testing.expectEqualStrings(receiveExpected, receiveOutput);
 
+    const databasesToml = try readDatabasesToml(allocator, receiverRoot);
+    defer allocator.free(databasesToml);
     try std.testing.expectEqualStrings(
         \\[[databases]]
         \\name = "photos"
@@ -3864,18 +4382,22 @@ test "dbs send and receive transfer a database and its secrets over the local ne
         \\encryption_key = "my-key"
         \\geocoding_key = "geo"
         \\
-    , try readDatabasesToml(allocator, receiverRoot));
+    , databasesToml);
     try expectResult(try runZig(allocator, receiverEnvironment, &.{ "secrets", "view", "--yes", "--name", "s3a", "--raw" }), "{\"region\":\"us-east-1\",\"accessKeyId\":\"AK\",\"secretAccessKey\":\"SK\"}", "", 0);
     try expectResult(try runZig(allocator, receiverEnvironment, &.{ "secrets", "view", "--yes", "--name", "my-key", "--raw" }), privateKeyPem, "", 0);
     try expectResult(try runZig(allocator, receiverEnvironment, &.{ "secrets", "view", "--yes", "--name", "geo", "--raw" }), "receiver-geo", "", 0);
 
     // A second share of the same database meets the entry the first one made, which --yes refuses to overwrite.
     const secondCode = try std.fmt.allocPrint(allocator, "{d}", .{1000 + (std.mem.readInt(u32, &randomBytes, .little) + 1) % 9000});
+    defer allocator.free(secondCode);
     const secondOutput = try std.fmt.allocPrint(allocator, "{s}/receiver-2.txt", .{receiverRoot});
+    defer allocator.free(secondOutput);
     const secondThread = try std.Thread.spawn(.{}, runReceiver, .{ receiverEnvironment, "dbs", secondCode, secondOutput });
-    _ = try runZig(allocator, senderEnvironment, &.{ "dbs", "send", "--yes", "--name", "photos", "--code", secondCode });
+    const secondSendResult = try runZig(allocator, senderEnvironment, &.{ "dbs", "send", "--yes", "--name", "photos", "--code", secondCode });
+    defer secondSendResult.deinit(allocator);
     secondThread.join();
     const secondReceive = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, secondOutput, allocator, .unlimited);
+    defer allocator.free(secondReceive);
     try std.testing.expect(std.mem.endsWith(u8, secondReceive, "\u{2717} A database named \"photos\" already exists (/data/photos). Use a different name or remove the existing entry first.\nexit 1"));
 }
 
@@ -3889,16 +4411,18 @@ const news_header = "\n📋 Photosphere News\n\nRunning version: vdev\n\n";
 // Writes the news feed the CLI test environment reads (<root>/news.yaml).
 //
 fn writeNewsFeed(allocator: std.mem.Allocator, root: []const u8, feed: []const u8) !void {
-    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = try std.fs.path.join(allocator, &.{ root, "news.yaml" }), .data = feed });
+    const feedPath = try std.fs.path.join(allocator, &.{ root, "news.yaml" });
+    defer allocator.free(feedPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = feedPath, .data = feed });
 }
 
 test "news prints the whole feed, newest first, marking the new items" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-news");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // The test environment's feed is empty.
     try expectResult(try runZig(allocator, environment, &.{"news"}), news_header ++ "No news items available.\n", "", 0);
@@ -3951,9 +4475,13 @@ test "news prints the whole feed, newest first, marking the new items" {
         \\     Docs: https://example.com/docs
         \\
     , "", 0);
-    const state = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" }), allocator, .unlimited);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, state, .{});
-    const shown_ids = parsed.object.get("news").?.object.get("shown_news_ids").?.array.items;
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    const state = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, statePath, allocator, .unlimited);
+    defer allocator.free(state);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, state, .{});
+    defer parsed.deinit();
+    const shown_ids = parsed.value.object.get("news").?.object.get("shown_news_ids").?.array.items;
     try std.testing.expectEqual(@as(usize, 3), shown_ids.len);
     try std.testing.expectEqualStrings("first", shown_ids[0].string);
     try std.testing.expectEqualStrings("second", shown_ids[1].string);
@@ -4006,12 +4534,16 @@ const opener_script =
 //
 fn bugEnvironment(allocator: std.mem.Allocator, root: []const u8, withOpener: bool) !*std.process.Environ.Map {
     const environment = try helpers.cliEnvironment(allocator, root);
-    _ = try usePathOfEmptyDirectory(allocator, environment, root);
+    const binDir = try usePathOfEmptyDirectory(allocator, environment, root);
+    defer allocator.free(binDir);
     if (builtin.os.tag == .windows) {
-        try environment.put("SystemRoot", try std.fs.path.join(allocator, &.{ root, "windows" }));
+        const systemRoot = try std.fs.path.join(allocator, &.{ root, "windows" });
+        defer allocator.free(systemRoot);
+        try environment.put("SystemRoot", systemRoot);
     }
     if (withOpener or builtin.os.tag == .windows) {
         const path = try openerPath(allocator, environment);
+        defer allocator.free(path);
         try std.Io.Dir.cwd().createDirPath(std.testing.io, std.fs.path.dirname(path).?);
         if (builtin.os.tag == .windows) {
             try std.Io.Dir.cwd().copyFile(helpers.opener_recorder_path, std.Io.Dir.cwd(), path, std.testing.io, .{});
@@ -4031,7 +4563,10 @@ fn bugEnvironment(allocator: std.mem.Allocator, root: []const u8, withOpener: bo
 //
 fn expectOpened(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, url: []const u8) !void {
     const io = std.testing.io;
-    const recordPath = try std.fmt.allocPrint(allocator, "{s}.opened.txt", .{try openerPath(allocator, environment)});
+    const opener = try openerPath(allocator, environment);
+    defer allocator.free(opener);
+    const recordPath = try std.fmt.allocPrint(allocator, "{s}.opened.txt", .{opener});
+    defer allocator.free(recordPath);
 
     // TODO: on Windows the opener is killed when psi exits, because `psi bug` exits straight
     // after starting PowerShell without `detached` (see startAttachedToThisProcess in open.zig). Whether it recorded
@@ -4044,8 +4579,12 @@ fn expectOpened(allocator: std.mem.Allocator, environment: *const std.process.En
             }
             return err;
         };
+        defer allocator.free(recordedBeforeExit);
         const expectedWindowsCommand = try cli.open.openCommand(allocator, url);
-        try std.testing.expectEqualStrings(try std.mem.join(allocator, "\n", expectedWindowsCommand.cliArguments), recordedBeforeExit);
+        defer cli.open.freeOpenCommand(allocator, expectedWindowsCommand);
+        const expectedWindowsText = try std.mem.join(allocator, "\n", expectedWindowsCommand.cliArguments);
+        defer allocator.free(expectedWindowsText);
+        try std.testing.expectEqualStrings(expectedWindowsText, recordedBeforeExit);
         try std.Io.Dir.cwd().deleteFile(io, recordPath);
         return;
     }
@@ -4063,7 +4602,11 @@ fn expectOpened(allocator: std.mem.Allocator, environment: *const std.process.En
         try io.sleep(.fromMilliseconds(10), .awake);
     };
     const expectedCommand = try cli.open.openCommand(allocator, url);
-    try std.testing.expectEqualStrings(try std.mem.join(allocator, "\n", expectedCommand.cliArguments), recorded);
+    defer cli.open.freeOpenCommand(allocator, expectedCommand);
+    defer allocator.free(recorded);
+    const expectedText = try std.mem.join(allocator, "\n", expectedCommand.cliArguments);
+    defer allocator.free(expectedText);
+    try std.testing.expectEqualStrings(expectedText, recorded);
     try std.Io.Dir.cwd().deleteFile(io, recordPath);
 }
 
@@ -4073,11 +4616,14 @@ fn expectOpened(allocator: std.mem.Allocator, environment: *const std.process.En
 //
 fn bugSummary(allocator: std.mem.Allocator, title: []const u8, logFile: []const u8) ![]const u8 {
     const toolVersions = try builtInToolVersions(utils.mute_log.MuteLog.init(), allocator);
+    defer toolVersions.deinit(allocator);
+    const osRelease = try cli.file_logger.osRelease(allocator);
+    defer allocator.free(osRelease);
     return std.fmt.allocPrint(allocator, "Title: {s}\nPhotosphere Version: dev\nSystem: {s} {s} ({s})\nTools: ImageMagick v{s}, ffmpeg v{s}, ffprobe v{s}\nLog File: {s}", .{
         title,
         cli.file_logger.osPlatform(),
         cli.file_logger.osArch(),
-        try cli.file_logger.osRelease(allocator),
+        osRelease,
         toolVersions.magick,
         toolVersions.ffmpeg,
         toolVersions.ffprobe,
@@ -4091,6 +4637,9 @@ fn bugSummary(allocator: std.mem.Allocator, title: []const u8, logFile: []const 
 //
 fn bugUrl(log: ILog, allocator: std.mem.Allocator, title: []const u8, details: []const u8, logHeader: []const u8, logFile: []const u8) ![]const u8 {
     const toolVersions = try builtInToolVersions(log, allocator);
+    defer toolVersions.deinit(allocator);
+    const osRelease = try cli.file_logger.osRelease(allocator);
+    defer allocator.free(osRelease);
     const body = try std.fmt.allocPrint(allocator, "{s}\n\n## System Information\n- Photosphere Version: dev\n- Platform: {s} {s}\n- OS Release: {s}\n- Node.js Version: {s}\n\n" ++
         "## Tool Versions\n- ImageMagick: ImageMagick v{s}\n- FFmpeg: ffmpeg v{s}\n- FFprobe: ffprobe v{s}\n\n" ++
         "## Log Header\n```\n{s}\n```\n\n## Log File\nPlease attach the full log file located at:\n`{s}`\n\n" ++
@@ -4099,7 +4648,7 @@ fn bugUrl(log: ILog, allocator: std.mem.Allocator, title: []const u8, details: [
         details,
         cli.file_logger.osPlatform(),
         cli.file_logger.osArch(),
-        try cli.file_logger.osRelease(allocator),
+        osRelease,
         cli.file_logger.processVersion(),
         toolVersions.magick,
         toolVersions.ffmpeg,
@@ -4107,6 +4656,7 @@ fn bugUrl(log: ILog, allocator: std.mem.Allocator, title: []const u8, details: [
         logHeader,
         logFile,
     });
+    defer allocator.free(body);
     return cli.bug.createGitHubIssueUrl(allocator, title, body);
 }
 
@@ -4133,57 +4683,77 @@ const bug_header = "\n🐛 Photosphere Bug Report\n\n\n";
 
 test "bug --yes reports the bug" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-bug");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try bugEnvironment(allocator, root, true);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const summary = try bugSummary(allocator, "Bug Report", "None available");
+    defer allocator.free(summary);
     const outro = try bugOutro(allocator, summary);
+    defer allocator.free(outro);
     const url = try bugUrl(log, allocator, "Bug Report", bug_template_details, "No log file available", "No log file available");
+    defer allocator.free(url);
     const expected = try std.mem.concat(allocator, u8, &.{ bug_header, outro });
+    defer allocator.free(expected);
     try expectResult(try runZig(allocator, environment, &.{ "bug", "--yes" }), expected, "", 0);
     try expectOpened(allocator, environment,url);
 
     // --no-browser prints the URL of the report instead of opening it.
     const noBrowserOutro = try std.fmt.allocPrint(allocator, "✓ Bug report generated successfully!\n\n{s}\n\nGitHub Issue URL:\n{s}\n\nCopy and paste the URL above into your browser to create the issue.\n", .{ summary, url });
-    try expectResult(try runZig(allocator, environment, &.{ "bug", "-y", "--no-browser" }), try std.mem.concat(allocator, u8, &.{ bug_header, noBrowserOutro }), "", 0);
+    defer allocator.free(noBrowserOutro);
+    const noBrowserExpected = try std.mem.concat(allocator, u8, &.{ bug_header, noBrowserOutro });
+    defer allocator.free(noBrowserExpected);
+    try expectResult(try runZig(allocator, environment, &.{ "bug", "-y", "--no-browser" }), noBrowserExpected, "", 0);
 }
 
 test "bug --yes includes the header of the newest log file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-bug-log");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try bugEnvironment(allocator, root, true);
+    defer helpers.freeEnvironment(allocator, environment);
     const logsDir = try std.fs.path.join(allocator, &.{ root, "tmp", "photosphere", "logs" });
+    defer allocator.free(logsDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, logsDir);
     const logFile = try std.fs.path.join(allocator, &.{ logsDir, "psi-1.log" });
+    defer allocator.free(logFile);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = logFile, .data = "Header line\n--- Log Start ---\nbody line\n" });
 
+    const summary = try bugSummary(allocator, "Bug Report", logFile);
+    defer allocator.free(summary);
     const report = try std.fmt.allocPrint(allocator, "{s}\n\n📎 Log File Information:\nThe log file path is included in the bug report template.\nYou can attach it to the GitHub issue by dragging and dropping the file.", .{
-        try bugSummary(allocator, "Bug Report", logFile),
+        summary,
     });
-    const expected = try std.mem.concat(allocator, u8, &.{ bug_header, try bugOutro(allocator, report) });
+    defer allocator.free(report);
+    const outro = try bugOutro(allocator, report);
+    defer allocator.free(outro);
+    const expected = try std.mem.concat(allocator, u8, &.{ bug_header, outro });
+    defer allocator.free(expected);
     try expectResult(try runZig(allocator, environment, &.{ "bug", "--yes" }), expected, "", 0);
-    try expectOpened(allocator, environment,try bugUrl(log, allocator, "Bug Report", bug_template_details, "Header line\n--- Log Start ---", logFile));
+    const url = try bugUrl(log, allocator, "Bug Report", bug_template_details, "Header line\n--- Log Start ---", logFile);
+    defer allocator.free(url);
+    try expectOpened(allocator, environment,url);
 }
 
 test "bug --yes says the report was opened even when no opener can be started" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-bug-open");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try bugEnvironment(allocator, root, false);
+    defer helpers.freeEnvironment(allocator, environment);
 
+    const summary = try bugSummary(allocator, "Bug Report", "None available");
+    defer allocator.free(summary);
     const expected = try std.fmt.allocPrint(allocator, bug_header ++ "✓ Bug report opened in browser!\n\n{s}\n", .{
-        try bugSummary(allocator, "Bug Report", "None available"),
+        summary,
     });
+    defer allocator.free(expected);
     try expectResult(try runZig(allocator, environment, &.{ "bug", "--yes" }), expected, "", 0);
 }
 
@@ -4192,22 +4762,27 @@ test "bug --yes says the report was opened even when no opener can be started" {
 //
 fn runZigWithPrompts(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, args: []const []const u8, prompts: []const helpers.IPromptKeys) !helpers.CliResult {
     const terminalEnvironment = try allocator.create(std.process.Environ.Map);
+    defer allocator.destroy(terminalEnvironment);
     terminalEnvironment.* = try environment.clone(allocator);
+    defer terminalEnvironment.deinit();
     try terminalEnvironment.put("TERM", "xterm-256color");
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(allocator, try zigCliPath(allocator));
+    defer argv.deinit(allocator);
+    const program = try zigCliPath(allocator);
+    defer allocator.free(program);
+    try argv.append(allocator, program);
     try argv.appendSlice(allocator, args);
     return helpers.runWithPrompts(allocator, argv.items, prompts, terminalEnvironment);
 }
 
 test "bug asks for the details of the bug" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-bug-prompts");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try bugEnvironment(allocator, root, true);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // Each prompt is first answered with nothing, which the required ones reject, and the steps end with an empty
     // step. src/test/fixtures/bug-prompts.txt is what `psi bug` writes for these
@@ -4222,26 +4797,34 @@ test "bug asks for the details of the bug" {
         .{ .waitFor = "Actual behavior", .keys = "\rCrashes\r" },
     });
     const prompts = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "src/test/fixtures/bug-prompts.txt", allocator, .unlimited);
+    defer allocator.free(prompts);
     const details = "## Bug Description\nIt crashed\n\n## Steps to Reproduce\n1. Run psi add\n2. See error\n\n## Expected Behavior\nWorks\n\n## Actual Behavior\nCrashes";
-    const outro = try bugOutro(allocator, try bugSummary(allocator, "Crash on add", "None available"));
+    const summary = try bugSummary(allocator, "Crash on add", "None available");
+    defer allocator.free(summary);
+    const outro = try bugOutro(allocator, summary);
+    defer allocator.free(outro);
     const expected = try std.mem.concat(allocator, u8, &.{ prompts, "\n", outro });
+    defer allocator.free(expected);
     try expectResult(result, expected, "", 0);
-    try expectOpened(allocator, environment,try bugUrl(log, allocator, "Crash on add", details, "No log file available", "No log file available"));
+    const url = try bugUrl(log, allocator, "Crash on add", details, "No log file available", "No log file available");
+    defer allocator.free(url);
+    try expectOpened(allocator, environment,url);
 }
 
 test "bug is cancelled" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "cmd-bug-cancel");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try bugEnvironment(allocator, root, false);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // A title that is too long is rejected, then Ctrl+C cancels the report.
     const longTitle = "x" ** 101;
     const titleCancelled = try runZigWithPrompts(allocator, environment, &.{"bug"}, &.{
         .{ .waitFor = "Bug title", .keys = longTitle ++ "\r\x03" },
     });
+    defer titleCancelled.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, titleCancelled.stdout, "▲  Bug title (short summary):\n   " ++ longTitle ++ "█\n   Title should be under 100 characters\n") != null);
     try std.testing.expect(std.mem.endsWith(u8, titleCancelled.stdout, "■  Bug title (short summary):\n   " ++ longTitle ++ "\n \n\x1b[?25h\nBug report cancelled.\n"));
     try std.testing.expectEqualStrings("", titleCancelled.stderr);
@@ -4253,27 +4836,32 @@ test "bug is cancelled" {
         .{ .waitFor = "Bug description", .keys = "D\r" },
         .{ .waitFor = "Step 1:", .keys = "\x1b" },
     });
+    defer stepCancelled.deinit(allocator);
     try std.testing.expect(std.mem.endsWith(u8, stepCancelled.stdout, "■  Step 1:\n \n\x1b[?25h\nBug report cancelled.\n"));
     try std.testing.expectEqual(@as(u8, 0), stepCancelled.exitCode);
 }
 
 test "debug find-duplicates reports an input that is a directory with the message reading a directory gives" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const root = try setup(allocator, "cmd-debug-duplicates-directory");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
     const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
     const inputPath = try node_path.join(allocator, &.{ db, "input-dir" });
+    defer allocator.free(inputPath);
     try std.Io.Dir.cwd().createDirPath(io, inputPath);
 
     const result = try runZig(allocator, environment, &.{ "debug", "find-duplicates", "--db", db, "--yes", "--input", "input-dir" });
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try std.testing.expectEqualStrings("", result.stderr);
-    try std.testing.expectEqualStrings(
-        try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: EISDIR: illegal operation on a directory, read\nTemporary files retained for inspection: <session dir>\n", .{inputPath}),
-        try maskRetainedSessionDir(allocator, result.stdout),
-    );
+    const expectedStderr = try std.fmt.allocPrint(allocator, "Error: Failed to read input file {s}: EISDIR: illegal operation on a directory, read\nTemporary files retained for inspection: <session dir>\n", .{inputPath});
+    defer allocator.free(expectedStderr);
+    const maskedStdout = try maskRetainedSessionDir(allocator, result.stdout);
+    defer allocator.free(maskedStdout);
+    try std.testing.expectEqualStrings(expectedStderr, maskedStdout);
 }

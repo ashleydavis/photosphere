@@ -7,6 +7,7 @@ pub fn makeTempDir(allocator: std.mem.Allocator, io: std.Io, name: []const u8) !
     var randomBytes: [8]u8 = undefined;
     io.random(&randomBytes);
     const currentPath = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentPath);
     const tempDir = try std.fmt.allocPrint(allocator, "{s}/.zig-cache/tmp-tests/{s}-{s}", .{ currentPath, name, &std.fmt.bytesToHex(randomBytes, .lower) });
     const cwd = std.Io.Dir.cwd();
     cwd.deleteTree(io, tempDir) catch {};

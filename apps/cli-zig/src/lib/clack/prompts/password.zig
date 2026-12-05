@@ -45,26 +45,79 @@ const PasswordRender = struct {
         const self: *PasswordRender = @ptrCast(@alignCast(context));
         const passwordPrompt = prompt.kind.password;
         const allocator = prompt.allocator;
-        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ try color.gray(allocator, S_BAR()), try symbol(allocator, prompt.state), self.opts.message });
+        const symbolText = try symbol(allocator, prompt.state);
+        defer allocator.free(symbolText);
+        const titleBar = try color.gray(allocator, S_BAR());
+        defer allocator.free(titleBar);
+        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ titleBar, symbolText, self.opts.message });
+        defer allocator.free(title);
         const userInput = try passwordPrompt.userInputWithCursor(allocator);
+        defer allocator.free(userInput);
         const masked = try passwordPrompt.masked(allocator);
+        defer allocator.free(masked);
 
         switch (prompt.state) {
             .@"error" => {
-                const maskedText = if (masked.len > 0) try std.fmt.allocPrint(allocator, "  {s}", .{masked}) else "";
-                return try std.fmt.allocPrint(allocator, "{s}\n{s}{s}\n{s}  {s}\n", .{ utils.js_string.trim(title), try color.yellow(allocator, S_BAR()), maskedText, try color.yellow(allocator, S_BAR_END()), try color.yellow(allocator, prompt.@"error") });
+                var maskedText: []const u8 = "";
+                var maskedTextOwned = false;
+                if (masked.len > 0) {
+                    maskedText = try std.fmt.allocPrint(allocator, "  {s}", .{masked});
+                    maskedTextOwned = true;
+                }
+                defer if (maskedTextOwned) allocator.free(maskedText);
+                const bar = try color.yellow(allocator, S_BAR());
+                defer allocator.free(bar);
+                const barEnd = try color.yellow(allocator, S_BAR_END());
+                defer allocator.free(barEnd);
+                const errorText = try color.yellow(allocator, prompt.@"error");
+                defer allocator.free(errorText);
+                return try std.fmt.allocPrint(allocator, "{s}\n{s}{s}\n{s}  {s}\n", .{ utils.js_string.trim(title), bar, maskedText, barEnd, errorText });
             },
             .submit => {
-                const maskedText = if (masked.len > 0) try std.fmt.allocPrint(allocator, "  {s}", .{try color.dim(allocator, masked)}) else "";
-                return try std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ title, try color.gray(allocator, S_BAR()), maskedText });
+                var maskedText: []const u8 = "";
+                var maskedTextOwned = false;
+                if (masked.len > 0) {
+                    const dimmed = try color.dim(allocator, masked);
+                    defer allocator.free(dimmed);
+                    maskedText = try std.fmt.allocPrint(allocator, "  {s}", .{dimmed});
+                    maskedTextOwned = true;
+                }
+                defer if (maskedTextOwned) allocator.free(maskedText);
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                return try std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ title, bar, maskedText });
             },
             .cancel => {
-                const maskedText = if (masked.len > 0) try std.fmt.allocPrint(allocator, "  {s}", .{try color.strikethrough(allocator, try color.dim(allocator, masked))}) else "";
-                const trailer = if (masked.len > 0) try std.fmt.allocPrint(allocator, "\n{s}", .{try color.gray(allocator, S_BAR())}) else "";
-                return try std.fmt.allocPrint(allocator, "{s}{s}{s}{s}", .{ title, try color.gray(allocator, S_BAR()), maskedText, trailer });
+                var maskedText: []const u8 = "";
+                var maskedTextOwned = false;
+                if (masked.len > 0) {
+                    const dimmed = try color.dim(allocator, masked);
+                    defer allocator.free(dimmed);
+                    const struck = try color.strikethrough(allocator, dimmed);
+                    defer allocator.free(struck);
+                    maskedText = try std.fmt.allocPrint(allocator, "  {s}", .{struck});
+                    maskedTextOwned = true;
+                }
+                defer if (maskedTextOwned) allocator.free(maskedText);
+                var trailer: []const u8 = "";
+                var trailerOwned = false;
+                if (masked.len > 0) {
+                    const grayBar = try color.gray(allocator, S_BAR());
+                    defer allocator.free(grayBar);
+                    trailer = try std.fmt.allocPrint(allocator, "\n{s}", .{grayBar});
+                    trailerOwned = true;
+                }
+                defer if (trailerOwned) allocator.free(trailer);
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                return try std.fmt.allocPrint(allocator, "{s}{s}{s}{s}", .{ title, bar, maskedText, trailer });
             },
             else => {
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}\n", .{ title, try color.cyan(allocator, S_BAR()), userInput, try color.cyan(allocator, S_BAR_END()) });
+                const bar = try color.cyan(allocator, S_BAR());
+                defer allocator.free(bar);
+                const barEnd = try color.cyan(allocator, S_BAR_END());
+                defer allocator.free(barEnd);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}\n", .{ title, bar, userInput, barEnd });
             },
         }
     }
@@ -76,9 +129,14 @@ const PasswordRender = struct {
 pub fn password(allocator: std.mem.Allocator, io: std.Io, opts: PasswordOptions) !PromptResult(?[]const u8) {
     const renderState = try allocator.create(PasswordRender);
     renderState.* = .{ .opts = opts };
+    defer allocator.destroy(renderState);
     const input = common.resolveInput(io, opts.common);
     input.allocator = allocator;
     const passwordPrompt = try allocator.create(PasswordPrompt);
+    defer {
+        passwordPrompt.prompt.deinit();
+        allocator.destroy(passwordPrompt);
+    }
     passwordPrompt.init(allocator, .{
         .base = .{
             .render = .{ .context = renderState, .function = PasswordRender.render },
@@ -91,7 +149,7 @@ pub fn password(allocator: std.mem.Allocator, io: std.Io, opts: PasswordOptions)
     const outcome = try passwordPrompt.run();
     return switch (outcome) {
         // The value is undefined (null) when nothing was typed.
-        .submit => .{ .value = passwordPrompt.value },
+        .submit => .{ .value = if (passwordPrompt.value) |value| try allocator.dupe(u8, value) else null },
         .cancel => .cancel,
     };
 }

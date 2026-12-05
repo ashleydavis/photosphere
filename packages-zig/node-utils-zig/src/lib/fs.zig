@@ -312,7 +312,12 @@ pub fn remove(io: std.Io, targetPath: []const u8) !void {
 //
 pub fn outputFile(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, data: []const u8) !void {
     try ensureFileDir(io, filePath);
-    const tempPath = try std.mem.concat(allocator, u8, &.{ filePath, ".tmp-", try randomUUID(allocator, io) });
+
+    const uuid = try randomUUID(allocator, io);
+    defer allocator.free(uuid);
+    const tempPath = try std.mem.concat(allocator, u8, &.{ filePath, ".tmp-", uuid });
+    defer allocator.free(tempPath);
+
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = tempPath, .data = data });
     try renameIntoPlace(io, tempPath, filePath);
 }
@@ -323,9 +328,79 @@ pub fn outputFile(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8
 //
 pub fn readJson(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !std.json.Value {
     const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(data);
 
-    // JSON.parse keeps the last value of a repeated key.
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, data, .{ .duplicate_field_behavior = .use_last });
+    // JSON.parse keeps the last value of a repeated key. The parse allocates in an arena of its own, which std.json frees
+    // wholesale; the cloned value is copied into the allocator so the caller owns and frees all of it.
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, data, .{ .duplicate_field_behavior = .use_last });
+    defer parsed.deinit();
+    return try cloneJsonValue(allocator, parsed.value);
+}
+
+//
+// Copies a parsed JSON value into an allocator: its objects, arrays, keys and strings. Every string is copied, so
+// deinitJsonValue can free the copy, and the parsed value's own memory is freed by its owner.
+//
+fn cloneJsonValue(allocator: std.mem.Allocator, value: std.json.Value) !std.json.Value {
+    switch (value) {
+        .string => |text| return .{ .string = try allocator.dupe(u8, text) },
+        .number_string => |text| return .{ .number_string = try allocator.dupe(u8, text) },
+        .array => |array| {
+            var copied = std.json.Array.init(allocator);
+            errdefer {
+                var partial: std.json.Value = .{ .array = copied };
+                deinitJsonValue(allocator, &partial);
+            }
+            try copied.ensureTotalCapacity(array.items.len);
+            for (array.items) |item| {
+                copied.appendAssumeCapacity(try cloneJsonValue(allocator, item));
+            }
+            return .{ .array = copied };
+        },
+        .object => |object| {
+            var copied: std.json.ObjectMap = .empty;
+            errdefer {
+                var partial: std.json.Value = .{ .object = copied };
+                deinitJsonValue(allocator, &partial);
+            }
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                const key = try allocator.dupe(u8, entry.key_ptr.*);
+                errdefer allocator.free(key);
+                var item = try cloneJsonValue(allocator, entry.value_ptr.*);
+                errdefer deinitJsonValue(allocator, &item);
+                try copied.put(allocator, key, item);
+            }
+            return .{ .object = copied };
+        },
+        else => return value,
+    }
+}
+
+//
+// Frees a value parsed by readJson: its objects, arrays, strings and their keys. Call it only on a value readJson parsed,
+// which copies every string; a value built from string literals must not be freed, because its strings belong to the code
+// that wrote them.
+//
+pub fn deinitJsonValue(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .number_string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*item| {
+                deinitJsonValue(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.keys(), object.values()) |key, *item| {
+                allocator.free(key);
+                deinitJsonValue(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
 }
 
 //
@@ -333,6 +408,7 @@ pub fn readJson(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) 
 //
 pub fn readToml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !toml.TomlValue {
     const data = try std.Io.Dir.cwd().readFileAlloc(io, filePath, allocator, .unlimited);
+    defer allocator.free(data);
     return toml.parse(allocator, data);
 }
 
@@ -341,6 +417,7 @@ pub fn readToml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) 
 //
 pub fn writeToml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, object: toml.TomlValue) !void {
     const tomlString = try toml.stringify(allocator, object);
+    defer allocator.free(tomlString);
     try outputFile(allocator, io, filePath, tomlString);
 }
 
@@ -362,6 +439,7 @@ pub fn readYaml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) 
         }
         return err;
     };
+    defer allocator.free(data);
 
     const parsed = try yaml.load(allocator, data);
     if (parsed == .null) {
@@ -380,6 +458,7 @@ pub fn readYaml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) 
 //
 pub fn writeYaml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, object: std.json.Value) !void {
     const yamlString = try yaml.dump(allocator, object);
+    defer allocator.free(yamlString);
     try outputFile(allocator, io, filePath, yamlString);
 }
 
@@ -390,15 +469,29 @@ const YamlParse = struct {
     // The value an empty document parses to.
     fallback: std.json.Value,
 
+    // True when run returned a document it parsed and allocated; false when it returned the caller's fallback.
+    owned: bool = false,
+
     //
     // Parses the text (`yaml.load(raw)`), using the fallback for an empty document.
     //
-    pub fn run(self: *const YamlParse, allocator: std.mem.Allocator, raw: []const u8) !std.json.Value {
+    pub fn run(self: *YamlParse, allocator: std.mem.Allocator, raw: []const u8) !std.json.Value {
         const parsed = try yaml.load(allocator, raw);
         if (parsed == .null) {
+            self.owned = false;
             return self.fallback;
         }
+        self.owned = true;
         return parsed;
+    }
+
+    //
+    // Frees the value run parsed, and never the fallback, which the caller owns.
+    //
+    pub fn freeValue(self: *YamlParse, allocator: std.mem.Allocator, value: *std.json.Value) void {
+        if (self.owned) {
+            yaml.deinit(allocator, value);
+        }
     }
 };
 
@@ -424,7 +517,7 @@ const YamlSerialize = struct {
 // In Zig the mutator is a value with a method `run(self, allocator, current: std.json.Value) !std.json.Value`.
 //
 pub fn updateYaml(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, fallback: std.json.Value, mutator: anytype, retries: u32) !void {
-    const parse: YamlParse = .{ .fallback = fallback };
+    var parse: YamlParse = .{ .fallback = fallback };
     const serialize: YamlSerialize = .{};
     try updateFileOptimistic(std.json.Value, allocator, io, filePath, fallback, mutator, &parse, &serialize, retries);
 }
@@ -444,6 +537,7 @@ pub fn writeJson(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8,
     const jsonString = try std.json.Stringify.valueAlloc(allocator, object, .{
         .whitespace = spaces,
     });
+    defer allocator.free(jsonString);
     try outputFile(allocator, io, filePath, jsonString);
 }
 
@@ -583,10 +677,19 @@ fn takeUpdateLock(io: std.Io, lockPath: []const u8) !bool {
 //
 fn updateFileRawAttempt(allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, mutator: anytype) !bool {
     const fingerprintBefore = try fileFingerprint(io, filePath);
-    const currentBytes = try readRawFileBytes(allocator, io, filePath);
-    const updatedBytes = try mutator.run(allocator, currentBytes);
 
-    const tempPath = try std.mem.concat(allocator, u8, &.{ filePath, ".tmp-", try randomUUID(allocator, io) });
+    const currentBytes = try readRawFileBytes(allocator, io, filePath);
+    defer if (currentBytes) |bytes| allocator.free(bytes);
+
+    // The mutator owns what it returns: it is freed once it has been written, because this attempt may be discarded.
+    const updatedBytes = try mutator.run(allocator, currentBytes);
+    defer allocator.free(updatedBytes);
+
+    const uuid = try randomUUID(allocator, io);
+    defer allocator.free(uuid);
+    const tempPath = try std.mem.concat(allocator, u8, &.{ filePath, ".tmp-", uuid });
+    defer allocator.free(tempPath);
+
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = tempPath, .data = updatedBytes });
 
     // If the file is unchanged since we read it, publish our version atomically.
@@ -623,6 +726,7 @@ pub fn updateFileRawOptimistic(allocator: std.mem.Allocator, io: std.Io, filePat
     // The lock lives beside the file, so the directory has to exist before we can take it.
     try ensureFileDir(io, filePath);
     const lockPath = try std.mem.concat(allocator, u8, &.{ filePath, ".lock" });
+    defer allocator.free(lockPath);
 
     var attempt: u32 = 0;
     while (attempt <= retries) : (attempt += 1) {
@@ -647,6 +751,17 @@ pub fn updateFileRawOptimistic(allocator: std.mem.Allocator, io: std.Io, filePat
 }
 
 //
+// Whether the parser of an update has a freeValue method, which the update calls to free the value it parsed.
+//
+fn hasFreeValue(comptime ParseT: type) bool {
+    const ParseChildT = switch (@typeInfo(ParseT)) {
+        .pointer => |pointer| pointer.child,
+        else => ParseT,
+    };
+    return @hasDecl(ParseChildT, "freeValue");
+}
+
+//
 // The mutator updateFileOptimistic hands to updateFileRawOptimistic: it parses the current bytes,
 // applies the caller's mutator and serializes the result.
 //
@@ -668,8 +783,19 @@ fn OptimisticMutator(comptime ContentType: type, comptime MutatorT: type, compti
         // Parses the current bytes (or uses the fallback), mutates and serializes them.
         //
         pub fn run(self: *const @This(), allocator: std.mem.Allocator, currentBytes: ?[]const u8) ![]const u8 {
-            const current = if (currentBytes) |bytes| try self.parse.run(allocator, bytes) else self.fallback;
-            return self.serialize.run(allocator, try self.mutator.run(allocator, current));
+            var current = if (currentBytes) |bytes| try self.parse.run(allocator, bytes) else self.fallback;
+            // A value the parser allocated is freed once it has been mutated and serialized. The fallback belongs to the
+            // caller, and is never freed here.
+            defer if (currentBytes != null and comptime hasFreeValue(ParseT)) {
+                self.parse.freeValue(allocator, &current);
+            };
+            var mutated = try self.mutator.run(allocator, current);
+            // A value the mutator allocated is freed once it has been serialized. A mutator with nothing to add hands
+            // back the value it was given, which belongs to whoever produced it and is not freed here.
+            defer if (comptime hasFreeValue(MutatorT)) {
+                self.mutator.freeValue(allocator, &mutated);
+            };
+            return self.serialize.run(allocator, mutated);
         }
     };
 }
@@ -704,6 +830,14 @@ const TomlParse = struct {
     pub fn run(self: *const TomlParse, allocator: std.mem.Allocator, raw: []const u8) !toml.TomlValue {
         _ = self;
         return toml.parse(allocator, raw);
+    }
+
+    //
+    // Frees the value run parsed.
+    //
+    pub fn freeValue(self: *const TomlParse, allocator: std.mem.Allocator, value: *toml.TomlValue) void {
+        _ = self;
+        toml.deinit(allocator, value);
     }
 };
 
@@ -743,9 +877,19 @@ const JsonParse = struct {
     //
     pub fn run(self: *const JsonParse, allocator: std.mem.Allocator, raw: []const u8) !std.json.Value {
         _ = self;
-        return std.json.parseFromSliceLeaky(std.json.Value, allocator, raw, .{
-            .duplicate_field_behavior = .use_last,
-        });
+        // The parse allocates in an arena of its own, which std.json frees wholesale; the cloned value is copied into the
+        // allocator so freeValue can free all of it.
+        var parsed = try std.json.parseFromSlice(std.json.Value, allocator, raw, .{ .duplicate_field_behavior = .use_last });
+        defer parsed.deinit();
+        return try cloneJsonValue(allocator, parsed.value);
+    }
+
+    //
+    // Frees the value run parsed.
+    //
+    pub fn freeValue(self: *const JsonParse, allocator: std.mem.Allocator, value: *std.json.Value) void {
+        _ = self;
+        deinitJsonValue(allocator, value);
     }
 };
 
@@ -785,8 +929,10 @@ pub fn emptyDir(allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !
     }
 
     const entries = try node_fs.readdir(allocator, io, dirPath);
+    defer node_fs.deinitReaddir(allocator, entries);
     for (entries) |entry| {
         const entryPath = try path.join(allocator, &.{ dirPath, entry });
+        defer allocator.free(entryPath);
         try remove(io, entryPath);
     }
 }
@@ -802,9 +948,12 @@ pub fn copy(allocator: std.mem.Allocator, io: std.Io, src: []const u8, dest: []c
         // Copy directory recursively
         try ensureDir(io, dest);
         const entries = try node_fs.readdir(allocator, io, src);
+        defer node_fs.deinitReaddir(allocator, entries);
         for (entries) |entry| {
             const srcPath = try path.join(allocator, &.{ src, entry });
+            defer allocator.free(srcPath);
             const destPath = try path.join(allocator, &.{ dest, entry });
+            defer allocator.free(destPath);
             try copy(allocator, io, srcPath, destPath);
         }
     }
@@ -881,6 +1030,8 @@ pub fn osTmpDir(allocator: std.mem.Allocator) ![]const u8 {
 //
 // Returns the temp directory to use for this process, the system temp directory by default.
 //
+// The returned slice is owned by the caller, who must free it with `allocator.free`.
+//
 // PHOTOSPHERE_TMP_DIR overrides it, and names a directory Photosphere may use as it likes: the
 // process temp goes in a "tmp" subdirectory of it, so whatever else lives at that path is left
 // alone. Point it at a larger disk when the system temp directory is small, at a location with a
@@ -894,10 +1045,20 @@ pub fn getProcessTmpDir(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
     if (process_env.getEnv("PHOTOSPHERE_TMP_DIR")) |photosphereTmpDir| {
         if (photosphereTmpDir.len > 0) {
             const currentPath = try std.process.currentPathAlloc(io, allocator);
+            defer allocator.free(currentPath);
             return std.fs.path.resolve(allocator, &.{ currentPath, photosphereTmpDir, "tmp" });
         }
     }
-    return osTmpDir(allocator);
+    const systemTmpDir = try osTmpDir(allocator);
+    // osTmpDir allocates the Windows %SystemRoot%\temp fallback, which is the path taken when neither TEMP nor TMP
+    // is set, and returns borrowed memory everywhere else. Return that allocation as it is rather than copying it,
+    // which would leak the original.
+    const windowsTemp: []const u8 = process_env.getEnv("TEMP") orelse "";
+    const windowsTmp: []const u8 = process_env.getEnv("TMP") orelse "";
+    if (builtin.os.tag == .windows and windowsTemp.len == 0 and windowsTmp.len == 0) {
+        return systemTmpDir;
+    }
+    return allocator.dupe(u8, systemTmpDir);
 }
 
 //
@@ -931,22 +1092,24 @@ pub fn osHomedir() []const u8 {
 //
 // Rebuildable data does not belong here. See getCacheDir.
 //
+// The returned slice is owned by the caller, who must free it with `allocator.free`.
+//
 pub fn getConfigDir(allocator: std.mem.Allocator) ![]const u8 {
     if (process_env.getEnv("PHOTOSPHERE_CONFIG_DIR")) |configDir| {
         if (configDir.len > 0) {
-            return configDir;
+            return allocator.dupe(u8, configDir);
         }
     }
     const homeDir = osHomedir();
     // An Android app's home directory is its storage sandbox, which the shell sets as HOME, and the sandbox root is the config
     // directory there. Every database the app makes sits in the sandbox, so it is the directory that "reset device" empties.
     if (builtin.abi.isAndroid() and homeDir.len > 0) {
-        return homeDir;
+        return allocator.dupe(u8, homeDir);
     }
     if (homeDir.len > 0) {
         return path.join(allocator, &.{ homeDir, ".config", "photosphere" });
     }
-    return ".";
+    return allocator.dupe(u8, ".");
 }
 
 //
@@ -965,22 +1128,24 @@ pub fn getConfigDir(allocator: std.mem.Allocator) ![]const u8 {
 //
 // PHOTOSPHERE_CACHE_DIR overrides it, separately from PHOTOSPHERE_CONFIG_DIR.
 //
+// The returned slice is owned by the caller, who must free it with `allocator.free`.
+//
 pub fn getCacheDir(allocator: std.mem.Allocator) ![]const u8 {
     if (process_env.getEnv("PHOTOSPHERE_CACHE_DIR")) |cacheDir| {
         if (cacheDir.len > 0) {
-            return cacheDir;
+            return allocator.dupe(u8, cacheDir);
         }
     }
 
     // A device, answered first and never by asking the platform.
     const homeDir = osHomedir();
     if (homeDir.len == 0) {
-        return ".";
+        return allocator.dupe(u8, ".");
     }
 
     // An Android app's home directory is its storage sandbox, which is where a device keeps its caches.
     if (builtin.abi.isAndroid()) {
-        return homeDir;
+        return allocator.dupe(u8, homeDir);
     }
 
     if (builtin.os.tag == .macos) {
@@ -988,11 +1153,13 @@ pub fn getCacheDir(allocator: std.mem.Allocator) ![]const u8 {
     }
 
     if (builtin.os.tag == .windows) {
-        var localAppData: []const u8 = process_env.getEnv("LOCALAPPDATA") orelse "";
-        if (localAppData.len == 0) {
-            localAppData = try path.join(allocator, &.{ homeDir, "AppData", "Local" });
+        const localAppData: []const u8 = process_env.getEnv("LOCALAPPDATA") orelse "";
+        if (localAppData.len > 0) {
+            return path.join(allocator, &.{ localAppData, "photosphere", "cache" });
         }
-        return path.join(allocator, &.{ localAppData, "photosphere", "cache" });
+        const fallbackLocalAppData = try path.join(allocator, &.{ homeDir, "AppData", "Local" });
+        defer allocator.free(fallbackLocalAppData);
+        return path.join(allocator, &.{ fallbackLocalAppData, "photosphere", "cache" });
     }
 
     // Linux, and every other Unix that is not macOS. XDG_CACHE_HOME says where caches go; ~/.cache is
@@ -1017,6 +1184,7 @@ pub fn readFileHead(allocator: std.mem.Allocator, io: std.Io, filePath: []const 
     var buffer: [64 * 1024]u8 = undefined;
     var reader = file.reader(io, &buffer);
     var head: std.ArrayList(u8) = .empty;
+    errdefer head.deinit(allocator);
     reader.interface.appendRemaining(allocator, &head, .limited(byteCount)) catch |err| switch (err) {
         error.StreamTooLong => {},
         // The reader says only that the read failed; the file reader kept the error that made it fail (EISDIR for a
@@ -1024,5 +1192,5 @@ pub fn readFileHead(allocator: std.mem.Allocator, io: std.Io, filePath: []const 
         error.ReadFailed => return reader.err orelse err,
         else => return err,
     };
-    return head.items;
+    return try head.toOwnedSlice(allocator);
 }

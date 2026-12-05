@@ -70,6 +70,7 @@ pub fn BufferMap(comptime V: type) type {
             if (bucket == null) {
                 var newBucket: std.ArrayList(Entry) = .empty;
                 try newBucket.append(self.allocator, .{ .key = key, .value = value });
+                errdefer newBucket.deinit(self.allocator);
                 try self._map.put(self.allocator, hash, newBucket);
             }
             else {
@@ -126,6 +127,8 @@ pub fn BufferMap(comptime V: type) type {
 
             // Remove bucket if empty
             if (bucket.items.len == 0) {
+                // The map no longer holds the bucket, so free its storage before dropping it.
+                bucket.deinit(self.allocator);
                 _ = self._map.orderedRemove(hash);
             }
 
@@ -133,9 +136,22 @@ pub fn BufferMap(comptime V: type) type {
         }
 
         //
+        // Frees the buckets the map holds. The keys themselves belong to whoever added them.
+        //
+        pub fn deinit(self: *Self) void {
+            for (self._map.values()) |*bucket| {
+                bucket.deinit(self.allocator);
+            }
+            self._map.deinit(self.allocator);
+        }
+
+        //
         // Removes every entry.
         //
         pub fn clear(self: *Self) void {
+            for (self._map.values()) |*bucket| {
+                bucket.deinit(self.allocator);
+            }
             self._map.clearRetainingCapacity();
         }
 

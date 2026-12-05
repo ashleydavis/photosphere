@@ -45,6 +45,14 @@ const IDatabaseKeys = struct {
 
     // The public key as it is written to `.db/encryption.pub`.
     publicKeyPem: []const u8,
+
+    //
+    // Frees the keys and the public key text.
+    //
+    pub fn deinit(self: *IDatabaseKeys, allocator: std.mem.Allocator) void {
+        self.options.deinit(allocator);
+        allocator.free(self.publicKeyPem);
+    }
 };
 
 //
@@ -53,12 +61,24 @@ const IDatabaseKeys = struct {
 fn makeKeys(allocator: std.mem.Allocator, name: []const u8) !IDatabaseKeys {
     const cwd = std.Io.Dir.cwd();
     const io = std.testing.io;
-    const privateKeyPem = try cwd.readFileAlloc(io, try std.fs.path.join(allocator, &.{ fixture_dirs.KEYS_DIR, try std.mem.concat(allocator, u8, &.{ name, "-private.pem" }) }), allocator, .unlimited);
-    const publicKeyPem = try cwd.readFileAlloc(io, try std.fs.path.join(allocator, &.{ fixture_dirs.KEYS_DIR, try std.mem.concat(allocator, u8, &.{ name, "-public.pem" }) }), allocator, .unlimited);
-    const loaded = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, &.{.{
+    const privateKeyName = try std.mem.concat(allocator, u8, &.{ name, "-private.pem" });
+    defer allocator.free(privateKeyName);
+    const privateKeyPath = try std.fs.path.join(allocator, &.{ fixture_dirs.KEYS_DIR, privateKeyName });
+    defer allocator.free(privateKeyPath);
+    const privateKeyPem = try cwd.readFileAlloc(io, privateKeyPath, allocator, .unlimited);
+    defer allocator.free(privateKeyPem);
+    const publicKeyName = try std.mem.concat(allocator, u8, &.{ name, "-public.pem" });
+    defer allocator.free(publicKeyName);
+    const publicKeyPath = try std.fs.path.join(allocator, &.{ fixture_dirs.KEYS_DIR, publicKeyName });
+    defer allocator.free(publicKeyPath);
+    const publicKeyPem = try cwd.readFileAlloc(io, publicKeyPath, allocator, .unlimited);
+    const loaded = encryption.key_utils.loadEncryptionKeysFromPem(allocator, &.{.{
         .privateKeyPem = privateKeyPem,
         .publicKeyPem = publicKeyPem,
-    }});
+    }}) catch |err| {
+        allocator.free(publicKeyPem);
+        return err;
+    };
     return .{
         .options = loaded.options,
         .publicKeyPem = publicKeyPem,
@@ -73,8 +93,18 @@ const IEncryptedDatabase = struct {
     // What is stored: ciphertext.
     raw: *MemoryStorage,
 
-    // What the database holds: plaintext, through the encryption.
+    // What the database holds: plaintext, through the encryption. The keys it reads through belong to the
+    // IDatabaseKeys that made it, so this frees the wrappers and leaves the keys to their owner.
     storage: *EncryptedStorage,
+
+    //
+    // Frees the store and the wrappers. The keys are their owner's.
+    //
+    pub fn deinit(self: *IEncryptedDatabase, allocator: std.mem.Allocator) void {
+        allocator.destroy(self.storage);
+        self.raw.deinit(allocator);
+        allocator.destroy(self.raw);
+    }
 };
 
 //
@@ -89,6 +119,12 @@ fn contentsOf(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
 //
 fn fillDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, fileNames: []const []const u8) !void {
     const files = try allocator.alloc(sync_helpers.IFileToStore, fileNames.len);
+    defer {
+        for (files) |file| {
+            allocator.free(file.contents);
+        }
+        allocator.free(files);
+    }
     for (fileNames, 0..) |name, index| {
         files[index] = .{
             .name = name,
@@ -116,69 +152,91 @@ fn makeEncryptedDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, ke
 
 test "moves the stored bytes as they are" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
-    const keys = try makeKeys(allocator, "ts");
-    const source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
-    const target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
+    defer source.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    defer target.deinit(allocator);
 
     const bytes = try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage());
     try std.testing.expectEqual(true, bytes.verbatim);
 
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), bytes);
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, bytes);
 
     // Byte for byte the source's ciphertext, which it could only be if nothing was decrypted
     // and encrypted again on the way: a fresh encryption draws a fresh key and a fresh IV.
-    try std.testing.expectEqualSlices(u8, (try source.raw.asStorage().read(allocator, io, log, fileName)).?, (try target.raw.asStorage().read(allocator, io, log, fileName)).?);
+    const sourceBytes = (try source.raw.asStorage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(sourceBytes);
+    const targetBytes = (try target.raw.asStorage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(targetBytes);
+    try std.testing.expectEqualSlices(u8, sourceBytes, targetBytes);
 
     // And the target reads it back as what the database holds.
-    try std.testing.expectEqualStrings(try contentsOf(allocator, fileName), (try target.storage.storage().read(allocator, io, log, fileName)).?);
+    const contents = try contentsOf(allocator, fileName);
+    defer allocator.free(contents);
+    const targetContents = (try target.storage.storage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(targetContents);
+    try std.testing.expectEqualStrings(contents, targetContents);
 }
 
 test "hands the store the hash of the stored bytes, so the store can check them" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
-    const keys = try makeKeys(allocator, "ts");
-    const source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
-    const target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
+    defer source.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    defer target.deinit(allocator);
 
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
 
     const storedBytes = (try source.raw.asStorage().read(allocator, io, log, fileName)).?;
-    try std.testing.expectEqualSlices(u8, try sync_helpers.hashOf(allocator, storedBytes), (try target.raw.asStorage().storedHash(allocator, io, fileName)).?);
+    defer allocator.free(storedBytes);
+    const storedHash = try sync_helpers.hashOf(allocator, storedBytes);
+    defer allocator.free(storedHash);
+    try std.testing.expectEqualSlices(u8, storedHash, (try target.raw.asStorage().storedHash(allocator, io, fileName)).?);
 }
 
 test "records the file in the target's tree as the source's tree has it" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
-    const keys = try makeKeys(allocator, "ts");
-    const source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
-    const target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
+    defer source.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    defer target.deinit(allocator);
 
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
 
-    const sourceTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", source.storage.storage(), "FTRE")).?;
-    const targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    var sourceTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", source.storage.storage(), "FTRE")).?;
+    defer sourceTree.deinit(allocator);
+    var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    defer targetTree.deinit(allocator);
     const sourceInfo = (try merkle_tree.getItemInfo(&sourceTree, fileName)).?;
     const targetInfo = (try merkle_tree.getItemInfo(&targetTree, fileName)).?;
     try std.testing.expectEqualSlices(u8, sourceInfo.hash, targetInfo.hash);
@@ -188,38 +246,54 @@ test "records the file in the target's tree as the source's tree has it" {
 
 test "goes through the databases, decrypting and encrypting on the way" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
-    const source = try makeEncryptedDatabase(allocator, io, log, try makeKeys(allocator, "ts"), &.{fileName});
-    const target = try makeEncryptedDatabase(allocator, io, log, try makeKeys(allocator, "ts2"), &.{});
+    var sourceKeys = try makeKeys(allocator, "ts");
+    defer sourceKeys.deinit(allocator);
+    var targetKeys = try makeKeys(allocator, "ts2");
+    defer targetKeys.deinit(allocator);
+    var source = try makeEncryptedDatabase(allocator, io, log, sourceKeys, &.{fileName});
+    defer source.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, log, targetKeys, &.{});
+    defer target.deinit(allocator);
 
     const bytes = try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage());
     try std.testing.expectEqual(false, bytes.verbatim);
 
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), bytes);
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, bytes);
 
-    try std.testing.expect(!std.mem.eql(u8, (try source.raw.asStorage().read(allocator, io, log, fileName)).?, (try target.raw.asStorage().read(allocator, io, log, fileName)).?));
-    try std.testing.expectEqualStrings(try contentsOf(allocator, fileName), (try target.storage.storage().read(allocator, io, log, fileName)).?);
+    const sourceBytes = (try source.raw.asStorage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(sourceBytes);
+    const targetBytes = (try target.raw.asStorage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(targetBytes);
+    try std.testing.expect(!std.mem.eql(u8, sourceBytes, targetBytes));
+    const contents = try contentsOf(allocator, fileName);
+    defer allocator.free(contents);
+    const targetContents = (try target.storage.storage().read(allocator, io, log, fileName)).?;
+    defer allocator.free(targetContents);
+    try std.testing.expectEqualStrings(contents, targetContents);
 }
 
 test "is never verbatim when either side is not encrypted" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
-    const encrypted = try makeEncryptedDatabase(allocator, io, log, try makeKeys(allocator, "ts"), &.{fileName});
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var encrypted = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
+    defer encrypted.deinit(allocator);
     var plain = MemoryStorage.init(allocator);
+    defer plain.deinit(allocator);
     try fillDatabase(allocator, io, log, plain.asStorage(), &.{});
 
     try std.testing.expectEqual(false, (try chooseHowToPushBytes(allocator, io, log, encrypted.storage.storage(), encrypted.raw.asStorage(), plain.asStorage(), plain.asStorage())).verbatim);
@@ -240,29 +314,38 @@ test "pushes a file from an unencrypted database to an encrypted database" {
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtualTime: virtual_time_io.VirtualTimeIo = undefined;
     virtualTime.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtualTime.deinit();
     const io = virtualTime.io();
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
 
     var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
     try fillDatabase(allocator, io, memory.log, source.asStorage(), &.{fileName});
-    const target = try makeEncryptedDatabase(allocator, io, memory.log, try makeKeys(allocator, "ts"), &.{});
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, memory.log, keys, &.{});
+    defer target.deinit(allocator);
 
     const bytes = try chooseHowToPushBytes(allocator, io, memory.log, source.asStorage(), source.asStorage(), target.storage.storage(), target.raw.asStorage());
     try std.testing.expectEqual(false, bytes.verbatim);
 
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.storage.storage(), try sync_helpers.makeBsonDatabase(allocator, target.storage.storage()), bytes);
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.storage.storage(), bsonDatabase.database, bytes);
 
     try std.testing.expectEqualStrings("", memory.stderr());
-    const targetTree = (try merkle_tree.loadTree(allocator, io, memory.log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    var targetTree = (try merkle_tree.loadTree(allocator, io, memory.log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    defer targetTree.deinit(allocator);
     const targetInfo = try merkle_tree.getItemInfo(&targetTree, fileName);
     try std.testing.expect(targetInfo != null);
-    try std.testing.expectEqualStrings(try contentsOf(allocator, fileName), (try target.storage.storage().read(allocator, io, memory.log, fileName)).?);
+    const contents = try contentsOf(allocator, fileName);
+    defer allocator.free(contents);
+    const targetContents = (try target.storage.storage().read(allocator, io, memory.log, fileName)).?;
+    defer allocator.free(targetContents);
+    try std.testing.expectEqualStrings(contents, targetContents);
 }

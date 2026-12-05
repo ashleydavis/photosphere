@@ -52,10 +52,23 @@ fn notifyDatabaseOpened(services: TaskServices, timers: Timers, io: std.Io, allo
     }
     const database_path = data.string;
     const all_databases = try databases_config.getDatabases(arena, io);
+    var all_databases_config: databases_config.IDatabasesConfig = .{
+        .databases = all_databases,
+    };
+    defer databases_config.deinitDatabasesConfig(arena, &all_databases_config);
     var requester_storage: ziggy.task_runner.TaskNativeCaller = undefined;
-    const opened = try databases.openDatabaseStorage(arena, io, try node_api.database_base_dir.databaseBaseDir(arena, context.data_dir), all_databases, database_path, services.nativeCaller(&requester_storage));
+    const base_dir = try node_api.database_base_dir.databaseBaseDir(arena, context.data_dir);
+    defer arena.free(base_dir);
+
+    var opened = try databases.openDatabaseStorage(arena, io, base_dir, all_databases, database_path, services.nativeCaller(&requester_storage));
+    defer opened.deinit(arena);
     const database_config = try api_zig.database_config.loadDatabaseConfig(arena, io, log, opened.rawStorage);
-    const origin: ?[]const u8 = if (database_config) |config| json.getString(config, "origin") else null;
+    defer {
+        if (database_config) |parsed| {
+            parsed.deinit();
+        }
+    }
+    const origin: ?[]const u8 = if (database_config) |config| json.getString(config.value, "origin") else null;
     if (opened.entry) |existing| {
         if (!optionalStringsEqual(existing.origin, origin)) {
             var updated_entry = existing;
@@ -78,7 +91,9 @@ fn notifyDatabaseOpened(services: TaskServices, timers: Timers, io: std.Io, allo
     // Recorded beside the recents update above, because it is the same fact written twice: this is the database the user is in, so it
     // is the one to reopen next time the app starts.
     try databases_config.setLastDatabase(arena, io, context.state_path, database_path);
-    log.event(try std.fmt.allocPrint(arena, "Database opened: {s}", .{node_utils.path.basename(database_path)}));
+    const event_message = try std.fmt.allocPrint(arena, "Database opened: {s}", .{node_utils.path.basename(database_path)});
+    defer arena.free(event_message);
+    log.event(event_message);
     return try arena.dupe(u8, "null");
 }
 
@@ -115,14 +130,28 @@ pub const NoRequest = struct {};
 // notify-database-opened: the data is the path of the database the page opened, which the notify-database-opened task is given. The
 // response is null.
 //
-pub fn notifyDatabaseOpenedMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, payload: []const u8) !ziggy.core.Response(void) {
+pub fn notifyDatabaseOpenedMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const payload = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "notify-database-opened",
-            .data = try json.stringify(allocator, payload),
+        .result = .{
+            .task = .{
+                .task_type = "notify-database-opened",
+                .data = try std.json.Stringify.valueAlloc(allocator, payload, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -130,14 +159,28 @@ pub fn notifyDatabaseOpenedMessageHandler(services: HandlerServices, timers: Tim
 //
 // notify-database-closed: the response is the notify-database-closed task's, null.
 //
-pub fn notifyDatabaseClosedMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, payload: NoRequest) !ziggy.core.Response(void) {
+pub fn notifyDatabaseClosedMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const payload = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "notify-database-closed",
-            .data = try json.stringify(allocator, payload),
+        .result = .{
+            .task = .{
+                .task_type = "notify-database-closed",
+                .data = try std.json.Stringify.valueAlloc(allocator, payload, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -145,11 +188,25 @@ pub fn notifyDatabaseClosedMessageHandler(services: HandlerServices, timers: Tim
 //
 // notify-database-edited: no payload and no reply. Schedules a debounced sync.
 //
-pub fn notifyDatabaseEditedHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, payload: NoRequest) !void {
+pub fn notifyDatabaseEditedHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     const log = services.log;
-    _ = allocator;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(NoRequest, allocator, message.data);
+    defer parsed.deinit();
+    const payload = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     _ = payload;
     try main_state.current().scheduleSync(timers, io, log);
+    return .{
+        .result = .none,
+    };
 }
 
 //
@@ -173,8 +230,20 @@ pub const MainCommandRequest = std.json.Value;
 //
 // A payload with no command name is an unknown command called "undefined".
 //
-pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, payload: MainCommandRequest) !void {
+pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     const log = services.log;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(MainCommandRequest, allocator, message.data);
+    defer parsed.deinit();
+    const payload = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     const command: []const u8 = switch (payload) {
         .string => |text| text,
         else => json.getString(payload, "command") orelse "undefined",
@@ -190,7 +259,9 @@ pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io,
         const allowed = payload == .object and payload.object.get("allowed") != null and payload.object.get("allowed").? == .bool and payload.object.get("allowed").?.bool;
         state.sync_allowed = allowed;
         // The smoke tests wait for this line, so its wording must not change.
-        log.info(try std.fmt.allocPrint(allocator, "Sync gate set to {s}", .{if (allowed) "true" else "false"}));
+        const gate_message = try std.fmt.allocPrint(allocator, "Sync gate set to {s}", .{if (allowed) "true" else "false"});
+        defer allocator.free(gate_message);
+        log.info(gate_message);
         // Catch up a pending sync as soon as syncing is allowed.
         if (allowed) {
             try state.scheduleSync(timers, io, log);
@@ -199,7 +270,9 @@ pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io,
     else if (std.mem.eql(u8, command, "set-telemetry-enabled")) {
         const enabled = payload == .object and payload.object.get("enabled") != null and payload.object.get("enabled").? == .bool and payload.object.get("enabled").?.bool;
         logging.setTelemetryEnabled(io, enabled);
-        log.info(try std.fmt.allocPrint(allocator, "Telemetry set to {s}", .{if (enabled) "true" else "false"}));
+        const telemetry_message = try std.fmt.allocPrint(allocator, "Telemetry set to {s}", .{if (enabled) "true" else "false"});
+        defer allocator.free(telemetry_message);
+        log.info(telemetry_message);
     }
     else if (std.mem.eql(u8, command, "cancel-tasks")) {
         // The page's cancel. Cancelling in the worker pool drops the source's queued tasks, tells the workers running its tasks, and
@@ -212,6 +285,9 @@ pub fn mainCommandHandler(services: HandlerServices, timers: Timers, io: std.Io,
     else {
         utils.console.errorFormat("Unknown main-command: {s}", .{command});
     }
+    return .{
+        .result = .none,
+    };
 }
 
 //
@@ -253,6 +329,7 @@ const ISyncInputs = struct {
 fn handleReplicateSucceeded(services: HandlerServices, io: std.Io, arena: std.mem.Allocator, inputs: IReplicateInputs) !void {
     const log = services.log;
     const existing_databases = try databases_config.getDatabases(arena, io);
+    defer databases_config.deinitDatabasesConfig(arena, &.{ .databases = existing_databases });
     var already_registered = false;
     for (existing_databases) |entry| {
         if (std.mem.eql(u8, entry.path, inputs.destPath)) {
@@ -274,6 +351,7 @@ fn handleReplicateSucceeded(services: HandlerServices, io: std.Io, arena: std.me
         try events.sendDatabasesChanged(services, io, arena);
     }
     const message = try std.fmt.allocPrint(arena, "Replication completed for \"{s}\"", .{node_utils.path.basename(inputs.destPath)});
+    defer arena.free(message);
     log.event(message);
     try events.sendShowNotification(services, io, arena, .{
         .message = message,
@@ -290,11 +368,14 @@ fn enqueueEvictOriginals(state: *MainState, services: HandlerServices, io: std.I
         return;
     }
     const session_id = try state.uuid_generator.uuidGenerator().generate(arena, io);
+    defer arena.free(session_id);
     const evict_data = try json.stringify(arena, .{
         .databasePath = database_path,
         .sessionId = session_id,
     });
+    defer arena.free(evict_data);
     const task_id = try state.uuid_generator.uuidGenerator().generate(arena, io);
+    defer arena.free(task_id);
     try services.addTask(io, arena, task_id, "evict-originals", AUTO_IMPORT_TASK_SOURCE, evict_data, .background);
 }
 
@@ -332,16 +413,21 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
     const allocator = main_state.stateAllocator();
     const state = main_state.current();
     if (background_work.Pass.fromTaskType(end.task_type)) |pass| {
+        var result_parsed: ?std.json.Parsed(background_work.IPassTaskResult) = null;
+        defer if (result_parsed) |parsed| parsed.deinit();
         var result: ?background_work.IPassTaskResult = null;
         if (end.status == .succeeded) {
             if (end.result_json) |text| {
-                result = try std.json.parseFromSliceLeaky(background_work.IPassTaskResult, arena, text, .{
+                result_parsed = try std.json.parseFromSlice(background_work.IPassTaskResult, arena, text, .{
                     .ignore_unknown_fields = true,
                 });
+                result = result_parsed.?.value;
             }
         }
         else if (end.status == .failed) {
-            log.err(try std.fmt.allocPrint(arena, "The background {s} pass failed: {s}", .{ pass.label(), errorMessageOrUnknown(end.error_message) }));
+            const failure_message = try std.fmt.allocPrint(arena, "The background {s} pass failed: {s}", .{ pass.label(), errorMessageOrUnknown(end.error_message) });
+            defer arena.free(failure_message);
+            log.err(failure_message);
         }
         state.backgroundPassEnded(services, timers, io, allocator, pass, result);
 
@@ -361,7 +447,9 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
         }
     }
     if (std.mem.eql(u8, end.task_type, "notify-database-opened") and end.status == .succeeded) {
-        const database_path = try std.json.parseFromSliceLeaky([]const u8, arena, end.input_json, .{});
+        var database_path_parsed = try std.json.parseFromSlice([]const u8, arena, end.input_json, .{});
+        defer database_path_parsed.deinit();
+        const database_path = database_path_parsed.value;
         state.is_database_open = true;
         state.resetSyncState(services, timers, io, allocator, database_path);
         try main_state.setOwned(allocator, &state.current_database_path, database_path);
@@ -383,9 +471,11 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
         else {
             // Only what the origin now holds may be dropped, so eviction waits for a sync that actually succeeded rather than being
             // scheduled alongside it.
-            const sync_inputs = try std.json.parseFromSliceLeaky(ISyncInputs, arena, end.input_json, .{
+            var sync_inputs_parsed = try std.json.parseFromSlice(ISyncInputs, arena, end.input_json, .{
                 .ignore_unknown_fields = true,
             });
+            defer sync_inputs_parsed.deinit();
+            const sync_inputs = sync_inputs_parsed.value;
             // (`syncInputs?.databasePath` is false for an empty path as well as for none.)
             if (sync_inputs.databasePath) |database_path| {
                 if (database_path.len > 0) {
@@ -399,8 +489,10 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
             log.event("Import task completed");
         }
         else {
+            const failure_message = try std.fmt.allocPrint(arena, "Import failed: {s}", .{errorMessageOrUnknown(end.error_message)});
+            defer arena.free(failure_message);
             try events.sendShowNotification(services, io, arena, .{
-                .message = try std.fmt.allocPrint(arena, "Import failed: {s}", .{errorMessageOrUnknown(end.error_message)}),
+                .message = failure_message,
                 .color = "danger",
                 .duration = 8000,
             });
@@ -408,16 +500,20 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
     }
     if (std.mem.eql(u8, end.task_type, "replicate-database")) {
         if (end.status == .succeeded) {
-            const inputs = try std.json.parseFromSliceLeaky(IReplicateInputs, arena, end.input_json, .{
+            var inputs_parsed = try std.json.parseFromSlice(IReplicateInputs, arena, end.input_json, .{
                 .ignore_unknown_fields = true,
             });
+            defer inputs_parsed.deinit();
+            const inputs = inputs_parsed.value;
             handleReplicateSucceeded(services, io, arena, inputs) catch |err| {
                 log.exception("Error finalising replicate-database", err);
             };
         }
         else {
+            const failure_message = try std.fmt.allocPrint(arena, "Replication failed: {s}", .{errorMessageOrUnknown(end.error_message)});
+            defer arena.free(failure_message);
             try events.sendShowNotification(services, io, arena, .{
-                .message = try std.fmt.allocPrint(arena, "Replication failed: {s}", .{errorMessageOrUnknown(end.error_message)}),
+                .message = failure_message,
                 .color = "danger",
                 .duration = 8000,
             });
@@ -441,7 +537,9 @@ pub fn onTaskEvent(services: HandlerServices, _: Timers, io: std.Io, allocator: 
 
 fn handleTaskEvent(services: HandlerServices, io: std.Io, arena: std.mem.Allocator, sent: ziggy.types.TaskSentEvent) !void {
     const log = services.log;
-    const event = try std.json.parseFromSliceLeaky(std.json.Value, arena, sent.event_json, .{});
+    var event_parsed = try std.json.parseFromSlice(std.json.Value, arena, sent.event_json, .{});
+    defer event_parsed.deinit();
+    const event = event_parsed.value;
     const event_type = json.getString(event, "type") orelse {
         return;
     };
@@ -449,7 +547,9 @@ fn handleTaskEvent(services: HandlerServices, io: std.Io, arena: std.mem.Allocat
         const page_event = event.object.get("event") orelse {
             return utils.errors.throwError("A task's event for the page has no event.", .{});
         };
-        try services.sendEvent(io, arena, try json.stringify(arena, page_event));
+        const page_event_json = try std.json.Stringify.valueAlloc(arena, page_event, .{ .emit_null_optional_fields = false });
+        defer arena.free(page_event_json);
+        try services.sendEvent(io, arena, page_event_json);
     }
     else if (std.mem.eql(u8, event_type, saving_assets.QUEUE_SAVE_ASSET_EVENT_TYPE)) {
         const save_data = event.object.get("data") orelse {
@@ -460,7 +560,10 @@ fn handleTaskEvent(services: HandlerServices, io: std.Io, arena: std.mem.Allocat
         };
         const state = main_state.current();
         const task_id = try state.uuid_generator.uuidGenerator().generate(arena, io);
-        try services.addTask(io, arena, task_id, "save-asset", database_path, try json.stringify(arena, save_data), .background);
+        defer arena.free(task_id);
+        const save_asset_json = try std.json.Stringify.valueAlloc(arena, save_data, .{ .emit_null_optional_fields = false });
+        defer arena.free(save_asset_json);
+        try services.addTask(io, arena, task_id, "save-asset", database_path, save_asset_json, .background);
     }
     else if (std.mem.eql(u8, event_type, "sync-started")) {
         log.event("Sync started");

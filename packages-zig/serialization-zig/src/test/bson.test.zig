@@ -21,7 +21,38 @@ const io = std.testing.io;
 //
 fn readBsonFixture(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
     const fixture_path = try std.fs.path.join(allocator, &.{ "serialization-zig", "src", "test", "fixtures", "bson", name });
+    defer allocator.free(fixture_path);
     return std.Io.Dir.cwd().readFileAlloc(io, fixture_path, allocator, .unlimited);
+}
+
+//
+// Frees the allocations in a value a test built from string literals: its arrays and the field lists of its documents.
+// The strings and binary data it was built with belong to the test and are not freed.
+//
+fn deinitBuiltValue(allocator: std.mem.Allocator, value: *BsonValue) void {
+    switch (value.*) {
+        .document => |*built_document| {
+            deinitBuiltDocument(allocator, built_document);
+        },
+        .array => |elements| {
+            for (elements) |*element| {
+                deinitBuiltValue(allocator, element);
+            }
+            allocator.free(elements);
+        },
+        else => {},
+    }
+}
+
+//
+// Frees the field list of a document a test built from string literals, along with the arrays and nested documents in
+// its values (see deinitBuiltValue).
+//
+fn deinitBuiltDocument(allocator: std.mem.Allocator, built_document: *BsonDocument) void {
+    for (built_document.fields.items) |*field| {
+        deinitBuiltValue(allocator, &field.value);
+    }
+    built_document.deinitFields(allocator);
 }
 
 //
@@ -39,52 +70,67 @@ fn array(allocator: std.mem.Allocator, elements: []const BsonValue) !BsonValue {
 }
 
 //
+// Frees a document decoded by BSON, taking it by value so a const binding can be freed.
+//
+fn deinitOwnedDocument(allocator: std.mem.Allocator, decoded: BsonDocument) void {
+    var owned = decoded;
+    owned.deinit(allocator);
+}
+
+//
 // Checks a case against its fixtures:
 //   - serializing the document gives the bytes npm bson serialized for the same JS value (<name>.bson),
 //   - deserializing those bytes and serializing again gives what npm bson writes when it does the same (<name>.reencoded.bson).
 // Returns the deserialized document.
 //
 fn expectFixture(allocator: std.mem.Allocator, name: []const u8, expected_document: ?BsonDocument) !BsonDocument {
-    const expected_bytes = try readBsonFixture(allocator, try std.mem.concat(allocator, u8, &.{ name, ".bson" }));
+    const expected_name = try std.mem.concat(allocator, u8, &.{ name, ".bson" });
+    defer allocator.free(expected_name);
+    const expected_bytes = try readBsonFixture(allocator, expected_name);
+    defer allocator.free(expected_bytes);
     if (expected_document) |value| {
         const actual_bytes = try bson.serialize(allocator, value);
+        defer allocator.free(actual_bytes);
         try std.testing.expectEqualSlices(u8, expected_bytes, actual_bytes);
     }
     const decoded = try bson.deserialize(allocator, expected_bytes);
-    const reencoded_expected = try readBsonFixture(allocator, try std.mem.concat(allocator, u8, &.{ name, ".reencoded.bson" }));
-    try std.testing.expectEqualSlices(u8, reencoded_expected, try bson.serialize(allocator, decoded));
+    errdefer deinitOwnedDocument(allocator, decoded);
+    const reencoded_name = try std.mem.concat(allocator, u8, &.{ name, ".reencoded.bson" });
+    defer allocator.free(reencoded_name);
+    const reencoded_expected = try readBsonFixture(allocator, reencoded_name);
+    defer allocator.free(reencoded_expected);
+    const reencoded = try bson.serialize(allocator, decoded);
+    defer allocator.free(reencoded);
+    try std.testing.expectEqualSlices(u8, reencoded_expected, reencoded);
     return decoded;
 }
 
 test "serialize and deserialize an empty document match npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const decoded = try expectFixture(allocator, "empty", BsonDocument.empty);
+    var decoded = try expectFixture(allocator, "empty", BsonDocument.empty);
+    defer decoded.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 0), decoded.count());
 }
 
 test "serialize and deserialize strings match npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "a", .value = .{ .string = "hello" } },
         .{ .key = "unicode", .value = .{ .string = "🚀 émojis 中文" } },
         .{ .key = "empty", .value = .{ .string = "" } },
     });
-    const decoded = try expectFixture(allocator, "strings", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "strings", value);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.eql(value));
 }
 
 test "serialize numbers like npm bson: int32 for safe integers in range, otherwise double" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "zero", .value = .{ .number = 0 } },
         .{ .key = "one", .value = .{ .number = 1 } },
         .{ .key = "neg", .value = .{ .number = -1 } },
@@ -102,40 +148,42 @@ test "serialize numbers like npm bson: int32 for safe integers in range, otherwi
         .{ .key = "ninf", .value = .{ .number = -std.math.inf(f64) } },
         .{ .key = "frac", .value = .{ .number = 0.5 } },
     });
-    const decoded = try expectFixture(allocator, "numbers", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "numbers", value);
+    defer decoded.deinit(allocator);
     try std.testing.expectEqual(@as(f64, 2147483648), decoded.get("above").?.number);
     try std.testing.expect(std.math.signbit(decoded.get("negzero").?.number));
     try std.testing.expect(std.math.isNan(decoded.get("nan").?.number));
 }
 
 test "serialize bigint as int64 and deserialize small int64 as a JS number" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "big", .value = .{ .int64 = 1234567890123456789 } },
         .{ .key = "small", .value = .{ .int64 = 5 } },
         .{ .key = "neg", .value = .{ .int64 = -5 } },
     });
-    const decoded = try expectFixture(allocator, "bigint", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "bigint", value);
+    defer decoded.deinit(allocator);
     try std.testing.expectEqual(@as(i64, 1234567890123456789), decoded.get("big").?.int64);
     try std.testing.expectEqual(@as(f64, 5), decoded.get("small").?.number);
     try std.testing.expectEqual(@as(f64, -5), decoded.get("neg").?.number);
 }
 
 test "deserialize int64 promotes values within 2^53 to JS numbers (promoteLongs)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "small", .value = .{ .int64 = 42 } },
         .{ .key = "limit", .value = .{ .int64 = 9007199254740992 } },
         .{ .key = "large", .value = .{ .int64 = 9007199254740993 } },
         .{ .key = "negLarge", .value = .{ .int64 = -9223372036854775808 } },
     });
-    const decoded = try expectFixture(allocator, "long", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "long", value);
+    defer decoded.deinit(allocator);
     try std.testing.expectEqual(@as(f64, 42), decoded.get("small").?.number);
     try std.testing.expectEqual(@as(f64, 9007199254740992), decoded.get("limit").?.number);
     try std.testing.expectEqual(@as(i64, 9007199254740993), decoded.get("large").?.int64);
@@ -143,94 +191,91 @@ test "deserialize int64 promotes values within 2^53 to JS numbers (promoteLongs)
 }
 
 test "serialize booleans, null and undefined (left out) like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "t", .value = .{ .boolean = true } },
         .{ .key = "f", .value = .{ .boolean = false } },
         .{ .key = "n", .value = .null },
         .{ .key = "u", .value = .undefined },
     });
-    const decoded = try expectFixture(allocator, "constants", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "constants", value);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.get("u") == null);
     try std.testing.expectEqual(true, decoded.get("t").?.boolean);
 }
 
 test "deserialize the BSON undefined type as undefined and leave it out when re-serializing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const decoded = try expectFixture(allocator, "undefined-wire", null);
+    var decoded = try expectFixture(allocator, "undefined-wire", null);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.get("u").? == .undefined);
     try std.testing.expectEqual(@as(f64, 1), decoded.get("x").?.number);
 }
 
 test "serialize and deserialize dates like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "d", .value = .{ .date = 1672531200000 } },
         .{ .key = "epoch", .value = .{ .date = 0 } },
         .{ .key = "neg", .value = .{ .date = -86400000 } },
         .{ .key = "ms", .value = .{ .date = 1700000000123 } },
     });
-    const decoded = try expectFixture(allocator, "dates", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "dates", value);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.eql(value));
 }
 
 test "serialize and deserialize Buffer, UUID and Binary like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var uuid: [16]u8 = undefined;
     _ = try std.fmt.hexToBytes(&uuid, "89171cd9a6524047b8691154bf2c95a1");
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "buf", .value = .{ .binary = .{ .subType = 0, .data = "hello" } } },
         .{ .key = "empty", .value = .{ .binary = .{ .subType = 0, .data = "" } } },
         .{ .key = "uuid", .value = .{ .binary = .{ .subType = 4, .data = &uuid } } },
         .{ .key = "user", .value = .{ .binary = .{ .subType = 0x80, .data = &.{ 1, 2, 3 } } } },
         .{ .key = "old", .value = .{ .binary = .{ .subType = 2, .data = &.{ 4, 5 } } } },
     });
-    const decoded = try expectFixture(allocator, "binary", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "binary", value);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.eql(value));
 }
 
 test "serialize and deserialize ObjectId like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var object_id: [12]u8 = undefined;
     _ = try std.fmt.hexToBytes(&object_id, "507f1f77bcf86cd799439011");
-    const value = try document(allocator, &.{.{ .key = "id", .value = .{ .objectId = object_id } }});
-    const decoded = try expectFixture(allocator, "object-id", value);
+    var value = try document(allocator, &.{.{ .key = "id", .value = .{ .objectId = object_id } }});
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "object-id", value);
+    defer decoded.deinit(allocator);
     try std.testing.expect(decoded.eql(value));
 }
 
 test "serialize the Int32 and Double wrappers like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "i", .value = .{ .int32 = 5 } },
         .{ .key = "d", .value = .{ .double = 5 } },
     });
-    const decoded = try expectFixture(allocator, "wrappers", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "wrappers", value);
+    defer decoded.deinit(allocator);
     try std.testing.expectEqual(@as(f64, 5), decoded.get("i").?.number);
     try std.testing.expectEqual(@as(f64, 5), decoded.get("d").?.number);
 }
 
 test "serialize and deserialize nested documents and arrays like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const deep = try document(allocator, &.{
         .{ .key = "level", .value = .{ .number = 3 } },
@@ -243,7 +288,7 @@ test "serialize and deserialize nested documents and arrays like npm bson" {
         .{ .key = "deep", .value = .{ .document = deep } },
     });
     const inner = try document(allocator, &.{.{ .key = "x", .value = .{ .number = 1 } }});
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "name", .value = .{ .string = "test" } },
         .{ .key = "value", .value = .{ .number = 42 } },
         .{ .key = "nested", .value = .{ .document = nested } },
@@ -257,7 +302,9 @@ test "serialize and deserialize nested documents and arrays like npm bson" {
             try array(allocator, &.{.{ .number = 2 }}),
         }) },
     });
-    const decoded = try expectFixture(allocator, "nested", value);
+    defer deinitBuiltDocument(allocator, &value);
+    var decoded = try expectFixture(allocator, "nested", value);
+    defer decoded.deinit(allocator);
     const mixed = decoded.get("mixed").?.array;
     try std.testing.expectEqual(@as(usize, 6), mixed.len);
     try std.testing.expect(mixed[3] == .null);
@@ -265,33 +312,32 @@ test "serialize and deserialize nested documents and arrays like npm bson" {
 }
 
 test "document keys follow JS property order (array indexes first)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{
+    var value = try document(allocator, &.{
         .{ .key = "b", .value = .{ .number = 1 } },
         .{ .key = "2", .value = .{ .string = "two" } },
         .{ .key = "a", .value = .{ .number = 2 } },
         .{ .key = "1", .value = .{ .string = "one" } },
         .{ .key = "01", .value = .{ .string = "not an index" } },
     });
+    defer deinitBuiltDocument(allocator, &value);
     const keys = [_][]const u8{ "1", "2", "b", "a", "01" };
     for (keys, value.fields.items) |key, field| {
         try std.testing.expectEqualStrings(key, field.key);
     }
-    _ = try expectFixture(allocator, "key-order", value);
+    var decoded = try expectFixture(allocator, "key-order", value);
+    defer decoded.deinit(allocator);
 }
 
 test "BsonDocument put replaces an existing key in place, get and remove" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var value = try document(allocator, &.{
         .{ .key = "a", .value = .{ .number = 1 } },
         .{ .key = "b", .value = .{ .number = 2 } },
     });
+    defer deinitBuiltDocument(allocator, &value);
     try value.put(allocator, "a", .{ .string = "replaced" });
     try std.testing.expectEqualStrings("a", value.fields.items[0].key);
     try std.testing.expectEqualStrings("replaced", value.get("a").?.string);
@@ -304,32 +350,30 @@ test "BsonDocument put replaces an existing key in place, get and remove" {
 }
 
 test "BsonValue eql compares deeply" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const first = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "x" } }) }});
-    const same = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "x" } }) }});
-    const different = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "y" } }) }});
+    var first = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "x" } }) }});
+    defer deinitBuiltDocument(allocator, &first);
+    var same = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "x" } }) }});
+    defer deinitBuiltDocument(allocator, &same);
+    var different = try document(allocator, &.{.{ .key = "list", .value = try array(allocator, &.{ .{ .number = 1 }, .{ .string = "y" } }) }});
+    defer deinitBuiltDocument(allocator, &different);
     try std.testing.expect(first.eql(same));
     try std.testing.expect(!first.eql(different));
     try std.testing.expect(!(BsonValue{ .number = 1 }).eql(.{ .int32 = 1 }));
 }
 
 test "serialize rejects keys with null bytes like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try document(allocator, &.{.{ .key = "a\x00b", .value = .null }});
+    var value = try document(allocator, &.{.{ .key = "a\x00b", .value = .null }});
+    defer deinitBuiltDocument(allocator, &value);
     try std.testing.expectError(error.Thrown, bson.serialize(allocator, value));
     try std.testing.expectEqualStrings("key a\x00b must not contain null bytes", errors.lastErrorMessage());
 }
 
 test "deserialize rejects corrupted BSON like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expectError(error.Thrown, bson.deserialize(allocator, &.{ 4, 0, 0, 0 }));
     try std.testing.expectEqualStrings("bson size must be >= 5, is 4", errors.lastErrorMessage());
@@ -354,9 +398,7 @@ test "deserialize rejects corrupted BSON like npm bson" {
 }
 
 test "BsonValue eql compares every kind of value" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expect((BsonValue{ .int32 = 7 }).eql(.{ .int32 = 7 }));
     try std.testing.expect(!(BsonValue{ .int32 = 7 }).eql(.{ .int32 = 8 }));
@@ -367,12 +409,19 @@ test "BsonValue eql compares every kind of value" {
     try std.testing.expect((BsonValue{ .null = {} }).eql(.null));
     try std.testing.expect((BsonValue{ .undefined = {} }).eql(.undefined));
     try std.testing.expect(!(BsonValue{ .undefined = {} }).eql(.null));
-    try std.testing.expect(!(try array(allocator, &.{.{ .number = 1 }})).eql(try array(allocator, &.{})));
+    var one_element = try array(allocator, &.{.{ .number = 1 }});
+    defer deinitBuiltValue(allocator, &one_element);
+    var no_elements = try array(allocator, &.{});
+    defer deinitBuiltValue(allocator, &no_elements);
+    try std.testing.expect(!one_element.eql(no_elements));
 
     // Documents with the same values under different keys differ.
-    const first = try document(allocator, &.{.{ .key = "a", .value = .null }});
-    const renamed = try document(allocator, &.{.{ .key = "b", .value = .null }});
-    const longer = try document(allocator, &.{ .{ .key = "a", .value = .null }, .{ .key = "b", .value = .null } });
+    var first = try document(allocator, &.{.{ .key = "a", .value = .null }});
+    defer deinitBuiltDocument(allocator, &first);
+    var renamed = try document(allocator, &.{.{ .key = "b", .value = .null }});
+    defer deinitBuiltDocument(allocator, &renamed);
+    var longer = try document(allocator, &.{ .{ .key = "a", .value = .null }, .{ .key = "b", .value = .null } });
+    defer deinitBuiltDocument(allocator, &longer);
     try std.testing.expect(!first.eql(renamed));
     try std.testing.expect(!first.eql(longer));
 }
@@ -400,9 +449,7 @@ const ICorruptBson = struct {
 };
 
 test "deserialize rejects corrupt sizes, strings and binaries like npm bson" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const cases = [_]ICorruptBson{
         // Shorter than a size.

@@ -28,7 +28,7 @@ fn MockOperation(comptime ValueT: type) type {
         //
         // Runs the operation.
         //
-        pub fn run(self: *@This(), operationIo: std.Io, _: utils.log.ILog) !ValueT {
+        pub fn run(self: *@This(), _: std.mem.Allocator, operationIo: std.Io, _: utils.log.ILog) !ValueT {
             _ = operationIo;
             self.calls += 1;
             if (self.alwaysFails or self.calls <= self.failuresBeforeSuccess) {
@@ -65,7 +65,7 @@ test "should return result on first attempt" {
     var operation: MockOperation([]const u8) = .{ .value = "success" };
     const start = std.Io.Clock.awake.now(io);
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 3, 10_000, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 10_000, 2);
 
     try std.testing.expectEqualStrings("success", result.?);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -84,7 +84,7 @@ test "should return result after retries" {
     var operation: MockOperation([]const u8) = .{ .value = "success", .failuresBeforeSuccess = 2 };
     const start = std.Io.Clock.awake.now(io);
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 3, 100, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 100, 2);
 
     try std.testing.expectEqualStrings("success", result.?);
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
@@ -105,7 +105,7 @@ test "should return undefined and log error after all retries exhausted" {
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true };
     const start = std.Io.Clock.awake.now(io);
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 3, 100, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 100, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
@@ -125,7 +125,7 @@ test "should use custom error message" {
     const log = mockLog.ilog();
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true };
 
-    const result = try retryOrLog(io, log, &operation, "Custom error message", 2, 100, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Custom error message", 2, 100, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expectEqualStrings("Custom error message", mockLog.lastMessage);
@@ -141,7 +141,7 @@ test "an empty error message is the same as none" {
     const log = mockLog.ilog();
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true };
 
-    const result = try retryOrLog(io, log, &operation, "", 1, 100, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "", 1, 100, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expectEqualStrings("Operation failed after all retries", mockLog.lastMessage);
@@ -159,7 +159,7 @@ test "should use default maxAttempts of 3" {
     const start = std.Io.Clock.awake.now(io);
 
     // (Zig has no default parameters: the conventional values are passed.)
-    _ = try retryOrLog(io, log, &operation, "Test error", 3, 1, 2);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 1, 2);
 
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
     try std.testing.expectEqual(@as(i64, 3), elapsedMilliseconds(io, start));
@@ -176,7 +176,7 @@ test "should use default waitTimeMS of 1000" {
     var operation: MockOperation([]const u8) = .{ .value = "success", .failuresBeforeSuccess = 1 };
     const start = std.Io.Clock.awake.now(io);
 
-    _ = try retryOrLog(io, log, &operation, "Test error", 2, 1000, 2);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 2, 1000, 2);
 
     try std.testing.expectEqual(@as(u32, 2), operation.calls);
     try std.testing.expectEqual(@as(i64, 1000), elapsedMilliseconds(io, start));
@@ -193,7 +193,7 @@ test "should use default waitTimeScale of 2" {
     var operation: MockOperation([]const u8) = .{ .value = "success", .failuresBeforeSuccess = 2 };
     const start = std.Io.Clock.awake.now(io);
 
-    _ = try retryOrLog(io, log, &operation, "Test error", 3, 100, 2);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 100, 2);
 
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
     try std.testing.expectEqual(@as(i64, 300), elapsedMilliseconds(io, start));
@@ -210,7 +210,7 @@ test "should work with custom waitTimeScale" {
     var operation: MockOperation([]const u8) = .{ .value = "success", .failuresBeforeSuccess = 2 };
     const start = std.Io.Clock.awake.now(io);
 
-    _ = try retryOrLog(io, log, &operation, "Test error", 3, 100, 3);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 100, 3);
 
     try std.testing.expectEqual(@as(u32, 3), operation.calls);
 
@@ -230,7 +230,7 @@ test "should not sleep on last attempt" {
     const start = std.Io.Clock.awake.now(io);
 
     // (Zig has no default parameters: the conventional waitTimeScale of 2 is passed.)
-    _ = try retryOrLog(io, log, &operation, "Test error", 2, 100, 2);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 2, 100, 2);
 
     try std.testing.expectEqual(@as(u32, 2), operation.calls);
 
@@ -250,7 +250,7 @@ test "should return undefined immediately when maxAttempts is 1" {
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true };
     const start = std.Io.Clock.awake.now(io);
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 1, 10_000, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 1, 10_000, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -269,7 +269,7 @@ test "should return undefined when maxAttempts is 0" {
     const log = mockLog.ilog();
     var operation: MockOperation([]const u8) = .{ .value = "success" };
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 0, 1000, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 0, 1000, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expectEqual(@as(u32, 0), operation.calls);
@@ -286,7 +286,7 @@ test "should preserve error type in log" {
     const log = mockLog.ilog();
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true, .failureMessage = "Custom error message" };
 
-    _ = try retryOrLog(io, log, &operation, "Test error", 1, 1000, 2);
+    _ = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 1, 1000, 2);
 
     try std.testing.expectEqualStrings("Test error", mockLog.lastMessage);
     try std.testing.expectEqual(error.Thrown, mockLog.lastError.?);
@@ -305,9 +305,9 @@ test "should work with different return types" {
     var numberOperation: MockOperation(u32) = .{ .value = 42 };
     var objectOperation: MockOperation(KeyValue) = .{ .value = .{ .key = "value" } };
 
-    try std.testing.expectEqualStrings("string result", (try retryOrLog(io, log, &stringOperation, "Test error", 3, 1000, 2)).?);
-    try std.testing.expectEqual(@as(u32, 42), (try retryOrLog(io, log, &numberOperation, "Test error", 3, 1000, 2)).?);
-    try std.testing.expectEqualStrings("value", (try retryOrLog(io, log, &objectOperation, "Test error", 3, 1000, 2)).?.key);
+    try std.testing.expectEqualStrings("string result", (try retryOrLog(std.testing.allocator, io, log, &stringOperation, "Test error", 3, 1000, 2)).?);
+    try std.testing.expectEqual(@as(u32, 42), (try retryOrLog(std.testing.allocator, io, log, &numberOperation, "Test error", 3, 1000, 2)).?);
+    try std.testing.expectEqualStrings("value", (try retryOrLog(std.testing.allocator, io, log, &objectOperation, "Test error", 3, 1000, 2)).?.key);
 }
 
 test "should handle operations that return undefined" {
@@ -322,7 +322,7 @@ test "should handle operations that return undefined" {
     // (An operation that resolves with undefined returns void, and a succeeded void operation is not null.)
     var operation: MockOperation(void) = .{ .value = {} };
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 3, 1000, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 3, 1000, 2);
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(u32, 1), operation.calls);
@@ -338,7 +338,7 @@ test "should not throw errors" {
     const log = mockLog.ilog();
     var operation: MockOperation([]const u8) = .{ .value = "", .alwaysFails = true, .failureMessage = "This should not be thrown" };
 
-    const result = try retryOrLog(io, log, &operation, "Test error", 1, 1000, 2);
+    const result = try retryOrLog(std.testing.allocator, io, log, &operation, "Test error", 1, 1000, 2);
 
     try std.testing.expect(result == null);
     try std.testing.expect(mockLog.exceptionCalls > 0);

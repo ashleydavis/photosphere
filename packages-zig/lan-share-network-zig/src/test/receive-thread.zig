@@ -34,7 +34,7 @@ pub const ReceiveThread = struct {
     fn run(self: *ReceiveThread) void {
         // The thread's own log, which writes to the console.
         const log = MuteLog.init();
-        self.result = self.receiver.receive(log);
+        self.result = self.receiver.receive(std.testing.allocator, log);
     }
 
     //

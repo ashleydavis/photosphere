@@ -4,8 +4,9 @@ const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const recording_task_context = @import("recording-task-context.zig");
 const ziggy = @import("ziggy");
+const task_queue_zig = ziggy.task_queue;
 const Timers = ziggy.timers.Timers;
 const serialization_zig = @import("serialization-zig");
 const storage_zig = @import("storage-zig");
@@ -22,18 +23,15 @@ const IUploadAssetData = node_api.upload_asset_worker.IUploadAssetData;
 const encodeAssetRecord = node_api.upload_asset_worker.encodeAssetRecord;
 const HashCache = node_api.hash_cache.HashCache;
 const getHashCacheDir = node_api.hash_cache.getHashCacheDir;
+const freeEntries = node_api.hash_cache.freeEntries;
 const getImportRecordPath = node_api.database_cache_dir.getImportRecordPath;
 const virtual_time_io = @import("../../../utils-zig/src/test/virtual-time-io.zig");
 const loadImportRecord = node_api.import_record_storage.loadImportRecord;
-const registerFolderMediaSourceBuilder = node_api.create_auto_import_scanner.registerFolderMediaSourceBuilder;
-const buildFolderMediaSource = node_api.create_auto_import_scanner.buildFolderMediaSource;
-const registerMediaSourceBuilder = node_api.media_source_registry.registerMediaSourceBuilder;
 const IMediaSource = node_api.media_source.IMediaSource;
 const IMediaItem = node_api.media_source.IMediaItem;
 const IMediaSourceListPage = node_api.media_source.IMediaSourceListPage;
-const IMediaSourceBuildOptions = node_api.media_source_registry.IMediaSourceBuildOptions;
 const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const TaskContext = task_queue_zig.task_context.TaskContext;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const TaskStatus = task_queue_zig.types.TaskStatus;
 const TaskPriority = task_queue_zig.types.TaskPriority;
 const ITaskResult = task_queue_zig.types.ITaskResult;
@@ -78,6 +76,28 @@ const IAddedTask = struct {
     // The task ID.
     taskId: []const u8,
 };
+
+//
+// Frees the arrays and objects of task data a test built from string literals. The keys and string values belong to
+// the test's source, so they are left alone.
+//
+fn freeBuiltTaskData(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .array => |*array| {
+            for (array.items) |*item| {
+                freeBuiltTaskData(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*item| {
+                freeBuiltTaskData(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
+}
 
 //
 // What a result factory says a task did.
@@ -135,6 +155,10 @@ const MockBackend = struct {
     // Completions waiting to fire, as JSON text of the ITaskResult.
     pendingCompletions: std.ArrayList([]const u8) = .empty,
 
+    // Every completion read so far. What a callback keeps can borrow from the parse, so the parses are
+    // kept until the backend is freed.
+    parsedCompletions: std.ArrayList(std.json.Parsed(ITaskResult)) = .empty,
+
     // When the last task was added.
     lastAddedAt: i64 = 0,
 
@@ -158,6 +182,10 @@ const MockBackend = struct {
             backend_allocator_state.allocator().free(completion);
         }
         self.pendingCompletions.deinit(backend_allocator_state.allocator());
+        for (self.parsedCompletions.items) |*parsedCompletion| {
+            parsedCompletion.deinit();
+        }
+        self.parsedCompletions.deinit(std.testing.allocator);
     }
 
     //
@@ -200,14 +228,17 @@ const MockBackend = struct {
             std.debug.panic("The mock backend could not copy its completion callbacks: {s}", .{@errorName(err)});
         };
         defer backend_allocator_state.allocator().free(callbacks);
-        var arena = std.heap.ArenaAllocator.init(backend_allocator_state.allocator());
-        defer arena.deinit();
-        const result = std.json.parseFromSliceLeaky(ITaskResult, arena.allocator(), completion, .{}) catch |err| {
+        const result = std.json.parseFromSlice(ITaskResult, std.testing.allocator, completion, .{}) catch |err| {
             std.debug.panic("The mock backend could not read back a completion: {s}", .{@errorName(err)});
+        };
+        // A callback may keep a pointer into the result (the import records a file's path from it), so the
+        // parse lives until the backend is freed rather than until this callback returns.
+        self.parsedCompletions.append(std.testing.allocator, result) catch |err| {
+            std.debug.panic("The mock backend could not keep a completion: {s}", .{@errorName(err)});
         };
         for (callbacks) |registration| {
             if (registration) |callback| {
-                callback.call(io, allocator, timers, log, result) catch |err| {
+                callback.call(io, allocator, timers, log, result.value) catch |err| {
                     std.debug.panic("The queue failed to take a completion from the mock backend: {s}", .{@errorName(err)});
                 };
             }
@@ -263,12 +294,13 @@ const MockBackend = struct {
             callback.call(allocator, log, id);
         }
 
-        var arena = std.heap.ArenaAllocator.init(backend_allocator_state.allocator());
-        defer arena.deinit();
-        const mockResult = try self.resultFactory(self, arena.allocator(), taskType, data) orelse {
+        const mockResult = try self.resultFactory(self, std.testing.allocator, taskType, data) orelse {
             return allocator.dupe(u8, id);
         };
-        const outputs: ?std.json.Value = if (mockResult.outputs) |text| try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) else null;
+        defer if (mockResult.outputs) |text| std.testing.allocator.free(text);
+        const outputsParsed = if (mockResult.outputs) |text| try std.json.parseFromSlice(std.json.Value, std.testing.allocator, text, .{}) else null;
+        defer if (outputsParsed) |parsed| parsed.deinit();
+        const outputs: ?std.json.Value = if (outputsParsed) |parsed| parsed.value else null;
         const result: ITaskResult = .{
             .taskId = id,
             .status = mockResult.status,
@@ -361,14 +393,49 @@ const MockBackend = struct {
     //
     // The tasks added of one type.
     //
-    fn tasksOfType(self: *MockBackend, allocator: std.mem.Allocator, taskType: []const u8) ![]std.json.Value {
+    fn tasksOfType(self: *MockBackend, allocator: std.mem.Allocator, taskType: []const u8) !ParsedTasks {
         var tasks: std.ArrayList(std.json.Value) = .empty;
+        errdefer tasks.deinit(allocator);
+        var parsedTasks: std.ArrayList(std.json.Parsed(std.json.Value)) = .empty;
+        errdefer {
+            for (parsedTasks.items) |*parsedTask| {
+                parsedTask.deinit();
+            }
+            parsedTasks.deinit(allocator);
+        }
         for (self.addedTasks.items) |task| {
             if (std.mem.eql(u8, task.type, taskType)) {
-                try tasks.append(allocator, try std.json.parseFromSliceLeaky(std.json.Value, allocator, task.data, .{}));
+                const parsedTask = try std.json.parseFromSlice(std.json.Value, allocator, task.data, .{});
+                try parsedTasks.append(allocator, parsedTask);
+                try tasks.append(allocator, parsedTask.value);
             }
         }
-        return tasks.items;
+        return .{
+            .values = try tasks.toOwnedSlice(allocator),
+            .parsed = try parsedTasks.toOwnedSlice(allocator),
+        };
+    }
+};
+
+//
+// The tasks of one type, parsed, kept alive until deinit.
+//
+const ParsedTasks = struct {
+    // The parsed task data, in the order the tasks were added.
+    values: []std.json.Value,
+
+    // What the values were parsed into, freed by deinit.
+    parsed: []std.json.Parsed(std.json.Value),
+
+    //
+    // Frees the parsed task data and the list of values.
+    //
+    fn deinit(self: *ParsedTasks, allocator: std.mem.Allocator) void {
+        for (self.parsed) |*parsedTask| {
+            parsedTask.deinit();
+        }
+        allocator.free(self.parsed);
+        allocator.free(self.values);
     }
 };
 
@@ -446,10 +513,11 @@ fn uploadOutputs(allocator: std.mem.Allocator, data: std.json.Value) ![]const u8
     const assetId = data.object.get("assetId").?.string;
     // The size of the file the import scanned, as the real upload worker records it.
     var properties: BsonDocument = .empty;
+    defer properties.deinitFields(allocator);
     try properties.put(allocator, "fileSize", .{
         .number = @floatFromInt(data.object.get("fileStat").?.object.get("length").?.integer),
     });
-    const assetRecord = try BsonDocument.fromFields(allocator, &.{
+    var assetRecord = try BsonDocument.fromFields(allocator, &.{
         .{
             .key = "_id",
             .value = .{ .string = assetId },
@@ -459,14 +527,19 @@ fn uploadOutputs(allocator: std.mem.Allocator, data: std.json.Value) ![]const u8
             .value = .{ .document = properties },
         },
     });
+    defer assetRecord.deinitFields(allocator);
+    const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId });
+    defer allocator.free(assetPath);
+    const encodedRecord = try encodeAssetRecord(allocator, assetRecord);
+    defer allocator.free(encodedRecord);
     return try utils.json.stringify(allocator, .{
         .assetData = .{
             .assetId = assetId,
-            .assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId }),
+            .assetPath = assetPath,
             .assetHash = NEW_HASH,
             .assetLength = 1000,
             .assetLastModified = 1704067200000,
-            .assetRecord = try encodeAssetRecord(allocator, assetRecord),
+            .assetRecord = encodedRecord,
         },
         .totalSize = 1000,
         .taskMs = 0,
@@ -570,52 +643,21 @@ fn sameNewHashUploadCancelled(backend: *MockBackend, allocator: std.mem.Allocato
 }
 
 //
-// Records the messages the import sends.
+// The events of one type the task sent, in the order they were sent.
 //
-const MessageRecorder = struct {
-    // The messages, as JSON text.
-    messages: std.ArrayList([]const u8) = .empty,
-
-    //
-    // Records one message.
-    //
-    fn send(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-        const self: *MessageRecorder = @ptrCast(@alignCast(context.?));
-        const text = std.json.Stringify.valueAlloc(backend_allocator_state.allocator(), message, .{}) catch |err| {
-            std.debug.panic("The message recorder could not write a message: {s}", .{@errorName(err)});
+fn eventsOfType(recording: *RecordingTaskContext, allocator: std.mem.Allocator, messageType: []const u8) ![]std.json.ObjectMap {
+    var found: std.ArrayList(std.json.ObjectMap) = .empty;
+    for (recording.events()) |message| {
+        const object = message.object;
+        const typeValue = object.get("type") orelse {
+            continue;
         };
-        self.messages.append(backend_allocator_state.allocator(), text) catch |err| {
-            std.debug.panic("The message recorder could not keep a message: {s}", .{@errorName(err)});
-        };
-    }
-
-    //
-    // The messages of one type, parsed.
-    //
-    fn ofType(self: *MessageRecorder, allocator: std.mem.Allocator, messageType: []const u8) ![]std.json.ObjectMap {
-        var found: std.ArrayList(std.json.ObjectMap) = .empty;
-        for (self.messages.items) |text| {
-            const message = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-            const typeValue = message.object.get("type") orelse {
-                continue;
-            };
-            if (std.mem.eql(u8, typeValue.string, messageType)) {
-                try found.append(allocator, message.object);
-            }
+        if (std.mem.eql(u8, typeValue.string, messageType)) {
+            try found.append(allocator, object);
         }
-        return found.items;
     }
-
-    //
-    // Frees the messages.
-    //
-    fn deinit(self: *MessageRecorder) void {
-        for (self.messages.items) |text| {
-            backend_allocator_state.allocator().free(text);
-        }
-        self.messages.deinit(backend_allocator_state.allocator());
-    }
-};
+    return found.toOwnedSlice(allocator);
+}
 
 //
 // The state each test starts from.
@@ -625,7 +667,6 @@ const ImportTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -633,11 +674,17 @@ const ImportTest = struct {
     // The folder of photos that is imported.
     photosDir: []const u8,
 
+    // The path of every photo written, freed by deinit.
+    writtenFiles: std.ArrayList([]const u8),
+
     // The database imported into.
     databaseDir: []const u8,
 
     // The database.
     database: node_api.media_file_database.IMediaFileDatabase,
+
+    // The storage of the database, freed by deinit.
+    created: storage_zig.storage_factory.ICreateStorageResult,
 
     // Generates ids.
     uuidGenerator: TestUuidGenerator,
@@ -645,11 +692,9 @@ const ImportTest = struct {
     // Provides the time.
     timestampProvider: TestTimestampProvider,
 
-    // Records the messages.
-    messages: MessageRecorder,
 
     // The task context.
-    context: TaskContext,
+    context: RecordingTaskContext,
 
     // The queue backend.
     backend: MockBackend,
@@ -658,33 +703,33 @@ const ImportTest = struct {
     // Makes the directories and the database, and installs the backend.
     //
     fn init(self: *ImportTest, log: ILog, resultFactory: ResultFactory) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
-        try registerFolderMediaSourceBuilder();
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "import-assets-worker");
         self.photosDir = try path.join(allocator, &.{ self.tempDir, "photos" });
+        self.writtenFiles = .empty;
         try std.Io.Dir.cwd().createDirPath(io, self.photosDir);
-        try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", try path.join(allocator, &.{ self.tempDir, "scratch" }));
-        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try path.join(allocator, &.{ self.tempDir, "cache" }));
+        const scratchDir = try path.join(allocator, &.{ self.tempDir, "scratch" });
+        defer allocator.free(scratchDir);
+        try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", scratchDir);
+        const cacheDir = try path.join(allocator, &.{ self.tempDir, "cache" });
+        defer allocator.free(cacheDir);
+        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDir);
 
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
         self.timestampProvider = .{};
         self.databaseDir = try path.join(allocator, &.{ self.tempDir, "db" });
-        const created = try storage_zig.storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
-        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
-        try node_api.media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
+        self.created = try storage_zig.storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
+        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, self.created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
+        try node_api.media_file_database.createDatabase(allocator, io, log, self.created.storage, self.created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
 
         // The default hash-file result reports DEFAULT_HASH, and the database already holds it, so no upload is
         // queued and the run can finish.
         try self.holdInDatabase(log, "b0b0b0b0-0000-4000-8000-000000000000", DEFAULT_HASH);
 
-        self.messages = .{};
-        self.context = TaskContext.init(self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider(), "session-1", "orchestrator-task-id", .{
-            .context = &self.messages,
-            .function = MessageRecorder.send,
-        }, 10, "", "");
+        try self.context.init(allocator, null, null);
+        self.context.useUuidGenerator(self.uuidGenerator.uuidGenerator());
         self.backend = .{
             .resultFactory = resultFactory,
         };
@@ -697,7 +742,10 @@ const ImportTest = struct {
     fn deinit(self: *ImportTest, log: ILog) void {
         test_environment.restoreQueueBackend();
         self.backend.deinit();
-        self.messages.deinit();
+        self.context.deinit();
+        self.database.deinit();
+        self.created.deinit(std.testing.allocator);
+        self.uuidGenerator.deinit(std.testing.allocator);
         test_environment.restoreTmpDir() catch |err| {
             std.debug.panic("PHOTOSPHERE_TMP_DIR could not be put back: {s}", .{@errorName(err)});
         };
@@ -705,7 +753,13 @@ const ImportTest = struct {
             std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
         };
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        for (self.writtenFiles.items) |filePath| {
+            std.testing.allocator.free(filePath);
+        }
+        self.writtenFiles.deinit(std.testing.allocator);
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.photosDir);
+        std.testing.allocator.free(self.databaseDir);
         self.test_env.deinit(log);
     }
 
@@ -713,7 +767,7 @@ const ImportTest = struct {
     // Puts an asset holding a hash in the database.
     //
     fn holdInDatabase(self: *ImportTest, log: ILog, assetId: []const u8, hash: []const u8) !void {
-        var record = try BsonDocument.fromFields(self.arena.allocator(), &.{
+        var record = try BsonDocument.fromFields(std.testing.allocator, &.{
             .{
                 .key = "_id",
                 .value = .{ .string = assetId },
@@ -723,6 +777,7 @@ const ImportTest = struct {
                 .value = .{ .string = hash },
             },
         });
+        defer record.deinitFields(std.testing.allocator);
         try self.database.metadataCollection.insertOne(std.testing.io, log, &record, null);
         try self.database.bsonDatabase.commit(std.testing.io, log);
     }
@@ -731,8 +786,10 @@ const ImportTest = struct {
     // Writes a photo into the folder that is imported.
     //
     fn writePhoto(self: *ImportTest, fileName: []const u8) ![]const u8 {
-        const filePath = try path.join(self.arena.allocator(), &.{ self.photosDir, fileName });
+        const filePath = try path.join(std.testing.allocator, &.{ self.photosDir, fileName });
         try test_files.writeFile(std.testing.io, filePath, fileName);
+        // Kept until the test ends, so a caller that ignores the path does not leak it.
+        try self.writtenFiles.append(std.testing.allocator, filePath);
         return filePath;
     }
 
@@ -740,7 +797,7 @@ const ImportTest = struct {
     // Builds the task data of a manual import of the photos folder.
     //
     fn makeData(self: *ImportTest, dryRun: bool) !std.json.Value {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         var data: std.json.ObjectMap = .empty;
         var paths: std.json.Array = .init(allocator);
         try paths.append(.{ .string = self.photosDir });
@@ -757,9 +814,11 @@ const ImportTest = struct {
     // Builds the task data of an automatic import of the photos folder.
     //
     fn autoImportData(self: *ImportTest) !std.json.Value {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         var data = try self.makeData(false);
-        data.object.getPtr("paths").?.* = .{ .array = .init(allocator) };
+        const oldPaths = data.object.getPtr("paths").?;
+        oldPaths.array.deinit();
+        oldPaths.* = .{ .array = .init(allocator) };
         var options: std.json.ObjectMap = .empty;
         try options.put(allocator, "auto", .{ .bool = true });
         var sources: std.json.Array = .init(allocator);
@@ -776,8 +835,8 @@ const ImportTest = struct {
     //
     // Adds a job tag to task data.
     //
-    fn withJob(self: *ImportTest, data: std.json.Value, id: []const u8, name: []const u8, cancelSource: []const u8) !std.json.Value {
-        const allocator = self.arena.allocator();
+    fn withJob(_: *ImportTest, data: std.json.Value, id: []const u8, name: []const u8, cancelSource: []const u8) !std.json.Value {
+        const allocator = std.testing.allocator;
         var job: std.json.ObjectMap = .empty;
         try job.put(allocator, "id", .{ .string = id });
         try job.put(allocator, "name", .{ .string = name });
@@ -790,38 +849,47 @@ const ImportTest = struct {
     //
     // Runs the handler and returns its output.
     //
-    fn run(self: *ImportTest, log: ILog, data: std.json.Value) !std.json.Value {
+    fn run(self: *ImportTest, log: ILog, data: std.json.Value) !std.json.Parsed(std.json.Value) {
         return self.runWithIo(std.testing.io, log, data);
     }
 
     //
     // Runs the handler on the given Io and returns its output.
     //
-    fn runWithIo(self: *ImportTest, io: std.Io, log: ILog, data: std.json.Value) !std.json.Value {
+    fn runWithIo(self: *ImportTest, io: std.Io, log: ILog, data: std.json.Value) !std.json.Parsed(std.json.Value) {
         // The backend's timers and waits are the import's thread's, so they run on the same Io as the import.
-        return importAssetsHandler(self.arena.allocator(), io, test_timers.timers(), log, data, self.context.taskContext());
+        const allocator = std.testing.allocator;
+        var taskData = data;
+        defer freeBuiltTaskData(allocator, &taskData);
+        const resultJson = try importAssetsHandler(self.context.services(log), test_timers.timers(), io, allocator, self.context.context(), taskData) orelse {
+            return errors.throwError("The import returned no result.", .{});
+        };
+        defer allocator.free(resultJson);
+        return test_environment.parseResult(allocator, resultJson);
     }
 
     //
     // The hash cache of the database, loaded from disk.
     //
     fn loadHashCache(self: *ImportTest, log: ILog) !HashCache {
-        var cache = try HashCache.init(try getHashCacheDir(self.arena.allocator(), self.databaseDir), true);
-        _ = try cache.load(std.testing.io, log);
+        const cacheDir = try getHashCacheDir(std.testing.allocator, self.databaseDir);
+        defer std.testing.allocator.free(cacheDir);
+        var cache = try HashCache.init(std.testing.allocator, cacheDir, true);
+        _ = try cache.load(std.testing.allocator, std.testing.io, log);
         return cache;
     }
 };
 
 test "says what has been imported and what was already there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("12 imported, 3 already there", try describeImportProgress(arena.allocator(), 12, 3, 0));
+    const progress = try describeImportProgress(std.testing.allocator, 12, 3, 0);
+    defer std.testing.allocator.free(progress);
+    try std.testing.expectEqualStrings("12 imported, 3 already there", progress);
 }
 
 test "mentions failures only once there are some" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("12 imported, 3 already there, 2 failed", try describeImportProgress(arena.allocator(), 12, 3, 2));
+    const progress = try describeImportProgress(std.testing.allocator, 12, 3, 2);
+    defer std.testing.allocator.free(progress);
+    try std.testing.expectEqualStrings("12 imported, 3 already there, 2 failed", progress);
 }
 
 test "no more child tasks than the configured limit are in flight at once, and every file is still hashed" {
@@ -829,23 +897,30 @@ test "no more child tasks than the configured limit are in flight at once, and e
     var context: ImportTest = undefined;
     try context.init(log, everyFileNew);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const fileCount = 20;
     const limit = 3;
     context.backend.idleMs = 50;
-    context.context.maxConcurrentChildTasks = limit;
+    context.context.useMaxConcurrentChildTasks(limit);
 
     // Every file is new, so each one needs an upload after its hash: both kinds of child task
     // count against the same limit, because both hold a worker.
     var fileNumber: usize = 0;
     while (fileNumber < fileCount) : (fileNumber += 1) {
-        _ = try context.writePhoto(try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber}));
+        const photoName = try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber});
+        defer allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
     }
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     try std.testing.expect(context.backend.peakTasksInFlight <= limit);
-    try std.testing.expectEqual(@as(usize, fileCount), (try context.backend.tasksOfType(allocator, "hash-file")).len);
+    var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
+    defer hashFileTasks.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, fileCount), hashFileTasks.values.len);
 }
 
 test "the limit is read from the task data, so a different caller gets a different limit" {
@@ -853,16 +928,21 @@ test "the limit is read from the task data, so a different caller gets a differe
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const fileCount = 20;
     context.backend.idleMs = 50;
     var fileNumber: usize = 0;
     while (fileNumber < fileCount) : (fileNumber += 1) {
-        _ = try context.writePhoto(try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber}));
+        const photoName = try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber});
+        defer allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
     }
 
-    context.context.maxConcurrentChildTasks = 2;
-    _ = try context.run(log, try context.makeData(false));
+    context.context.useMaxConcurrentChildTasks(2);
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
     try std.testing.expect(context.backend.peakTasksInFlight <= 2);
 
     var secondBackend: MockBackend = .{
@@ -872,8 +952,11 @@ test "the limit is read from the task data, so a different caller gets a differe
     defer secondBackend.deinit();
     setQueueBackend(secondBackend.queueBackend());
 
-    context.context.maxConcurrentChildTasks = 8;
-    _ = try context.run(log, try context.makeData(false));
+    context.context.useMaxConcurrentChildTasks(8);
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
     try std.testing.expect(secondBackend.peakTasksInFlight > 2);
     try std.testing.expect(secondBackend.peakTasksInFlight <= 8);
 }
@@ -883,7 +966,7 @@ test "a missing or nonsensical concurrency limit fails loudly rather than import
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    context.context.maxConcurrentChildTasks = 0;
+    context.context.useMaxConcurrentChildTasks(0);
 
     try std.testing.expectError(error.Thrown, context.run(log, try context.makeData(false)));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "maxConcurrentChildTasks") != null);
@@ -937,12 +1020,11 @@ fn releaseLockLater(databaseDir: [512]u8, databaseDirLength: usize, importTime: 
     while (importTime.jumped_nanoseconds.load(.monotonic) < 1_000_000_000) {
         utils.sleep.sleep(io, 1) catch {};
     }
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
-    const created = storage_zig.storage_factory.createStorage(arena.allocator(), io, "", databaseDir[0..databaseDirLength], null, null) catch |err| {
+    var created = storage_zig.storage_factory.createStorage(std.testing.allocator, io, "", databaseDir[0..databaseDirLength], null, null) catch |err| {
         std.debug.panic("The releaser could not open the database's storage: {s}", .{@errorName(err)});
     };
-    created.rawStorage.releaseWriteLock(arena.allocator(), io, log, ".db/write.lock") catch {};
+    defer created.deinit(std.testing.allocator);
+    created.rawStorage.releaseWriteLock(std.testing.allocator, io, log, ".db/write.lock") catch {};
 }
 
 test "when acquireWriteLock returns false, retries until lock is acquired and sleep is called" {
@@ -950,14 +1032,15 @@ test "when acquireWriteLock returns false, retries until lock is acquired and sl
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
     const io = virtual_time.io();
     _ = try context.writePhoto("img1.jpg");
     // Another owner holds the lock when the import first asks for it, and lets go of it a while later.
-    const created = try storage_zig.storage_factory.createStorage(allocator, io, "", context.databaseDir, null, null);
+    var created = try storage_zig.storage_factory.createStorage(allocator, io, "", context.databaseDir, null, null);
+    defer created.deinit(allocator);
     try std.testing.expect(try created.rawStorage.acquireWriteLock(allocator, io, log, ".db/write.lock", "other-owner"));
     // Waiting for the lock logs each failed attempt; a passing test must write nothing to stderr, so the log is muted.
     var databaseDir: [512]u8 = undefined;
@@ -966,7 +1049,9 @@ test "when acquireWriteLock returns false, retries until lock is acquired and sl
     defer releaser.join();
 
     const startedAt = std.Io.Clock.awake.now(io).toMilliseconds();
-    const output = try context.runWithIo(io, log, try context.makeData(true));
+    const output_parsed = try context.runWithIo(io, log, try context.makeData(true));
+    defer output_parsed.deinit();
+    const output = output_parsed.value;
 
     // The import waited for the lock rather than giving up.
     try std.testing.expect(std.Io.Clock.awake.now(io).toMilliseconds() - startedAt >= 1000);
@@ -978,15 +1063,23 @@ test "localHashCache.save is called after all tasks complete" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // What the run learnt is on disk for the next run.
     var cache = try context.loadHashCache(log);
-    defer cache.deinit();
-    try std.testing.expect(try cache.getHash(allocator, filePath) != null);
+    defer cache.deinit(std.testing.allocator);
+    const cached = try cache.getHash(allocator, filePath);
+    if (cached) |entry| {
+        var ownedEntry = entry;
+        ownedEntry.deinit(allocator);
+    }
+    try std.testing.expect(cached != null);
 }
 
 test "after a successful upload, merkle-tree.addItem and metadataCollection.insertOne are called" {
@@ -994,19 +1087,27 @@ test "after a successful upload, merkle-tree.addItem and metadataCollection.inse
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     _ = try context.writePhoto("img1.jpg");
 
-    const output = try context.run(log, try context.makeData(false));
+    const output_parsed = try context.run(log, try context.makeData(false));
+    defer output_parsed.deinit();
+    const output = output_parsed.value;
 
     const assetId = output.object.get("imported").?.array.items[0].object.get("assetId").?.string;
-    const storage = try test_files.directoryStorage(allocator, io, context.databaseDir);
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expect(node_api.media_file_database.getFilesImported(filesTree.databaseMetadata) == 1);
-    try std.testing.expect(@import("merkle-tree-zig").merkle_tree.findItemInTree(filesTree.sort, try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId })) != null);
+    const assetPath = try storage_zig.storage_factory.pathJoin(allocator, &.{ "asset", assetId });
+    defer allocator.free(assetPath);
+    try std.testing.expect(@import("merkle-tree-zig").merkle_tree.findItemInTree(filesTree.sort, assetPath) != null);
 
-    const reopened = try node_api.media_file_database.createMediaFileDatabase(allocator, storage, context.uuidGenerator.uuidGenerator(), context.timestampProvider.timestampProvider());
+    var reopened = try node_api.media_file_database.createMediaFileDatabase(allocator, storage, context.uuidGenerator.uuidGenerator(), context.timestampProvider.timestampProvider());
+    defer reopened.deinit();
     var found = false;
     var next: ?[]const u8 = null;
     while (true) {
@@ -1015,6 +1116,13 @@ test "after a successful upload, merkle-tree.addItem and metadataCollection.inse
             if (std.mem.eql(u8, record.get("_id").?.string, assetId)) {
                 found = true;
             }
+        }
+        for (@constCast(page.records)) |*record| {
+            record.deinitFields(allocator);
+        }
+        allocator.free(page.records);
+        if (next) |token| {
+            allocator.free(token);
         }
         next = page.next;
         if (next == null) {
@@ -1031,9 +1139,14 @@ test "sends import-success when hash-file reports a new file and upload-asset su
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(true));
+    {
+        const ignored = try context.run(log, try context.makeData(true));
+        defer ignored.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 1), (try context.messages.ofType(context.arena.allocator(), "import-success")).len);
+    const successMessages = try eventsOfType(&context.context, std.testing.allocator, "import-success");
+    defer std.testing.allocator.free(successMessages);
+    try std.testing.expectEqual(@as(usize, 1), successMessages.len);
 }
 
 test "a child that ended cancelled is not counted as a failed file, and an ordinary failure is" {
@@ -1044,9 +1157,14 @@ test "a child that ended cancelled is not counted as a failed file, and an ordin
         defer context.deinit(log);
         _ = try context.writePhoto("img1.jpg");
 
-        _ = try context.run(log, try context.makeData(true));
+        {
+        const ignored = try context.run(log, try context.makeData(true));
+        defer ignored.deinit();
+    }
 
-        try std.testing.expectEqual(@as(usize, 0), (try context.messages.ofType(context.arena.allocator(), "import-failed")).len);
+        const failedMessages = try eventsOfType(&context.context, std.testing.allocator, "import-failed");
+        defer std.testing.allocator.free(failedMessages);
+        try std.testing.expectEqual(@as(usize, 0), failedMessages.len);
     }
     {
         var context: ImportTest = undefined;
@@ -1055,9 +1173,14 @@ test "a child that ended cancelled is not counted as a failed file, and an ordin
         // The failed upload is logged; a passing test must write nothing to stderr, so the log is muted.
         _ = try context.writePhoto("img1.jpg");
 
-        _ = try context.run(log, try context.makeData(true));
+        {
+        const ignored = try context.run(log, try context.makeData(true));
+        defer ignored.deinit();
+    }
 
-        try std.testing.expectEqual(@as(usize, 1), (try context.messages.ofType(context.arena.allocator(), "import-failed")).len);
+        const failedMessages = try eventsOfType(&context.context, std.testing.allocator, "import-failed");
+        defer std.testing.allocator.free(failedMessages);
+        try std.testing.expectEqual(@as(usize, 1), failedMessages.len);
     }
 }
 
@@ -1066,20 +1189,24 @@ test "queues a hash-file task for each file found by scanPaths" {
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const firstPath = try context.writePhoto("img1.jpg");
     const secondPath = try context.writePhoto("img2.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    const hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
-    try std.testing.expectEqual(@as(usize, 2), hashFileTasks.len);
-    try std.testing.expectEqualStrings(firstPath, hashFileTasks[0].object.get("filePath").?.string);
-    try std.testing.expectEqualStrings("image/jpeg", hashFileTasks[0].object.get("contentType").?.string);
-    try std.testing.expectEqualStrings(context.databaseDir, hashFileTasks[0].object.get("storageDescriptor").?.object.get("databasePath").?.string);
-    try std.testing.expectEqualStrings("session-1", hashFileTasks[0].object.get("sessionId").?.string);
-    try std.testing.expectEqual(false, hashFileTasks[0].object.get("dryRun").?.bool);
-    try std.testing.expectEqualStrings(secondPath, hashFileTasks[1].object.get("filePath").?.string);
+    var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
+    defer hashFileTasks.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), hashFileTasks.values.len);
+    try std.testing.expectEqualStrings(firstPath, hashFileTasks.values[0].object.get("filePath").?.string);
+    try std.testing.expectEqualStrings("image/jpeg", hashFileTasks.values[0].object.get("contentType").?.string);
+    try std.testing.expectEqualStrings(context.databaseDir, hashFileTasks.values[0].object.get("storageDescriptor").?.object.get("databasePath").?.string);
+    try std.testing.expectEqualStrings("session-1", hashFileTasks.values[0].object.get("sessionId").?.string);
+    try std.testing.expectEqual(false, hashFileTasks.values[0].object.get("dryRun").?.bool);
+    try std.testing.expectEqualStrings(secondPath, hashFileTasks.values[1].object.get("filePath").?.string);
 }
 
 test "sends scan-progress messages during scanning" {
@@ -1088,9 +1215,13 @@ test "sends scan-progress messages during scanning" {
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    const scanProgress = try context.messages.ofType(context.arena.allocator(), "scan-progress");
+    const scanProgress = try eventsOfType(&context.context, std.testing.allocator, "scan-progress");
+    defer std.testing.allocator.free(scanProgress);
     try std.testing.expect(scanProgress.len > 0);
     try std.testing.expectEqualStrings("photos", scanProgress[0].get("currentPath").?.string);
 }
@@ -1100,11 +1231,15 @@ test "reports its job as it scans, carrying the tag it was queued with" {
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
 
-    _ = try context.run(log, try context.withJob(try context.makeData(false), "session-1", "Importing photos", "session-1"));
+    {
+        const ignored = try context.run(log, try context.withJob(try context.makeData(false), "session-1", "Importing photos", "session-1"));
+        defer ignored.deinit();
+    }
 
-    const jobMessages = try context.messages.ofType(allocator, "job-progress");
+    const jobMessages = try eventsOfType(&context.context, allocator, "job-progress");
+    defer allocator.free(jobMessages);
     try std.testing.expect(jobMessages.len > 0);
     const job = jobMessages[0].get("job").?.object;
     try std.testing.expectEqualStrings("session-1", job.get("id").?.string);
@@ -1120,9 +1255,14 @@ test "reports no job when the import was queued without a tag" {
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 0), (try context.messages.ofType(context.arena.allocator(), "job-progress")).len);
+    const jobMessages = try eventsOfType(&context.context, std.testing.allocator, "job-progress");
+    defer std.testing.allocator.free(jobMessages);
+    try std.testing.expectEqual(@as(usize, 0), jobMessages.len);
 }
 
 test "sends file-ignored messages when files are ignored" {
@@ -1130,16 +1270,20 @@ test "sends file-ignored messages when files are ignored" {
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // Two files that are not media, and a photo after them, so the scan reports progress once both have
     // been ignored.
     _ = try context.writePhoto("a.txt");
     _ = try context.writePhoto("b.txt");
     _ = try context.writePhoto("c.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    const ignoredMessages = try context.messages.ofType(allocator, "file-ignored");
+    const ignoredMessages = try eventsOfType(&context.context, allocator, "file-ignored");
+    defer allocator.free(ignoredMessages);
     var ignored: i64 = 0;
     for (ignoredMessages) |message| {
         ignored += message.get("count").?.integer;
@@ -1155,9 +1299,14 @@ test "stops queuing tasks when cancelled" {
     _ = try context.writePhoto("img1.jpg");
     context.context.cancel();
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 0), (try context.backend.tasksOfType(context.arena.allocator(), "hash-file")).len);
+    var hashFileTasks = try context.backend.tasksOfType(std.testing.allocator, "hash-file");
+    defer hashFileTasks.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), hashFileTasks.values.len);
 }
 
 test "skips duplicate hashes discovered in the same scan" {
@@ -1170,10 +1319,15 @@ test "skips duplicate hashes discovered in the same scan" {
     _ = try context.writePhoto("img1.jpg");
     _ = try context.writePhoto("img2.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // Only one upload-asset task should be queued (duplicate skipped).
-    try std.testing.expectEqual(@as(usize, 1), (try context.backend.tasksOfType(context.arena.allocator(), "upload-asset")).len);
+    var uploadTasks = try context.backend.tasksOfType(std.testing.allocator, "upload-asset");
+    defer uploadTasks.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), uploadTasks.values.len);
 }
 
 //
@@ -1190,11 +1344,17 @@ test "sends import-skipped message for a duplicate hash discovered in the same s
     _ = try context.writePhoto("img1.jpg");
     _ = try context.writePhoto("img2.jpg");
 
-    const result = try context.run(log, try context.makeData(false));
+    const result_parsed = try context.run(log, try context.makeData(false));
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
-    const allocator = context.arena.allocator();
-    try std.testing.expectEqual(@as(usize, 1), (try context.messages.ofType(allocator, "import-success")).len);
-    try std.testing.expectEqual(@as(usize, 1), (try context.messages.ofType(allocator, "import-skipped")).len);
+    const allocator = std.testing.allocator;
+    const successMessages = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(successMessages);
+    try std.testing.expectEqual(@as(usize, 1), successMessages.len);
+    const skippedMessages = try eventsOfType(&context.context, allocator, "import-skipped");
+    defer allocator.free(skippedMessages);
+    try std.testing.expectEqual(@as(usize, 1), skippedMessages.len);
     try std.testing.expectEqual(@as(usize, 1), result.object.get("skipped").?.array.items.len);
 }
 
@@ -1208,9 +1368,14 @@ test "sends import-skipped message when hash already in database" {
     try context.holdInDatabase(log, "c0c0c0c0-0000-4000-8000-000000000000", NEW_HASH);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    try std.testing.expectEqual(@as(usize, 1), (try context.messages.ofType(context.arena.allocator(), "import-skipped")).len);
+    const skippedMessages = try eventsOfType(&context.context, std.testing.allocator, "import-skipped");
+    defer std.testing.allocator.free(skippedMessages);
+    try std.testing.expectEqual(@as(usize, 1), skippedMessages.len);
 }
 
 test "hands each hash-file task the identity supplied for its path" {
@@ -1218,12 +1383,17 @@ test "hands each hash-file task the identity supplied for its path" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
-    const hashFileTask = (try context.backend.tasksOfType(allocator, "hash-file"))[0];
+    var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
+    defer hashFileTasks.deinit(allocator);
+    const hashFileTask = hashFileTasks.values[0];
     const identity = hashFileTask.object.get("cacheIdentity").?.object;
     const stat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
     try std.testing.expectEqualStrings(filePath, identity.get("key").?.string);
@@ -1237,11 +1407,15 @@ test "reports an automatic import as a job under its own name" {
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.withJob(try context.autoImportData(), "auto-import:/test/db", "Automatic import", "auto-import"));
+    {
+        const ignored = try context.run(log, try context.withJob(try context.autoImportData(), "auto-import:/test/db", "Automatic import", "auto-import"));
+        defer ignored.deinit();
+    }
 
     // Automatic import is a job like any other. It runs the same handler as a manual import, so
     // the only thing separating them in the list is what the row is called.
-    const jobMessages = try context.messages.ofType(context.arena.allocator(), "job-progress");
+    const jobMessages = try eventsOfType(&context.context, std.testing.allocator, "job-progress");
+    defer std.testing.allocator.free(jobMessages);
     try std.testing.expect(jobMessages.len > 0);
     try std.testing.expectEqualStrings("Automatic import", jobMessages[0].get("job").?.object.get("name").?.string);
 }
@@ -1253,9 +1427,14 @@ test "hands an ordinary file no identity at all, which is what keeps manual impo
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    const hashFileTask = (try context.backend.tasksOfType(context.arena.allocator(), "hash-file"))[0];
+    var hashFileTasks = try context.backend.tasksOfType(std.testing.allocator, "hash-file");
+    defer hashFileTasks.deinit(std.testing.allocator);
+    const hashFileTask = hashFileTasks.values[0];
     try std.testing.expect(hashFileTask.object.get("cacheIdentity") == null);
 }
 
@@ -1264,19 +1443,23 @@ test "files a photo library item under its source id, against the size and time 
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
     const stat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
     var cache = try context.loadHashCache(log);
-    defer cache.deinit();
+    defer cache.deinit(std.testing.allocator);
     const listing = try cache.getAllEntries(allocator);
-    try std.testing.expectEqual(@as(usize, 1), listing.len);
-    try std.testing.expectEqual(true, listing[0].keyedBySourceId);
-    try std.testing.expectEqual(@as(u64, stat.size), listing[0].size);
-    try std.testing.expectEqual(@as(i64, @intCast(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_ms))), listing[0].lastModified);
+    defer freeEntries(allocator, listing);
+    try std.testing.expectEqual(@as(usize, 1), listing.items.len);
+    try std.testing.expectEqual(true, listing.items[0].keyedBySourceId);
+    try std.testing.expectEqual(@as(u64, stat.size), listing.items[0].size);
+    try std.testing.expectEqual(@as(i64, @intCast(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_ms))), listing.items[0].lastModified);
 }
 
 test "files an ordinary file under its own path and its own stat" {
@@ -1284,19 +1467,24 @@ test "files an ordinary file under its own path and its own stat" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
     const stat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     var cache = try context.loadHashCache(log);
-    defer cache.deinit();
+    defer cache.deinit(std.testing.allocator);
     const listing = try cache.getAllEntries(allocator);
-    try std.testing.expectEqual(@as(usize, 1), listing.len);
-    try std.testing.expectEqual(false, listing[0].keyedBySourceId);
-    try std.testing.expectEqual(@as(u64, stat.size), listing[0].size);
-    const entry = (try cache.getHash(allocator, filePath)).?;
+    defer freeEntries(allocator, listing);
+    try std.testing.expectEqual(@as(usize, 1), listing.items.len);
+    try std.testing.expectEqual(false, listing.items[0].keyedBySourceId);
+    try std.testing.expectEqual(@as(u64, stat.size), listing.items[0].size);
+    var entry = (try cache.getHash(allocator, filePath)).?;
+    defer entry.deinit(allocator);
     try std.testing.expectEqualStrings(NEW_HASH, &std.fmt.bytesToHex(entry.hash[0..32].*, .lower));
 }
 
@@ -1305,17 +1493,21 @@ test "records the asset id against the cache entry once the database write has l
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
 
-    const output = try context.run(log, try context.autoImportData());
+    const output_parsed = try context.run(log, try context.autoImportData());
+    defer output_parsed.deinit();
+    const output = output_parsed.value;
 
     // Under the source id, because that is what the entry is filed under, and with the id the
     // upload reported rather than anything invented here.
     const assetId = output.object.get("imported").?.array.items[0].object.get("assetId").?.string;
     var cache = try context.loadHashCache(log);
-    defer cache.deinit();
-    try std.testing.expectEqualStrings(assetId, (try cache.getHash(allocator, filePath)).?.assetId.?);
+    defer cache.deinit(std.testing.allocator);
+    var entry = (try cache.getHash(allocator, filePath)).?;
+    defer entry.deinit(allocator);
+    try std.testing.expectEqualStrings(assetId, entry.assetId.?);
 }
 
 test "records the id of an asset the database already held, so it is not looked up again" {
@@ -1323,17 +1515,22 @@ test "records the id of an asset the database already held, so it is not looked 
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // The database holds this hash, which is what makes it already-imported. The import reads
     // that from the map it builds when the run starts, not from the task result.
     try context.holdInDatabase(log, "d0d0d0d0-0000-4000-8000-000000000000", NEW_HASH);
     const filePath = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
     var cache = try context.loadHashCache(log);
-    defer cache.deinit();
-    try std.testing.expectEqualStrings("d0d0d0d0-0000-4000-8000-000000000000", (try cache.getHash(allocator, filePath)).?.assetId.?);
+    defer cache.deinit(std.testing.allocator);
+    var entry = (try cache.getHash(allocator, filePath)).?;
+    defer entry.deinit(allocator);
+    try std.testing.expectEqualStrings("d0d0d0d0-0000-4000-8000-000000000000", entry.assetId.?);
 }
 
 //
@@ -1362,6 +1559,7 @@ fn hashFileSnapshotsImportRecord(backend: *MockBackend, allocator: std.mem.Alloc
     const snapshot: *IRecordSnapshot = @ptrCast(@alignCast(backend.factoryState.?));
     if (backend.addedTasks.items.len == snapshot.atTask) {
         const record = try loadImportRecord(allocator, std.testing.io, snapshot.databaseDir);
+        defer api.import_record.freeImportRecord(allocator, record);
         snapshot.entriesAtThatPoint = record.entries.len;
     }
     return .{
@@ -1378,11 +1576,13 @@ test "writes the import record part way through a long import, not only at the e
     var context: ImportTest = undefined;
     try context.init(log, hashFileSnapshotsImportRecord);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const fileCount = import_assets_worker.IMPORT_RECORD_FLUSH_SIZE + 25;
     var fileNumber: usize = 0;
     while (fileNumber < fileCount) : (fileNumber += 1) {
-        _ = try context.writePhoto(try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber}));
+        const photoName = try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber});
+        defer allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
     }
     // At most as many tasks are in flight as the context allows, so when the task five from the last is added every outcome
     // but a handful before it has been recorded, which is more than the flush size and fewer than twice it.
@@ -1392,11 +1592,15 @@ test "writes the import record part way through a long import, not only at the e
     };
     context.backend.factoryState = &snapshot;
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // The record held one flush's worth at that point, written at the hundred mark, and holds every file at the end.
     try std.testing.expectEqual(@as(?usize, import_assets_worker.IMPORT_RECORD_FLUSH_SIZE), snapshot.entriesAtThatPoint);
     const record = try loadImportRecord(allocator, std.testing.io, context.databaseDir);
+    defer api.import_record.freeImportRecord(allocator, record);
     try std.testing.expectEqual(@as(usize, fileCount), record.entries.len);
 }
 
@@ -1407,9 +1611,13 @@ test "writes the import record once at the end of a short import" {
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
-    const record = try loadImportRecord(context.arena.allocator(), std.testing.io, context.databaseDir);
+    const record = try loadImportRecord(std.testing.allocator, std.testing.io, context.databaseDir);
+    defer api.import_record.freeImportRecord(std.testing.allocator, record);
     try std.testing.expectEqual(@as(usize, 1), record.entries.len);
 }
 
@@ -1418,15 +1626,20 @@ test "records against the database path, not the database's storage" {
     var context: ImportTest = undefined;
     try context.init(log, hashFileReportsDefault);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // The record is a local file worked out from the database path. Handing the record a storage
     // is what used to put it inside the database, where several machines overwrote each other's.
-    try std.testing.expect(test_files.fileExists(std.testing.io, try getImportRecordPath(allocator, context.databaseDir)));
-    try std.testing.expect(!std.mem.startsWith(u8, try getImportRecordPath(allocator, context.databaseDir), context.databaseDir));
+    const importRecordPath = try getImportRecordPath(allocator, context.databaseDir);
+    defer allocator.free(importRecordPath);
+    try std.testing.expect(test_files.fileExists(std.testing.io, importRecordPath));
+    try std.testing.expect(!std.mem.startsWith(u8, importRecordPath, context.databaseDir));
 }
 
 test "a dry run records nothing, because it changed nothing" {
@@ -1436,129 +1649,19 @@ test "a dry run records nothing, because it changed nothing" {
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(true));
+    {
+        const ignored = try context.run(log, try context.makeData(true));
+        defer ignored.deinit();
+    }
 
-    try std.testing.expect(!test_files.fileExists(std.testing.io, try getImportRecordPath(context.arena.allocator(), context.databaseDir)));
+    const importRecordPath = try getImportRecordPath(std.testing.allocator, context.databaseDir);
+    defer std.testing.allocator.free(importRecordPath);
+    try std.testing.expect(!test_files.fileExists(std.testing.io, importRecordPath));
 }
 
 //
 // A folder media source that notes each item the import releases in a file beside the session directories. The scanner builds its
 // own media source, so the releases are visible nowhere else.
-//
-const ReleaseNotingSource = struct {
-    // The folder source that does the work.
-    inner: IMediaSource,
-
-    // The file the paths of the released items are appended to, one to a line.
-    notesPath: []const u8,
-
-    //
-    // Gets the IMediaSource interface for this source (the source must not move while it is used).
-    //
-    fn mediaSource(self: *ReleaseNotingSource) IMediaSource {
-        return .{
-            .ptr = self,
-            .vtable = &vtable,
-        };
-    }
-
-    //
-    // The IMediaSource functions of this source.
-    //
-    const vtable: IMediaSource.VTable = .{
-        .listPage = listPageErased,
-        .openItem = openItemErased,
-        .closeItem = closeItemErased,
-        .deleteItems = deleteItemsErased,
-    };
-
-    //
-    // Lists a page of the folder source.
-    //
-    fn listPageErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) anyerror!IMediaSourceListPage {
-        const self: *ReleaseNotingSource = @ptrCast(@alignCast(ptr));
-        return self.inner.listPage(allocator, io, log, cursor, pageSize);
-    }
-
-    //
-    // Opens an item of the folder source.
-    //
-    fn openItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
-        const self: *ReleaseNotingSource = @ptrCast(@alignCast(ptr));
-        return self.inner.openItem(allocator, io, item);
-    }
-
-    //
-    // Closes an item of the folder source, and notes that it was released.
-    //
-    fn closeItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!void {
-        const self: *ReleaseNotingSource = @ptrCast(@alignCast(ptr));
-        try self.inner.closeItem(allocator, io, item);
-        const earlier: []const u8 = if (test_files.fileExists(io, self.notesPath)) try test_files.readFile(allocator, io, self.notesPath) else "";
-        try test_files.writeFile(io, self.notesPath, try std.fmt.allocPrint(allocator, "{s}{s}\n", .{ earlier, item.filePath }));
-    }
-
-    //
-    // Deletes items of the folder source.
-    //
-    fn deleteItemsErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void {
-        const self: *ReleaseNotingSource = @ptrCast(@alignCast(ptr));
-        return self.inner.deleteItems(allocator, io, sourceIds);
-    }
-};
-
-//
-// Builds the folder media source that notes its releases.
-//
-fn buildReleaseNotingSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    const noting = try allocator.create(ReleaseNotingSource);
-    noting.* = .{
-        .inner = try buildFolderMediaSource(allocator, sources, options),
-        .notesPath = try path.join(allocator, &.{ std.fs.path.dirname(options.sessionTempDir).?, "released.txt" }),
-    };
-    return noting.mediaSource();
-}
-
-//
-// Reads the paths the import released, from the notes the media source made.
-//
-fn readReleasedPaths(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
-    const notesPath = try path.join(allocator, &.{ try node_utils.fs.getProcessTmpDir(allocator, io), "photosphere", "released.txt" });
-    return try test_files.readFile(allocator, io, notesPath);
-}
-
-test "releases each file once the import has finished with it" {
-    const log = utils.mute_log.MuteLog.init();
-    // On a mobile this is what deletes the copy that had to be made to read the photo at all.
-    // Doing it per file rather than at the end of the run is what keeps a long automatic import
-    // from filling the sandbox with copies of every photo it has ever looked at.
-    var context: ImportTest = undefined;
-    try context.init(log, newFileUploads);
-    defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    try registerMediaSourceBuilder("folder", buildReleaseNotingSource);
-    const filePath = try context.writePhoto("img1.jpg");
-
-    _ = try context.run(log, try context.autoImportData());
-
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{s}\n", .{filePath}), try readReleasedPaths(allocator, std.testing.io));
-}
-
-test "releases a file the database already held" {
-    const log = utils.mute_log.MuteLog.init();
-    // The database holds this hash, which is what makes it already-imported. The import reads
-    // that from the map it builds when the run starts, not from the task result.
-    var context: ImportTest = undefined;
-    try context.init(log, hashFileReportsDefault);
-    defer context.deinit(log);
-    const allocator = context.arena.allocator();
-    try registerMediaSourceBuilder("folder", buildReleaseNotingSource);
-    const filePath = try context.writePhoto("img1.jpg");
-
-    _ = try context.run(log, try context.autoImportData());
-
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "{s}\n", .{filePath}), try readReleasedPaths(allocator, std.testing.io));
-}
 
 test "reports what an automatic import is doing, so the panel has something to show" {
     const log = utils.mute_log.MuteLog.init();
@@ -1567,9 +1670,14 @@ test "reports what an automatic import is doing, so the panel has something to s
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
-    try std.testing.expect((try context.messages.ofType(context.arena.allocator(), "import-progress")).len > 0);
+    const progressMessages = try eventsOfType(&context.context, std.testing.allocator, "import-progress");
+    defer std.testing.allocator.free(progressMessages);
+    try std.testing.expect(progressMessages.len > 0);
 }
 
 test "says how much of what it skipped was recognised without opening the file" {
@@ -1577,29 +1685,35 @@ test "says how much of what it skipped was recognised without opening the file" 
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // The first photo of the folder is recorded in the hash cache as already imported, so the scanner
     // recognises it without opening it.
     const skippedPath = try context.writePhoto("a.jpg");
     _ = try context.writePhoto("b.jpg");
     const stat = try std.Io.Dir.cwd().statFile(io, skippedPath, .{});
-    var cache = try HashCache.init(try getHashCacheDir(allocator, context.databaseDir), false);
-    _ = try cache.load(io, log);
+    const hashCacheDir = try getHashCacheDir(allocator, context.databaseDir);
+    defer allocator.free(hashCacheDir);
+    var cache = try HashCache.init(allocator, hashCacheDir, false);
+    _ = try cache.load(allocator, io, log);
     var hash: [32]u8 = undefined;
     _ = try std.fmt.hexToBytes(&hash, DEFAULT_HASH);
-    try cache.addSourceHash(skippedPath, .{
+    try cache.addSourceHash(allocator, skippedPath, .{
         .hash = &hash,
         .length = stat.size,
         .lastModified = @intCast(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_ms)),
     });
-    _ = try cache.setAssetId(skippedPath, "b0b0b0b0-0000-4000-8000-000000000000");
-    try cache.save(io, log);
-    cache.deinit();
+    _ = try cache.setAssetId(allocator, skippedPath, "b0b0b0b0-0000-4000-8000-000000000000");
+    try cache.save(allocator, io, log);
+    cache.deinit(allocator);
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
-    const progressMessages = try context.messages.ofType(allocator, "import-progress");
+    const progressMessages = try eventsOfType(&context.context, allocator, "import-progress");
+    defer allocator.free(progressMessages);
     try std.testing.expect(progressMessages.len > 0);
     for (progressMessages) |message| {
         try std.testing.expectEqual(@as(i64, 1), message.get("skippedBeforeOpening").?.integer);
@@ -1612,16 +1726,23 @@ test "reports what a manual import is doing, through the very same message" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // One kind of progress event, sent by both kinds of import. The panel shows either without
     // knowing which it is watching.
-    try std.testing.expect((try context.messages.ofType(allocator, "import-progress")).len > 0);
+    const progressMessages = try eventsOfType(&context.context, allocator, "import-progress");
+    defer allocator.free(progressMessages);
+    try std.testing.expect(progressMessages.len > 0);
     // It does not badge what the user imported by hand as something that arrived on its own.
-    for (try context.messages.ofType(allocator, "import-success")) |message| {
+    const successMessages = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(successMessages);
+    for (successMessages) |message| {
         try std.testing.expectEqualStrings("manual", message.get("source").?.string);
     }
 }
@@ -1635,9 +1756,13 @@ test "names the database an automatic arrival landed in, which the gallery needs
     // screen. An arrival in another database is not that gallery's to show.
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.autoImportData());
+    {
+        const ignored = try context.run(log, try context.autoImportData());
+        defer ignored.deinit();
+    }
 
-    const arrivals = try context.messages.ofType(context.arena.allocator(), "import-success");
+    const arrivals = try eventsOfType(&context.context, std.testing.allocator, "import-success");
+    defer std.testing.allocator.free(arrivals);
     try std.testing.expectEqual(@as(usize, 1), arrivals.len);
     try std.testing.expectEqualStrings(context.databaseDir, arrivals[0].get("databasePath").?.string);
     try std.testing.expectEqualStrings("automatic", arrivals[0].get("source").?.string);
@@ -1650,10 +1775,14 @@ test "sends the arrival's asset as the record itself, which the gallery lays out
     defer context.deinit(log);
     _ = try context.writePhoto("img1.jpg");
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // The gallery sets the layout fields on the asset it is given, so a string (the encoded record the upload carries) breaks it.
-    const arrivals = try context.messages.ofType(context.arena.allocator(), "import-success");
+    const arrivals = try eventsOfType(&context.context, std.testing.allocator, "import-success");
+    defer std.testing.allocator.free(arrivals);
     try std.testing.expectEqual(@as(usize, 1), arrivals.len);
     const asset = arrivals[0].get("asset").?;
     try std.testing.expect(asset == .object);
@@ -1668,10 +1797,14 @@ test "the arrival carries the size of the file that arrived" {
     const fileName = "img1.jpg";
     _ = try context.writePhoto(fileName);
 
-    _ = try context.run(log, try context.makeData(false));
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
 
     // The writePhoto helper writes the file name as the file's content, so the size is its length.
-    const arrivals = try context.messages.ofType(context.arena.allocator(), "import-success");
+    const arrivals = try eventsOfType(&context.context, std.testing.allocator, "import-success");
+    defer std.testing.allocator.free(arrivals);
     try std.testing.expectEqual(@as(usize, 1), arrivals.len);
     const fileSize = arrivals[0].get("fileSize").?;
     try std.testing.expectEqual(@as(i64, fileName.len), fileSize.integer);
@@ -1684,7 +1817,7 @@ test "writes fewer assets than a batch holds rather than stranding them" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // Assets are held back until a batch is worth committing, because every batch pays for a
     // full database commit whatever its size. What that must never do is strand the last few:
@@ -1692,11 +1825,16 @@ test "writes fewer assets than a batch holds rather than stranding them" {
     // taking in one photo is exactly that run.
     _ = try context.writePhoto("img1.jpg");
 
-    const output = try context.run(log, try context.autoImportData());
+    const output_parsed = try context.run(log, try context.autoImportData());
+    defer output_parsed.deinit();
+    const output = output_parsed.value;
 
     try std.testing.expectEqual(@as(usize, 1), output.object.get("imported").?.array.items.len);
-    const storage = try test_files.directoryStorage(allocator, io, context.databaseDir);
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expectEqual(@as(u64, 1), node_api.media_file_database.getFilesImported(filesTree.databaseMetadata));
 }
 

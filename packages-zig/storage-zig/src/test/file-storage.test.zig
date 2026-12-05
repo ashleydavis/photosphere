@@ -10,37 +10,71 @@ const FileStorage = storage_zig.file_storage.FileStorage;
 // The fixture every test works on: a file storage and a unique temporary directory.
 //
 const Fixture = struct {
-    // The arena for the test.
-    arena: std.heap.ArenaAllocator,
-
     // The storage under test.
     fileStorage: FileStorage,
 
     // The temporary directory.
     tempDir: []const u8,
 
+    // Every allocation a test takes from the storage, freed by deinit.
+    ownedAllocations: std.ArrayList([]const u8),
+
+    // Every name list a test takes from the storage, freed by deinit.
+    ownedNameLists: std.ArrayList([]const []const u8),
+
     //
     // Creates the fixture.
     //
     fn init(fixture: *Fixture, name: []const u8) !void {
-        fixture.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        const allocator = std.testing.allocator;
         fixture.fileStorage = FileStorage.init("fs:");
-        fixture.tempDir = try test_files.makeTempDir(fixture.arena.allocator(), std.testing.io, name);
+        fixture.ownedAllocations = .empty;
+        fixture.ownedNameLists = .empty;
+        const tempDir = try test_files.makeTempDir(allocator, std.testing.io, name);
+        fixture.tempDir = tempDir;
+        try fixture.keep(tempDir);
     }
 
     //
-    // Deletes the temporary directory and frees the arena.
+    // Deletes the temporary directory and frees everything the test took from the storage.
     //
     fn deinit(fixture: *Fixture) void {
+        const allocator = std.testing.allocator;
         test_files.removeTempDir(std.testing.io, fixture.tempDir);
-        fixture.arena.deinit();
+        for (fixture.ownedAllocations.items) |allocation| {
+            allocator.free(allocation);
+        }
+        fixture.ownedAllocations.deinit(allocator);
+        for (fixture.ownedNameLists.items) |names| {
+            allocator.free(names);
+        }
+        fixture.ownedNameLists.deinit(allocator);
+    }
+
+    //
+    // Records an allocation so deinit frees it.
+    //
+    fn keep(fixture: *Fixture, allocation: []const u8) !void {
+        try fixture.ownedAllocations.append(std.testing.allocator, allocation);
+    }
+
+    //
+    // Records a list result's names and their outer slice, so deinit frees them.
+    //
+    fn keepNames(fixture: *Fixture, names: []const []const u8) !void {
+        for (names) |name| {
+            try fixture.keep(name);
+        }
+        try fixture.ownedNameLists.append(std.testing.allocator, names);
     }
 
     //
     // Gets a path inside the temporary directory.
     //
     fn path(fixture: *Fixture, relativePath: []const u8) ![]const u8 {
-        return std.fs.path.join(fixture.arena.allocator(), &.{ fixture.tempDir, relativePath });
+        const joinedPath = try std.fs.path.join(std.testing.allocator, &.{ fixture.tempDir, relativePath });
+        try fixture.keep(joinedPath);
+        return joinedPath;
     }
 };
 
@@ -49,18 +83,20 @@ test "storage() exposes the location and forwards to the FileStorage methods" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-interface");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const storage = fixture.fileStorage.storage();
     try std.testing.expectEqualStrings("fs:", storage.location);
     try storage.write(allocator, std.testing.io, try fixture.path("a.txt"), null, "hello");
-    try std.testing.expectEqualStrings("hello", (try storage.read(allocator, std.testing.io, log, try fixture.path("a.txt"))).?);
+    const contents = (try storage.read(allocator, std.testing.io, log, try fixture.path("a.txt"))).?;
+    try fixture.keep(contents);
+    try std.testing.expectEqualStrings("hello", contents);
 }
 
 test "isEmpty returns true for a missing or empty directory and false otherwise" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-is-empty");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try std.testing.expect(try fixture.fileStorage.isEmpty(allocator, io, try fixture.path("missing")));
     try std.testing.expect(try fixture.fileStorage.isEmpty(allocator, io, fixture.tempDir));
@@ -73,7 +109,7 @@ test "listFiles lists only files, sorted like localeCompare with numeric orderin
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-list-files");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Windows and macOS (APFS by default) file names are case-insensitive, so "File1" and "file1" cannot both exist there.
@@ -88,6 +124,7 @@ test "listFiles lists only files, sorted like localeCompare with numeric orderin
     try std.Io.Dir.cwd().createDirPath(io, try fixture.path("dir"));
 
     const result = try fixture.fileStorage.listFiles(allocator, io, fixture.tempDir, 2, null);
+    try fixture.keepNames(result.names);
     const expected: []const []const u8 = if (caseSensitive)
         &.{ "_x", "9", "10", "a.txt", "b.txt", "file1", "File1", "file2", "file10" }
     else
@@ -103,7 +140,8 @@ test "listFiles returns no names for a missing directory" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-list-files-missing");
     defer fixture.deinit();
-    const result = try fixture.fileStorage.listFiles(fixture.arena.allocator(), std.testing.io, try fixture.path("missing"), 1000, null);
+    const result = try fixture.fileStorage.listFiles(std.testing.allocator, std.testing.io, try fixture.path("missing"), 1000, null);
+    try fixture.keepNames(result.names);
     try std.testing.expectEqual(@as(usize, 0), result.names.len);
     try std.testing.expect(result.next == null);
 }
@@ -112,7 +150,7 @@ test "listDirs lists only directories, sorted" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-list-dirs");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dirNames = [_][]const u8{ "shard11", "shard2", "shard1" };
     for (dirNames) |dirName| {
@@ -121,12 +159,14 @@ test "listDirs lists only directories, sorted" {
     try test_files.writeFile(io, try fixture.path("file.txt"), "x");
 
     const result = try fixture.fileStorage.listDirs(allocator, io, fixture.tempDir, 1000, null);
+    try fixture.keepNames(result.names);
     const expected = [_][]const u8{ "shard1", "shard2", "shard11" };
     try std.testing.expectEqual(expected.len, result.names.len);
     for (expected, result.names) |expectedName, actualName| {
         try std.testing.expectEqualStrings(expectedName, actualName);
     }
     const missing = try fixture.fileStorage.listDirs(allocator, io, try fixture.path("missing"), 1000, null);
+    try fixture.keepNames(missing.names);
     try std.testing.expectEqual(@as(usize, 0), missing.names.len);
 }
 
@@ -134,7 +174,7 @@ test "fileExists is true only for files and dirExists only for directories" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-exists");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("dir/file.txt"), "x");
     try std.testing.expect(try fixture.fileStorage.fileExists(allocator, io, try fixture.path("dir/file.txt")));
@@ -149,7 +189,7 @@ test "info returns the length and last modified time of a file, and null for dir
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-info");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const before = std.Io.Clock.real.now(io).toMilliseconds();
     try test_files.writeFile(io, try fixture.path("file.bin"), "12345");
@@ -167,10 +207,12 @@ test "read returns the file contents or null when missing" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-read");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("file.bin"), "contents");
-    try std.testing.expectEqualStrings("contents", (try fixture.fileStorage.read(allocator, io, log, try fixture.path("file.bin"))).?);
+    const contents = (try fixture.fileStorage.read(allocator, io, log, try fixture.path("file.bin"))).?;
+    try fixture.keep(contents);
+    try std.testing.expectEqualStrings("contents", contents);
     try std.testing.expect((try fixture.fileStorage.read(allocator, io, log, try fixture.path("missing"))) == null);
 }
 
@@ -179,13 +221,17 @@ test "write creates the directory, replaces the file and leaves no .tmp file" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-write");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const filePath = try fixture.path("nested/deeper/file.bin");
     try fixture.fileStorage.write(allocator, io, filePath, "application/octet-stream", "first");
     try fixture.fileStorage.write(allocator, io, filePath, null, "second");
-    try std.testing.expectEqualStrings("second", (try fixture.fileStorage.read(allocator, io, log, filePath)).?);
-    const names = (try fixture.fileStorage.listFiles(allocator, io, try fixture.path("nested/deeper"), 1000, null)).names;
+    const written = (try fixture.fileStorage.read(allocator, io, log, filePath)).?;
+    try fixture.keep(written);
+    try std.testing.expectEqualStrings("second", written);
+    const listResult = try fixture.fileStorage.listFiles(allocator, io, try fixture.path("nested/deeper"), 1000, null);
+    try fixture.keepNames(listResult.names);
+    const names = listResult.names;
     try std.testing.expectEqual(@as(usize, 1), names.len);
     try std.testing.expectEqualStrings("file.bin", names[0]);
 }
@@ -195,13 +241,16 @@ test "readStream streams the file contents" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-read-stream");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const data = try test_files.makeData(allocator, 300 * 1024);
+    defer allocator.free(data);
     try test_files.writeFile(io, try fixture.path("big.bin"), data);
     const stream = try fixture.fileStorage.readStream(allocator, io, log, try fixture.path("big.bin"));
-    defer stream.destroy(io);
-    try std.testing.expectEqualSlices(u8, data, try test_files.readAll(allocator, stream.reader()));
+    defer stream.destroy(allocator, io);
+    const streamed = try test_files.readAll(allocator, stream.reader());
+    defer allocator.free(streamed);
+    try std.testing.expectEqualSlices(u8, data, streamed);
 }
 
 test "readStream fails with the ENOENT message for a missing file" {
@@ -210,8 +259,9 @@ test "readStream fails with the ENOENT message for a missing file" {
     try fixture.init("file-storage-read-stream-missing");
     defer fixture.deinit();
     const missingPath = try fixture.path("missing.bin");
-    try std.testing.expectError(error.Thrown, fixture.fileStorage.readStream(fixture.arena.allocator(), std.testing.io, log, missingPath));
-    const expected = try std.fmt.allocPrint(fixture.arena.allocator(), "ENOENT: no such file or directory, open '{s}'", .{missingPath});
+    try std.testing.expectError(error.Thrown, fixture.fileStorage.readStream(std.testing.allocator, std.testing.io, log, missingPath));
+    const expected = try std.fmt.allocPrint(std.testing.allocator, "ENOENT: no such file or directory, open '{s}'", .{missingPath});
+    defer std.testing.allocator.free(expected);
     try std.testing.expectEqualStrings(expected, utils.errors.lastErrorMessage());
 }
 
@@ -220,13 +270,16 @@ test "writeStream writes the stream to the file and leaves no .tmp file" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-write-stream");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const data = try test_files.makeData(allocator, 200 * 1024 + 3);
+    defer allocator.free(data);
     var input = std.Io.Reader.fixed(data);
     const filePath = try fixture.path("out/file.bin");
     try fixture.fileStorage.writeStream(allocator, io, filePath, null, &input, null);
-    try std.testing.expectEqualSlices(u8, data, (try fixture.fileStorage.read(allocator, io, log, filePath)).?);
+    const written = (try fixture.fileStorage.read(allocator, io, log, filePath)).?;
+    try fixture.keep(written);
+    try std.testing.expectEqualSlices(u8, data, written);
     try std.testing.expect(!try fixture.fileStorage.fileExists(allocator, io, try fixture.path("out/file.bin.tmp")));
 }
 
@@ -235,9 +288,10 @@ test "writeStream replaces the file its input stream is reading, because the str
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-write-stream-over-source");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const data = try test_files.makeData(allocator, 200 * 1024 + 3);
+    defer allocator.free(data);
     const filePath = try fixture.path("file.bin");
     try test_files.writeFile(io, filePath, data);
 
@@ -245,9 +299,11 @@ test "writeStream replaces the file its input stream is reading, because the str
     // (as encrypt and decrypt do) replaces it with nothing still holding it open. Windows refuses to replace an
     // open file.
     const stream = try fixture.fileStorage.readStream(allocator, io, log, filePath);
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
     try fixture.fileStorage.writeStream(allocator, io, filePath, null, stream.reader(), null);
-    try std.testing.expectEqualSlices(u8, data, (try fixture.fileStorage.read(allocator, io, log, filePath)).?);
+    const written = (try fixture.fileStorage.read(allocator, io, log, filePath)).?;
+    try fixture.keep(written);
+    try std.testing.expectEqualSlices(u8, data, written);
     try std.testing.expect(!try fixture.fileStorage.fileExists(allocator, io, try fixture.path("file.bin.tmp")));
 }
 
@@ -255,7 +311,7 @@ test "deleteFile deletes a file and ignores a missing file" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-delete-file");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("file.bin"), "x");
     try fixture.fileStorage.deleteFile(allocator, io, try fixture.path("file.bin"));
@@ -267,7 +323,7 @@ test "deleteDir deletes a directory tree and ignores a missing directory" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-delete-dir");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("dir/a/b.txt"), "x");
     try fixture.fileStorage.deleteDir(allocator, io, try fixture.path("dir"));
@@ -280,11 +336,13 @@ test "copyTo copies a file and creates the destination directory" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-copy-to");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("source.bin"), "copied");
     try fixture.fileStorage.copyTo(allocator, io, try fixture.path("source.bin"), try fixture.path("dest/copy.bin"));
-    try std.testing.expectEqualStrings("copied", (try fixture.fileStorage.read(allocator, io, log, try fixture.path("dest/copy.bin"))).?);
+    const copied = (try fixture.fileStorage.read(allocator, io, log, try fixture.path("dest/copy.bin"))).?;
+    try fixture.keep(copied);
+    try std.testing.expectEqualStrings("copied", copied);
 }
 
 //
@@ -307,19 +365,21 @@ test "writeStreamHashed writes the stream and says the filesystem did not check 
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-write-stream-hashed");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var input = std.Io.Reader.fixed("hashed");
     const hash = [_]u8{7} ** 32;
     try std.testing.expectEqual(false, try fixture.fileStorage.writeStreamHashed(allocator, io, try fixture.path("dir/hashed.bin"), null, &input, 6, &hash));
-    try std.testing.expectEqualStrings("hashed", (try fixture.fileStorage.read(allocator, io, log, try fixture.path("dir/hashed.bin"))).?);
+    const hashed = (try fixture.fileStorage.read(allocator, io, log, try fixture.path("dir/hashed.bin"))).?;
+    try fixture.keep(hashed);
+    try std.testing.expectEqualStrings("hashed", hashed);
 }
 
 test "storedHash is undefined, because a filesystem keeps no hash" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-stored-hash");
     defer fixture.deinit();
-    const allocator = fixture.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try test_files.writeFile(io, try fixture.path("a.bin"), "x");
     try std.testing.expect((try fixture.fileStorage.storedHash(allocator, io, try fixture.path("a.bin"))) == null);
@@ -337,12 +397,13 @@ test "readStream passes on an error other than a missing file" {
     if (builtin.os.tag == .windows) {
         // Windows reports a path under a file as ERROR_PATH_NOT_FOUND, which libuv (and so Node) maps to ENOENT and
         // Zig to FileNotFound, so there it fails like a missing file, with Node's ENOENT message.
-        try std.testing.expectError(error.Thrown, fixture.fileStorage.readStream(fixture.arena.allocator(), std.testing.io, log, underFilePath));
-        const expected = try std.fmt.allocPrint(fixture.arena.allocator(), "ENOENT: no such file or directory, open '{s}'", .{underFilePath});
+        try std.testing.expectError(error.Thrown, fixture.fileStorage.readStream(std.testing.allocator, std.testing.io, log, underFilePath));
+        const expected = try std.fmt.allocPrint(std.testing.allocator, "ENOENT: no such file or directory, open '{s}'", .{underFilePath});
+        defer std.testing.allocator.free(expected);
         try std.testing.expectEqualStrings(expected, utils.errors.lastErrorMessage());
     }
     else {
-        try std.testing.expectError(error.NotDir, fixture.fileStorage.readStream(fixture.arena.allocator(), std.testing.io, log, underFilePath));
+        try std.testing.expectError(error.NotDir, fixture.fileStorage.readStream(std.testing.allocator, std.testing.io, log, underFilePath));
     }
 }
 

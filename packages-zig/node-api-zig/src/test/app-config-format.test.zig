@@ -109,14 +109,13 @@ test "reading and writing one config setting by name: writing nothing removes a 
 }
 
 test "reading and writing one config setting by name: every setting that has a value is listed together under its own name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const settings = try app_config_format.appConfigSettings(allocator, .{
+    var settings = try app_config_format.appConfigSettings(allocator, .{
         .developerMode = true,
         .showFpsIndicator = true,
     });
+    defer settings.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), settings.count());
     try std.testing.expect(settings.get("developerMode").?.boolean);
@@ -126,11 +125,10 @@ test "reading and writing one config setting by name: every setting that has a v
 }
 
 test "reading and writing one config setting by name: a setting with no value is left out rather than listed as nothing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const settings = try app_config_format.appConfigSettings(allocator, .{});
+    var settings = try app_config_format.appConfigSettings(allocator, .{});
+    defer settings.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 0), settings.count());
 }

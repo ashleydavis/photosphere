@@ -9,10 +9,35 @@ const normaliseAutoImportSource = auto_import_settings.normaliseAutoImportSource
 const autoImportSettingsToJson = auto_import_settings.autoImportSettingsToJson;
 
 //
-// Parses a JSON literal.
+// Parses a JSON literal. The caller deinits the parse when it is done with the value.
 //
-fn parseJson(allocator: std.mem.Allocator, text: []const u8) !std.json.Value {
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+fn parseJson(allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(std.json.Value) {
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+}
+
+//
+// Frees a JSON value built by autoImportSettingsToJson: the maps and lists it holds. The strings in it belong to the
+// settings, not to the value, so they are not freed.
+//
+fn freeJsonValue(allocator: std.mem.Allocator, value: std.json.Value) void {
+    switch (value) {
+        .object => |objectValue| {
+            var object = objectValue;
+            var entries = object.iterator();
+            while (entries.next()) |entry| {
+                freeJsonValue(allocator, entry.value_ptr.*);
+            }
+            object.deinit(allocator);
+        },
+        .array => |arrayValue| {
+            var array = arrayValue;
+            for (array.items) |item| {
+                freeJsonValue(allocator, item);
+            }
+            array.deinit();
+        },
+        else => {},
+    }
 }
 
 //
@@ -50,18 +75,18 @@ fn expectSettings(expected: IAutoImportSettings, actual: IAutoImportSettings) !v
 }
 
 test "returns the defaults when there is nothing stored" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, try normaliseAutoImportSettings(allocator, null));
-    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, try normaliseAutoImportSettings(allocator, .null));
+    const fromNull = try normaliseAutoImportSettings(allocator, null);
+    defer allocator.free(fromNull.sources);
+    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, fromNull);
+    const fromJsonNull = try normaliseAutoImportSettings(allocator, .null);
+    defer allocator.free(fromJsonNull.sources);
+    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, fromJsonNull);
 }
 
 test "leaves valid settings untouched" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const stored: IAutoImportSettings = .{
         .enabled = true,
         .sources = &.{
@@ -79,14 +104,19 @@ test "leaves valid settings untouched" {
         },
     };
 
-    try expectSettings(stored, try normaliseAutoImportSettings(allocator, try autoImportSettingsToJson(allocator, stored)));
+    const storedJson = try autoImportSettingsToJson(allocator, stored);
+    defer freeJsonValue(allocator, storedJson);
+    const normalised = try normaliseAutoImportSettings(allocator, storedJson);
+    defer allocator.free(normalised.sources);
+    try expectSettings(stored, normalised);
 }
 
 test "fills missing fields from the defaults" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const normalised = try normaliseAutoImportSettings(allocator, try parseJson(allocator, "{\"enabled\": true}"));
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"enabled\": true}");
+    defer parsed.deinit();
+    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    defer allocator.free(normalised.sources);
 
     try expectSettings(.{
         .enabled = true,
@@ -95,21 +125,20 @@ test "fills missing fields from the defaults" {
 }
 
 test "replaces booleans that are not booleans" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const normalised = try normaliseAutoImportSettings(allocator, try parseJson(allocator, "{\"enabled\": \"yes\"}"));
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"enabled\": \"yes\"}");
+    defer parsed.deinit();
+    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    defer allocator.free(normalised.sources);
 
     try std.testing.expectEqual(false, normalised.enabled);
 }
 
 test "drops malformed sources and keeps the good ones" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // (JSON has no undefined, so the list ends with a null.)
-    const stored = try parseJson(allocator,
+    var parsed = try parseJson(allocator,
         \\{
         \\    "sources": [
         \\        { "type": "folder", "path": "/photos", "recurse": true },
@@ -123,6 +152,9 @@ test "drops malformed sources and keeps the good ones" {
         \\    ]
         \\}
     );
+    defer parsed.deinit();
+    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    defer allocator.free(normalised.sources);
 
     try expectSources(&.{
         .{
@@ -136,50 +168,51 @@ test "drops malformed sources and keeps the good ones" {
                 .albumId = "camera",
             },
         },
-    }, (try normaliseAutoImportSettings(allocator, stored)).sources);
+    }, normalised.sources);
 }
 
 test "drops a sources field that is not a list" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const stored = try parseJson(allocator, "{\"sources\": \"/photos\"}");
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"sources\": \"/photos\"}");
+    defer parsed.deinit();
+    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    defer allocator.free(normalised.sources);
 
-    try expectSources(&.{}, (try normaliseAutoImportSettings(allocator, stored)).sources);
+    try expectSources(&.{}, normalised.sources);
 }
 
 test "a folder source with no recurse flag recurses" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"type\": \"folder\", \"path\": \"/photos\"}");
+    defer parsed.deinit();
 
     try expectSource(.{
         .folder = .{
             .path = "/photos",
             .recurse = true,
         },
-    }, normaliseAutoImportSource(try parseJson(allocator, "{\"type\": \"folder\", \"path\": \"/photos\"}")).?);
+    }, normaliseAutoImportSource(parsed.value).?);
 }
 
 test "a folder source keeps an explicit recurse flag" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"type\": \"folder\", \"path\": \"/photos\", \"recurse\": false}");
+    defer parsed.deinit();
 
     try expectSource(.{
         .folder = .{
             .path = "/photos",
             .recurse = false,
         },
-    }, normaliseAutoImportSource(try parseJson(allocator, "{\"type\": \"folder\", \"path\": \"/photos\", \"recurse\": false}")).?);
+    }, normaliseAutoImportSource(parsed.value).?);
 }
 
 test "an unrecognised source type is dropped" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
+    var parsed = try parseJson(allocator, "{\"type\": \"album\", \"albumId\": \"camera\"}");
+    defer parsed.deinit();
 
-    try std.testing.expect(normaliseAutoImportSource(try parseJson(allocator, "{\"type\": \"album\", \"albumId\": \"camera\"}")) == null);
+    try std.testing.expect(normaliseAutoImportSource(parsed.value) == null);
     try std.testing.expect(normaliseAutoImportSource(null) == null);
     try std.testing.expect(normaliseAutoImportSource(.null) == null);
 }

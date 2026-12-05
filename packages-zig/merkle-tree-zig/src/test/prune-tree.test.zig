@@ -63,11 +63,10 @@ fn hasItem(tree: *const IMerkleTree, name: []const u8) !bool {
 }
 
 test "should prune a single leaf node" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     // Find the MerkleNode for file2.txt
@@ -78,6 +77,7 @@ test "should prune a single leaf node" {
 
     // Prune the node
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{nodeToPrune});
+    defer allocator.free(prunedFiles);
 
     // Verify correct file was pruned
     try std.testing.expectEqual(@as(usize, 1), prunedFiles.len);
@@ -96,17 +96,17 @@ test "should prune a single leaf node" {
 }
 
 test "should prune multiple leaf nodes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     const node1 = findMerkleNodeByFileName(tree.merkle, "file2.txt").?;
     const node2 = findMerkleNodeByFileName(tree.merkle, "file4.txt").?;
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{ node1, node2 });
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(containsName(prunedFiles, "file2.txt"));
     try std.testing.expect(containsName(prunedFiles, "file4.txt"));
@@ -123,22 +123,25 @@ test "should prune multiple leaf nodes" {
 }
 
 test "should prune a subtree (internal node)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt", "e.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     // We'll use findMerkleTreeDifferences to get a subtree
-    const tree2 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt" }); // Smaller tree
+    var tree2 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt" }); // Smaller tree
+    defer tree2.deinit(allocator);
     const diff = try merkle_diff.findMerkleTreeDifferences(allocator, tree.merkle, tree2.merkle);
+    defer allocator.free(diff.onlyInTree1);
+    defer allocator.free(diff.onlyInTree2);
 
     // diff.onlyInTree1 should contain nodes for d.txt and e.txt
     try std.testing.expect(diff.onlyInTree1.len > 0);
 
     // Prune the subtree
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, diff.onlyInTree1);
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(prunedFiles.len > 0);
     try std.testing.expect(containsName(prunedFiles, "d.txt"));
@@ -155,23 +158,30 @@ test "should prune a subtree (internal node)" {
 }
 
 test "should prune multiple subtrees" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
-    const tree1 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt" });
-    const tree2 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt" });
+    var tree1 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt" });
+    defer tree1.deinit(allocator);
+    var tree2 = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt" });
+    defer tree2.deinit(allocator);
 
     const diff1 = try merkle_diff.findMerkleTreeDifferences(allocator, tree.merkle, tree1.merkle);
+    defer allocator.free(diff1.onlyInTree1);
+    defer allocator.free(diff1.onlyInTree2);
     const diff2 = try merkle_diff.findMerkleTreeDifferences(allocator, tree.merkle, tree2.merkle);
+    defer allocator.free(diff2.onlyInTree1);
+    defer allocator.free(diff2.onlyInTree2);
 
     // Combine nodes from both diffs
     const nodesToPrune = try std.mem.concat(allocator, *MerkleNode, &.{ diff1.onlyInTree1, diff2.onlyInTree1 });
+    defer allocator.free(nodesToPrune);
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, nodesToPrune);
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(prunedFiles.len > 0);
     try std.testing.expect(tree.dirty);
@@ -179,15 +189,15 @@ test "should prune multiple subtrees" {
 }
 
 test "should handle empty nodes array" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
     const initialDirty = tree.dirty;
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expectEqual(@as(usize, 0), prunedFiles.len);
     try std.testing.expectEqual(initialLeafCount, leafCount(&tree));
@@ -195,19 +205,22 @@ test "should handle empty nodes array" {
 }
 
 test "should handle nodes without names (skip them)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     // Create a MerkleNode without a name (internal node) that contains two files
     var leftNode: MerkleNode = .{ .hash = try merkle_verify.sha256(allocator, "left"), .nodeCount = 1, .name = "file1.txt" };
+    defer allocator.free(leftNode.hash);
     var rightNode: MerkleNode = .{ .hash = try merkle_verify.sha256(allocator, "right"), .nodeCount = 1, .name = "file2.txt" };
+    defer allocator.free(rightNode.hash);
     var internalNode: MerkleNode = .{ .hash = try merkle_verify.sha256(allocator, "test"), .nodeCount = 3, .left = &leftNode, .right = &rightNode };
+    defer allocator.free(internalNode.hash);
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{&internalNode});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(containsName(prunedFiles, "file1.txt"));
     try std.testing.expect(containsName(prunedFiles, "file2.txt"));
@@ -219,16 +232,17 @@ test "should handle nodes without names (skip them)" {
 }
 
 test "should handle pruning files that do not exist in sort tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     var nonExistentNode: MerkleNode = .{ .hash = try merkle_verify.sha256(allocator, "nonexistent"), .nodeCount = 1, .name = "nonexistent.txt" };
+    defer allocator.free(nonExistentNode.hash);
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{&nonExistentNode});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(containsName(prunedFiles, "nonexistent.txt"));
     try std.testing.expectEqual(initialLeafCount, leafCount(&tree));
@@ -236,16 +250,16 @@ test "should handle pruning files that do not exist in sort tree" {
 }
 
 test "should return pruned file names in correct order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt", "e.txt" });
+    defer tree.deinit(allocator);
     const node1 = findMerkleNodeByFileName(tree.merkle, "c.txt").?;
     const node2 = findMerkleNodeByFileName(tree.merkle, "a.txt").?;
     const node3 = findMerkleNodeByFileName(tree.merkle, "e.txt").?;
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{ node1, node2, node3 });
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(containsName(prunedFiles, "a.txt"));
     try std.testing.expect(containsName(prunedFiles, "c.txt"));
@@ -254,14 +268,14 @@ test "should return pruned file names in correct order" {
 }
 
 test "should handle pruning all files from tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt", "file3.txt" });
+    defer tree.deinit(allocator);
 
     // Prune the entire tree by using the root merkle node
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{tree.merkle.?});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expectEqual(@as(usize, 3), prunedFiles.len);
     try std.testing.expect(containsName(prunedFiles, "file1.txt"));
@@ -272,34 +286,35 @@ test "should handle pruning all files from tree" {
 }
 
 test "should not mark tree as dirty when no files are pruned" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer tree.deinit(allocator);
     tree.dirty = false;
 
     // Create a node with no name
     var nodeWithoutName: MerkleNode = .{ .hash = try merkle_verify.sha256(allocator, "test"), .nodeCount = 1 };
+    defer allocator.free(nodeWithoutName.hash);
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{&nodeWithoutName});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expectEqual(@as(usize, 0), prunedFiles.len);
     try std.testing.expect(!tree.dirty);
 }
 
 test "should handle duplicate file names in different nodes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "file1.txt", "file2.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     const node1 = findMerkleNodeByFileName(tree.merkle, "file1.txt").?;
     const node2 = findMerkleNodeByFileName(tree.merkle, "file1.txt").?;
 
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{ node1, node2 });
+    defer allocator.free(prunedFiles);
 
     try std.testing.expect(prunedFiles.len >= 1);
     try std.testing.expect(containsName(prunedFiles, "file1.txt"));
@@ -309,15 +324,15 @@ test "should handle duplicate file names in different nodes" {
 }
 
 test "should maintain tree structure integrity after pruning" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTestTree(allocator, &.{ "a.txt", "b.txt", "c.txt", "d.txt", "e.txt" });
+    defer tree.deinit(allocator);
     const initialLeafCount = leafCount(&tree);
 
     const nodeToPrune = findMerkleNodeByFileName(tree.merkle, "c.txt").?;
     const prunedFiles = try merkle_tree.pruneTree(allocator, &tree, &.{nodeToPrune});
+    defer allocator.free(prunedFiles);
 
     try std.testing.expectEqual(@as(usize, 1), prunedFiles.len);
     try std.testing.expectEqualStrings("c.txt", prunedFiles[0]);
@@ -330,6 +345,7 @@ test "should maintain tree structure integrity after pruning" {
 
     var leafTotal: u32 = 0;
     var leaves = merkle_tree.iterateLeaves(SortNode, allocator, tree.sort);
+    defer leaves.deinit();
     while (try leaves.next()) |_| {
         leafTotal += 1;
     }

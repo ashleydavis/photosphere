@@ -57,7 +57,12 @@ const IAssetOverride = struct {
 //
 fn makeAsset(allocator: std.mem.Allocator, overrides: []const IAssetOverride) !IAsset {
     var now: std.Io.Writer.Allocating = .init(allocator);
+    defer now.deinit();
     try serialization_zig.js_date.writeIsoString(&now.writer, timestamp_provider.timestampProvider().now(io));
+    const fileDate = try allocator.dupe(u8, now.written());
+    errdefer allocator.free(fileDate);
+    const uploadDate = try allocator.dupe(u8, now.written());
+    errdefer allocator.free(uploadDate);
     const color = try allocator.alloc(BsonValue, 3);
     for (color) |*component| {
         component.* = .{ .number = 0 };
@@ -69,8 +74,8 @@ fn makeAsset(allocator: std.mem.Allocator, overrides: []const IAssetOverride) !I
     try asset.put(allocator, "width", .{ .number = 1 });
     try asset.put(allocator, "height", .{ .number = 1 });
     try asset.put(allocator, "hash", .{ .string = "ab" });
-    try asset.put(allocator, "fileDate", .{ .string = now.written() });
-    try asset.put(allocator, "uploadDate", .{ .string = now.written() });
+    try asset.put(allocator, "fileDate", .{ .string = fileDate });
+    try asset.put(allocator, "uploadDate", .{ .string = uploadDate });
     try asset.put(allocator, "micro", .{ .string = "" });
     try asset.put(allocator, "color", .{ .array = color });
     for (overrides) |override| {
@@ -83,9 +88,7 @@ fn makeAsset(allocator: std.mem.Allocator, overrides: []const IAssetOverride) !I
 // Builds a fresh BsonDatabase backed by an in-memory MockStorage and inserts the supplied
 // assets. Ensures the photoDate sort index so listAssetPage works.
 //
-fn buildDatabase(log: ILog, allocator: std.mem.Allocator, assets: []const IAsset) !*BsonDatabase {
-    const storage = try allocator.create(MemoryStorage);
-    storage.* = MemoryStorage.init(allocator);
+fn buildDatabase(log: ILog, allocator: std.mem.Allocator, storage: *MemoryStorage, assets: []const IAsset) !*BsonDatabase {
     const database = try BsonDatabase.init(allocator, storage.asStorage(), "", uuid_generator.uuidGenerator(), timestamp_provider.timestampProvider());
     const collection = try database.collection("metadata");
     try (try collection.sortIndex("photoDate", .desc)).ensure(io, log, collection, .date);
@@ -94,6 +97,39 @@ fn buildDatabase(log: ILog, allocator: std.mem.Allocator, assets: []const IAsset
         try collection.insertOne(io, log, &record, null);
     }
     return database;
+}
+
+//
+// Frees the arrays and field list of a test asset. Its string values are literals, except the two date strings makeAsset
+// allocates, so only its arrays, its fields list and those two strings were allocated.
+//
+fn freeAsset(allocator: std.mem.Allocator, asset: IAsset) void {
+    for (asset.fields.items) |field| {
+        switch (field.value) {
+            .array => |elements| {
+                allocator.free(elements);
+            },
+            .string => |text| {
+                if (std.mem.eql(u8, field.key, "fileDate") or std.mem.eql(u8, field.key, "uploadDate")) {
+                    allocator.free(text);
+                }
+            },
+            else => {},
+        }
+    }
+    var mutable = asset;
+    mutable.fields.deinit(allocator);
+}
+
+//
+// Frees a list of assets a query returned: each asset's field list and the list itself.
+//
+fn freeReturnedAssets(allocator: std.mem.Allocator, assets: []const IAsset) void {
+    for (assets) |asset| {
+        var mutable = asset;
+        mutable.deinitFields(allocator);
+    }
+    allocator.free(assets);
 }
 
 //
@@ -111,7 +147,9 @@ fn assetIds(allocator: std.mem.Allocator, assets: []const IAsset) ![]const []con
 // The IDs of assets, sorted.
 //
 fn sortedAssetIds(allocator: std.mem.Allocator, assets: []const IAsset) ![]const []const u8 {
-    const ids = try allocator.dupe([]const u8, try assetIds(allocator, assets));
+    const unsortedIds = try assetIds(allocator, assets);
+    defer allocator.free(unsortedIds);
+    const ids = try allocator.dupe([]const u8, unsortedIds);
     std.mem.sort([]const u8, ids, {}, lessThanString);
     return ids;
 }
@@ -136,124 +174,197 @@ fn expectIds(expected: []const []const u8, actual: []const []const u8) !void {
 
 test "listAssetPage returns assets sorted by photoDate descending" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .string = "a.jpg" } }, .{ .name = "photoDate", .value = .{ .string = "2023-01-01T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "origFileName", .value = .{ .string = "b.jpg" } }, .{ .name = "photoDate", .value = .{ .string = "2024-06-15T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "origFileName", .value = .{ .string = "c.jpg" } }, .{ .name = "photoDate", .value = .{ .string = "2022-12-31T00:00:00.000Z" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const page = try listAssetPage(io, log, database, 10, null);
+    defer {
+        for (page.assets) |asset| {
+            var mutableAsset = asset;
+            mutableAsset.deinitFields(database.allocator);
+        }
+        database.allocator.free(page.assets);
+    }
 
-    try expectIds(&.{ ID_B, ID_A, ID_C }, try assetIds(allocator, page.assets));
+    const ids = try assetIds(allocator, page.assets);
+    defer allocator.free(ids);
+    try expectIds(&.{ ID_B, ID_A, ID_C }, ids);
 }
 
 test "listAssetPage limits the page size" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "photoDate", .value = .{ .string = "2023-01-01T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "photoDate", .value = .{ .string = "2024-06-15T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "photoDate", .value = .{ .string = "2022-12-31T00:00:00.000Z" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const page = try listAssetPage(io, log, database, 2, null);
+    defer {
+        for (page.assets) |asset| {
+            var mutableAsset = asset;
+            mutableAsset.deinitFields(database.allocator);
+        }
+        database.allocator.free(page.assets);
+    }
 
     try std.testing.expectEqual(@as(usize, 2), page.assets.len);
 }
 
 test "searchAssets filters by case-insensitive substring on origFileName" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .string = "Beach.jpg" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "origFileName", .value = .{ .string = "mountain.png" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "origFileName", .value = .{ .string = "BEACH_party.mp4" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const matches = try searchAssets(allocator, io, log, database, "beach", null, null, null, 10);
+    defer freeReturnedAssets(allocator, matches);
 
-    try expectIds(&.{ ID_A, ID_C }, try sortedAssetIds(allocator, matches));
+    const sortedIds = try sortedAssetIds(allocator, matches);
+    defer allocator.free(sortedIds);
+    try expectIds(&.{ ID_A, ID_C }, sortedIds);
 }
 
 test "searchAssets filters by content type prefix" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "contentType", .value = .{ .string = "image/jpeg" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "contentType", .value = .{ .string = "video/mp4" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "contentType", .value = .{ .string = "image/png" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const matches = try searchAssets(allocator, io, log, database, "", "image/", null, null, 10);
+    defer freeReturnedAssets(allocator, matches);
 
-    try expectIds(&.{ ID_A, ID_C }, try sortedAssetIds(allocator, matches));
+    const sortedIds = try sortedAssetIds(allocator, matches);
+    defer allocator.free(sortedIds);
+    try expectIds(&.{ ID_A, ID_C }, sortedIds);
 }
 
 test "searchAssets filters by date range" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "photoDate", .value = .{ .string = "2020-01-01T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "photoDate", .value = .{ .string = "2024-01-01T00:00:00.000Z" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "photoDate", .value = .{ .string = "2022-06-01T00:00:00.000Z" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const matches = try searchAssets(allocator, io, log, database, "", null, "2021-01-01", "2023-12-31", 10);
+    defer freeReturnedAssets(allocator, matches);
 
-    try expectIds(&.{ID_C}, try assetIds(allocator, matches));
+    const ids = try assetIds(allocator, matches);
+    defer allocator.free(ids);
+    try expectIds(&.{ID_C}, ids);
 }
 
 test "searchAssets stops at the requested limit" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .string = "one.jpg" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "origFileName", .value = .{ .string = "two.jpg" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "origFileName", .value = .{ .string = "three.jpg" } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     const matches = try searchAssets(allocator, io, log, database, ".jpg", null, null, null, 2);
+    defer freeReturnedAssets(allocator, matches);
 
     try std.testing.expectEqual(@as(usize, 2), matches.len);
 }
 
 test "getAsset returns the asset when present" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const database = try buildDatabase(log, allocator, &.{try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .string = "found.jpg" } } })});
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .string = "found.jpg" } } })};
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
-    const asset = try getAsset(io, log, database, ID_A);
+    var asset = try getAsset(io, log, database, ID_A);
+    defer if (asset) |*found| {
+        found.deinitFields(allocator);
+    };
 
     try std.testing.expectEqualStrings("found.jpg", asset.?.get("origFileName").?.string);
 }
 
 test "getAsset returns undefined when missing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const database = try buildDatabase(log, allocator, &.{});
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    const database = try buildDatabase(log, allocator, &storage, &.{});
+    defer database.deinit();
 
     const asset = try getAsset(io, log, database, ID_B);
 
@@ -262,35 +373,36 @@ test "getAsset returns undefined when missing" {
 
 test "streamAssetToFile streams bytes from storage to disk, creating parent directories" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tempDir = std.testing.tmpDir(.{});
     defer tempDir.cleanup();
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const payload = "hello world";
     try storage.asStorage().write(allocator, io, "asset/original-asset-id", "application/octet-stream", payload);
 
     const outputPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "out", "nested", "original.bin" });
+    defer allocator.free(outputPath);
     const bytes = try streamAssetToFile(allocator, io, log, storage.asStorage(), "original-asset-id", outputPath, "original");
 
     try std.testing.expectEqual(@as(u64, payload.len), bytes);
     const written = try std.Io.Dir.cwd().readFileAlloc(io, outputPath, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings(payload, written);
 }
 
 test "streamAssetToFile maps type 'display' to the display/ storage prefix" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tempDir = std.testing.tmpDir(.{});
     defer tempDir.cleanup();
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const payload = "display-bytes";
     try storage.asStorage().write(allocator, io, "display/display-asset-id", "image/jpeg", payload);
 
     const outputPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "display.bin" });
+    defer allocator.free(outputPath);
     const bytes = try streamAssetToFile(allocator, io, log, storage.asStorage(), "display-asset-id", outputPath, "display");
 
     try std.testing.expectEqual(@as(u64, payload.len), bytes);
@@ -302,29 +414,33 @@ test "streamAssetToFile maps type 'display' to the display/ storage prefix" {
 //
 test "streamAssetToFile maps 'original' and an unrecognised type to the asset/ storage prefix" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tempDir = std.testing.tmpDir(.{});
     defer tempDir.cleanup();
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const originalBytes = "original-bytes";
     const displayBytes = "display-bytes";
     try storage.asStorage().write(allocator, io, "asset/shared-asset-id", "application/octet-stream", originalBytes);
     try storage.asStorage().write(allocator, io, "display/shared-asset-id", "image/jpeg", displayBytes);
 
     const unknownPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "unknown.bin" });
+    defer allocator.free(unknownPath);
     const unknownBytes = try streamAssetToFile(allocator, io, log, storage.asStorage(), "shared-asset-id", unknownPath, "not-a-type");
     try std.testing.expectEqual(@as(u64, originalBytes.len), unknownBytes);
-    try std.testing.expectEqualStrings(originalBytes, try std.Io.Dir.cwd().readFileAlloc(io, unknownPath, allocator, .unlimited));
+    const unknownWritten = try std.Io.Dir.cwd().readFileAlloc(io, unknownPath, allocator, .unlimited);
+    defer allocator.free(unknownWritten);
+    try std.testing.expectEqualStrings(originalBytes, unknownWritten);
 
     // The type name is matched exactly, so a different case of "display" reads the asset/ prefix too.
     const upperCasePath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "upper-case.bin" });
+    defer allocator.free(upperCasePath);
     const upperCaseBytes = try streamAssetToFile(allocator, io, log, storage.asStorage(), "shared-asset-id", upperCasePath, "DISPLAY");
     try std.testing.expectEqual(@as(u64, originalBytes.len), upperCaseBytes);
 
     // And the exact name does read the display/ prefix, so the two above are not reading the only copy there is.
     const displayPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "display.bin" });
+    defer allocator.free(displayPath);
     const displayBytesWritten = try streamAssetToFile(allocator, io, log, storage.asStorage(), "shared-asset-id", displayPath, "display");
     try std.testing.expectEqual(@as(u64, displayBytes.len), displayBytesWritten);
 }
@@ -335,70 +451,102 @@ test "streamAssetToFile maps 'original' and an unrecognised type to the asset/ s
 //
 test "streamAssetToFile fails for a missing asset after creating the output file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tempDir = std.testing.tmpDir(.{});
     defer tempDir.cleanup();
     const databasePath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "db" });
+    defer allocator.free(databasePath);
     var fileStorage = @import("storage-zig").file_storage.FileStorage.init("fs:");
     var assetStorage = try @import("storage-zig").storage_prefix_wrapper.StoragePrefixWrapper.init(allocator, fileStorage.storage(), databasePath);
+    defer allocator.free(assetStorage.location);
 
     const outputPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "out", "missing.bin" });
+    defer allocator.free(outputPath);
     try std.testing.expectError(error.Thrown, streamAssetToFile(allocator, io, log, assetStorage.storage(), "missing-asset-id", outputPath, "original"));
 
     const written = try std.Io.Dir.cwd().readFileAlloc(io, outputPath, allocator, .unlimited);
+    defer allocator.free(written);
     try std.testing.expectEqual(@as(usize, 0), written.len);
 }
 
 test "searchAssets leaves out assets whose photoDate is missing, empty, not a date or not text, and reads a Date" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const ID_D = "44444444-4444-4444-a444-444444444444";
     const ID_E = "55555555-5555-4555-a555-555555555555";
 
     // 2022-06-01T00:00:00.500Z as a Date: Date.parse of its string form drops the milliseconds.
-    const assets = [_]IAsset{
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{.{ .name = "_id", .value = .{ .string = ID_A } }}),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "photoDate", .value = .{ .string = "" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "photoDate", .value = .{ .date = 1654041600500 } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_D } }, .{ .name = "photoDate", .value = .{ .string = "not a date" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_E } }, .{ .name = "photoDate", .value = .{ .number = 1654041600000 } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
-    try expectIds(&.{ID_C}, try assetIds(allocator, try searchAssets(allocator, io, log, database, "", null, "2021-01-01", "2023-12-31", 10)));
+    const matches = try searchAssets(allocator, io, log, database, "", null, "2021-01-01", "2023-12-31", 10);
+    defer freeReturnedAssets(allocator, matches);
+    const ids = try assetIds(allocator, matches);
+    defer allocator.free(ids);
+    try expectIds(&.{ID_C}, ids);
 
     // The bound is inclusive of the Date once its milliseconds are dropped.
-    try expectIds(&.{ID_C}, try assetIds(allocator, try searchAssets(allocator, io, log, database, "", null, "2022-06-01T00:00:00.000Z", "2022-06-01T00:00:00.000Z", 10)));
+    const dateMatches = try searchAssets(allocator, io, log, database, "", null, "2022-06-01T00:00:00.000Z", "2022-06-01T00:00:00.000Z", 10);
+    defer freeReturnedAssets(allocator, dateMatches);
+    const dateIds = try assetIds(allocator, dateMatches);
+    defer allocator.free(dateIds);
+    try expectIds(&.{ID_C}, dateIds);
 }
 
 test "searchAssets reads a text field that is null, false or zero as empty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .null }, .{ .name = "location", .value = .{ .string = "Beach" } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_B } }, .{ .name = "origFileName", .value = .{ .boolean = false } }, .{ .name = "location", .value = .{ .number = 0 } } }),
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_C } }, .{ .name = "origFileName", .value = .{ .int32 = 0 } }, .{ .name = "location", .value = .{ .int64 = 0 } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
-    try expectIds(&.{ID_A}, try assetIds(allocator, try searchAssets(allocator, io, log, database, "beach", null, null, null, 10)));
+    const matches = try searchAssets(allocator, io, log, database, "beach", null, null, null, 10);
+    defer freeReturnedAssets(allocator, matches);
+    const ids = try assetIds(allocator, matches);
+    defer allocator.free(ids);
+    try expectIds(&.{ID_A}, ids);
 }
 
 test "searchAssets throws a TypeError for a text field that holds a number" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "origFileName", .value = .{ .number = 5 } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     try std.testing.expectError(error.Thrown, searchAssets(allocator, io, log, database, "beach", null, null, null, 10));
     try std.testing.expectEqualStrings("TypeError", utils.errors.lastErrorName());
@@ -407,13 +555,19 @@ test "searchAssets throws a TypeError for a text field that holds a number" {
 
 test "searchAssets throws a TypeError for a content type that holds a Date" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const assets = [_]IAsset{
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
+    var assets = [_]IAsset{
         try makeAsset(allocator, &.{ .{ .name = "_id", .value = .{ .string = ID_A } }, .{ .name = "contentType", .value = .{ .date = 1654041600000 } } }),
     };
-    const database = try buildDatabase(log, allocator, &assets);
+    defer {
+        for (&assets) |*asset| {
+            freeAsset(allocator, asset.*);
+        }
+    }
+    const database = try buildDatabase(log, allocator, &storage, &assets);
+    defer database.deinit();
 
     try std.testing.expectError(error.Thrown, searchAssets(allocator, io, log, database, "", "image/", null, null, 10));
     try std.testing.expectEqualStrings("(asset.contentType || \"\").toLowerCase is not a function. (In '(asset.contentType || \"\").toLowerCase()', '(asset.contentType || \"\").toLowerCase' is undefined)", utils.errors.lastErrorMessage());
@@ -421,18 +575,20 @@ test "searchAssets throws a TypeError for a content type that holds a Date" {
 
 test "streamAssetToFile maps type 'thumb' to the thumb/ storage prefix" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var tempDir = std.testing.tmpDir(.{});
     defer tempDir.cleanup();
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const payload = "thumb-bytes";
     try storage.asStorage().write(allocator, io, "thumb/thumb-asset-id", "image/jpeg", payload);
 
     const outputPath = try std.fs.path.join(allocator, &.{ ".zig-cache", "tmp", &tempDir.sub_path, "thumb.bin" });
+    defer allocator.free(outputPath);
     const bytes = try streamAssetToFile(allocator, io, log, storage.asStorage(), "thumb-asset-id", outputPath, "thumb");
 
     try std.testing.expectEqual(@as(u64, payload.len), bytes);
-    try std.testing.expectEqualStrings(payload, try std.Io.Dir.cwd().readFileAlloc(io, outputPath, allocator, .unlimited));
+    const written = try std.Io.Dir.cwd().readFileAlloc(io, outputPath, allocator, .unlimited);
+    defer allocator.free(written);
+    try std.testing.expectEqualStrings(payload, written);
 }

@@ -187,10 +187,10 @@ test "a listener may remove itself while the signal is delivered and the others 
 }
 
 test "the console log writes no tool output for an empty string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var capture: Capture = undefined;
-    startCapture(arena.allocator(), &capture);
+    startCapture(std.testing.allocator, &capture);
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     defer utils.console.setCapture(null, null);
 
     const toolsLog = utils.log.ConsoleLog.initWith(.{
@@ -328,25 +328,39 @@ var blocking_queues: helpers.BlockingTaskQueues = .init();
 // Runs the task its data asks for: "echo" returns the text, "label" sends the text as a message of the type
 // the tests listen for, and "block" blocks until it is released or cancelled.
 //
-fn testHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
+fn testHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = timers;
-    const kind = data.object.get("kind") orelse return .null;
-    const text = data.object.get("text") orelse return .null;
+    _ = context;
+    const kind = data.object.get("kind") orelse return null;
+    const text = data.object.get("text") orelse return null;
     if (std.mem.eql(u8, kind.string, "echo")) {
-        return .{ .string = try std.fmt.allocPrint(allocator, "echo {s}", .{text.string}) };
+        const echoText = try std.fmt.allocPrint(allocator, "echo {s}", .{text.string});
+        defer allocator.free(echoText);
+        const value: std.json.Value = .{ .string = echoText };
+        return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
     }
     if (std.mem.eql(u8, kind.string, "label")) {
         var message: std.json.ObjectMap = .empty;
+        defer message.deinit(allocator);
         try message.put(allocator, "type", .{ .string = "label" });
         try message.put(allocator, "label", .{ .string = text.string });
-        context.sendEvent(io, allocator, log, .{ .object = message });
-        return .null;
+        try services.sendEvent(io, allocator, std.json.Value{ .object = message });
+        return null;
     }
     if (std.mem.eql(u8, kind.string, "block")) {
-        blocking_queues.runBlockingTask(io, allocator, context);
-        return .null;
+        blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "started" })) catch @panic("out of memory telling the test a task started");
+        defer blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "ended" })) catch @panic("out of memory telling the test a task ended");
+        while (!services.isCancelled(io, allocator)) {
+            if (blocking_queues.release.take(io, allocator, .{ .duration = .{ .raw = .fromMilliseconds(2), .clock = .awake } })) |message| {
+                allocator.free(message.text);
+            }
+            if (blocking_queues.release.isClosed(io)) {
+                return null;
+            }
+        }
+        return null;
     }
-    return .null;
+    return null;
 }
 
 //
@@ -357,6 +371,14 @@ fn taskData(allocator: std.mem.Allocator, kind: []const u8, text: []const u8) !s
     try data.put(allocator, "kind", .{ .string = kind });
     try data.put(allocator, "text", .{ .string = text });
     return .{ .object = data };
+}
+
+//
+// Frees the data taskData built: the pool copies what it needs from it.
+//
+fn freeTaskData(allocator: std.mem.Allocator, data: std.json.Value) void {
+    var object = data.object;
+    object.deinit(allocator);
 }
 
 //
@@ -379,13 +401,11 @@ fn waitForBlockingTask(pool: *WorkerPool, log: ILog, allocator: std.mem.Allocato
 // The task types the workers of the tests that use the pool run.
 //
 const test_tasks = [_]ziggy.task_runner.TaskHandlerEntry{
-    .{ .name = task_type, .handler = ziggy.task_runner.fromQueueHandler(testHandler) },
+    .{ .name = task_type, .handler = testHandler },
 };
 
 test "a completion callback that fails is logged and the task still finishes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -394,9 +414,11 @@ test "a completion callback that fails is logged and the task still finishes" {
     defer memory.deinit();
     var capture: Capture = undefined;
     startCapture(allocator, &capture);
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     defer utils.console.setCapture(null, null);
 
-    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
+    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "cli-a", &test_tasks);
     var timer_list = TimerList.init();
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), memory.log);
     var collector = PoolCollector{};
@@ -405,7 +427,10 @@ test "a completion callback that fails is logged and the task still finishes" {
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = null, .function = failingCompletionCallback });
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = PoolCollector.onComplete });
 
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, memory.log, task_type, try taskData(allocator, "echo", "hi"), "source", "task-1", null);
+    const data = try taskData(allocator, "echo", "hi");
+    defer freeTaskData(allocator, data);
+    const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, memory.log, task_type, data, "source", "task-1", null);
+    allocator.free(taskId);
     try collector.waitForCompleted(memory.log, pool, allocator, timer_list.interface(), 1);
 
     try std.testing.expectEqual(@as(usize, 1), collector.completed);
@@ -420,9 +445,7 @@ test "a completion callback that fails is logged and the task still finishes" {
 }
 
 test "a task message callback that fails is logged and the other callbacks still run" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -431,9 +454,11 @@ test "a task message callback that fails is logged and the other callbacks still
     defer memory.deinit();
     var capture: Capture = undefined;
     startCapture(allocator, &capture);
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
     defer utils.console.setCapture(null, null);
 
-    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
+    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "cli-a", &test_tasks);
     var timer_list = TimerList.init();
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), memory.log);
     var collector = PoolCollector{};
@@ -442,7 +467,10 @@ test "a task message callback that fails is logged and the other callbacks still
     _ = try pool.queueBackend().onTaskEvent(allocator, "label", .{ .context = &collector, .function = PoolCollector.onTypedMessage });
     _ = try pool.queueBackend().onAnyTaskEvent(allocator, .{ .context = null, .function = failingMessageCallback });
 
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, memory.log, task_type, try taskData(allocator, "label", "hello"), "source", "task-2", null);
+    const data = try taskData(allocator, "label", "hello");
+    defer freeTaskData(allocator, data);
+    const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, memory.log, task_type, data, "source", "task-2", null);
+    allocator.free(taskId);
     try collector.waitForCompleted(memory.log, pool, allocator, timer_list.interface(), 1);
 
     try std.testing.expectEqual(@as(usize, 1), collector.typedMessages);
@@ -520,11 +548,9 @@ const RemovalCounter = struct {
 
 test "unsubscribing stops a callback of every kind from being called" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
+    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "cli-a", &test_tasks);
     var timer_list = TimerList.init();
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
     var collector = PoolCollector{};
@@ -550,7 +576,10 @@ test "unsubscribing stops a callback of every kind from being called" {
     anyMessageUnsubscribe.call(allocator);
     cancelledUnsubscribe.call(allocator);
 
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, try taskData(allocator, "label", "hello"), "db", "task-3", null);
+    const data = try taskData(allocator, "label", "hello");
+    defer freeTaskData(allocator, data);
+    const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, data, "db", "task-3", null);
+    allocator.free(taskId);
     try collector.waitForCompleted(log, pool, allocator, timer_list.interface(), 1);
     pool.queueBackend().cancelTasks(std.testing.io, allocator, log, "db");
 
@@ -564,23 +593,30 @@ test "unsubscribing stops a callback of every kind from being called" {
 
 test "a queued interactive task is dispatched before a queued background one" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     blocking_queues.reset();
     // One worker, so the two tasks queued behind the running one wait for it.
-    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
+    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "cli-a", &test_tasks);
     var timer_list = TimerList.init();
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
     var collector = PoolCollector{};
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = PoolCollector.onComplete });
     _ = try pool.queueBackend().onAnyTaskEvent(allocator, .{ .context = &collector, .function = PoolCollector.onLabelMessage });
 
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, try taskData(allocator, "block", ""), "source", "blocking-task", null);
+    const blockingData = try taskData(allocator, "block", "");
+    defer freeTaskData(allocator, blockingData);
+    const blockingTaskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, blockingData, "source", "blocking-task", null);
+    allocator.free(blockingTaskId);
     try waitForBlockingTask(pool, log, allocator, timer_list.interface());
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, try taskData(allocator, "label", "background"), "source", "background-task", null);
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, try taskData(allocator, "label", "interactive"), "source", "interactive-task", .Interactive);
+    const backgroundData = try taskData(allocator, "label", "background");
+    defer freeTaskData(allocator, backgroundData);
+    const backgroundTaskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, backgroundData, "source", "background-task", null);
+    allocator.free(backgroundTaskId);
+    const interactiveData = try taskData(allocator, "label", "interactive");
+    defer freeTaskData(allocator, interactiveData);
+    const interactiveTaskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, interactiveData, "source", "interactive-task", .Interactive);
+    allocator.free(interactiveTaskId);
     try std.testing.expectEqual(@as(usize, 2), pool.pending_tasks.items.len);
 
     blocking_queues.release.close(std.testing.io);
@@ -595,20 +631,21 @@ test "a queued interactive task is dispatched before a queued background one" {
 
 test "shutdown discards the result of a task that is still running" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     blocking_queues.reset();
-    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
+    const pool = try worker_pool_test.createPool(allocator, 1, 10000, "cli-a", &test_tasks);
     var timer_list = TimerList.init();
     var collector = PoolCollector{};
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = PoolCollector.onComplete });
 
-    _ = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, try taskData(allocator, "block", ""), "source", "blocking-task", null);
+    const data = try taskData(allocator, "block", "");
+    defer freeTaskData(allocator, data);
+    const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, task_type, data, "source", "blocking-task", null);
+    allocator.free(taskId);
     try waitForBlockingTask(pool, log, allocator, timer_list.interface());
     // The running task is cancelled, so its handler returns and its worker ends, and the result it sends is thrown away.
-    pool.stopWorkers(std.testing.io);
+    pool.stopWorkers(std.testing.io, allocator);
     try std.testing.expectEqual(@as(usize, 0), pool.workers.items.len);
 
     blocking_queues.release.close(std.testing.io);
@@ -640,11 +677,12 @@ const IRecorder = struct {
 };
 
 test "the help command is added to a command with no subcommands when it is asked for" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recorder = IRecorder{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer recorder.stdout.deinit();
+    defer recorder.stderr.deinit();
     const program = Command.init(allocator, "tool").exitOverride().addHelpCommand(true);
+    defer program.deinit();
     _ = program.configureOutput(recorder.output());
     _ = program.option("--flag", "A flag.", null);
 
@@ -673,11 +711,12 @@ test "the help command is added to a command with no subcommands when it is aske
 }
 
 test "the help option can be turned off, which leaves --help an unknown option" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recorder = IRecorder{ .stdout = .init(allocator), .stderr = .init(allocator) };
+    defer recorder.stdout.deinit();
+    defer recorder.stderr.deinit();
     const program = Command.init(allocator, "tool").exitOverride().helpOption(false);
+    defer program.deinit();
     _ = program.configureOutput(recorder.output());
 
     try std.testing.expectEqual(true, program.getHelpOption() == null);
@@ -691,34 +730,42 @@ test "the help option can be turned off, which leaves --help an unknown option" 
 
     // The usage of a command with arguments but no options and no help option is the arguments alone.
     const bare = Command.init(allocator, "bare").helpOption(false);
+    defer bare.deinit();
     _ = bare.argument("<first>", "");
     _ = bare.argument("[second]", "");
-    try std.testing.expectEqualStrings("<first> [second]", try bare.usage(allocator));
+    const usage = try bare.usage(allocator);
+    defer allocator.free(usage);
+    try std.testing.expectEqualStrings("<first> [second]", usage);
 }
 
 test "boxWrap splits CRLF lines and keeps a blank line for a line of only whitespace" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var helper = commander.Help{};
 
     // The \r of a CRLF line ending is not part of the line.
-    try std.testing.expectEqualStrings("aaa bbb\nccc", try helper.boxWrap(allocator, "aaa bbb\r\nccc", 80));
+    const crlf = try helper.boxWrap(allocator, "aaa bbb\r\nccc", 80);
+    defer allocator.free(crlf);
+    try std.testing.expectEqualStrings("aaa bbb\nccc", crlf);
 
     // A line of only whitespace has no chunks at all, which is one empty line.
-    try std.testing.expectEqualStrings("aaa\n\nbbb", try helper.boxWrap(allocator, "aaa\n   \nbbb", 80));
+    const blank = try helper.boxWrap(allocator, "aaa\n   \nbbb", 80);
+    defer allocator.free(blank);
+    try std.testing.expectEqualStrings("aaa\n\nbbb", blank);
 
     // Whitespace at the end of a line is dropped with the chunk it follows.
-    try std.testing.expectEqualStrings("aaa", try helper.boxWrap(allocator, "aaa   ", 80));
+    const trailing = try helper.boxWrap(allocator, "aaa   ", 80);
+    defer allocator.free(trailing);
+    try std.testing.expectEqualStrings("aaa", trailing);
 
-    try std.testing.expectEqualStrings("", try helper.boxWrap(allocator, "", 80));
+    const empty = try helper.boxWrap(allocator, "", 80);
+    defer allocator.free(empty);
+    try std.testing.expectEqualStrings("", empty);
 }
 
 test "the colours of the running process are detected from the environment" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try environ_map.put("NO_COLOR", "1");
     try environ_map.put("TERM", "xterm");
     node_utils.process_env.setEnvironMap(&environ_map);
@@ -734,8 +781,12 @@ test "the colours of the running process are detected from the environment" {
     try std.testing.expectEqual(false, picocolors.detectColorSupport(environment));
     try std.testing.expectEqual(false, picocolors.isColorSupported());
     try std.testing.expectEqual(false, picocolors.isColorSupported());
-    try std.testing.expectEqualStrings("x", try picocolors.red(allocator, "x"));
-    try std.testing.expectEqualStrings("x", try picocolors.createColors(picocolors.isColorSupported()).apply(allocator, picocolors.styles.red, "x"));
+    const red = try picocolors.red(allocator, "x");
+    defer allocator.free(red);
+    try std.testing.expectEqualStrings("x", red);
+    const applied = try picocolors.createColors(picocolors.isColorSupported()).apply(allocator, picocolors.styles.red, "x");
+    defer allocator.free(applied);
+    try std.testing.expectEqualStrings("x", applied);
 }
 
 //
@@ -743,6 +794,7 @@ test "the colours of the running process are detected from the environment" {
 //
 fn colorDepthFor(allocator: std.mem.Allocator, pairs: []const [2][]const u8) !u8 {
     var environment = std.process.Environ.Map.init(allocator);
+    defer environment.deinit();
     for (pairs) |pair| {
         try environment.put(pair[0], pair[1]);
     }
@@ -750,9 +802,7 @@ fn colorDepthFor(allocator: std.mem.Allocator, pairs: []const [2][]const u8) !u8
 }
 
 test "getColorDepth matches Node for the terminals the table and the patterns name" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     if (builtin.os.tag == .windows) {
         // Node answers 24-bit color on Windows before it looks at any of these.
         return error.SkipZigTest;

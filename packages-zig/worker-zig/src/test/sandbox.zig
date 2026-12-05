@@ -60,11 +60,108 @@ fn ignoreMessage(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message:
 }
 
 //
+// An allocator that hands out memory from the test's allocator and remembers every block, so the sandbox can give them all back
+// when the test ends. A block the test frees itself is forgotten as it is freed, so nothing is freed twice.
+//
+pub const SandboxAllocator = struct {
+    // The allocator the blocks are taken from and given back to.
+    child: std.mem.Allocator,
+
+    // Every block handed out and not yet freed.
+    blocks: std.ArrayList(Block) = .empty,
+
+    // One block handed out, kept so it can be given back with the size and alignment it was taken with.
+    const Block = struct {
+        ptr: [*]u8,
+        len: usize,
+        alignment: std.mem.Alignment,
+    };
+
+    //
+    // The std allocator interface of this allocator.
+    //
+    fn allocator(self: *SandboxAllocator) std.mem.Allocator {
+        return .{
+            .ptr = self,
+            .vtable = &vtable,
+        };
+    }
+
+    //
+    // The functions of the allocator.
+    //
+    const vtable: std.mem.Allocator.VTable = .{
+        .alloc = alloc,
+        .resize = resize,
+        .remap = remap,
+        .free = free,
+    };
+
+    //
+    // Takes a block from the test's allocator and remembers it.
+    //
+    fn alloc(ptr: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *SandboxAllocator = @ptrCast(@alignCast(ptr));
+        const memory = self.child.rawAlloc(len, alignment, ret_addr) orelse {
+            return null;
+        };
+        self.blocks.append(self.child, .{
+            .ptr = memory,
+            .len = len,
+            .alignment = alignment,
+        }) catch {
+            self.child.rawFree(memory[0..len], alignment, ret_addr);
+            return null;
+        };
+        return memory;
+    }
+
+    //
+    // Never grows a block in place, so the allocator falls back to taking a new one and freeing the old.
+    //
+    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
+        return false;
+    }
+
+    //
+    // Never moves a block in place, for the same reason as resize.
+    //
+    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+        return null;
+    }
+
+    //
+    // Gives a block back to the test's allocator and forgets it.
+    //
+    fn free(ptr: *anyopaque, memory: []u8, _: std.mem.Alignment, ret_addr: usize) void {
+        const self: *SandboxAllocator = @ptrCast(@alignCast(ptr));
+        for (self.blocks.items, 0..) |block, index| {
+            if (block.ptr == memory.ptr) {
+                _ = self.blocks.swapRemove(index);
+                self.child.rawFree(memory, block.alignment, ret_addr);
+                return;
+            }
+        }
+        @panic("The sandbox was asked to free a block it did not hand out.");
+    }
+
+    //
+    // Gives back every block still handed out, then the list that remembered them.
+    //
+    fn deinit(self: *SandboxAllocator) void {
+        for (self.blocks.items) |block| {
+            self.child.rawFree(block.ptr[0..block.len], block.alignment, @returnAddress());
+        }
+        self.blocks.deinit(self.child);
+    }
+};
+
+//
 // The temporary sandbox. Declare it, call init on it in place, and call deinit when the test is done.
 //
 pub const Sandbox = struct {
-    // Allocates everything the test makes.
-    arena: std.heap.ArenaAllocator,
+    // Everything the test allocates through the sandbox is given back when the sandbox is deinited.
+    tracked: SandboxAllocator,
 
     // The io the handlers use.
     io: std.Io,
@@ -91,11 +188,13 @@ pub const Sandbox = struct {
     // Makes the temporary directory and changes into it.
     //
     pub fn init(self: *Sandbox) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        self.tracked = .{
+            .child = std.testing.allocator,
+        };
         self.io = std.testing.io;
         // The environment the storage layer reads its config directory, vault and credentials from.
         self.environment = try test_environment.setupEnvironment(self.io);
-        const allocator = self.arena.allocator();
+        const allocator = self.tracked.allocator();
         self.previousCwd = try std.process.currentPathAlloc(self.io, allocator);
         self.tempDir = try temp_dirs.makeTempDir(allocator, self.io, "worker");
         try std.process.setCurrentPath(self.io, self.tempDir);
@@ -120,14 +219,15 @@ pub const Sandbox = struct {
             @panic("The working directory could not be put back after a test.");
         };
         temp_dirs.removeTempDir(self.io, self.tempDir);
-        self.arena.deinit();
+        // The paths above are among the blocks the sandbox gave out, so they are given back here with everything else.
+        self.tracked.deinit();
     }
 
     //
-    // Gets the allocator of the test.
+    // Gets the allocator of the test. It gives back everything allocated through it when the sandbox is deinited.
     //
     pub fn arenaAllocator(self: *Sandbox) std.mem.Allocator {
-        return self.arena.allocator();
+        return self.tracked.allocator();
     }
 
     //
@@ -195,7 +295,19 @@ pub fn expectInteger(expected: i64, value: std.json.Value, path: []const u8) !vo
         std.debug.print("Nothing at {s}\n", .{path});
         return error.TestExpectedEqual;
     };
-    try std.testing.expectEqual(expected, found.integer);
+    const actual: i64 = switch (found) {
+        .integer => |number| number,
+        // A plan keeps a number as the text it was parsed from, which is what the page receives.
+        .number_string => |text| std.fmt.parseInt(i64, text, 10) catch {
+            std.debug.print("Not a whole number at {s}: {s}\n", .{ path, text });
+            return error.TestExpectedEqual;
+        },
+        else => {
+            std.debug.print("Not a number at {s}\n", .{path});
+            return error.TestExpectedEqual;
+        },
+    };
+    try std.testing.expectEqual(expected, actual);
 }
 
 //

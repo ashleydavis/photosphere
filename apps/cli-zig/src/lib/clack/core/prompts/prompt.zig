@@ -123,6 +123,12 @@ pub const Prompt = struct {
     // The previously rendered frame.
     _prevFrame: []const u8,
 
+    // True when _prevFrame was allocated by render and must be freed.
+    _prevFrameOwned: bool,
+
+    // True when userInput was allocated by _setUserInput and must be freed.
+    _userInputOwned: bool,
+
     // The cursor position in the user input.
     _cursor: usize,
 
@@ -162,6 +168,8 @@ pub const Prompt = struct {
             ._render = options.render,
             ._track = trackValue,
             ._prevFrame = "",
+            ._prevFrameOwned = false,
+            ._userInputOwned = false,
             ._cursor = 0,
             .rl = null,
             .subscribed = true,
@@ -280,6 +288,7 @@ pub const Prompt = struct {
         while (self.outcome == null) {
             try self.output.flush();
             const keypress = try self.input.nextKeypress();
+            defer self.input.allocator.free(keypress.key.sequence);
             try self.onKeypress(keypress.char, keypress.key);
 
             // Ctrl+D on an empty line closes the readline interface (`rl.close()`), which pauses the input and
@@ -314,7 +323,12 @@ pub const Prompt = struct {
     // Sets the user input, optionally typing it into the readline interface.
     //
     pub fn _setUserInput(self: *Prompt, value: ?[]const u8, write: bool) !void {
+        if (self._userInputOwned) {
+            self.allocator.free(self.userInput);
+            self._userInputOwned = false;
+        }
         self.userInput = try self.allocator.dupe(u8, value orelse "");
+        self._userInputOwned = true;
         self.emitUserInput();
         if (write and self._track) {
             if (self.rl) |*interface| {
@@ -399,10 +413,38 @@ pub const Prompt = struct {
         if (self.rl) |*interface| {
             interface.close();
         }
-        self.rl = null;
         try self.emitState();
         self.unsubscribe();
         try self.output.flush();
+    }
+
+    //
+    // Frees everything the prompt owns (the readline line, the user input and the previous frame).
+    //
+    pub fn deinit(self: *Prompt) void {
+        if (self.rl) |*interface| {
+            interface.deinit();
+        }
+        self.rl = null;
+        if (self._userInputOwned) {
+            self.allocator.free(self.userInput);
+            self._userInputOwned = false;
+        }
+        if (self._prevFrameOwned) {
+            self.allocator.free(self._prevFrame);
+            self._prevFrameOwned = false;
+        }
+    }
+
+    //
+    // Keeps the rendered frame, freeing the one it replaces.
+    //
+    fn setPrevFrame(self: *Prompt, frame: []const u8) void {
+        if (self._prevFrameOwned) {
+            self.allocator.free(self._prevFrame);
+        }
+        self._prevFrame = frame;
+        self._prevFrameOwned = true;
     }
 
     //
@@ -410,6 +452,7 @@ pub const Prompt = struct {
     //
     fn restoreCursor(self: *Prompt) !void {
         const wrapped = try wrap(self.allocator, self._prevFrame, utils.stdoutColumns());
+        defer self.allocator.free(wrapped);
         const lines = std.mem.count(u8, wrapped, "\n");
         try cursor.move(self.output, -999, -@as(i64, @intCast(lines)));
     }
@@ -419,8 +462,15 @@ pub const Prompt = struct {
     //
     fn render(self: *Prompt) !void {
         const rendered = try self._render.function(self._render.context, self);
+        defer if (rendered) |text| {
+            self.allocator.free(text);
+        };
         const frame = try wrap(self.allocator, rendered orelse "", utils.stdoutColumns());
+        var frame_owned = true;
+        errdefer if (frame_owned) self.allocator.free(frame);
         if (std.mem.eql(u8, frame, self._prevFrame)) {
+            self.allocator.free(frame);
+            frame_owned = false;
             return;
         }
 
@@ -429,6 +479,9 @@ pub const Prompt = struct {
         }
         else {
             const diff = try diffLines(self.allocator, self._prevFrame, frame);
+            defer if (diff) |indexes| {
+                self.allocator.free(indexes);
+            };
             try self.restoreCursor();
             // If a single line has changed, only update that line
             if (diff != null and diff.?.len == 1) {
@@ -436,12 +489,14 @@ pub const Prompt = struct {
                 try cursor.move(self.output, 0, @intCast(diffLine));
                 try erase.lines(self.output, 1);
                 var lines: std.ArrayList([]const u8) = .empty;
+                defer lines.deinit(self.allocator);
                 var line_iterator = std.mem.splitScalar(u8, frame, '\n');
                 while (line_iterator.next()) |line| {
                     try lines.append(self.allocator, line);
                 }
                 try self.output.writeAll(lines.items[diffLine]);
-                self._prevFrame = frame;
+                self.setPrevFrame(frame);
+                frame_owned = false;
                 try cursor.move(self.output, 0, @as(i64, @intCast(lines.items.len)) - @as(i64, @intCast(diffLine)) - 1);
                 try self.output.flush();
                 return;
@@ -464,7 +519,8 @@ pub const Prompt = struct {
                     }
                     line_index += 1;
                 }
-                self._prevFrame = frame;
+                self.setPrevFrame(frame);
+                frame_owned = false;
                 try self.output.flush();
                 return;
             }
@@ -476,7 +532,8 @@ pub const Prompt = struct {
         if (self.state == .initial) {
             self.state = .active;
         }
-        self._prevFrame = frame;
+        self.setPrevFrame(frame);
+        frame_owned = false;
         try self.output.flush();
     }
 };

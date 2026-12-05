@@ -136,8 +136,9 @@ fn isString(value: anytype, text: []const u8) bool {
 //
 fn formatCoordinate(allocator: std.mem.Allocator, coordinate: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try js_number.writeNumber(&output.writer, coordinate);
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -145,15 +146,21 @@ fn formatCoordinate(allocator: std.mem.Allocator, coordinate: f64) ![]const u8 {
 //
 fn checkCoordinateOk(allocator: std.mem.Allocator, coordinate: f64, name: []const u8, min: f64, max: f64) !void {
     if (std.math.isNan(coordinate) or !std.math.isFinite(coordinate)) {
-        return errors.throwError("Bad \"{s}\" field: {s}", .{ name, try formatCoordinate(allocator, coordinate) });
+        const coordinateText = try formatCoordinate(allocator, coordinate);
+        defer allocator.free(coordinateText);
+        return errors.throwError("Bad \"{s}\" field: {s}", .{ name, coordinateText });
     }
 
     if (coordinate < min) {
-        return errors.throwError("Bad \"{s}\" field, value {s} is less than mininmum {d}", .{ name, try formatCoordinate(allocator, coordinate), min });
+        const coordinateText = try formatCoordinate(allocator, coordinate);
+        defer allocator.free(coordinateText);
+        return errors.throwError("Bad \"{s}\" field, value {s} is less than mininmum {d}", .{ name, coordinateText, min });
     }
 
     if (coordinate > max) {
-        return errors.throwError("Bad \"{s}\" field, value {s} is more than maximum {d}", .{ name, try formatCoordinate(allocator, coordinate), max });
+        const coordinateText = try formatCoordinate(allocator, coordinate);
+        defer allocator.free(coordinateText);
+        return errors.throwError("Bad \"{s}\" field, value {s} is more than maximum {d}", .{ name, coordinateText, max });
     }
 }
 
@@ -263,6 +270,9 @@ pub fn parseReverseGeocodeResult(allocator: std.mem.Allocator, result: std.json.
     }
 
     var streetAddress: ?[]const u8 = null;
+    defer if (streetAddress) |address| {
+        allocator.free(address);
+    };
 
     const streetNumber = values[0];
     const route = values[1];
@@ -271,12 +281,14 @@ pub fn parseReverseGeocodeResult(allocator: std.mem.Allocator, result: std.json.
     }
 
     var parts: std.ArrayList([]const u8) = .empty;
+    defer parts.deinit(allocator);
 
     if (streetAddress) |address| {
         try parts.append(allocator, address);
     }
 
     var alreadySet: std.StringHashMapUnmanaged(void) = .empty;
+    defer alreadySet.deinit(allocator);
 
     for (values[2..]) |value| {
         if (value) |text| {
@@ -328,7 +340,9 @@ pub fn chooseBestResult(allocator: std.mem.Allocator, results: std.json.Value) !
 fn getJson(allocator: std.mem.Allocator, io: std.Io, url: []const u8) !std.json.Value {
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
+
     var body = std.Io.Writer.Allocating.init(allocator);
+    defer body.deinit();
     const result = try client.fetch(.{
         .location = .{ .url = url },
         .extra_headers = &.{.{ .name = "Accept", .value = "application/json" }},
@@ -347,14 +361,79 @@ fn getJson(allocator: std.mem.Allocator, io: std.Io, url: []const u8) !std.json.
 // JSON is not an error).
 //
 pub fn axiosResponseData(allocator: std.mem.Allocator, body: []const u8) !std.json.Value {
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, body, .{
-        .duplicate_field_behavior = .use_last,
-    }) catch |err| {
+    // The parse allocates in an arena of its own, which std.json frees wholesale; the cloned value is copied into the allocator
+    // so the caller owns all of it, whether it is the parsed body or the body itself.
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{ .duplicate_field_behavior = .use_last }) catch |err| {
         if (err == error.OutOfMemory) {
             return err;
         }
-        return .{ .string = body };
+        return .{ .string = try allocator.dupe(u8, body) };
     };
+    defer parsed.deinit();
+    return try cloneValue(allocator, parsed.value);
+}
+
+//
+// Copies a parsed JSON value into an allocator: its objects, arrays, keys and strings.
+//
+fn cloneValue(allocator: std.mem.Allocator, value: std.json.Value) !std.json.Value {
+    switch (value) {
+        .string => |text| return .{ .string = try allocator.dupe(u8, text) },
+        .number_string => |text| return .{ .number_string = try allocator.dupe(u8, text) },
+        .array => |array| {
+            var copy = std.json.Array.init(allocator);
+            errdefer {
+                var partial: std.json.Value = .{ .array = copy };
+                deinitValue(allocator, &partial);
+            }
+            try copy.ensureTotalCapacity(array.items.len);
+            for (array.items) |item| {
+                copy.appendAssumeCapacity(try cloneValue(allocator, item));
+            }
+            return .{ .array = copy };
+        },
+        .object => |object| {
+            var copy: std.json.ObjectMap = .empty;
+            errdefer {
+                var partial: std.json.Value = .{ .object = copy };
+                deinitValue(allocator, &partial);
+            }
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                const key = try allocator.dupe(u8, entry.key_ptr.*);
+                errdefer allocator.free(key);
+                var item = try cloneValue(allocator, entry.value_ptr.*);
+                errdefer deinitValue(allocator, &item);
+                try copy.put(allocator, key, item);
+            }
+            return .{ .object = copy };
+        },
+        else => return value,
+    }
+}
+
+//
+// Frees a value cloneValue built.
+//
+fn deinitValue(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .number_string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*item| {
+                deinitValue(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.keys(), object.values()) |key, *item| {
+                allocator.free(key);
+                deinitValue(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
 }
 
 //
@@ -378,7 +457,13 @@ pub fn reverseGeocode(allocator: std.mem.Allocator, io: std.Io, location: ILocat
     //
     // throw new Error("Reverse geocoding - fake error.");
 
-    const url = try std.fmt.allocPrint(allocator, "https://maps.googleapis.com/maps/api/geocode/json?latlng={s},{s}&key={s}", .{ try formatCoordinate(allocator, location.lat), try formatCoordinate(allocator, location.lng), apiKey });
+    const latText = try formatCoordinate(allocator, location.lat);
+    defer allocator.free(latText);
+    const lngText = try formatCoordinate(allocator, location.lng);
+    defer allocator.free(lngText);
+    const url = try std.fmt.allocPrint(allocator, "https://maps.googleapis.com/maps/api/geocode/json?latlng={s},{s}&key={s}", .{ latText, lngText, apiKey });
+    defer allocator.free(url);
+
     const data = try getJson(allocator, io, url);
 
     const dataObject = switch (data) {

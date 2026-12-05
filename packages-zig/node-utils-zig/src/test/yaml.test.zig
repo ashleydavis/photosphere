@@ -30,7 +30,35 @@ const ExpectedDump = struct {
 // Compares two JSON values by their JSON text.
 //
 fn expectSameJson(allocator: std.mem.Allocator, expected: std.json.Value, actual: std.json.Value) !void {
-    try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(allocator, expected, .{}), try std.json.Stringify.valueAlloc(allocator, actual, .{}));
+    const expectedText = try std.json.Stringify.valueAlloc(allocator, expected, .{});
+    defer allocator.free(expectedText);
+    const actualText = try std.json.Stringify.valueAlloc(allocator, actual, .{});
+    defer allocator.free(actualText);
+    try std.testing.expectEqualStrings(expectedText, actualText);
+}
+
+//
+// Frees the objects and arrays a test built by hand, whose keys and strings are literals.
+//
+fn freeBuiltValue(allocator: std.mem.Allocator, value: std.json.Value) void {
+    switch (value) {
+        .array => |items| {
+            var mutable_items = items;
+            for (mutable_items.items) |item| {
+                freeBuiltValue(allocator, item);
+            }
+            mutable_items.deinit();
+        },
+        .object => |object| {
+            var mutable_object = object;
+            var iterator = mutable_object.iterator();
+            while (iterator.next()) |entry| {
+                freeBuiltValue(allocator, entry.value_ptr.*);
+            }
+            mutable_object.deinit(allocator);
+        },
+        else => {},
+    }
 }
 
 //
@@ -38,15 +66,16 @@ fn expectSameJson(allocator: std.mem.Allocator, expected: std.json.Value, actual
 //
 fn expectDumps(allocator: std.mem.Allocator, expectedDumps: []const ExpectedDump) !void {
     for (expectedDumps) |expectedDump| {
-        const value = try std.json.parseFromSliceLeaky(std.json.Value, allocator, expectedDump.json, .{});
-        try std.testing.expectEqualStrings(expectedDump.yaml, try yaml.dump(allocator, value));
+        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, expectedDump.json, .{});
+        defer parsed.deinit();
+        const dumped = try yaml.dump(allocator, parsed.value);
+        defer allocator.free(dumped);
+        try std.testing.expectEqualStrings(expectedDump.yaml, dumped);
     }
 }
 
 test "load parses the news feeds like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Every value in the feeds is a mapping, a sequence or a string (no scalar resolves to another type).
@@ -67,16 +96,18 @@ test "load parses the news feeds like js-yaml" {
         },
     };
     for (expectedLoads) |expectedLoad| {
-        const expected = try std.json.parseFromSliceLeaky(std.json.Value, allocator, expectedLoad.json, .{});
-        const actual = try yaml.load(allocator, try std.Io.Dir.cwd().readFileAlloc(io, expectedLoad.file, allocator, .unlimited));
-        try expectSameJson(allocator, expected, actual);
+        var expected = try std.json.parseFromSlice(std.json.Value, allocator, expectedLoad.json, .{});
+        defer expected.deinit();
+        const document = try std.Io.Dir.cwd().readFileAlloc(io, expectedLoad.file, allocator, .unlimited);
+        defer allocator.free(document);
+        var actual = try yaml.load(allocator, document);
+        defer yaml.deinit(allocator, &actual);
+        try expectSameJson(allocator, expected.value, actual);
     }
 }
 
 test "load parses scalars, flow collections and comments like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const source =
         \\# A comment
         \\shown_news_ids:
@@ -102,14 +133,15 @@ test "load parses scalars, flow collections and comments like js-yaml" {
     const expectedJson = "{\"shown_news_ids\":[\"a\",\"b c\",\"d\\te\"],\"last_shown_update_version\":\"1.2.3\"," ++
         "\"numbers\":[1,-2,3.5,true,null,null,\"x\"],\"empty\":[],\"map\":{\"a\":1,\"b\":\"two\"}," ++
         "\"nested\":{\"key\":\"value\",\"list\":[{\"id\":\"one\",\"message\":\"hello: world\"},{\"id\":\"two\"}]},\"quoted\":\"it's\"}";
-    const expected = try std.json.parseFromSliceLeaky(std.json.Value, allocator, expectedJson, .{});
-    try expectSameJson(allocator, expected, try yaml.load(allocator, source));
+    var expected = try std.json.parseFromSlice(std.json.Value, allocator, expectedJson, .{});
+    defer expected.deinit();
+    var actual = try yaml.load(allocator, source);
+    defer yaml.deinit(allocator, &actual);
+    try expectSameJson(allocator, expected.value, actual);
 }
 
 test "load reads literal and folded block scalars like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Each input and JSON.stringify(yaml.load(input)) from js-yaml 4.1.0.
     const expectedLoads = [_][2][]const u8{
@@ -124,8 +156,11 @@ test "load reads literal and folded block scalars like js-yaml" {
         .{ "- |\n a\n- b\n", "[\"a\\n\",\"b\"]" },
     };
     for (expectedLoads) |expectedLoad| {
-        const expected = try std.json.parseFromSliceLeaky(std.json.Value, allocator, expectedLoad[1], .{});
-        try expectSameJson(allocator, expected, try yaml.load(allocator, expectedLoad[0]));
+        var expected = try std.json.parseFromSlice(std.json.Value, allocator, expectedLoad[1], .{});
+        defer expected.deinit();
+        var actual = try yaml.load(allocator, expectedLoad[0]);
+        defer yaml.deinit(allocator, &actual);
+        try expectSameJson(allocator, expected.value, actual);
     }
 
     // js-yaml's errors for a bad header.
@@ -138,22 +173,22 @@ test "load reads literal and folded block scalars like js-yaml" {
 }
 
 test "a long or multi-line string that dump writes as a block scalar loads back as the same string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const json = "{\"desktop\":{\"last_folder\":\"/Users/someone/Pictures/Holiday photos from the summer of twenty twenty four in the south of France\"},\"ui\":{\"a\":\"line one\\nline two\"}}";
-    const value = try std.json.parseFromSliceLeaky(std.json.Value, allocator, json, .{});
-    const dumped = try yaml.dump(allocator, value);
+    var value = try std.json.parseFromSlice(std.json.Value, allocator, json, .{});
+    defer value.deinit();
+    const dumped = try yaml.dump(allocator, value.value);
+    defer allocator.free(dumped);
 
     // What js-yaml 4.1.0 writes for it.
     try std.testing.expectEqualStrings("desktop:\n  last_folder: >-\n    /Users/someone/Pictures/Holiday photos from the summer of twenty twenty four\n    in the south of France\nui:\n  a: |-\n    line one\n    line two\n", dumped);
-    try expectSameJson(allocator, value, try yaml.load(allocator, dumped));
+    var actual = try yaml.load(allocator, dumped);
+    defer yaml.deinit(allocator, &actual);
+    try expectSameJson(allocator, value.value, actual);
 }
 
 test "load reports malformed YAML" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectError(error.Thrown, yaml.load(allocator, "items: [unclosed"));
     try std.testing.expectEqualStrings("YAMLException", utils.errors.lastErrorName());
     try std.testing.expectError(error.Thrown, yaml.load(allocator, "a: 1\n  b: 2\n"));
@@ -161,9 +196,7 @@ test "load reports malformed YAML" {
 }
 
 test "dump writes the news state like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // js-yaml quotes strings that would load as another type ('123', 'true', 'null', '1.5', '2'), strings that start
     // with an indicator or a space, and ": "; a string with a line break is a literal block with strip chomping.
@@ -215,9 +248,7 @@ test "dump writes the news state like js-yaml" {
 }
 
 test "dump writes nested sections, sequences of mappings and every scalar style like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const expectedDumps = [_]ExpectedDump{
         // Nested mappings and sequences; the key "n" is quoted because it is a YAML 1.1 boolean.
@@ -360,9 +391,7 @@ const IExpectedInlineLoad = struct {
 };
 
 test "load reads every block and flow form it supports like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const cases = [_]IExpectedInlineLoad{
         .{ .source = "---\na: 1\n", .json = "{\"a\":1}" },
         .{ .source = "a:\n", .json = "{\"a\":null}" },
@@ -392,15 +421,16 @@ test "load reads every block and flow form it supports like js-yaml" {
     };
     for (cases) |case| {
         errdefer std.debug.print("case: {s}\n", .{case.source});
-        const expected = try std.json.parseFromSliceLeaky(std.json.Value, allocator, case.json, .{});
-        try expectSameJson(allocator, expected, try yaml.load(allocator, case.source));
+        var expected = try std.json.parseFromSlice(std.json.Value, allocator, case.json, .{});
+        defer expected.deinit();
+        var actual = try yaml.load(allocator, case.source);
+        defer yaml.deinit(allocator, &actual);
+        try expectSameJson(allocator, expected.value, actual);
     }
 }
 
 test "load throws a YAMLException for what js-yaml refuses, and for the constructs it does not port" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // js-yaml refuses each of these.
     const refused = [_][]const u8{
@@ -428,20 +458,17 @@ test "load throws a YAMLException for what js-yaml refuses, and for the construc
 // js-yaml drops a UTF-8 byte order mark at the start of the document (`if (input.charCodeAt(0) === 0xFEFF) input =
 // input.slice(1)`), so a file an editor saved with one reads as it would without.
 test "load skips a byte order mark at the start of the document, as js-yaml does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try yaml.load(allocator, "\xEF\xBB\xBFa: 1\n");
+    var value = try yaml.load(allocator, "\xEF\xBB\xBFa: 1\n");
+    defer yaml.deinit(allocator, &value);
     try std.testing.expectEqual(@as(usize, 1), value.object.count());
     try std.testing.expectEqual(@as(i64, 1), value.object.get("a").?.integer);
 }
 
 // js-yaml refuses an empty item between commas in a flow collection ("expected the node content, but found ','").
 test "load refuses an empty item in a flow collection, as js-yaml does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     for ([_][]const u8{ "a: [a,,b]\n", "a: [,]\n", "a: {a: 1,, b: 2}\n" }) |source| {
         errdefer std.debug.print("case: {s}\n", .{source});
@@ -451,9 +478,7 @@ test "load refuses an empty item in a flow collection, as js-yaml does" {
 }
 
 test "dump quotes, escapes and folds strings, and orders keys, like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try expectDumps(allocator, &.{
         .{ .json = "{\"a\":\" leading space\\nsecond\"}", .yaml = "a: |2-\n   leading space\n  second\n" },
         .{ .json = "{\"a\":\"\\n\"}", .yaml = "a: |+\n\n" },
@@ -521,9 +546,7 @@ const IExpectedNumberDump = struct {
 };
 
 test "dump writes the numbers JSON cannot hold like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const cases = [_]IExpectedNumberDump{
         .{ .value = .{ .float = std.math.nan(f64) }, .yaml = ".nan\n" },
         .{ .value = .{ .float = std.math.inf(f64) }, .yaml = ".inf\n" },
@@ -539,14 +562,14 @@ test "dump writes the numbers JSON cannot hold like js-yaml" {
         .{ .value = .{ .number_string = "123456789012345678901234567890" }, .yaml = "123456789012345678901234567890\n" },
     };
     for (cases) |case| {
-        try std.testing.expectEqualStrings(case.yaml, try yaml.dump(allocator, case.value));
+        const dumped = try yaml.dump(allocator, case.value);
+        defer allocator.free(dumped);
+        try std.testing.expectEqualStrings(case.yaml, dumped);
     }
 }
 
 test "dump decides what looks like a number, a time or a timestamp, quotes apostrophes and folds lines, like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try expectDumps(allocator, &.{
         .{ .json = "{\"a\":\"\"}", .yaml = "a: ''\n" },
         .{ .json = "{\"a\":\"-\"}", .yaml = "a: '-'\n" },
@@ -582,24 +605,39 @@ test "dump decides what looks like a number, a time or a timestamp, quotes apost
 
     // A key longer than 1024 characters is written as an explicit pair.
     const longKey = try allocator.alloc(u8, 1100);
+    defer allocator.free(longKey);
     @memset(longKey, 'k');
     var object: std.json.ObjectMap = .empty;
+    defer freeBuiltValue(allocator, .{
+        .object = object,
+    });
     try object.put(allocator, longKey, .{
         .integer = 1,
     });
-    try std.testing.expectEqualStrings(try std.mem.concat(allocator, u8, &.{ "? ", longKey, "\n: 1\n" }), try yaml.dump(allocator, .{
+    const expected = try std.mem.concat(allocator, u8, &.{ "? ", longKey, "\n: 1\n" });
+    defer allocator.free(expected);
+    const dumped = try yaml.dump(allocator, .{
         .object = object,
-    }));
+    });
+    defer allocator.free(dumped);
+    try std.testing.expectEqualStrings(expected, dumped);
 }
 
 test "load reads a flow collection that is the whole document, and refuses an escape cut short by the end, like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // js-yaml loads "[a, b]" as ["a","b"] and "{a: 1}" as {"a":1}.
-    try std.testing.expectEqualStrings("[\"a\",\"b\"]", try std.json.Stringify.valueAlloc(allocator, try yaml.load(allocator, "[a, b]\n"), .{}));
-    try std.testing.expectEqualStrings("{\"a\":1}", try std.json.Stringify.valueAlloc(allocator, try yaml.load(allocator, "{a: 1}\n"), .{}));
+    var flowArray = try yaml.load(allocator, "[a, b]\n");
+    defer yaml.deinit(allocator, &flowArray);
+    const flowArrayText = try std.json.Stringify.valueAlloc(allocator, flowArray, .{});
+    defer allocator.free(flowArrayText);
+    try std.testing.expectEqualStrings("[\"a\",\"b\"]", flowArrayText);
+
+    var flowObject = try yaml.load(allocator, "{a: 1}\n");
+    defer yaml.deinit(allocator, &flowObject);
+    const flowObjectText = try std.json.Stringify.valueAlloc(allocator, flowObject, .{});
+    defer allocator.free(flowObjectText);
+    try std.testing.expectEqualStrings("{\"a\":1}", flowObjectText);
 
     // "a: \"\\x4" ends before the second hexadecimal digit: "expected hexadecimal character".
     try std.testing.expectError(error.Thrown, yaml.load(allocator, "a: \"\\x4"));
@@ -613,9 +651,7 @@ const WORD_A = "a" ** 50;
 const WORD_B = "b" ** 50;
 
 test "dump folds a last word that makes the line too long, and leaves empty and more-indented lines unfolded, like js-yaml" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The break is inserted before the last word: nothing in the line is over the width until its end.
     // An empty first line and a more-indented line are each kept as they are, not folded.

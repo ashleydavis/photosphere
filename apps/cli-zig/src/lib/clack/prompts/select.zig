@@ -65,11 +65,33 @@ fn opt(allocator: std.mem.Allocator, option: Option, state: OptionState) ![]cons
     switch (state) {
         .selected => return color.dim(allocator, label),
         .active => {
-            const hint = if (option.hint != null and option.hint.?.len > 0) try std.fmt.allocPrint(allocator, " {s}", .{try color.dim(allocator, try std.fmt.allocPrint(allocator, "({s})", .{option.hint.?}))}) else "";
-            return std.fmt.allocPrint(allocator, "{s} {s}{s}", .{ try color.green(allocator, S_RADIO_ACTIVE()), label, hint });
+            const radio = try color.green(allocator, S_RADIO_ACTIVE());
+            defer allocator.free(radio);
+            var hint: []const u8 = "";
+            var hintOwned = false;
+            if (option.hint != null and option.hint.?.len > 0) {
+                const parenthesised = try std.fmt.allocPrint(allocator, "({s})", .{option.hint.?});
+                defer allocator.free(parenthesised);
+                const dimmed = try color.dim(allocator, parenthesised);
+                defer allocator.free(dimmed);
+                hint = try std.fmt.allocPrint(allocator, " {s}", .{dimmed});
+                hintOwned = true;
+            }
+            defer if (hintOwned) allocator.free(hint);
+            return std.fmt.allocPrint(allocator, "{s} {s}{s}", .{ radio, label, hint });
         },
-        .cancelled => return color.strikethrough(allocator, try color.dim(allocator, label)),
-        .inactive => return std.fmt.allocPrint(allocator, "{s} {s}", .{ try color.dim(allocator, S_RADIO_INACTIVE()), try color.dim(allocator, label) }),
+        .cancelled => {
+            const dimmed = try color.dim(allocator, label);
+            defer allocator.free(dimmed);
+            return color.strikethrough(allocator, dimmed);
+        },
+        .inactive => {
+            const radio = try color.dim(allocator, S_RADIO_INACTIVE());
+            defer allocator.free(radio);
+            const dimmedLabel = try color.dim(allocator, label);
+            defer allocator.free(dimmedLabel);
+            return std.fmt.allocPrint(allocator, "{s} {s}", .{ radio, dimmedLabel });
+        },
     }
 }
 
@@ -95,14 +117,29 @@ const SelectRender = struct {
         const self: *SelectRender = @ptrCast(@alignCast(context));
         const selectPrompt = prompt.kind.select;
         const allocator = prompt.allocator;
-        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ try color.gray(allocator, S_BAR()), try symbol(allocator, prompt.state), self.opts.message });
+        const symbolText = try symbol(allocator, prompt.state);
+        defer allocator.free(symbolText);
+        const titleBar = try color.gray(allocator, S_BAR());
+        defer allocator.free(titleBar);
+        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ titleBar, symbolText, self.opts.message });
+        defer allocator.free(title);
 
         switch (prompt.state) {
             .submit => {
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}", .{ title, try color.gray(allocator, S_BAR()), try opt(allocator, selectPrompt.options[selectPrompt.cursor], .selected) });
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                const selected = try opt(allocator, selectPrompt.options[selectPrompt.cursor], .selected);
+                defer allocator.free(selected);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}", .{ title, bar, selected });
             },
             .cancel => {
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}", .{ title, try color.gray(allocator, S_BAR()), try opt(allocator, selectPrompt.options[selectPrompt.cursor], .cancelled), try color.gray(allocator, S_BAR()) });
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                const cancelled = try opt(allocator, selectPrompt.options[selectPrompt.cursor], .cancelled);
+                defer allocator.free(cancelled);
+                const barEnd = try color.gray(allocator, S_BAR());
+                defer allocator.free(barEnd);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}", .{ title, bar, cancelled, barEnd });
             },
             else => {
                 const lines = try limitOptions(Option, allocator, .{
@@ -113,8 +150,16 @@ const SelectRender = struct {
                     .style = styleOption,
                     .styleContext = self,
                 });
-                const separator = try std.fmt.allocPrint(allocator, "\n{s}  ", .{try color.cyan(allocator, S_BAR())});
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}\n", .{ title, try color.cyan(allocator, S_BAR()), try std.mem.join(allocator, separator, lines), try color.cyan(allocator, S_BAR_END()) });
+                defer limit_options.deinitLimitOptions(allocator, lines);
+                const bar = try color.cyan(allocator, S_BAR());
+                defer allocator.free(bar);
+                const separator = try std.fmt.allocPrint(allocator, "\n{s}  ", .{bar});
+                defer allocator.free(separator);
+                const joined = try std.mem.join(allocator, separator, lines);
+                defer allocator.free(joined);
+                const barEnd = try color.cyan(allocator, S_BAR_END());
+                defer allocator.free(barEnd);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}\n", .{ title, bar, joined, barEnd });
             },
         }
     }
@@ -126,9 +171,14 @@ const SelectRender = struct {
 pub fn select(allocator: std.mem.Allocator, io: std.Io, opts: SelectOptions) !PromptResult([]const u8) {
     const renderState = try allocator.create(SelectRender);
     renderState.* = .{ .opts = opts };
+    defer allocator.destroy(renderState);
     const input = common.resolveInput(io, opts.common);
     input.allocator = allocator;
     const selectPrompt = try allocator.create(SelectPrompt);
+    defer {
+        selectPrompt.prompt.deinit();
+        allocator.destroy(selectPrompt);
+    }
     selectPrompt.init(allocator, .{
         .base = .{
             .render = .{ .context = renderState, .function = SelectRender.render },
@@ -140,7 +190,7 @@ pub fn select(allocator: std.mem.Allocator, io: std.Io, opts: SelectOptions) !Pr
     });
     const outcome = try selectPrompt.run();
     return switch (outcome) {
-        .submit => .{ .value = selectPrompt.value },
+        .submit => .{ .value = try allocator.dupe(u8, selectPrompt.value) },
         .cancel => .cancel,
     };
 }

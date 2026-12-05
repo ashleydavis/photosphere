@@ -63,24 +63,26 @@ fn compareTrees(original: ?*const SortNode, loaded: ?*const SortNode) !void {
 //
 fn saveAndLoad(log: ILog, allocator: std.mem.Allocator, tree: *const IMerkleTree) !IMerkleTree {
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, io, log, TEST_FILE_PATH, tree, storage.asStorage(), "FTRE");
     return (try merkle_tree.loadTree(allocator, io, log, TEST_FILE_PATH, storage.asStorage(), "FTRE")).?;
 }
 
 test "should save and load a small tree correctly" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const originalTree = try buildTree(allocator, &.{ "A", "B" });
-    const loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    var originalTree = try buildTree(allocator, &.{ "A", "B" });
+    defer originalTree.deinit(allocator);
+    var loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    defer loadedTree.deinit(allocator);
 
     try std.testing.expectEqual(originalTree.sort.?.leafCount, loadedTree.sort.?.leafCount);
     try std.testing.expectEqual(originalTree.sort.?.nodeCount, loadedTree.sort.?.nodeCount);
     try std.testing.expectEqual(@as(u32, 2), loadedTree.sort.?.leafCount);
 
     var leaves = merkle_tree.iterateLeaves(SortNode, allocator, loadedTree.sort);
+    defer leaves.deinit();
     const leafA = (try leaves.next()).?;
     const leafB = (try leaves.next()).?;
     try std.testing.expectEqualStrings("A", leafA.name.?);
@@ -93,13 +95,13 @@ test "should save and load a small tree correctly" {
 
 test "should save and load a complex tree correctly" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const fileNames = [_][]const u8{ "A", "B", "C", "D", "E", "F", "G" };
-    const originalTree = try buildTree(allocator, &fileNames);
-    const loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    var originalTree = try buildTree(allocator, &fileNames);
+    defer originalTree.deinit(allocator);
+    var loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    defer loadedTree.deinit(allocator);
 
     try std.testing.expectEqual(@as(u32, fileNames.len), loadedTree.sort.?.leafCount);
     try std.testing.expectEqual(originalTree.sort.?.nodeCount, loadedTree.sort.?.nodeCount);
@@ -112,13 +114,13 @@ test "should save and load a complex tree correctly" {
 
 test "should handle trees with special characters in file names" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const specialChars = "file-with-special-chars-!@#$%^&*()_+.txt";
-    const tree = try buildTree(allocator, &.{specialChars});
-    const loadedTree = try saveAndLoad(log, allocator, &tree);
+    var tree = try buildTree(allocator, &.{specialChars});
+    defer tree.deinit(allocator);
+    var loadedTree = try saveAndLoad(log, allocator, &tree);
+    defer loadedTree.deinit(allocator);
 
     try std.testing.expectEqual(tree.sort.?.nodeCount, loadedTree.sort.?.nodeCount);
     try std.testing.expectEqualStrings(specialChars, loadedTree.sort.?.name.?);
@@ -127,16 +129,21 @@ test "should handle trees with special characters in file names" {
 
 test "should handle large trees efficiently" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var fileNames: [100][]const u8 = undefined;
     for (&fileNames, 0..) |*fileName, index| {
         fileName.* = try std.fmt.allocPrint(allocator, "file-{d}.txt", .{index});
     }
-    const originalTree = try buildTree(allocator, &fileNames);
-    const loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    defer {
+        for (fileNames) |fileName| {
+            allocator.free(fileName);
+        }
+    }
+    var originalTree = try buildTree(allocator, &fileNames);
+    defer originalTree.deinit(allocator);
+    var loadedTree = try saveAndLoad(log, allocator, &originalTree);
+    defer loadedTree.deinit(allocator);
 
     try std.testing.expectEqual(@as(u32, 100), loadedTree.sort.?.leafCount);
     try std.testing.expectEqual(originalTree.sort.?.nodeCount, loadedTree.sort.?.nodeCount);
@@ -145,54 +152,54 @@ test "should handle large trees efficiently" {
 
 test "saveTree throws for a dirty tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTree(allocator, &.{"A"});
+    defer tree.deinit(allocator);
     tree.dirty = true;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expectError(error.Thrown, merkle_tree.saveTree(allocator, io, log, TEST_FILE_PATH, &tree, storage.asStorage(), "FTRE"));
     try std.testing.expectEqualStrings("Tree is dirty. Cannot save. Make sure to rebuild the tree before saving.", errors.lastErrorMessage());
 }
 
 test "saveTree throws for an id that is not a UUID" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = merkle_tree.createTree("test-tree");
+    var tree = merkle_tree.createTree("test-tree");
+    defer tree.deinit(allocator);
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expectError(error.Thrown, merkle_tree.saveTree(allocator, io, log, TEST_FILE_PATH, &tree, storage.asStorage(), "FTRE"));
     try std.testing.expectEqualStrings("Invalid UUID", errors.lastErrorMessage());
 }
 
 test "saveTree throws like Buffer.writeUInt32LE for a last modified date before 1970" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTree(allocator, &.{"A"});
+    defer tree.deinit(allocator);
     tree.sort.?.lastModified = -315619200000; // 1960-01-01T00:00:00.000Z
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expectError(error.Thrown, merkle_tree.saveTree(allocator, io, log, TEST_FILE_PATH, &tree, storage.asStorage(), "FTRE"));
     try std.testing.expectEqualStrings("The value of \"value\" is out of range. It must be >= 0 and <= 4294967295. Received -74", errors.lastErrorMessage());
 }
 
 test "saves and loads an empty tree and its database metadata" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     var metadata: bson.BsonDocument = .empty;
     try metadata.put(allocator, "filesImported", .{ .number = 3 });
     tree.databaseMetadata = metadata;
 
-    const loadedTree = try saveAndLoad(log, allocator, &tree);
+    var loadedTree = try saveAndLoad(log, allocator, &tree);
+    defer loadedTree.deinit(allocator);
     try std.testing.expect(loadedTree.sort == null);
     try std.testing.expect(loadedTree.merkle == null);
     try std.testing.expectEqual(@as(u32, 6), loadedTree.version);
@@ -202,60 +209,55 @@ test "saves and loads an empty tree and its database metadata" {
 
 test "loadTree returns undefined for a missing file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expect((try merkle_tree.loadTree(allocator, io, log, "missing.dat", storage.asStorage(), "FTRE")) == null);
 }
 
 test "should load version from a valid tree file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const originalTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    var originalTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer originalTree.deinit(allocator);
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, io, log, "test-tree-version.bin", &originalTree, storage.asStorage(), "FTRE");
     try std.testing.expectEqual(@as(?u32, merkle_tree.CURRENT_DATABASE_VERSION), merkle_tree.loadTreeVersion(allocator, io, log, "test-tree-version.bin", storage.asStorage()));
 }
 
 test "should return undefined for non-existent file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expectEqual(@as(?u32, null), merkle_tree.loadTreeVersion(allocator, io, log, "non-existent-file.bin", storage.asStorage()));
 }
 
 test "should return undefined for empty file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try storage.putFile("test-tree-version.bin", "");
     try std.testing.expectEqual(@as(?u32, null), merkle_tree.loadTreeVersion(allocator, io, log, "test-tree-version.bin", storage.asStorage()));
 }
 
 test "should return undefined for file with less than 4 bytes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try storage.putFile("test-tree-version.bin", &.{ 0x01, 0x02 });
     try std.testing.expectEqual(@as(?u32, null), merkle_tree.loadTreeVersion(allocator, io, log, "test-tree-version.bin", storage.asStorage()));
 }
 
 test "should correctly read version from file with exactly 4 bytes" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     var versionBuffer: [4]u8 = undefined;
     std.mem.writeInt(u32, &versionBuffer, 42, .little);
     try storage.putFile("test-tree-version.bin", &versionBuffer);
@@ -264,11 +266,11 @@ test "should correctly read version from file with exactly 4 bytes" {
 
 test "should read version from large file without loading entire file" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const completeFile = try allocator.alloc(u8, 4 + 1024 * 1024);
+    defer allocator.free(completeFile);
     @memset(completeFile, 0xFF);
     std.mem.writeInt(u32, completeFile[0..4], 123, .little);
     try storage.putFile("test-tree-version.bin", completeFile);
@@ -277,10 +279,9 @@ test "should read version from large file without loading entire file" {
 
 test "should handle different version values correctly" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const testVersions = [_]u32{ 0, 1, 2, 3, 255, 65535, 4294967295 }; // Test edge cases
     for (testVersions) |expectedVersion| {
         var versionBuffer: [4]u8 = undefined;
@@ -292,14 +293,21 @@ test "should handle different version values correctly" {
 
 test "should work correctly with large tree files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var originalTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    var names: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (names.items) |fileName| {
+            allocator.free(fileName);
+        }
+        names.deinit(allocator);
+    }
+    defer originalTree.deinit(allocator);
     var index: usize = 0;
     while (index < 100) {
         const fileName = try std.fmt.allocPrint(allocator, "file-{d:0>3}.txt", .{index});
+        try names.append(allocator, fileName);
         originalTree = try merkle_tree.addItem(allocator, &originalTree, try merkle_verify.createSha256HashedItem(allocator, fileName, fileName, fileName.len));
         index += 1;
     }
@@ -307,10 +315,12 @@ test "should work correctly with large tree files" {
     originalTree.merkle = try merkle_tree.buildMerkleTree(allocator, originalTree.sort);
 
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, io, log, "test-tree-version.bin", &originalTree, storage.asStorage(), "FTRE");
 
     const version = merkle_tree.loadTreeVersion(allocator, io, log, "test-tree-version.bin", storage.asStorage());
-    const fullTree = (try merkle_tree.loadTree(allocator, io, log, "test-tree-version.bin", storage.asStorage(), "FTRE")).?;
+    var fullTree = (try merkle_tree.loadTree(allocator, io, log, "test-tree-version.bin", storage.asStorage(), "FTRE")).?;
+    defer fullTree.deinit(allocator);
 
     try std.testing.expectEqual(@as(?u32, merkle_tree.CURRENT_DATABASE_VERSION), version);
     try std.testing.expectEqual(merkle_tree.CURRENT_DATABASE_VERSION, fullTree.version);
@@ -343,6 +353,7 @@ fn writeStream(allocator: std.mem.Allocator, serializer: serialization.ISerializ
         return;
     }
     var streamSerializer = try serialization.CompressedBinarySerializer.init(allocator, serializer, 64);
+    defer streamSerializer.deinit();
     for (values) |value| {
         try streamSerializer.writeUInt32(value);
     }
@@ -358,6 +369,7 @@ fn writeTreeFile(allocator: std.mem.Allocator, file: ITreeFile, serializer: seri
     const withTables = file.version >= 5;
     if (withTables) {
         var strings = try serialization.CompressedBinarySerializer.init(allocator, serializer, 64);
+        defer strings.deinit();
         try strings.writeUInt32(1);
         try strings.writeString("a");
         try strings.finish();
@@ -373,6 +385,7 @@ fn writeTreeFile(allocator: std.mem.Allocator, file: ITreeFile, serializer: seri
 //
 fn loadTreeFile(log: ILog, allocator: std.mem.Allocator, file: ITreeFile) !?IMerkleTree {
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try serialization.save(allocator, io, log, storage.asStorage(), TEST_FILE_PATH, file, file.version, "FTRE", writeTreeFile);
     return merkle_tree.loadTree(allocator, io, log, TEST_FILE_PATH, storage.asStorage(), "FTRE");
 }
@@ -393,9 +406,7 @@ const IOutOfBoundsTreeFile = struct {
 
 test "loadTree throws for a string or hash index outside the file's tables" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const cases = [_]IOutOfBoundsTreeFile{
         // A sort leaf naming string 5.
@@ -420,24 +431,23 @@ test "loadTree throws for a string or hash index outside the file's tables" {
 
 test "loadTree reads a version 6 file of an empty tree, and a version 4 file with no sort or merkle tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const versionSix = (try loadTreeFile(log, allocator, .{ .version = 6, .sortTree = &.{0}, .merkleTree = &.{0} })).?;
+    var versionSix = (try loadTreeFile(log, allocator, .{ .version = 6, .sortTree = &.{0}, .merkleTree = &.{0} })).?;
+    defer versionSix.deinit(allocator);
     try std.testing.expect(versionSix.sort == null and versionSix.merkle == null);
 
-    const versionFour = (try loadTreeFile(log, allocator, .{ .version = 4, .sortTree = &.{0}, .merkleTree = &.{0} })).?;
+    var versionFour = (try loadTreeFile(log, allocator, .{ .version = 4, .sortTree = &.{0}, .merkleTree = &.{0} })).?;
+    defer versionFour.deinit(allocator);
     try std.testing.expectEqual(@as(u32, 4), versionFour.version);
     try std.testing.expect(versionFour.sort == null and versionFour.merkle == null);
 }
 
 test "saveTree refuses a hash that is not 32 bytes, or a leaf without a name" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
 
     var shortHashLeaf: SortNode = .{ .name = "A", .contentHash = "short", .nodeCount = 1, .leafCount = 1, .size = 1, .minName = "A" };
     var shortHashTree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
@@ -468,9 +478,7 @@ test "saveTree refuses a hash that is not 32 bytes, or a leaf without a name" {
 
 test "loadTree throws for an internal sort node whose child is an empty tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Version 6: an internal node (3) whose left child is empty (0).
     try std.testing.expectError(error.Thrown, loadTreeFile(log, allocator, .{ .version = 6, .sortTree = &.{ 3, 0, 0 }, .merkleTree = &.{0} }));

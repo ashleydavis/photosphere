@@ -35,7 +35,17 @@ fn collectBatches(log: utils.log.ILog, allocator: std.mem.Allocator, items: []co
     while (try generator.next(log)) |batch| {
         try batches.append(allocator, batch);
     }
-    return batches.items;
+    return try batches.toOwnedSlice(allocator);
+}
+
+//
+// Frees the batches and the list holding them.
+//
+fn freeBatches(allocator: std.mem.Allocator, batches: []const []u32) void {
+    for (batches) |batch| {
+        allocator.free(batch);
+    }
+    allocator.free(batches);
 }
 
 //
@@ -50,49 +60,43 @@ fn expectBatches(expected: []const []const u32, actual: []const []u32) !void {
 
 test "yields nothing for an empty source" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{}, 3);
+    const batches = try collectBatches(log, std.testing.allocator, &.{}, 3);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{}, batches);
 }
 
 test "yields a single full batch when count equals batch size" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{ 1, 2, 3 }, 3);
+    const batches = try collectBatches(log, std.testing.allocator, &.{ 1, 2, 3 }, 3);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{&.{ 1, 2, 3 }}, batches);
 }
 
 test "yields multiple full batches" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{ 1, 2, 3, 4, 5, 6 }, 3);
+    const batches = try collectBatches(log, std.testing.allocator, &.{ 1, 2, 3, 4, 5, 6 }, 3);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{ &.{ 1, 2, 3 }, &.{ 4, 5, 6 } }, batches);
 }
 
 test "yields a partial final batch when count is not a multiple of batch size" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{ 1, 2, 3, 4, 5 }, 3);
+    const batches = try collectBatches(log, std.testing.allocator, &.{ 1, 2, 3, 4, 5 }, 3);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{ &.{ 1, 2, 3 }, &.{ 4, 5 } }, batches);
 }
 
 test "yields one batch per item when batch size is 1" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{ 1, 2, 3 }, 1);
+    const batches = try collectBatches(log, std.testing.allocator, &.{ 1, 2, 3 }, 1);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{ &.{1}, &.{2}, &.{3} }, batches);
 }
 
 test "yields a single batch when batch size exceeds item count" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const batches = try collectBatches(log, arena.allocator(), &.{ 1, 2, 3 }, 100);
+    const batches = try collectBatches(log, std.testing.allocator, &.{ 1, 2, 3 }, 100);
+    defer freeBatches(std.testing.allocator, batches);
     try expectBatches(&.{&.{ 1, 2, 3 }}, batches);
 }
 
@@ -120,11 +124,10 @@ const LogKeepingSource = struct {
 };
 
 test "next gives the source the log it is given" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var source: LogKeepingSource = .{};
     const batch_log = utils.mute_log.MuteLog.init();
-    var generator = batchGenerator(u32, arena.allocator(), &source, 10);
-    _ = try generator.next(batch_log);
+    var generator = batchGenerator(u32, std.testing.allocator, &source, 10);
+    const batch = (try generator.next(batch_log)).?;
+    defer std.testing.allocator.free(batch);
     try std.testing.expect(source.given == @as(?*anyopaque, batch_log.ptr));
 }

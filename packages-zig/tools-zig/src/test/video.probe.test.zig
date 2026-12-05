@@ -16,6 +16,7 @@ fn probe(log: ILog, allocator: std.mem.Allocator, probeJson: []const u8) !tools.
             .output = probeJson,
         },
     });
+    defer fakeTools.deinit();
     var video = Video.init("../test/multiple-files/test.mp4");
     return video.getInfo(allocator, std.testing.io, log, fakeTools.runner());
 }
@@ -30,9 +31,7 @@ fn expectProbeError(log: ILog, allocator: std.mem.Allocator, probeJson: []const 
 
 test "ffprobe output with a null stream, a missing or null format and an r_frame_rate that is not a string throws, naming the video" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try expectProbeError(log, allocator, "{\"format\":{},\"streams\":[{\"codec_type\":\"video\"},null]}", "Failed to get video info: Error: ffprobe output for ../test/multiple-files/test.mp4 lists a stream that is null");
     try expectProbeError(log, allocator, "{\"streams\":[{\"codec_type\":\"video\"}]}", "Failed to get video info: Error: ffprobe output for ../test/multiple-files/test.mp4 has no format section");
     try expectProbeError(log, allocator, "{\"format\":null,\"streams\":[{\"codec_type\":\"video\"}]}", "Failed to get video info: Error: ffprobe output for ../test/multiple-files/test.mp4 has a format section that is null");
@@ -41,17 +40,17 @@ test "ffprobe output with a null stream, a missing or null format and an r_frame
 
 test "ffprobe output is read with new Date, Number, parseFloat and parseInt of any value and the spread of the tags" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const numbers = try probe(log, allocator, "{\"format\":{\"duration\":12.5,\"bit_rate\":1e21,\"tags\":{\"creation_time\":1000.7}},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"0b11/1\"}]}");
+    var numbers = try probe(log, allocator, "{\"format\":{\"duration\":12.5,\"bit_rate\":1e21,\"tags\":{\"creation_time\":1000.7}},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"0b11/1\"}]}");
+    defer numbers.deinit(allocator);
     try std.testing.expectEqual(@as(?f64, 1000), numbers.createdAt);
     try std.testing.expectEqual(@as(?f64, 3), numbers.fps);
     try std.testing.expectEqual(@as(?f64, 12.5), numbers.duration);
     try std.testing.expectEqual(@as(?f64, 1), numbers.bitrate);
 
-    const texts = try probe(log, allocator, "{\"format\":{\"duration\":[\"7.5\"],\"tags\":\"ab\"},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"inf/1\"}]}");
+    var texts = try probe(log, allocator, "{\"format\":{\"duration\":[\"7.5\"],\"tags\":\"ab\"},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"inf/1\"}]}");
+    defer texts.deinit(allocator);
     try std.testing.expect(std.math.isNan(texts.fps.?));
     try std.testing.expectEqual(@as(?f64, 7.5), texts.duration);
     const fields = texts.metadata.?.document.fields.items;
@@ -62,15 +61,14 @@ test "ffprobe output is read with new Date, Number, parseFloat and parseInt of a
     try std.testing.expectEqualStrings("b", fields[1].value.string);
     try std.testing.expectEqualStrings("videoCodec", fields[2].key);
 
-    const booleanDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":true}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var booleanDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":true}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer booleanDate.deinit(allocator);
     try std.testing.expectEqual(@as(?f64, 1), booleanDate.createdAt);
 }
 
 test "ffprobe output that is not an object, and a streams value that is missing, null or not an array, throw, naming the video" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The streams are checked before the format, so an empty object is reported for its missing streams.
     try expectProbeError(log, allocator, "null", "Failed to get video info: Error: ffprobe output for ../test/multiple-files/test.mp4 is not a JSON object");
@@ -83,14 +81,13 @@ test "ffprobe output that is not an object, and a streams value that is missing,
 
 test "ffprobe values of every JSON type are read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A stream that is not an object has no codec_type, so the video stream is the one after it. A tag list spreads
     // into the metadata under its index, a null duration and an object bit rate are neither parseFloat nor parseInt
     // of a number, a creation time of 0 is falsy and a frame rate of 0 is too.
-    const values = try probe(log, allocator, "{\"format\":{\"duration\":null,\"bit_rate\":{},\"tags\":[1,2],\"creation_time\":0},\"streams\":[1,{\"codec_type\":\"video\",\"r_frame_rate\":0}]}");
+    var values = try probe(log, allocator, "{\"format\":{\"duration\":null,\"bit_rate\":{},\"tags\":[1,2],\"creation_time\":0},\"streams\":[1,{\"codec_type\":\"video\",\"r_frame_rate\":0}]}");
+    defer values.deinit(allocator);
     try std.testing.expect(std.math.isNan(values.duration.?));
     try std.testing.expect(std.math.isNan(values.bitrate.?));
     try std.testing.expect(values.createdAt == null);
@@ -112,7 +109,8 @@ test "ffprobe values of every JSON type are read" {
     // A whole number is a number to String() and to parseFloat, a bit rate given as a string is read as one, a frame
     // rate with no denominator is num / NaN, and a creation time past the largest Date (8.64e15 ms) is an Invalid
     // Date, whose time value is NaN.
-    const numbers = try probe(log, allocator, "{\"format\":{\"duration\":12,\"bit_rate\":\"8000\",\"tags\":{\"creation_time\":1e21}},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"30\"}]}");
+    var numbers = try probe(log, allocator, "{\"format\":{\"duration\":12,\"bit_rate\":\"8000\",\"tags\":{\"creation_time\":1e21}},\"streams\":[{\"codec_type\":\"video\",\"r_frame_rate\":\"30\"}]}");
+    defer numbers.deinit(allocator);
     try std.testing.expectEqual(@as(?f64, 12), numbers.duration);
     try std.testing.expectEqual(@as(?f64, 8000), numbers.bitrate);
     try std.testing.expect(std.math.isNan(numbers.createdAt.?));
@@ -120,9 +118,11 @@ test "ffprobe values of every JSON type are read" {
 
     // A creation time that is not a string is read from its String(): an array of one element is that element, and
     // an object is "[object Object]", which is not a date.
-    const arrayDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":[\"2024-01-02T03:04:05.000000Z\"]}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var arrayDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":[\"2024-01-02T03:04:05.000000Z\"]}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer arrayDate.deinit(allocator);
     try std.testing.expectEqual(@as(?f64, 1704164645000), arrayDate.createdAt);
-    const objectDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":{}}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var objectDate = try probe(log, allocator, "{\"format\":{\"tags\":{\"creation_time\":{}}},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer objectDate.deinit(allocator);
     try std.testing.expect(std.math.isNan(objectDate.createdAt.?));
 }
 
@@ -135,17 +135,18 @@ test "ffprobe values of every JSON type are read" {
 //
 test "ffprobe values that are booleans, arrays with a null and strings with characters outside the BMP are read like TypeScript" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const booleanDuration = try probe(log, allocator, "{\"format\":{\"duration\":true},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var booleanDuration = try probe(log, allocator, "{\"format\":{\"duration\":true},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer booleanDuration.deinit(allocator);
     try std.testing.expect(std.math.isNan(booleanDuration.duration.?));
 
-    const nullFirst = try probe(log, allocator, "{\"format\":{\"duration\":[null,7.5]},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var nullFirst = try probe(log, allocator, "{\"format\":{\"duration\":[null,7.5]},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer nullFirst.deinit(allocator);
     try std.testing.expect(std.math.isNan(nullFirst.duration.?));
 
-    const emoji = try probe(log, allocator, "{\"format\":{\"tags\":\"a\u{1F600}b\"},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var emoji = try probe(log, allocator, "{\"format\":{\"tags\":\"a\u{1F600}b\"},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer emoji.deinit(allocator);
     const fields = emoji.metadata.?.document.fields.items;
     try std.testing.expectEqualStrings("0", fields[0].key);
     try std.testing.expectEqualStrings("a", fields[0].value.string);
@@ -160,9 +161,7 @@ test "ffprobe values that are booleans, arrays with a null and strings with char
 
 test "extractScreenshot writes the time the way JavaScript writes a number" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fakeTools = FakeToolRunner.init(allocator, &.{
         .{
@@ -170,6 +169,7 @@ test "extractScreenshot writes the time the way JavaScript writes a number" {
             .output = "",
         },
     });
+    defer fakeTools.deinit();
     var video = Video.init("../test/multiple-files/test.mp4");
     _ = try video.extractScreenshot(allocator, io, log, fakeTools.runner(), "out.jpg", 1e-7);
 
@@ -179,20 +179,21 @@ test "extractScreenshot writes the time the way JavaScript writes a number" {
 
 test "verifyFfprobe and verifyFfmpeg report the built-in tool failing with no install advice" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // A runner whose ffprobe and ffmpeg both fail.
     var fakeTools = FakeToolRunner.init(allocator, &.{});
+    defer fakeTools.deinit();
 
-    const ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    var ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    defer ffprobeStatus.deinit(allocator);
     try std.testing.expect(!ffprobeStatus.available);
     try std.testing.expect(ffprobeStatus.version == null);
     try std.testing.expectEqualStrings("The ffprobe built into the program did not run: Error: Command failed: ffprobe -version\n", ffprobeStatus.@"error".?);
 
-    const ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    var ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    defer ffmpegStatus.deinit(allocator);
     try std.testing.expect(!ffmpegStatus.available);
     try std.testing.expect(ffmpegStatus.version == null);
     try std.testing.expectEqualStrings("The ffmpeg built into the program did not run: Error: Command failed: ffmpeg -version\n", ffmpegStatus.@"error".?);
@@ -200,9 +201,7 @@ test "verifyFfprobe and verifyFfmpeg report the built-in tool failing with no in
 
 test "verifyFfprobe and verifyFfmpeg read the version from the tool's output" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fakeTools = FakeToolRunner.init(allocator, &.{
         .{
@@ -214,21 +213,22 @@ test "verifyFfprobe and verifyFfmpeg read the version from the tool's output" {
             .output = "ffmpeg version n7.0 Copyright (c) 2000-2024 the FFmpeg developers",
         },
     });
+    defer fakeTools.deinit();
 
-    const ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    var ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    defer ffprobeStatus.deinit(allocator);
     try std.testing.expect(ffprobeStatus.available);
     try std.testing.expectEqualStrings("6.1.1-3ubuntu5", ffprobeStatus.version.?);
 
-    const ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    var ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    defer ffmpegStatus.deinit(allocator);
     try std.testing.expect(ffmpegStatus.available);
     try std.testing.expectEqualStrings("n7.0", ffmpegStatus.version.?);
 }
 
 test "verifyFfprobe and verifyFfmpeg report unknown when their output has no version in it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fakeTools = FakeToolRunner.init(allocator, &.{
         .{
@@ -240,13 +240,16 @@ test "verifyFfprobe and verifyFfmpeg report unknown when their output has no ver
             .output = "Something else",
         },
     });
+    defer fakeTools.deinit();
 
-    const ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    var ffprobeStatus = try Video.verifyFfprobe(allocator, io, log, fakeTools.runner());
+    defer ffprobeStatus.deinit(allocator);
     try std.testing.expect(ffprobeStatus.available);
     try std.testing.expectEqualStrings("unknown", ffprobeStatus.version.?);
     try std.testing.expect(ffprobeStatus.@"error" == null);
 
-    const ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    var ffmpegStatus = try Video.verifyFfmpeg(allocator, io, log, fakeTools.runner());
+    defer ffmpegStatus.deinit(allocator);
     try std.testing.expect(ffmpegStatus.available);
     try std.testing.expectEqualStrings("unknown", ffmpegStatus.version.?);
     try std.testing.expect(ffmpegStatus.@"error" == null);
@@ -256,11 +259,10 @@ test "verifyFfprobe and verifyFfmpeg report unknown when their output has no ver
 // its UTF-16 code units, so a character outside the BMP gives two entries, each a lone surrogate written as U+FFFD.
 test "ffprobe arrays of several values are read from their joined text and a tag string spreads its code units" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const values = try probe(log, allocator, "{\"format\":{\"duration\":[\"7.5\",\"x\"],\"bit_rate\":[\"12\",\"34\"],\"tags\":\"a\u{1F600}\"},\"streams\":[{\"codec_type\":\"video\"}]}");
+    var values = try probe(log, allocator, "{\"format\":{\"duration\":[\"7.5\",\"x\"],\"bit_rate\":[\"12\",\"34\"],\"tags\":\"a\u{1F600}\"},\"streams\":[{\"codec_type\":\"video\"}]}");
+    defer values.deinit(allocator);
     try std.testing.expectEqual(@as(?f64, 7.5), values.duration);
     try std.testing.expectEqual(@as(?f64, 12), values.bitrate);
     const fields = values.metadata.?.document.fields.items;

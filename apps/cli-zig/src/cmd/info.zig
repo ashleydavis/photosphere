@@ -173,6 +173,7 @@ fn scanProgress(context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8,
     _ = scannerState;
     const state: *ScanState = @ptrCast(@alignCast(context.?));
     const message = progressMessage(state.allocator, state.fileCount, currentlyScanning) catch return;
+    defer state.allocator.free(message);
     writeProgress(log, message);
 }
 
@@ -180,10 +181,25 @@ fn scanProgress(context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8,
 // Builds the progress message of the scan.
 //
 fn progressMessage(allocator: std.mem.Allocator, fileCount: usize, currentlyScanning: ?[]const u8) ![]const u8 {
-    var message = try std.fmt.allocPrint(allocator, "Analyzed: {s} files", .{try pc.green(allocator, try std.fmt.allocPrint(allocator, "{d}", .{fileCount}))});
+    const countText = try std.fmt.allocPrint(allocator, "{d}", .{fileCount});
+    defer allocator.free(countText);
+    const coloredCount = try pc.green(allocator, countText);
+    defer allocator.free(coloredCount);
+    const analyzed = try std.fmt.allocPrint(allocator, "Analyzed: {s} files", .{coloredCount});
+    defer allocator.free(analyzed);
+    var message: []const u8 = analyzed;
+    var withScanning: ?[]const u8 = null;
+    defer {
+        if (withScanning) |scanningMessage| {
+            allocator.free(scanningMessage);
+        }
+    }
     if (currentlyScanning) |scanning| {
         if (scanning.len > 0) {
-            message = try std.fmt.allocPrint(allocator, "{s} | Scanning {s}", .{ message, try pc.cyan(allocator, scanning) });
+            const coloredScanning = try pc.cyan(allocator, scanning);
+            defer allocator.free(coloredScanning);
+            withScanning = try std.fmt.allocPrint(allocator, "{s} | Scanning {s}", .{ message, coloredScanning });
+            message = withScanning.?;
         }
     }
     return std.fmt.allocPrint(allocator, "{s} | Abort with Ctrl-C", .{message});
@@ -199,7 +215,9 @@ pub fn infoCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     const sessionId = context.sessionId;
 
     var pathInputs: std.ArrayList([]const u8) = .empty;
+    defer pathInputs.deinit(allocator);
     var dbInputs: std.ArrayList([]const u8) = .empty;
+    defer dbInputs.deinit(allocator);
     for (inputs) |input| {
         switch (classifyInput(input)) {
             .path => try pathInputs.append(allocator, input),
@@ -208,6 +226,7 @@ pub fn infoCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     }
 
     var results: std.ArrayList(FileAnalysis) = .empty;
+    defer results.deinit(allocator);
 
     //
     // A path that does not exist stops the command with exit code 1, as `psi hash` does, so a
@@ -215,8 +234,12 @@ pub fn infoCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     //
     for (pathInputs.items) |input| {
         if (!pathExists(io, input)) {
-            log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "File not found: {s}", .{input})));
-            exit(io, log, 1);
+            const message_218_1 = try std.fmt.allocPrint(allocator, "File not found: {s}", .{input});
+            defer allocator.free(message_218_1);
+            const message_218_2 = try pc.red(allocator, message_218_1);
+            defer allocator.free(message_218_2);
+            log.err(message_218_2);
+            exit(io, allocator, log, 1);
         }
     }
 
@@ -284,17 +307,23 @@ pub fn infoCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context:
     }
 
     const totalCount = results.items.len;
-    log.info(try std.fmt.allocPrint(allocator, "\nInfo for {d} item(s):\n", .{totalCount}));
+    const message_287_1 = try std.fmt.allocPrint(allocator, "\nInfo for {d} item(s):\n", .{totalCount});
+    defer allocator.free(message_287_1);
+    log.info(message_287_1);
 
     for (results.items) |result| {
         try displayFileInfo(log, allocator, result, options);
         log.info("");
     }
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\nDisplayed info for {d} item(s).", .{totalCount})));
+    const message_294_1 = try std.fmt.allocPrint(allocator, "\nDisplayed info for {d} item(s).", .{totalCount});
+    defer allocator.free(message_294_1);
+    const message_294_2 = try pc.green(allocator, message_294_1);
+    defer allocator.free(message_294_2);
+    log.info(message_294_2);
     log.info("");
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -350,7 +379,11 @@ fn analyzeFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: 
         fileAnalysis.hash = try std.fmt.allocPrint(allocator, "{x}", .{&hashBuffer});
     }
     else |err| {
-        log.verbose(try std.fmt.allocPrint(allocator, "Failed to calculate hash for {s}: {s}", .{ filePath, try utils.errors.errorToString(allocator, err) }));
+        const message_353_1 = try utils.errors.errorToString(allocator, err);
+        defer allocator.free(message_353_1);
+        const message_353_2 = try std.fmt.allocPrint(allocator, "Failed to calculate hash for {s}: {s}", .{ filePath, message_353_1 });
+        defer allocator.free(message_353_2);
+        log.verbose(message_353_2);
     }
 
     // Analyze file content using the unified getFileInfo function
@@ -361,7 +394,9 @@ fn analyzeFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: 
         }
     }
     else |err| {
-        fileAnalysis.@"error" = try std.fmt.allocPrint(allocator, "Failed to analyze file: {s}", .{try utils.errors.errorToString(allocator, err)});
+        const errorText = try utils.errors.errorToString(allocator, err);
+        defer allocator.free(errorText);
+        fileAnalysis.@"error" = try std.fmt.allocPrint(allocator, "Failed to analyze file: {s}", .{errorText});
     }
 
     return fileAnalysis;
@@ -384,11 +419,23 @@ fn hashFile(io: std.Io, filePath: []const u8) ![32]u8 {
 fn displayFileInfo(log: ILog, allocator: std.mem.Allocator, analysis: FileAnalysis, options: *IInfoCommandOptions) !void {
     _ = options;
 
-    log.info(try pc.bold(allocator, try pc.blue(allocator, try std.fmt.allocPrint(allocator, "\u{1F4C1} {s}", .{analysis.logicalPath}))));
+    const message_387_1 = try std.fmt.allocPrint(allocator, "\u{1F4C1} {s}", .{analysis.logicalPath});
+    defer allocator.free(message_387_1);
+    const message_387_2 = try pc.blue(allocator, message_387_1);
+    defer allocator.free(message_387_2);
+    const message_387_3 = try pc.bold(allocator, message_387_2);
+    defer allocator.free(message_387_3);
+    log.info(message_387_3);
 
     if (analysis.@"error") |message| {
         if (message.len > 0) {
-            log.info(try std.fmt.allocPrint(allocator, "   {s}", .{try pc.red(allocator, try std.fmt.allocPrint(allocator, "Error: {s}", .{message}))}));
+            const message_391_1 = try std.fmt.allocPrint(allocator, "Error: {s}", .{message});
+            defer allocator.free(message_391_1);
+            const message_391_2 = try pc.red(allocator, message_391_1);
+            defer allocator.free(message_391_2);
+            const message_391_3 = try std.fmt.allocPrint(allocator, "   {s}", .{message_391_2});
+            defer allocator.free(message_391_3);
+            log.info(message_391_3);
             return;
         }
     }
@@ -413,7 +460,9 @@ fn displayFileInfo(log: ILog, allocator: std.mem.Allocator, analysis: FileAnalys
         }
     }
     try displayField(log, allocator, "Size", try format.formatBytes(allocator, @floatFromInt(fileInfo.length), format.defaultFormatBytesOptions));
-    try displayField(log, allocator, "Modified", try toLocaleString(allocator, fileInfo.lastModified));
+    const modified = try toLocaleString(allocator, fileInfo.lastModified);
+    defer allocator.free(modified);
+    try displayField(log, allocator, "Modified", modified);
     if (analysis.assetInfo) |assetInfo| {
 
         //
@@ -424,7 +473,9 @@ fn displayFileInfo(log: ILog, allocator: std.mem.Allocator, analysis: FileAnalys
         //
         if (assetInfo.createdAt) |createdAt| {
             if (!std.math.isNan(createdAt)) {
-                try displayField(log, allocator, "Photo date", try toLocaleString(allocator, @intFromFloat(createdAt)));
+                const photoDate = try toLocaleString(allocator, @intFromFloat(createdAt));
+                defer allocator.free(photoDate);
+                try displayField(log, allocator, "Photo date", photoDate);
             }
         }
         try displayField(log, allocator, "Dimensions", try std.fmt.allocPrint(allocator, "{s} \u{00D7} {s}", .{
@@ -434,7 +485,13 @@ fn displayFileInfo(log: ILog, allocator: std.mem.Allocator, analysis: FileAnalys
     }
     if (analysis.@"error") |message| {
         if (message.len > 0) {
-            log.info(try std.fmt.allocPrint(allocator, "   {s}", .{try pc.yellow(allocator, try std.fmt.allocPrint(allocator, "Analysis Error: {s}", .{message}))}));
+            const message_437_1 = try std.fmt.allocPrint(allocator, "Analysis Error: {s}", .{message});
+            defer allocator.free(message_437_1);
+            const message_437_2 = try pc.yellow(allocator, message_437_1);
+            defer allocator.free(message_437_2);
+            const message_437_3 = try std.fmt.allocPrint(allocator, "   {s}", .{message_437_2});
+            defer allocator.free(message_437_3);
+            log.info(message_437_3);
         }
     }
 }
@@ -447,7 +504,9 @@ fn displayFileInfo(log: ILog, allocator: std.mem.Allocator, analysis: FileAnalys
 fn displayField(log: ILog, allocator: std.mem.Allocator, label: []const u8, value: []const u8) !void {
     const labelWithColon = try std.mem.concat(allocator, u8, &.{ label, ":" });
     std.debug.assert(labelWithColon.len < 15);
-    log.info(try std.fmt.allocPrint(allocator, "   {s: <15}{s}", .{ labelWithColon, value }));
+    const message_450_1 = try std.fmt.allocPrint(allocator, "   {s: <15}{s}", .{ labelWithColon, value });
+    defer allocator.free(message_450_1);
+    log.info(message_450_1);
 }
 
 //
@@ -482,12 +541,15 @@ fn displayAssetInfo(log: ILog, allocator: std.mem.Allocator, asset: IAsset) !voi
     const labels = field(asset, "labels");
     if (labels == .array and labels.array.len > 0) {
         var joined: std.ArrayList(u8) = .empty;
+        defer joined.deinit(allocator);
         for (labels.array, 0..) |label, index| {
             if (index > 0) {
                 try joined.appendSlice(allocator, ", ");
             }
             if (label != .undefined and label != .null) {
-                try joined.appendSlice(allocator, try js_value.toString(allocator, label));
+                const labelText = try js_value.toString(allocator, label);
+                defer allocator.free(labelText);
+                try joined.appendSlice(allocator, labelText);
             }
         }
         try displayField(log, allocator, "Labels", joined.items);

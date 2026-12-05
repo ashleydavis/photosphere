@@ -145,12 +145,32 @@ fn minimalAssetJson(allocator: std.mem.Allocator, id: []const u8, extra: std.jso
 }
 
 //
+// Extra asset fields holding a labels field, and the parse they read through, freed by deinit.
+//
+const ExtraFields = struct {
+    // The parsed labels value the map points at, freed by deinit.
+    parsed: std.json.Parsed(std.json.Value),
+
+    // The extra fields.
+    map: std.json.ObjectMap,
+
+    //
+    // Frees the parse and everything allocated in it.
+    //
+    fn deinit(self: *ExtraFields) void {
+        self.parsed.deinit();
+    }
+};
+
+//
 // Extra asset fields holding a labels field with the value given as JSON text.
 //
-fn labelsField(allocator: std.mem.Allocator, labelsJson: []const u8) !std.json.ObjectMap {
+fn labelsField(allocator: std.mem.Allocator, labelsJson: []const u8) !ExtraFields {
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, labelsJson, .{});
+    errdefer parsed.deinit();
     var extra: std.json.ObjectMap = .empty;
-    try extra.put(allocator, "labels", try std.json.parseFromSliceLeaky(std.json.Value, allocator, labelsJson, .{}));
-    return extra;
+    try extra.put(parsed.arena.allocator(), "labels", parsed.value);
+    return .{ .parsed = parsed, .map = extra };
 }
 
 //
@@ -195,16 +215,39 @@ fn fieldOpJson(allocator: std.mem.Allocator, opType: []const u8, field: []const 
 //
 // Reads a database op from the JSON the page sends.
 //
-fn opFromJson(allocator: std.mem.Allocator, text: []const u8) !IDatabaseOp {
-    const value = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-    return api.database_op.databaseOpFromJson(value);
+const ParsedOp = struct {
+    // The parsed JSON the op borrows its strings and values from, freed by deinit.
+    parsed: std.json.Parsed(std.json.Value),
+
+    // The operation.
+    op: IDatabaseOp,
+
+    //
+    // Frees the parse the operation reads through.
+    //
+    fn deinit(self: *ParsedOp) void {
+        self.parsed.deinit();
+    }
+};
+
+fn opFromJson(allocator: std.mem.Allocator, text: []const u8) !ParsedOp {
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+    errdefer parsed.deinit();
+    return .{
+        .parsed = parsed,
+        .op = try api.database_op.databaseOpFromJson(parsed.value),
+    };
 }
 
 //
 // Minimal database op for grouping tests (payload contents are irrelevant to groupOpsByDatabaseId).
 //
-fn groupingOp(allocator: std.mem.Allocator, databaseId: []const u8, recordId: []const u8) !IDatabaseOp {
-    return opFromJson(allocator, try opJson(allocator, databaseId, recordId, try setOpJson(allocator, "{}")));
+fn groupingOp(allocator: std.mem.Allocator, databaseId: []const u8, recordId: []const u8) !ParsedOp {
+    const inner = try setOpJson(allocator, "{}");
+    defer allocator.free(inner);
+    const text = try opJson(allocator, databaseId, recordId, inner);
+    defer allocator.free(text);
+    return opFromJson(allocator, text);
 }
 
 //
@@ -223,6 +266,9 @@ const Fixture = struct {
     // The collection under test.
     collection: *IBsonCollection,
 
+    // The database the collection belongs to, freed by deinit.
+    database: *bdb.database.BsonDatabase,
+
     //
     // Fills in the fixture.
     //
@@ -230,36 +276,60 @@ const Fixture = struct {
         fixture.memory = MemoryStorage.init(allocator);
         fixture.uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
         fixture.timestampProvider = .{};
-        const database = try bdb.database.BsonDatabase.init(allocator, fixture.memory.asStorage(), ".db/bson", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
-        fixture.collection = try database.collection("metadata");
+        fixture.database = try bdb.database.BsonDatabase.init(allocator, fixture.memory.asStorage(), ".db/bson", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+        fixture.collection = try fixture.database.collection("metadata");
+    }
+
+    //
+    // Frees the database, the store and the generator.
+    //
+    fn deinit(fixture: *Fixture, allocator: std.mem.Allocator) void {
+        fixture.database.deinit();
+        fixture.memory.deinit(allocator);
+        fixture.uuidGenerator.deinit(allocator);
     }
 };
 
 test "groupOpsByDatabaseId returns an empty map for an empty op list" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const groups = try apply_database_ops.groupOpsByDatabaseId(arena.allocator(), &.{});
+    var groups = try apply_database_ops.groupOpsByDatabaseId(std.testing.allocator, &.{});
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(std.testing.allocator);
+        }
+        groups.deinit(std.testing.allocator);
+    }
     try std.testing.expectEqual(@as(usize, 0), groups.count());
 }
 
 test "groupOpsByDatabaseId places a single op under its databaseId" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const op = try groupingOp(allocator, "/db/a", "r1");
-    const groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{op});
+    const allocator = std.testing.allocator;
+    var op = try groupingOp(allocator, "/db/a", "r1");
+    defer op.deinit();
+    var groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ op.op });
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(allocator);
+        }
+        groups.deinit(allocator);
+    }
     try std.testing.expectEqual(@as(usize, 1), groups.count());
     try std.testing.expectEqual(@as(usize, 1), groups.get("/db/a").?.items.len);
     try std.testing.expectEqualStrings("r1", groups.get("/db/a").?.items[0].recordId);
 }
 
 test "groupOpsByDatabaseId appends ops for the same databaseId in input order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const first = try groupingOp(allocator, "/db/shared", "first");
-    const second = try groupingOp(allocator, "/db/shared", "second");
-    const groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ first, second });
+    const allocator = std.testing.allocator;
+    var first = try groupingOp(allocator, "/db/shared", "first");
+    defer first.deinit();
+    var second = try groupingOp(allocator, "/db/shared", "second");
+    defer second.deinit();
+    var groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ first.op, second.op });
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(allocator);
+        }
+        groups.deinit(allocator);
+    }
     const grouped = groups.get("/db/shared").?.items;
     try std.testing.expectEqual(@as(usize, 2), grouped.len);
     try std.testing.expectEqualStrings("first", grouped[0].recordId);
@@ -267,13 +337,20 @@ test "groupOpsByDatabaseId appends ops for the same databaseId in input order" {
 }
 
 test "groupOpsByDatabaseId splits ops with different databaseIds into separate arrays" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const pathA = try groupingOp(allocator, "/db/a", "x");
-    const pathB = try groupingOp(allocator, "/db/b", "y");
-    const pathA2 = try groupingOp(allocator, "/db/a", "z");
-    const groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ pathA, pathB, pathA2 });
+    const allocator = std.testing.allocator;
+    var pathA = try groupingOp(allocator, "/db/a", "x");
+    defer pathA.deinit();
+    var pathB = try groupingOp(allocator, "/db/b", "y");
+    defer pathB.deinit();
+    var pathA2 = try groupingOp(allocator, "/db/a", "z");
+    defer pathA2.deinit();
+    var groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ pathA.op, pathB.op, pathA2.op });
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(allocator);
+        }
+        groups.deinit(allocator);
+    }
     try std.testing.expectEqual(@as(usize, 2), groups.count());
     try std.testing.expectEqual(@as(usize, 2), groups.get("/db/a").?.items.len);
     try std.testing.expectEqualStrings("x", groups.get("/db/a").?.items[0].recordId);
@@ -283,13 +360,20 @@ test "groupOpsByDatabaseId splits ops with different databaseIds into separate a
 }
 
 test "groupOpsByDatabaseId iterates database keys in first-seen order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const bFirst = try groupingOp(allocator, "/db/b", "1");
-    const aSecond = try groupingOp(allocator, "/db/a", "2");
-    const bThird = try groupingOp(allocator, "/db/b", "3");
-    const groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ bFirst, aSecond, bThird });
+    const allocator = std.testing.allocator;
+    var bFirst = try groupingOp(allocator, "/db/b", "1");
+    defer bFirst.deinit();
+    var aSecond = try groupingOp(allocator, "/db/a", "2");
+    defer aSecond.deinit();
+    var bThird = try groupingOp(allocator, "/db/b", "3");
+    defer bThird.deinit();
+    var groups = try apply_database_ops.groupOpsByDatabaseId(allocator, &.{ bFirst.op, aSecond.op, bThird.op });
+    defer {
+        for (groups.values()) |*group| {
+            group.deinit(allocator);
+        }
+        groups.deinit(allocator);
+    }
     try std.testing.expectEqual(@as(usize, 2), groups.keys().len);
     try std.testing.expectEqualStrings("/db/b", groups.keys()[0]);
     try std.testing.expectEqualStrings("/db/a", groups.keys()[1]);
@@ -297,39 +381,58 @@ test "groupOpsByDatabaseId iterates database keys in first-seen order" {
 
 test "applyMetadataDatabaseOps set with upsert creates a new metadata record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
+    defer fixture.deinit(allocator);
     const fields = try minimalAssetJson(allocator, "wrong-id-should-be-stripped", .empty);
-    const op = try opFromJson(allocator, try opJson(allocator, "/ignored-for-this-test", BSON_RECORD_ID, try setOpJson(allocator, fields)));
+    defer allocator.free(fields);
+    const inner = try setOpJson(allocator, fields);
+    defer allocator.free(inner);
+    const text = try opJson(allocator, "/ignored-for-this-test", BSON_RECORD_ID, inner);
+    defer allocator.free(text);
+    var op = try opFromJson(allocator, text);
+    defer op.deinit();
 
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{op});
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ op.op });
 
-    const saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    var saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer saved.deinitFields(allocator);
     try std.testing.expectEqualStrings(BSON_RECORD_ID, saved.get("_id").?.string);
     try std.testing.expectEqualStrings("x.jpg", saved.get("origFileName").?.string);
 }
 
 test "applyMetadataDatabaseOps set merges into an existing record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
+    defer fixture.deinit(allocator);
     var description: std.json.ObjectMap = .empty;
+    defer description.deinit(allocator);
     try description.put(allocator, "description", .{ .string = "old" });
-    const existing = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try setOpJson(allocator, try minimalAssetJson(allocator, BSON_RECORD_ID, description))));
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{existing});
-    const change = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try setOpJson(allocator, "{\"description\":\"new\"}")));
+    const existingFields = try minimalAssetJson(allocator, BSON_RECORD_ID, description);
+    defer allocator.free(existingFields);
+    const existingInner = try setOpJson(allocator, existingFields);
+    defer allocator.free(existingInner);
+    const existingText = try opJson(allocator, "/x", BSON_RECORD_ID, existingInner);
+    defer allocator.free(existingText);
+    var existing = try opFromJson(allocator, existingText);
+    defer existing.deinit();
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ existing.op });
+    const changeInner = try setOpJson(allocator, "{\"description\":\"new\"}");
+    defer allocator.free(changeInner);
+    const changeText = try opJson(allocator, "/x", BSON_RECORD_ID, changeInner);
+    defer allocator.free(changeText);
+    var change = try opFromJson(allocator, changeText);
+    defer change.deinit();
 
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{change});
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ change.op });
 
-    const saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    var saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer saved.deinitFields(allocator);
     try std.testing.expectEqualStrings("new", saved.get("description").?.string);
     try std.testing.expectEqualStrings("x.jpg", saved.get("origFileName").?.string);
 }
@@ -341,23 +444,48 @@ fn labelsAfter(log: ILog, allocator: std.mem.Allocator, startingFields: std.json
     const io = std.testing.io;
     var fixture: *Fixture = try allocator.create(Fixture);
     try fixture.init(allocator);
-    const create = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try setOpJson(allocator, try minimalAssetJson(allocator, BSON_RECORD_ID, startingFields))));
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{create});
-    const change = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try fieldOpJson(allocator, opType, "labels", try utils.json.stringify(allocator, value))));
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{change});
-    const saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer {
+        fixture.deinit(allocator);
+        allocator.destroy(fixture);
+    }
+    const startingJson = try minimalAssetJson(allocator, BSON_RECORD_ID, startingFields);
+    defer allocator.free(startingJson);
+    const createInner = try setOpJson(allocator, startingJson);
+    defer allocator.free(createInner);
+    const createText = try opJson(allocator, "/x", BSON_RECORD_ID, createInner);
+    defer allocator.free(createText);
+    var create = try opFromJson(allocator, createText);
+    defer create.deinit();
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ create.op });
+    const valueJson = try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
+    defer allocator.free(valueJson);
+    const changeInner = try fieldOpJson(allocator, opType, "labels", valueJson);
+    defer allocator.free(changeInner);
+    const changeText = try opJson(allocator, "/x", BSON_RECORD_ID, changeInner);
+    defer allocator.free(changeText);
+    var change = try opFromJson(allocator, changeText);
+    defer change.deinit();
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ change.op });
+    var saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer saved.deinitFields(allocator);
     var labels: std.ArrayList([]const u8) = .empty;
     for (saved.get("labels").?.array) |label| {
-        try labels.append(allocator, label.string);
+        try labels.append(allocator, try allocator.dupe(u8, label.string));
     }
-    return labels.items;
+    return labels.toOwnedSlice(allocator);
 }
 
 test "applyMetadataDatabaseOps push appends a value to an array field when absent" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const labels = try labelsAfter(log, arena.allocator(), try labelsField(arena.allocator(), "[\"x\"]"), "push", "y");
+    var startingFields = try labelsField(std.testing.allocator, "[\"x\"]");
+    defer startingFields.deinit();
+    const labels = try labelsAfter(log, std.testing.allocator, startingFields.map, "push", "y");
+    defer {
+        for (labels) |label| {
+            std.testing.allocator.free(label);
+        }
+        std.testing.allocator.free(labels);
+    }
     try std.testing.expectEqual(@as(usize, 2), labels.len);
     try std.testing.expectEqualStrings("x", labels[0]);
     try std.testing.expectEqualStrings("y", labels[1]);
@@ -365,100 +493,134 @@ test "applyMetadataDatabaseOps push appends a value to an array field when absen
 
 test "applyMetadataDatabaseOps push does not duplicate an existing value" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const labels = try labelsAfter(log, arena.allocator(), try labelsField(arena.allocator(), "[\"x\"]"), "push", "x");
+    var startingFields = try labelsField(std.testing.allocator, "[\"x\"]");
+    defer startingFields.deinit();
+    const labels = try labelsAfter(log, std.testing.allocator, startingFields.map, "push", "x");
+    defer {
+        for (labels) |label| {
+            std.testing.allocator.free(label);
+        }
+        std.testing.allocator.free(labels);
+    }
     try std.testing.expectEqual(@as(usize, 1), labels.len);
     try std.testing.expectEqualStrings("x", labels[0]);
 }
 
 test "applyMetadataDatabaseOps push creates the array when the field is not an array" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const labels = try labelsAfter(log, arena.allocator(), .empty, "push", "x");
+    const labels = try labelsAfter(log, std.testing.allocator, .empty, "push", "x");
+    defer {
+        for (labels) |label| {
+            std.testing.allocator.free(label);
+        }
+        std.testing.allocator.free(labels);
+    }
     try std.testing.expectEqual(@as(usize, 1), labels.len);
     try std.testing.expectEqualStrings("x", labels[0]);
 }
 
 test "applyMetadataDatabaseOps push appends an object value even when an equal object is already there" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
-    const create = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try setOpJson(allocator, try minimalAssetJson(allocator, BSON_RECORD_ID, try labelsField(allocator, "[{\"a\":1}]")))));
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{create});
-    const change = try opFromJson(allocator, try opJson(allocator, "/x", BSON_RECORD_ID, try fieldOpJson(allocator, "push", "labels", "{\"a\":1}")));
+    defer fixture.deinit(allocator);
+    var labels = try labelsField(allocator, "[{\"a\":1}]");
+    defer labels.deinit();
+    const createFields = try minimalAssetJson(allocator, BSON_RECORD_ID, labels.map);
+    defer allocator.free(createFields);
+    const createInner = try setOpJson(allocator, createFields);
+    defer allocator.free(createInner);
+    const createText = try opJson(allocator, "/x", BSON_RECORD_ID, createInner);
+    defer allocator.free(createText);
+    var create = try opFromJson(allocator, createText);
+    defer create.deinit();
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ create.op });
+    const changeInner = try fieldOpJson(allocator, "push", "labels", "{\"a\":1}");
+    defer allocator.free(changeInner);
+    const changeText = try opJson(allocator, "/x", BSON_RECORD_ID, changeInner);
+    defer allocator.free(changeText);
+    var change = try opFromJson(allocator, changeText);
+    defer change.deinit();
 
-    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{change});
+    try apply_database_ops.applyMetadataDatabaseOps(allocator, io, log, fixture.collection, &.{ change.op });
 
-    const saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    var saved = (try fixture.collection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer saved.deinitFields(allocator);
     try std.testing.expectEqual(@as(usize, 2), saved.get("labels").?.array.len);
 }
 
 test "applyMetadataDatabaseOps pull removes a value from an array field" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const labels = try labelsAfter(log, arena.allocator(), try labelsField(arena.allocator(), "[\"x\",\"y\"]"), "pull", "x");
+    var startingFields = try labelsField(std.testing.allocator, "[\"x\",\"y\"]");
+    defer startingFields.deinit();
+    const labels = try labelsAfter(log, std.testing.allocator, startingFields.map, "pull", "x");
+    defer {
+        for (labels) |label| {
+            std.testing.allocator.free(label);
+        }
+        std.testing.allocator.free(labels);
+    }
     try std.testing.expectEqual(@as(usize, 1), labels.len);
     try std.testing.expectEqualStrings("y", labels[0]);
 }
 
 test "applyMetadataDatabaseOps push throws when the record is missing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
-    const op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"metadata\",\"recordId\":\"c1c2c3c4-e5f6-7890-abcd-ef1234567890\",\"op\":{\"type\":\"push\",\"field\":\"labels\",\"value\":\"x\"}}");
+    defer fixture.deinit(allocator);
+    var op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"metadata\",\"recordId\":\"c1c2c3c4-e5f6-7890-abcd-ef1234567890\",\"op\":{\"type\":\"push\",\"field\":\"labels\",\"value\":\"x\"}}");
+    defer op.deinit();
 
-    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{op}));
+    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{ op.op }));
     try std.testing.expectEqualStrings("Cannot push: metadata record \"c1c2c3c4-e5f6-7890-abcd-ef1234567890\" does not exist.", utils.errors.errorMessage(error.Thrown));
 }
 
 test "applyMetadataDatabaseOps pull throws when the record is missing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
-    const op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"metadata\",\"recordId\":\"c1c2c3c4-e5f6-7890-abcd-ef1234567890\",\"op\":{\"type\":\"pull\",\"field\":\"labels\",\"value\":\"x\"}}");
+    defer fixture.deinit(allocator);
+    var op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"metadata\",\"recordId\":\"c1c2c3c4-e5f6-7890-abcd-ef1234567890\",\"op\":{\"type\":\"pull\",\"field\":\"labels\",\"value\":\"x\"}}");
+    defer op.deinit();
 
-    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{op}));
+    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{ op.op }));
     try std.testing.expectEqualStrings("Cannot pull: metadata record \"c1c2c3c4-e5f6-7890-abcd-ef1234567890\" does not exist.", utils.errors.errorMessage(error.Thrown));
 }
 
 test "applyMetadataDatabaseOps rejects unsupported collection names" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init(allocator);
-    const op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"other\",\"recordId\":\"a1\",\"op\":{\"type\":\"set\",\"fields\":{\"description\":\"x\"}}}");
+    defer fixture.deinit(allocator);
+    var op = try opFromJson(allocator, "{\"databaseId\":\"/x\",\"collectionName\":\"other\",\"recordId\":\"a1\",\"op\":{\"type\":\"set\",\"fields\":{\"description\":\"x\"}}}");
+    defer op.deinit();
 
-    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{op}));
+    try std.testing.expectError(error.Thrown, apply_database_ops.applyMetadataDatabaseOps(allocator, std.testing.io, log, fixture.collection, &.{ op.op }));
     try std.testing.expectEqualStrings("Unsupported collection \"other\". Only \"metadata\" is supported.", utils.errors.errorMessage(error.Thrown));
 }
 
 //
 // A set op for a new record in the database at the path.
 //
-fn setOpFor(allocator: std.mem.Allocator, databasePath: []const u8, recordId: []const u8) !IDatabaseOp {
-    return opFromJson(allocator, try opJson(allocator, databasePath, recordId, try setOpJson(allocator, try minimalAssetJson(allocator, recordId, .empty))));
+fn setOpFor(allocator: std.mem.Allocator, databasePath: []const u8, recordId: []const u8) !ParsedOp {
+    const fields = try minimalAssetJson(allocator, recordId, .empty);
+    defer allocator.free(fields);
+    const inner = try setOpJson(allocator, fields);
+    defer allocator.free(inner);
+    const text = try opJson(allocator, databasePath, recordId, inner);
+    defer allocator.free(text);
+    return opFromJson(allocator, text);
 }
 
 test "applyDatabaseOps acquires write lock and persists metadata on a real database directory" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -466,14 +628,18 @@ test "applyDatabaseOps acquires write lock and persists metadata on a real datab
     var fixture: DatabaseFixture = undefined;
     try fixture.init(allocator, io, log, "apply-database-ops-lock");
     defer fixture.deinit(io, log);
-    const op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    var op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    defer op.deinit();
 
-    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{op}, null);
+    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{ op.op }, null);
 
-    const created = try node_api.open_storage.openStorage(allocator, io, log, "", fixture.dir, null, null, null);
-    const verifyDb = try media_file_database.createMediaFileDatabase(allocator, created.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    var created = try node_api.open_storage.openStorage(allocator, io, log, "", fixture.dir, null, null, null);
+    defer created.deinit(allocator);
+    var verifyDb = try media_file_database.createMediaFileDatabase(allocator, created.storage, fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider());
+    defer verifyDb.deinit();
     try media_file_database.loadSortIndexes(allocator, log, created.storage, verifyDb.metadataCollection);
-    const loaded = (try verifyDb.metadataCollection.getOne(io, log, BSON_RECORD_ID)).?;
+    var loaded = (try verifyDb.metadataCollection.getOne(io, log, BSON_RECORD_ID)).?;
+    defer loaded.deinitFields(allocator);
     try std.testing.expectEqualStrings("x.jpg", loaded.get("origFileName").?.string);
     // The lock is let go once the ops are applied.
     try std.testing.expect((try fixture.rawStorage.checkWriteLock(allocator, io, ".db/write.lock")) == null);
@@ -481,11 +647,10 @@ test "applyDatabaseOps acquires write lock and persists metadata on a real datab
 
 test "applyDatabaseOps does nothing for an empty op list" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer uuidGenerator.deinit(allocator);
     var timestampProvider: utils.timestamp_provider.TimestampProvider = .{};
 
     try apply_database_ops.applyDatabaseOps(allocator, io, log, "", uuidGenerator.uuidGenerator(), timestampProvider.timestampProvider(), "session-1", &.{}, null);
@@ -498,9 +663,7 @@ test "applyDatabaseOps throws when another session holds the write lock, and cha
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -509,14 +672,16 @@ test "applyDatabaseOps throws when another session holds the write lock, and cha
     try fixture.init(allocator, io, memory.log, "apply-database-ops-locked");
     defer fixture.deinit(io, memory.log);
     try std.testing.expect(try fixture.rawStorage.acquireWriteLock(allocator, io, memory.log, ".db/write.lock", "another-session"));
-    const op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    var op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    defer op.deinit();
 
-    try std.testing.expectError(error.Thrown, apply_database_ops.applyDatabaseOps(allocator, io, memory.log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{op}, null));
+    try std.testing.expectError(error.Thrown, apply_database_ops.applyDatabaseOps(allocator, io, memory.log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{ op.op }, null));
     try std.testing.expectEqualStrings("Failed to acquire write lock.", utils.errors.errorMessage(error.Thrown));
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Lock is currently held by \"another-session\"") != null);
 
     // The other session still holds its lock.
     const lockInfo = (try fixture.rawStorage.checkWriteLock(allocator, io, ".db/write.lock")).?;
+    defer lockInfo.deinit(allocator);
     try std.testing.expectEqualStrings("another-session", lockInfo.owner);
 }
 
@@ -525,15 +690,14 @@ test "applyDatabaseOps throws when another session holds the write lock, and cha
 //
 fn isoNow(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
     var text: std.Io.Writer.Allocating = .init(allocator);
+    defer text.deinit();
     try serialization_zig.js_date.writeIsoString(&text.writer, std.Io.Clock.real.now(io).toMilliseconds());
-    return text.written();
+    return try allocator.dupe(u8, text.written());
 }
 
 test "applyDatabaseOps stamps lastModifiedAt on the database state after applying ops" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -541,13 +705,17 @@ test "applyDatabaseOps stamps lastModifiedAt on the database state after applyin
     var fixture: DatabaseFixture = undefined;
     try fixture.init(allocator, io, log, "apply-database-ops-stamp");
     defer fixture.deinit(io, log);
-    const op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    var op = try setOpFor(allocator, fixture.dir, BSON_RECORD_ID);
+    defer op.deinit();
 
     const before = try isoNow(allocator, io);
-    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{op}, null);
+    defer allocator.free(before);
+    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixture.uuidGenerator.uuidGenerator(), fixture.timestampProvider.timestampProvider(), "session-1", &.{ op.op }, null);
     const after = try isoNow(allocator, io);
+    defer allocator.free(after);
 
-    const state = (try api.database_state.loadDatabaseState(allocator, io, log, fixture.rawStorage)).?;
+    var state = (try api.database_state.loadDatabaseState(allocator, io, log, fixture.rawStorage)).?;
+    defer api.database_state.deinitDatabaseState(allocator, &state);
     try std.testing.expect(state.lastModifiedAt != null);
     try std.testing.expectEqual(@as(usize, 24), state.lastModifiedAt.?.len);
     try std.testing.expect(std.mem.order(u8, before, state.lastModifiedAt.?) != .gt);
@@ -556,9 +724,7 @@ test "applyDatabaseOps stamps lastModifiedAt on the database state after applyin
 
 test "applyDatabaseOps writes state separately for each database group" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
     defer virtual_time.deinit();
@@ -570,13 +736,17 @@ test "applyDatabaseOps writes state separately for each database group" {
     try fixtureB.init(allocator, io, log, "apply-database-ops-stamp-b");
     defer fixtureB.deinit(io, log);
     const recordIdB = "b1c2d3e4-f506-7890-abcd-ef1234567890";
-    const opA = try setOpFor(allocator, fixtureA.dir, BSON_RECORD_ID);
-    const opB = try setOpFor(allocator, fixtureB.dir, recordIdB);
+    var opA = try setOpFor(allocator, fixtureA.dir, BSON_RECORD_ID);
+    defer opA.deinit();
+    var opB = try setOpFor(allocator, fixtureB.dir, recordIdB);
+    defer opB.deinit();
 
-    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixtureA.uuidGenerator.uuidGenerator(), fixtureA.timestampProvider.timestampProvider(), "session-1", &.{ opA, opB }, null);
+    try apply_database_ops.applyDatabaseOps(allocator, io, log, "", fixtureA.uuidGenerator.uuidGenerator(), fixtureA.timestampProvider.timestampProvider(), "session-1", &.{ opA.op, opB.op }, null);
 
-    const stateA = (try api.database_state.loadDatabaseState(allocator, io, log, fixtureA.rawStorage)).?;
-    const stateB = (try api.database_state.loadDatabaseState(allocator, io, log, fixtureB.rawStorage)).?;
+    var stateA = (try api.database_state.loadDatabaseState(allocator, io, log, fixtureA.rawStorage)).?;
+    defer api.database_state.deinitDatabaseState(allocator, &stateA);
+    var stateB = (try api.database_state.loadDatabaseState(allocator, io, log, fixtureB.rawStorage)).?;
+    defer api.database_state.deinitDatabaseState(allocator, &stateB);
     try std.testing.expect(stateA.lastModifiedAt != null);
     try std.testing.expect(stateB.lastModifiedAt != null);
 }

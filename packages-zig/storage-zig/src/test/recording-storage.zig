@@ -26,6 +26,16 @@ pub const RecordingStorage = struct {
     }
 
     //
+    // Frees the recorded calls.
+    //
+    pub fn deinit(self: *RecordingStorage) void {
+        for (self.calls.items) |call| {
+            self.allocator.free(call);
+        }
+        self.calls.deinit(self.allocator);
+    }
+
+    //
     // Gets the IStorage interface.
     //
     pub fn storage(self: *RecordingStorage) IStorage {

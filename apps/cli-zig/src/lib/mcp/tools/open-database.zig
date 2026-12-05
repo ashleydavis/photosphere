@@ -48,7 +48,7 @@ fn openDatabase(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, 
     var dbOptions: IBaseCommandOptions = toolContext.options;
     dbOptions.db = path;
     dbOptions.yes = true;
-    const loaded = try loadDatabase(
+    const loaded = loadDatabase(
         toolContext.allocator,
         io,
         log,
@@ -58,13 +58,30 @@ fn openDatabase(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, 
         toolContext.timestampProvider,
         toolContext.sessionId,
         false,
-    );
+    ) catch |err| {
+        toolContext.allocator.free(path);
+        return err;
+    };
+    // loadDatabase keeps the path it was given for its databaseDir, unless it resolves the path to
+    // a registered database entry, whose own path it keeps instead. The caller owns the path it
+    // passed in, so free it when the result did not take it.
+    if (loaded.databaseDir.ptr != path.ptr) {
+        toolContext.allocator.free(path);
+    }
+    if (toolContext.getDatabase()) |previousDatabase| {
+        var previous = previousDatabase;
+        previous.initResult.deinit(toolContext.allocator);
+        toolContext.allocator.free(previous.databasePath);
+    }
     toolContext.setDatabase(.{
         .databasePath = loaded.databaseDir,
         .encryptionKey = dbOptions.key,
         .assetStorage = loaded.assetStorage,
         .metadataCollection = loaded.metadataCollection,
         .bsonDatabase = loaded.bsonDatabase,
+        .initResult = loaded,
     });
-    return textResult(allocator, try std.fmt.allocPrint(allocator, "Opened database at {s}", .{loaded.databaseDir}));
+    const text = try std.fmt.allocPrint(allocator, "Opened database at {s}", .{loaded.databaseDir});
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

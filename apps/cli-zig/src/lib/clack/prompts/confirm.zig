@@ -52,26 +52,65 @@ const ConfirmRender = struct {
         const self: *ConfirmRender = @ptrCast(@alignCast(context));
         const confirmPrompt = prompt.kind.confirm;
         const allocator = prompt.allocator;
-        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ try color.gray(allocator, S_BAR()), try symbol(allocator, prompt.state), self.opts.message });
+        const symbolText = try symbol(allocator, prompt.state);
+        defer allocator.free(symbolText);
+        const titleBar = try color.gray(allocator, S_BAR());
+        defer allocator.free(titleBar);
+        const title = try std.fmt.allocPrint(allocator, "{s}\n{s}  {s}\n", .{ titleBar, symbolText, self.opts.message });
+        defer allocator.free(title);
         const value = if (confirmPrompt.value) self.active else self.inactive;
 
         switch (prompt.state) {
             .submit => {
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}", .{ title, try color.gray(allocator, S_BAR()), try color.dim(allocator, value) });
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                const dimmedValue = try color.dim(allocator, value);
+                defer allocator.free(dimmedValue);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}", .{ title, bar, dimmedValue });
             },
             .cancel => {
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}", .{ title, try color.gray(allocator, S_BAR()), try color.strikethrough(allocator, try color.dim(allocator, value)), try color.gray(allocator, S_BAR()) });
+                const bar = try color.gray(allocator, S_BAR());
+                defer allocator.free(bar);
+                const dimmedValue = try color.dim(allocator, value);
+                defer allocator.free(dimmedValue);
+                const struckValue = try color.strikethrough(allocator, dimmedValue);
+                defer allocator.free(struckValue);
+                const barEnd = try color.gray(allocator, S_BAR());
+                defer allocator.free(barEnd);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s}\n{s}", .{ title, bar, struckValue, barEnd });
             },
             else => {
-                const activeText = if (confirmPrompt.value)
-                    try std.fmt.allocPrint(allocator, "{s} {s}", .{ try color.green(allocator, S_RADIO_ACTIVE()), self.active })
-                else
-                    try std.fmt.allocPrint(allocator, "{s} {s}", .{ try color.dim(allocator, S_RADIO_INACTIVE()), try color.dim(allocator, self.active) });
-                const inactiveText = if (!confirmPrompt.value)
-                    try std.fmt.allocPrint(allocator, "{s} {s}", .{ try color.green(allocator, S_RADIO_ACTIVE()), self.inactive })
-                else
-                    try std.fmt.allocPrint(allocator, "{s} {s}", .{ try color.dim(allocator, S_RADIO_INACTIVE()), try color.dim(allocator, self.inactive) });
-                return try std.fmt.allocPrint(allocator, "{s}{s}  {s} {s} {s}\n{s}\n", .{ title, try color.cyan(allocator, S_BAR()), activeText, try color.dim(allocator, "/"), inactiveText, try color.cyan(allocator, S_BAR_END()) });
+                const activeText = if (confirmPrompt.value) blk: {
+                    const radio = try color.green(allocator, S_RADIO_ACTIVE());
+                    defer allocator.free(radio);
+                    break :blk try std.fmt.allocPrint(allocator, "{s} {s}", .{ radio, self.active });
+                } else blk: {
+                    const radio = try color.dim(allocator, S_RADIO_INACTIVE());
+                    defer allocator.free(radio);
+                    const dimmedActive = try color.dim(allocator, self.active);
+                    defer allocator.free(dimmedActive);
+                    break :blk try std.fmt.allocPrint(allocator, "{s} {s}", .{ radio, dimmedActive });
+                };
+                defer allocator.free(activeText);
+                const inactiveText = if (!confirmPrompt.value) blk: {
+                    const radio = try color.green(allocator, S_RADIO_ACTIVE());
+                    defer allocator.free(radio);
+                    break :blk try std.fmt.allocPrint(allocator, "{s} {s}", .{ radio, self.inactive });
+                } else blk: {
+                    const radio = try color.dim(allocator, S_RADIO_INACTIVE());
+                    defer allocator.free(radio);
+                    const dimmedInactive = try color.dim(allocator, self.inactive);
+                    defer allocator.free(dimmedInactive);
+                    break :blk try std.fmt.allocPrint(allocator, "{s} {s}", .{ radio, dimmedInactive });
+                };
+                defer allocator.free(inactiveText);
+                const bar = try color.cyan(allocator, S_BAR());
+                defer allocator.free(bar);
+                const slash = try color.dim(allocator, "/");
+                defer allocator.free(slash);
+                const barEnd = try color.cyan(allocator, S_BAR_END());
+                defer allocator.free(barEnd);
+                return try std.fmt.allocPrint(allocator, "{s}{s}  {s} {s} {s}\n{s}\n", .{ title, bar, activeText, slash, inactiveText, barEnd });
             },
         }
     }
@@ -87,9 +126,14 @@ pub fn confirm(allocator: std.mem.Allocator, io: std.Io, opts: ConfirmOptions) !
         .active = opts.active orelse "Yes",
         .inactive = opts.inactive orelse "No",
     };
+    defer allocator.destroy(renderState);
     const input = common.resolveInput(io, opts.common);
     input.allocator = allocator;
     const confirmPrompt = try allocator.create(ConfirmPrompt);
+    defer {
+        confirmPrompt.prompt.deinit();
+        allocator.destroy(confirmPrompt);
+    }
     confirmPrompt.init(allocator, .{
         .base = .{
             .render = .{ .context = renderState, .function = ConfirmRender.render },

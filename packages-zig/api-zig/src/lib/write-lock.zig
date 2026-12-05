@@ -55,27 +55,35 @@ pub fn acquireWriteLock(allocator: std.mem.Allocator, io: std.Io, log: ILog, raw
     // All attempts failed - check lock info for detailed error message.
     const lockInfo = try rawStorage.checkWriteLock(allocator, io, lockFilePath);
     if (lockInfo) |info| {
+        defer info.deinit(allocator);
         const timeSinceLocked = std.Io.Clock.real.now(io).toMilliseconds() - info.acquiredAt.epochMilliseconds;
         const timeString = if (timeSinceLocked < 60000)
             try std.fmt.allocPrint(allocator, "{d}s", .{mathRound(@as(f64, @floatFromInt(timeSinceLocked)) / 1000)})
         else
             try std.fmt.allocPrint(allocator, "{d}m", .{mathRound(@as(f64, @floatFromInt(timeSinceLocked)) / 60000)});
+        defer allocator.free(timeString);
+        const acquiredAtString = try info.acquiredAt.toISOString(allocator);
+        defer allocator.free(acquiredAtString);
 
-        log.warn(try std.fmt.allocPrint(
+        const message = try std.fmt.allocPrint(
             allocator,
             "Failed to acquire write lock after {d} attempts. " ++
                 "Lock is currently held by \"{s}\" since {s} ago " ++
                 "(acquired at {s}).",
-            .{ maxAttempts, info.owner, timeString, try info.acquiredAt.toISOString(allocator) },
-        ));
+            .{ maxAttempts, info.owner, timeString, acquiredAtString },
+        );
+        defer allocator.free(message);
+        log.warn(message);
     }
     else {
-        log.warn(try std.fmt.allocPrint(
+        const message = try std.fmt.allocPrint(
             allocator,
             "Failed to acquire write lock after {d} attempts. " ++
                 "Lock appears to be available but acquisition failed.",
             .{maxAttempts},
-        ));
+        );
+        defer allocator.free(message);
+        log.warn(message);
     }
 
     return false;
@@ -88,9 +96,6 @@ const RefreshWriteLockOperation = struct {
     // The text of the operation (read by retryOnce for its timeout message).
     pub const source = "() => rawStorage.refreshWriteLock(\".db/write.lock\", sessionId)";
 
-    // Allocator for the storage implementation's temporary data.
-    allocator: std.mem.Allocator,
-
     // The storage holding the lock.
     rawStorage: IStorage,
 
@@ -100,8 +105,8 @@ const RefreshWriteLockOperation = struct {
     //
     // Refreshes the lock.
     //
-    pub fn run(self: *RefreshWriteLockOperation, io: std.Io, log: ILog) !void {
-        return self.rawStorage.refreshWriteLock(self.allocator, io, log, ".db/write.lock", self.sessionId);
+    pub fn run(self: *RefreshWriteLockOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+        return self.rawStorage.refreshWriteLock(allocator, io, log, ".db/write.lock", self.sessionId);
     }
 };
 
@@ -109,8 +114,8 @@ const RefreshWriteLockOperation = struct {
 // Refreshes the write lock to prevent timeout.
 //
 pub fn refreshWriteLock(allocator: std.mem.Allocator, io: std.Io, log: ILog, rawStorage: IStorage, sessionId: []const u8) !void {
-    var operation: RefreshWriteLockOperation = .{ .allocator = allocator, .rawStorage = rawStorage, .sessionId = sessionId };
-    try retry(io, log, &operation, 3, 1_000, 2, LOCK_REQUEST_TIMEOUT_MS, "Failed to refresh the database write lock");
+    var operation: RefreshWriteLockOperation = .{ .rawStorage = rawStorage, .sessionId = sessionId };
+    try retry(allocator, io, log, &operation, 3, 1_000, 2, LOCK_REQUEST_TIMEOUT_MS, "Failed to refresh the database write lock");
 }
 
 //
@@ -120,17 +125,14 @@ const ReleaseWriteLockOperation = struct {
     // The text of the operation (read by retryOnce for its timeout message).
     pub const source = "() => rawStorage.releaseWriteLock(\".db/write.lock\")";
 
-    // Allocator for the storage implementation's temporary data.
-    allocator: std.mem.Allocator,
-
     // The storage holding the lock.
     rawStorage: IStorage,
 
     //
     // Releases the lock.
     //
-    pub fn run(self: *ReleaseWriteLockOperation, io: std.Io, log: ILog) !void {
-        return self.rawStorage.releaseWriteLock(self.allocator, io, log, ".db/write.lock");
+    pub fn run(self: *ReleaseWriteLockOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+        return self.rawStorage.releaseWriteLock(allocator, io, log, ".db/write.lock");
     }
 };
 
@@ -138,6 +140,6 @@ const ReleaseWriteLockOperation = struct {
 // Releases the write lock for the database.
 //
 pub fn releaseWriteLock(allocator: std.mem.Allocator, io: std.Io, log: ILog, rawStorage: IStorage) !void {
-    var operation: ReleaseWriteLockOperation = .{ .allocator = allocator, .rawStorage = rawStorage };
-    try retry(io, log, &operation, 3, 1_000, 2, LOCK_REQUEST_TIMEOUT_MS, "Failed to release the database write lock");
+    var operation: ReleaseWriteLockOperation = .{ .rawStorage = rawStorage };
+    try retry(allocator, io, log, &operation, 3, 1_000, 2, LOCK_REQUEST_TIMEOUT_MS, "Failed to release the database write lock");
 }

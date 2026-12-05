@@ -36,4 +36,16 @@ pub const JSZip = struct {
         try load.load(self.allocator, &self.files, data);
         return self;
     }
+
+    //
+    // Frees the files this zip loaded.
+    //
+    pub fn deinit(self: *JSZip) void {
+        for (self.files.names.items) |name| {
+            self.allocator.free(name);
+        }
+        self.files.names.deinit(self.allocator);
+        self.files.objects.deinit(self.allocator);
+        self.files = .{};
+    }
 };

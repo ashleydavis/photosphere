@@ -67,12 +67,32 @@ fn listMediaFiles(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io
     const limit: usize = @intFromFloat(arguments.get("limit").?.number);
     const pageId: ?[]const u8 = if (arguments.get("pageId")) |value| value.string else null;
     const page = try listAssetPage(io, log, database.bsonDatabase, limit, pageId);
+    //
+    // The page's assets and their field lists are owned by the caller, so free them with the
+    // database's allocator.
+    //
+    defer {
+        for (page.assets) |asset| {
+            var mutableAsset = asset;
+            mutableAsset.deinitFields(database.bsonDatabase.allocator);
+        }
+        database.bsonDatabase.allocator.free(page.assets);
+    }
     const mediaFiles = try allocator.alloc(BsonValue, page.assets.len);
     for (page.assets, 0..) |asset, assetIndex| {
         mediaFiles[assetIndex] = try toAssetSummary(allocator, asset);
     }
     var response: BsonDocument = .empty;
+    defer {
+        for (mediaFiles) |*mediaFile| {
+            mediaFile.document.deinitFields(allocator);
+        }
+        allocator.free(mediaFiles);
+        response.deinitFields(allocator);
+    }
     try response.put(allocator, "mediaFiles", .{ .array = mediaFiles });
     try response.put(allocator, "nextPageId", if (page.nextPageId) |nextPageId| .{ .string = nextPageId } else .undefined);
-    return textResult(allocator, try jsonStringifyIndented(allocator, .{ .document = response }));
+    const text = try jsonStringifyIndented(allocator, .{ .document = response });
+    defer allocator.free(text);
+    return textResult(allocator, text);
 }

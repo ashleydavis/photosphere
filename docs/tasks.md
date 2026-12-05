@@ -73,9 +73,9 @@ pub fn myTaskHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, t
 - The allocator is the task's own, an arena freed when the task ends. The Io and timers are the worker's. None of them are stored: each function that uses one is given it.
 - An error the handler returns fails the task. Return a sentence the user can act on (`utils.errors.throwError`), never a bare error name, because Ziggy passes the sentence a thrown error carries to the page.
 - `openStorage` opens a database's storage with its S3 credentials and encryption keys. `context.nativeCaller` lets it reach the mobile's keychain. It is null on a desktop and in the CLI.
-- A handler that runs ImageMagick or FFmpeg takes one more argument: the runner of the tools built into the program. It is listed in `tool_handlers` rather than `handlers`.
+- A handler that runs ImageMagick or FFmpeg makes the tools built into the program on its own thread.
 
-`task-handlers.zig` lists every one of these handlers by task type. `taskEntries` turns the list into Ziggy task types. The app adds them to the ones it declares (`apps/photosphere/core/src/app.zig`). The CLI's pool runs the same list.
+The task types each worker pool runs are listed where the pool is made: `node_api_task_entries` in `packages-zig/photosphere-core/src/index.zig` for the app, which adds them to the ones it declares, `task_types` in `apps/cli-zig/src/lib/init-cmd.zig` for the CLI, and `task_entries` in `packages-zig/node-api-zig/src/test/test-environment.zig` for the node-api tests. A new handler is added to each of them.
 
 ### Tasks the app declares
 
@@ -237,12 +237,23 @@ queue.addTask("import-assets", {
 **In the handler**, read the tag into an optional field of the task's data (`job: ?IJobTag = null`) and report against it from wherever the handler already reports progress, as `sync-database.worker.zig` does:
 
 ```zig
-const runStartedAt = context.timestampProvider.now(io);
+const runStartedAt = services.task.worker.timestamp_provider.now(io);
 ...
-try sendJobProgress(allocator, io, context, data.job, runStartedAt, try std.fmt.allocPrint(allocator, "{d} changes synced", .{changesSynced}));
+if (data.job) |job_tag| {
+    try services.sendEvent(io, allocator, .{
+        .type = "job-progress",
+        .job = .{
+            .id = job_tag.id,
+            .name = job_tag.name,
+            .cancelSource = job_tag.cancelSource,
+        },
+        .startedAt = runStartedAt,
+        .progressMessage = try std.fmt.allocPrint(allocator, "{d} changes synced", .{changesSynced}),
+    });
+}
 ```
 
-- `sendJobProgress` (`ziggy.task_queue.job_progress`) sends no event when the tag is null, so a task queued without one never appears. Leave the tag off only for work no user would want to watch or stop, such as the hash and upload children an import queues for itself.
+- The `job-progress` event is sent only when the task carries a tag, so a task queued without one never appears. Leave the tag off only for work no user would want to watch or stop, such as the hash and upload children an import queues for itself.
 - `startedAt` is stamped by the handler and resent every time, so a job already running when a mobile comes back to the foreground shows its real age rather than restarting from zero.
 - There is no completion fraction to report. The interface shows a spinner rather than a bar. Most jobs here scan or stream and cannot know one. A job made of several tasks has no single answer. Say what the job is doing in the message instead.
 - Report often enough that the row does not look stuck and no more often than the work moves.
@@ -254,8 +265,8 @@ Because the event and the completion of every task reach the page, this works th
 ## Adding a new task type
 
 1. Write the handler in `packages-zig/node-api-zig/src/lib/<name>.worker.zig`, with a struct for its input data and a comment on every field.
-2. Add it to `handlers` in `packages-zig/node-api-zig/src/lib/task-handlers.zig` under its task type string, or to `tool_handlers` when it runs ImageMagick or FFmpeg. The type string must be unique. The app and the CLI both pick it up from there.
-3. Report progress with `context.sendEvent`. For a job, report `job-progress` events through `sendJobProgress`, carrying the `IJobTag` found in the task's input data.
+2. Add it to `node_api_task_entries` in `packages-zig/photosphere-core/src/index.zig` for the app, `task_types` in `apps/cli-zig/src/lib/init-cmd.zig` for the CLI and `task_entries` in `packages-zig/node-api-zig/src/test/test-environment.zig` for the tests, under its task type string. The type string must be unique.
+3. Report progress with `services.sendEvent`. For a job, report a `job-progress` event carrying the `IJobTag` found in the task's input data.
 4. Queue it from the page with `TaskQueue.addTask`, from the main thread with `services.addTask`, or from a CLI command with `TaskQueue.addTask`.
 5. Write the unit test under `packages-zig/node-api-zig/src/test` and a smoke test scenario when the task is reachable from a page.
 

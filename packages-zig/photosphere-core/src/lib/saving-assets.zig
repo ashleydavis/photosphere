@@ -84,8 +84,7 @@ const IBatchOutputs = struct {
 // Queues a task as a child of the one answering the request and waits for it to end.
 //
 fn runChildTask(services: TaskServices, io: std.Io, allocator: std.mem.Allocator, timers: Timers, task_type: []const u8, data: anytype) !ziggy.types.Completion {
-    const task_id = try services.queueChild(io, allocator, timers, task_type, data, null);
-    return try services.awaitTask(io, allocator, timers, task_id);
+    return try services.runChild(io, allocator, timers, task_type, data, null);
 }
 
 //
@@ -107,15 +106,19 @@ fn saveAsset(services: TaskServices, timers: Timers, io: std.Io, allocator: std.
         return utils.errors.throwError("The asset to save needs the path of its database.", .{});
     };
     const given_dest_path: ?[]const u8 = if (json.getString(data, "destPath")) |dest_path| (if (dest_path.len > 0) dest_path else null) else null;
+    var picked_dest_path: ?[]const u8 = null;
     const actual_dest_path: []const u8 = given_dest_path orelse blk: {
         // The file name is only the suggestion in the save dialog, so it is needed only when there is no destination.
         const filename = json.getString(data, "filename") orelse {
             return utils.errors.throwError("The asset to save needs a file name to suggest in the save dialog.", .{});
         };
-        break :blk (try pickers.showSaveDialog(services, io, allocator, timers, context.state_path, filename)) orelse {
+        const picked = (try pickers.showSaveDialog(services, io, allocator, timers, context.state_path, filename)) orelse {
             return try allocator.dupe(u8, "null");
         };
+        picked_dest_path = picked;
+        break :blk picked;
     };
+    defer if (picked_dest_path) |path| allocator.free(path);
     // The write is a task of its own under the database's source, which the main thread queues (see main-process.zig).
     try services.sendEvent(io, allocator, .{
         .type = QUEUE_SAVE_ASSET_EVENT_TYPE,
@@ -140,13 +143,17 @@ fn saveAsset(services: TaskServices, timers: Timers, io: std.Io, allocator: std.
 fn saveAssets(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
 
     const arena = allocator;
-    const request = try std.json.parseFromValueLeaky(ISaveAssetsRequest, arena, data, .{
+    var request_parsed = try std.json.parseFromValue(ISaveAssetsRequest, arena, data, .{
         .ignore_unknown_fields = true,
     });
+    defer request_parsed.deinit();
+    const request = request_parsed.value;
     if (request.items.len == 1) {
-        const item = try std.json.parseFromValueLeaky(ISaveAssetItem, arena, request.items[0], .{
+        var item_parsed = try std.json.parseFromValue(ISaveAssetItem, arena, request.items[0], .{
             .ignore_unknown_fields = true,
         });
+        defer item_parsed.deinit();
+        const item = item_parsed.value;
         const dest_path = (try pickers.pickFile(services, io, allocator, timers, context.state_path, item.filename)) orelse {
             return try json.stringify(arena, ISaveAssetsReply{
                 .outcome = "cancelled",
@@ -154,12 +161,21 @@ fn saveAssets(services: TaskServices, timers: Timers, io: std.Io, allocator: std
                 .failedCount = 0,
             });
         };
+        defer allocator.free(dest_path);
         const completion = try runChildTask(services, io, arena, timers, "save-asset", .{
             .assetId = item.assetId,
             .assetType = item.assetType,
             .destPath = dest_path,
             .databasePath = request.databasePath,
         });
+        defer {
+            if (completion.result_json) |text| {
+                allocator.free(text);
+            }
+            if (completion.error_message) |text| {
+                allocator.free(text);
+            }
+        }
         if (completion.status != .succeeded) {
             return try json.stringify(arena, ISaveAssetsReply{
                 .outcome = "failed",
@@ -183,11 +199,20 @@ fn saveAssets(services: TaskServices, timers: Timers, io: std.Io, allocator: std
             .failedCount = 0,
         });
     };
+    defer allocator.free(folder_path);
     const completion = try runChildTask(services, io, arena, timers, "save-assets-batch", .{
         .assets = request.items,
         .folderPath = folder_path,
         .databasePath = request.databasePath,
     });
+    defer {
+        if (completion.result_json) |text| {
+            allocator.free(text);
+        }
+        if (completion.error_message) |text| {
+            allocator.free(text);
+        }
+    }
     if (completion.status != .succeeded) {
         return try json.stringify(arena, ISaveAssetsReply{
             .outcome = "failed",
@@ -196,9 +221,11 @@ fn saveAssets(services: TaskServices, timers: Timers, io: std.Io, allocator: std
             .errorMessage = completion.error_message,
         });
     }
-    const outputs = try std.json.parseFromSliceLeaky(IBatchOutputs, arena, completion.result_json orelse "null", .{
+    var outputs_parsed = try std.json.parseFromSlice(IBatchOutputs, arena, completion.result_json orelse "null", .{
         .ignore_unknown_fields = true,
     });
+    defer outputs_parsed.deinit();
+    const outputs = outputs_parsed.value;
     return try json.stringify(arena, ISaveAssetsReply{
         .outcome = "saved",
         .savedCount = outputs.succeededFiles.len,
@@ -273,14 +300,28 @@ pub const SaveAssetRequest = struct {
 //
 // save-asset: answered by the save-asset-request task. The response is null.
 //
-pub fn saveAssetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SaveAssetRequest) !ziggy.core.Response(void) {
+pub fn saveAssetMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SaveAssetRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "save-asset-request",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "save-asset-request",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -298,14 +339,28 @@ pub const SaveAssetsRequest = struct {
 //
 // save-assets: answered by the save-assets task. The response is what happened to the assets.
 //
-pub fn saveAssetsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, request: SaveAssetsRequest) !ziggy.core.Response(ISaveAssetsReply) {
+pub fn saveAssetsMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload(SaveAssetsRequest, allocator, message.data);
+    defer parsed.deinit();
+    const request = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "save-assets",
-            .data = try json.stringify(allocator, request),
+        .result = .{
+            .task = .{
+                .task_type = "save-assets",
+                .data = try std.json.Stringify.valueAlloc(allocator, request, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -313,14 +368,28 @@ pub fn saveAssetsMessageHandler(services: HandlerServices, timers: Timers, io: s
 //
 // open-path: the data is the path of a folder, answered by the open-path task. The response is null.
 //
-pub fn openPathMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, path: []const u8) !ziggy.core.Response(void) {
+pub fn openPathMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const path = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "open-path",
-            .data = try json.stringify(allocator, path),
+        .result = .{
+            .task = .{
+                .task_type = "open-path",
+                .data = try std.json.Stringify.valueAlloc(allocator, path, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

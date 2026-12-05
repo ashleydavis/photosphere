@@ -9,19 +9,29 @@ const ToolOutput = node_utils.in_process_tools.ToolOutput;
 
 test "getBuiltInToolVersions reports the versions the built-in ImageMagick and FFmpeg give" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var mediaTools = try media_tools.MediaTools.init();
     defer mediaTools.deinit();
 
     const versions = try cli.tools_cmd.getBuiltInToolVersions(allocator, std.testing.io, log, mediaTools.runner());
+    defer versions.deinit(allocator);
 
     // The versions are the ones the built-in libraries report, read here from the libraries themselves.
-    const magickVersionText = (try media_tools.ImageMagick.runMagick(std.testing.io, log, allocator, &.{"-version"})).output;
-    try std.testing.expect(std.mem.indexOf(u8, magickVersionText, try std.fmt.allocPrint(allocator, "Version: ImageMagick {s} ", .{versions.magick})) != null);
-    try std.testing.expect(std.mem.startsWith(u8, (try media_tools.ffmpeg.versionOutput(allocator, "ffmpeg")).output, try std.fmt.allocPrint(allocator, "ffmpeg version {s}\n", .{versions.ffmpeg})));
-    try std.testing.expect(std.mem.startsWith(u8, (try media_tools.ffmpeg.versionOutput(allocator, "ffprobe")).output, try std.fmt.allocPrint(allocator, "ffprobe version {s}\n", .{versions.ffprobe})));
+    const magickRun = try media_tools.ImageMagick.runMagick(std.testing.io, log, allocator, &.{"-version"});
+    defer allocator.free(magickRun.output);
+    const expectedMagick = try std.fmt.allocPrint(allocator, "Version: ImageMagick {s} ", .{versions.magick});
+    defer allocator.free(expectedMagick);
+    try std.testing.expect(std.mem.indexOf(u8, magickRun.output, expectedMagick) != null);
+    const ffmpegRun = try media_tools.ffmpeg.versionOutput(allocator, "ffmpeg");
+    defer allocator.free(ffmpegRun.output);
+    const expectedFfmpeg = try std.fmt.allocPrint(allocator, "ffmpeg version {s}\n", .{versions.ffmpeg});
+    defer allocator.free(expectedFfmpeg);
+    try std.testing.expect(std.mem.startsWith(u8, ffmpegRun.output, expectedFfmpeg));
+    const ffprobeRun = try media_tools.ffmpeg.versionOutput(allocator, "ffprobe");
+    defer allocator.free(ffprobeRun.output);
+    const expectedFfprobe = try std.fmt.allocPrint(allocator, "ffprobe version {s}\n", .{versions.ffprobe});
+    defer allocator.free(expectedFfprobe);
+    try std.testing.expect(std.mem.startsWith(u8, ffprobeRun.output, expectedFfprobe));
 }
 
 //
@@ -37,14 +47,12 @@ fn failingRun(context: ?*anyopaque, io: std.Io, _: ILog, allocator: std.mem.Allo
 
 test "getBuiltInToolVersions throws with the tool's error when the built-in ImageMagick does not run" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const failingRunner: InProcessRunner = .{
         .context = null,
         .run = failingRun,
     };
 
-    const result = cli.tools_cmd.getBuiltInToolVersions(arena.allocator(), std.testing.io, log, failingRunner);
+    const result = cli.tools_cmd.getBuiltInToolVersions(std.testing.allocator, std.testing.io, log, failingRunner);
     try std.testing.expectError(error.Thrown, result);
     const message = utils.errors.errorMessage(error.Thrown);
     try std.testing.expect(std.mem.indexOf(u8, message, "The ImageMagick built into the program did not run") != null);

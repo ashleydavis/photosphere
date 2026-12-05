@@ -135,6 +135,8 @@ pub const FileLogger = struct {
             .is_closed = false,
             .has_errors = false,
         };
+        // The system information, the tool versions and both log headers are built once here and freed when init returns.
+        // TODO: Check again later whether this arena is worth keeping; the pieces could be freed individually.
         var arena_state = std.heap.ArenaAllocator.init(allocator);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
@@ -212,6 +214,8 @@ pub const FileLogger = struct {
             return;
         }
         self.is_closed = true;
+        // The footers for both log files are built once here and freed when close returns.
+        // TODO: Check again later whether this arena is worth keeping; the pieces could be freed individually.
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
@@ -596,10 +600,15 @@ pub const FileLogger = struct {
 //
 pub fn readLogDetails(allocator: std.mem.Allocator, io: std.Io, log_file: []const u8) !ILogDetails {
     const head = try node_utils.fs.readFileHead(allocator, io, log_file, header_read_limit);
+    // A realloc that cannot resize in place frees the old block only when it succeeds, so the head is given back here when the
+    // shrinking allocation itself fails.
+    errdefer allocator.free(head);
     if (std.mem.indexOf(u8, head, log_start_marker)) |marker_at| {
+        // The header is cut down to an allocation of its own length: the caller frees what it is given, and a free must
+        // give back the size the block was allocated with.
         return .{
             .logFilePath = log_file,
-            .logHeader = head[0 .. marker_at + log_start_marker.len],
+            .logHeader = try allocator.realloc(head, marker_at + log_start_marker.len),
         };
     }
     var end: usize = head.len;
@@ -615,7 +624,7 @@ pub fn readLogDetails(allocator: std.mem.Allocator, io: std.Io, log_file: []cons
     }
     return .{
         .logFilePath = log_file,
-        .logHeader = head[0..end],
+        .logHeader = try allocator.realloc(head, end),
     };
 }
 

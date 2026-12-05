@@ -191,6 +191,9 @@ const PushedItemScan = struct {
     //
     fn visit(context: ?*anyopaque, log: ILog, result: FileScannedResult) anyerror!void {
         const self: *PushedItemScan = @ptrCast(@alignCast(context.?));
+        // The scan hands the visitor ownership of the paths it made.
+        defer self.scanner.allocator.free(result.filePath);
+        defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) self.scanner.allocator.free(result.logicalPath);
         const item = self.item;
         self.pushed = true;
         const exportedEntry = try self.scanner.itemsByExportedPath.getOrPut(self.scanner.allocator, result.filePath);
@@ -252,6 +255,16 @@ pub const AutoImportScanner = struct {
     // Everything the scanner needs from the platform driving it.
     //
     deps: IAutoImportScannerDeps,
+
+    //
+    //
+    // What the creator allocated besides the scanner and its deinit frees: the queue, the source and the
+    // callbacks block. Null for a scanner a test made, which owns what it passed in.
+    //
+    ownedQueue: ?*AutoImportQueue = null,
+    ownedSource: ?IMediaSource = null,
+    ownedCallbacks: ?*anyopaque = null,
+    freeOwnedCallbacks: ?*const fn (ptr: *anyopaque, allocator: std.mem.Allocator) void = null,
 
     //
     // Every source id this run has seen, gathered page by page so the platform can drop what it
@@ -408,7 +421,42 @@ pub const AutoImportScanner = struct {
             return;
         };
 
+        // The key is the scanner's own copy of the path, made in PushedItemScan.visit, so it is
+        // freed with the entry. The item itself is borrowed from the source and is left alone.
+        allocator.free(removed.key);
         try self.deps.source.closeItem(allocator, io, removed.value);
+    }
+
+    //
+    // Frees every entry the scanner still holds and the maps themselves.
+    //
+    // The keys in both maps are the scanner's own copies (of the pushed file's path and of each
+    // source id), so they are freed here. The map values and the cursor are borrowed from the
+    // source or the queue and are left alone.
+    //
+    pub fn deinit(self: *AutoImportScanner, allocator: std.mem.Allocator) void {
+        if (self.ownedQueue) |queue| {
+            queue.deinit();
+            allocator.destroy(queue);
+        }
+        if (self.ownedSource) |source| {
+            source.deinit(allocator);
+        }
+        if (self.ownedCallbacks) |callbacks| {
+            if (self.freeOwnedCallbacks) |freeOwnedCallbacks| {
+                freeOwnedCallbacks(callbacks, allocator);
+            }
+        }
+        var exportedIterator = self.itemsByExportedPath.keyIterator();
+        while (exportedIterator.next()) |key| {
+            allocator.free(key.*);
+        }
+        self.itemsByExportedPath.deinit(allocator);
+
+        for (self.liveSourceIds.keys()) |key| {
+            allocator.free(key);
+        }
+        self.liveSourceIds.deinit(allocator);
     }
 
     //
@@ -435,7 +483,8 @@ pub const AutoImportScanner = struct {
         // Asked before the item is opened, which is the whole point: opening it on a mobile copies
         // the entire photo out of the library, and that copy is what this avoids.
         const importedContentHash = try deps.alreadyImportedContentHash.function(deps.alreadyImportedContentHash.context, allocator, io, log, item);
-        if (importedContentHash != null) {
+        if (importedContentHash) |contentHash| {
+            allocator.free(contentHash);
             self.skippedAsAlreadyImported += 1;
             return;
         }
@@ -444,6 +493,8 @@ pub const AutoImportScanner = struct {
         // sandbox before anything can read it, and how much of an import that accounts for has never
         // been established.
         const exportStartedAt = std.Io.Clock.real.now(io).toMilliseconds();
+        // The path belongs to the source: its closeItem, called on release, frees whatever openItem materialised, and a source
+        // whose items are already files hands back the item's own path.
         const exportedPath = try deps.source.openItem(allocator, io, item);
         self.exportMs += std.Io.Clock.real.now(io).toMilliseconds() - exportStartedAt;
 
@@ -507,7 +558,9 @@ pub const AutoImportScanner = struct {
         self.nextPageCursor = page.nextCursor;
         self.listingFinished = page.nextCursor == null;
         const accepted = try deps.queue.addItems(page.items);
-        log.info(try std.fmt.allocPrint(allocator, "Automatic import found {d} item(s) in the source, {d} of them new.", .{ page.items.len, accepted }));
+        const message = try std.fmt.allocPrint(allocator, "Automatic import found {d} item(s) in the source, {d} of them new.", .{ page.items.len, accepted });
+        defer allocator.free(message);
+        log.info(message);
 
         for (page.items) |item| {
             const liveEntry = try self.liveSourceIds.getOrPut(self.allocator, item.sourceId);

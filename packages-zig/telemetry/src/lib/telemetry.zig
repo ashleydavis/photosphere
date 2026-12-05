@@ -42,7 +42,8 @@ pub const AttributeState = struct {
 //
 pub fn Batch(comptime T: type) type {
     return struct {
-        // The arena the batch's formatted strings and payload come from.
+        // The arena the batch's formatted strings and payload come from. Telemetry calls fill the batch from anywhere on the
+        // thread and never record what they allocated, so the batch frees all of it in one reset when it is sent.
         arena: std.heap.ArenaAllocator,
 
         // The items waiting to be sent, in a buffer sized for a whole batch.
@@ -825,6 +826,8 @@ pub fn senderLoop(io: std.Io) void {
 //
 pub fn initBatch(comptime T: type, allocator: std.mem.Allocator) Batch(T) {
     return .{
+        // The batch outlives the calls that fill it and is emptied in one reset when sent, so an arena is what gives its
+        // formatted strings and payload back without tracking them.
         .arena = std.heap.ArenaAllocator.init(allocator),
     };
 }
@@ -863,13 +866,24 @@ pub fn appendItem(comptime T: type, batch: *Batch(T), item: T) void {
 //
 pub fn allocateAttributes(allocator: std.mem.Allocator, attributes: []const KeyValue) ![]const KeyValue {
     const allocated = try allocator.alloc(KeyValue, attributes.len);
+    errdefer allocator.free(allocated);
+    var filled: usize = 0;
+    errdefer {
+        for (allocated[0..filled]) |attribute| {
+            allocator.free(attribute.key);
+            allocator.free(attribute.value.stringValue);
+        }
+    }
     for (attributes, 0..) |attribute, index| {
+        const key = try allocator.dupe(u8, attribute.key);
+        errdefer allocator.free(key);
         allocated[index] = .{
-            .key = try allocator.dupe(u8, attribute.key),
+            .key = key,
             .value = .{
                 .stringValue = try allocator.dupe(u8, attribute.value.stringValue),
             },
         };
+        filled += 1;
     }
     return allocated;
 }
@@ -1143,11 +1157,13 @@ pub fn sendOverHttp(io: std.Io, allocator: std.mem.Allocator, url: [:0]const u8,
         return;
     }
     const authorization = comptime std.fmt.comptimePrint("authorization: Bearer {s}", .{source_token.?});
-    // The certificates are allocated from the batch's arena, which frees them when the batch is reset.
-    const ca_bundle = curl.allocCABundle(allocator, io) catch |err| {
+    // The certificates are freed at the end of this call. An arena allocator's free does nothing, so a batch's arena still owns
+    // them there and frees them when it is reset.
+    var ca_bundle = curl.allocCABundle(allocator, io) catch |err| {
         error_handler(io, err);
         return;
     };
+    defer ca_bundle.deinit(allocator);
     var easy = curl.Easy.init(.{
         .ca_bundle = ca_bundle,
     }) catch |err| {
@@ -1207,8 +1223,16 @@ pub fn mergeAttributes(arena: std.mem.Allocator, global: []const KeyValue, threa
 //
 pub fn buildLogPayload(arena: std.mem.Allocator, logs: []const Log, global: []const KeyValue) ![]const u8 {
     const log_values = try arena.alloc(std.json.Value, logs.len);
+    var built: usize = 0;
+    defer {
+        for (log_values[0..built]) |*value| {
+            value.object.deinit(arena);
+        }
+        arena.free(log_values);
+    }
     for (logs, 0..) |log, index| {
         var object: std.json.ObjectMap = .empty;
+        errdefer object.deinit(arena);
         try object.put(arena, "dt", .{ .integer = log.dt });
         try object.put(arena, "level", .{ .string = log.level });
         try object.put(arena, "message", .{ .string = log.message });
@@ -1225,6 +1249,7 @@ pub fn buildLogPayload(arena: std.mem.Allocator, logs: []const Log, global: []co
             try object.put(arena, attribute.key, .{ .string = attribute.value.stringValue });
         }
         log_values[index] = .{ .object = object };
+        built += 1;
     }
     return std.json.Stringify.valueAlloc(arena, log_values, .{});
 }
@@ -1236,11 +1261,17 @@ pub fn buildLogPayload(arena: std.mem.Allocator, logs: []const Log, global: []co
 //
 pub fn buildMetric(arena: std.mem.Allocator, metricPoint: MetricPoint, global: []const KeyValue) !Metric {
     const now_text = try std.fmt.allocPrint(arena, "{d}", .{metricPoint.time_unix_nano});
+    errdefer arena.free(now_text);
     const start_text = try std.fmt.allocPrint(arena, "{d}", .{metricPoint.time_unix_nano - 5_000_000});
+    errdefer arena.free(start_text);
     const value_text = try std.fmt.allocPrint(arena, "{d}", .{metricPoint.value});
+    errdefer arena.free(value_text);
     const dataPoints = try arena.alloc(DataPoint, 1);
+    errdefer arena.free(dataPoints);
+    const attributes = try mergeAttributes(arena, global, metricPoint.thread_attributes, metricPoint.attributes);
+    errdefer arena.free(attributes);
     dataPoints[0] = .{
-        .attributes = try mergeAttributes(arena, global, metricPoint.thread_attributes, metricPoint.attributes),
+        .attributes = attributes,
         .startTimeUnixNano = start_text,
         .timeUnixNano = now_text,
         .asInt = value_text,
@@ -1268,13 +1299,41 @@ pub fn buildMetric(arena: std.mem.Allocator, metricPoint: MetricPoint, global: [
 }
 
 //
+// Frees a metric that buildMetric made: its data points and the strings and attributes of each. A
+// caller with an arena need not call this, because the arena frees it all when it is reset.
+//
+pub fn freeMetric(allocator: std.mem.Allocator, metric: Metric) void {
+    var data_points: []const DataPoint = undefined;
+    if (metric.gauge) |gauge| {
+        data_points = gauge.dataPoints;
+    } else {
+        data_points = metric.sum.?.dataPoints;
+    }
+    for (data_points) |point| {
+        allocator.free(point.attributes);
+        allocator.free(point.startTimeUnixNano);
+        allocator.free(point.timeUnixNano);
+        allocator.free(point.asInt);
+    }
+    allocator.free(data_points);
+}
+
+//
 // Builds the OTLP JSON payload for a batch of metric points, one metric entry per point and in
 // the order the points were emitted.
 //
 pub fn buildMetricPayload(arena: std.mem.Allocator, metricPoints: []const MetricPoint, global: []const KeyValue) ![]const u8 {
     const metrics = try arena.alloc(Metric, metricPoints.len);
+    var built: usize = 0;
+    defer {
+        for (metrics[0..built]) |metric| {
+            freeMetric(arena, metric);
+        }
+        arena.free(metrics);
+    }
     for (metricPoints, 0..) |metricPoint, index| {
         metrics[index] = try buildMetric(arena, metricPoint, global);
+        built += 1;
     }
     const request = MetricRequest{
         .resourceMetrics = &.{
@@ -1297,9 +1356,22 @@ pub fn buildMetricPayload(arena: std.mem.Allocator, metricPoints: []const Metric
 //
 pub fn buildTracePayload(arena: std.mem.Allocator, spanItems: []const SpanItem, global: []const KeyValue) ![]const u8 {
     const spans = try arena.alloc(Span, spanItems.len);
+    var built: usize = 0;
+    defer {
+        for (spans[0..built]) |span| {
+            arena.free(span.startTimeUnixNano);
+            arena.free(span.endTimeUnixNano);
+            arena.free(span.attributes);
+        }
+        arena.free(spans);
+    }
     for (spanItems, 0..) |*spanItem, index| {
         const start_text = try std.fmt.allocPrint(arena, "{d}", .{spanItem.start_time_unix_nano});
+        errdefer arena.free(start_text);
         const end_text = try std.fmt.allocPrint(arena, "{d}", .{spanItem.end_time_unix_nano});
+        errdefer arena.free(end_text);
+        const attributes = try mergeAttributes(arena, global, spanItem.thread_attributes, spanItem.attributes);
+        errdefer arena.free(attributes);
         const parent_span_id: ?[]const u8 = if (spanItem.parent_span_id) |*parent| parent else null;
         spans[index] = .{
             .traceId = &spanItem.trace_id,
@@ -1309,11 +1381,12 @@ pub fn buildTracePayload(arena: std.mem.Allocator, spanItems: []const SpanItem, 
             .kind = spanItem.kind,
             .startTimeUnixNano = start_text,
             .endTimeUnixNano = end_text,
-            .attributes = try mergeAttributes(arena, global, spanItem.thread_attributes, spanItem.attributes),
+            .attributes = attributes,
             .status = .{
                 .code = spanItem.status_code,
             },
         };
+        built += 1;
     }
     const request = TraceRequest{
         .resourceSpans = &.{

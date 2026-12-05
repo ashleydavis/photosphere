@@ -75,6 +75,7 @@ fn isSet(value: ?[]const u8) bool {
 //
 fn onProgress(_: ?*anyopaque, io: std.Io, log: ILog, progress: ?[]const u8) void {
     _ = io;
+    // The callback is given no allocator, so the arena holds the progress line and frees it at return.
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const message = std.fmt.allocPrint(arena.allocator(), "\u{1F50D} {s}", .{progress orelse "undefined"}) catch @panic("out of memory writing the progress line");
@@ -129,56 +130,160 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
 
     clearProgressMessage(log); // Flush the progress message.
 
-    log.info(if (isSet(options.path))
-        try std.fmt.allocPrint(allocator, "Verified files matching: {s}", .{options.path.?})
-    else
-        "Asset files verified.");
+    if (isSet(options.path)) {
+        const verifiedMessage = try std.fmt.allocPrint(allocator, "Verified files matching: {s}", .{options.path.?});
+        defer allocator.free(verifiedMessage);
+        log.info(verifiedMessage);
+    }
+    else {
+        log.info("Asset files verified.");
+    }
     log.info("");
 
     const recordMismatchCount: u64 = if (result.recordMismatches) |recordMismatches| recordMismatches.len else 0;
 
-    log.info(try std.fmt.allocPrint(allocator, "Files imported:    {s}", .{try pc.cyan(allocator, try countText(allocator, result.totalImports))}));
-    log.info(try std.fmt.allocPrint(allocator, "Total files:       {s}", .{try pc.cyan(allocator, try countText(allocator, result.totalFiles))}));
-    log.info(try std.fmt.allocPrint(allocator, "Total size:        {s}", .{try pc.cyan(allocator, try format.formatBytes(allocator, @floatFromInt(result.totalSize), format.defaultFormatBytesOptions))}));
-    log.info(try std.fmt.allocPrint(allocator, "Files processed:   {s}", .{try pc.cyan(allocator, try countText(allocator, result.filesProcessed))}));
-    log.info(try std.fmt.allocPrint(allocator, "Nodes processed:   {s}", .{try pc.cyan(allocator, try countText(allocator, result.nodesProcessed))}));
-    log.info(try std.fmt.allocPrint(allocator, "Unmodified:        {s}", .{try pc.green(allocator, try countText(allocator, result.numUnmodified))}));
-    log.info(try std.fmt.allocPrint(allocator, "Modified:          {s}", .{if (result.modified.len > 0) try pc.red(allocator, try countText(allocator, result.modified.len)) else try pc.green(allocator, "0")}));
-    log.info(try std.fmt.allocPrint(allocator, "New:               {s}", .{if (result.new.len > 0) try pc.yellow(allocator, try countText(allocator, result.new.len)) else try pc.green(allocator, "0")}));
-    log.info(try std.fmt.allocPrint(allocator, "Removed:           {s}", .{if (result.removed.len > 0) try pc.red(allocator, try countText(allocator, result.removed.len)) else try pc.green(allocator, "0")}));
-    log.info(try std.fmt.allocPrint(allocator, "Failures:          {s}", .{if (result.numFailures > 0) try pc.red(allocator, try countText(allocator, result.numFailures)) else try pc.green(allocator, "0")}));
-    log.info(try std.fmt.allocPrint(allocator, "Record mismatches: {s}", .{if (recordMismatchCount > 0) try pc.red(allocator, try countText(allocator, recordMismatchCount)) else try pc.green(allocator, "0")}));
+    const message_141_1 = try countText(allocator, result.totalImports);
+    defer allocator.free(message_141_1);
+    const message_141_2 = try pc.cyan(allocator, message_141_1);
+    defer allocator.free(message_141_2);
+    const message_141_3 = try std.fmt.allocPrint(allocator, "Files imported:    {s}", .{message_141_2});
+    defer allocator.free(message_141_3);
+    log.info(message_141_3);
+    const message_142_1 = try countText(allocator, result.totalFiles);
+    defer allocator.free(message_142_1);
+    const message_142_2 = try pc.cyan(allocator, message_142_1);
+    defer allocator.free(message_142_2);
+    const message_142_3 = try std.fmt.allocPrint(allocator, "Total files:       {s}", .{message_142_2});
+    defer allocator.free(message_142_3);
+    log.info(message_142_3);
+    const message_143_1 = try format.formatBytes(allocator, @floatFromInt(result.totalSize), format.defaultFormatBytesOptions);
+    defer allocator.free(message_143_1);
+    const message_143_2 = try pc.cyan(allocator, message_143_1);
+    defer allocator.free(message_143_2);
+    const message_143_3 = try std.fmt.allocPrint(allocator, "Total size:        {s}", .{message_143_2});
+    defer allocator.free(message_143_3);
+    log.info(message_143_3);
+    const message_144_1 = try countText(allocator, result.filesProcessed);
+    defer allocator.free(message_144_1);
+    const message_144_2 = try pc.cyan(allocator, message_144_1);
+    defer allocator.free(message_144_2);
+    const message_144_3 = try std.fmt.allocPrint(allocator, "Files processed:   {s}", .{message_144_2});
+    defer allocator.free(message_144_3);
+    log.info(message_144_3);
+    const message_145_1 = try countText(allocator, result.nodesProcessed);
+    defer allocator.free(message_145_1);
+    const message_145_2 = try pc.cyan(allocator, message_145_1);
+    defer allocator.free(message_145_2);
+    const message_145_3 = try std.fmt.allocPrint(allocator, "Nodes processed:   {s}", .{message_145_2});
+    defer allocator.free(message_145_3);
+    log.info(message_145_3);
+    const message_146_1 = try countText(allocator, result.numUnmodified);
+    defer allocator.free(message_146_1);
+    const message_146_2 = try pc.green(allocator, message_146_1);
+    defer allocator.free(message_146_2);
+    const message_146_3 = try std.fmt.allocPrint(allocator, "Unmodified:        {s}", .{message_146_2});
+    defer allocator.free(message_146_3);
+    log.info(message_146_3);
+    const message_147_1 = try countText(allocator, result.modified.len);
+    defer allocator.free(message_147_1);
+    const message_147_2 = try pc.red(allocator, message_147_1);
+    defer allocator.free(message_147_2);
+    const message_147_3 = try pc.green(allocator, "0");
+    defer allocator.free(message_147_3);
+    const message_147_4 = try std.fmt.allocPrint(allocator, "Modified:          {s}", .{if (result.modified.len > 0) message_147_2 else message_147_3});
+    defer allocator.free(message_147_4);
+    log.info(message_147_4);
+    const message_148_1 = try countText(allocator, result.new.len);
+    defer allocator.free(message_148_1);
+    const message_148_2 = try pc.yellow(allocator, message_148_1);
+    defer allocator.free(message_148_2);
+    const message_148_3 = try pc.green(allocator, "0");
+    defer allocator.free(message_148_3);
+    const message_148_4 = try std.fmt.allocPrint(allocator, "New:               {s}", .{if (result.new.len > 0) message_148_2 else message_148_3});
+    defer allocator.free(message_148_4);
+    log.info(message_148_4);
+    const message_149_1 = try countText(allocator, result.removed.len);
+    defer allocator.free(message_149_1);
+    const message_149_2 = try pc.red(allocator, message_149_1);
+    defer allocator.free(message_149_2);
+    const message_149_3 = try pc.green(allocator, "0");
+    defer allocator.free(message_149_3);
+    const message_149_4 = try std.fmt.allocPrint(allocator, "Removed:           {s}", .{if (result.removed.len > 0) message_149_2 else message_149_3});
+    defer allocator.free(message_149_4);
+    log.info(message_149_4);
+    const message_150_1 = try countText(allocator, result.numFailures);
+    defer allocator.free(message_150_1);
+    const message_150_2 = try pc.red(allocator, message_150_1);
+    defer allocator.free(message_150_2);
+    const message_150_3 = try pc.green(allocator, "0");
+    defer allocator.free(message_150_3);
+    const message_150_4 = try std.fmt.allocPrint(allocator, "Failures:          {s}", .{if (result.numFailures > 0) message_150_2 else message_150_3});
+    defer allocator.free(message_150_4);
+    log.info(message_150_4);
+    const message_151_1 = try countText(allocator, recordMismatchCount);
+    defer allocator.free(message_151_1);
+    const message_151_2 = try pc.red(allocator, message_151_1);
+    defer allocator.free(message_151_2);
+    const message_151_3 = try pc.green(allocator, "0");
+    defer allocator.free(message_151_3);
+    const message_151_4 = try std.fmt.allocPrint(allocator, "Record mismatches: {s}", .{if (recordMismatchCount > 0) message_151_2 else message_151_3});
+    defer allocator.free(message_151_4);
+    log.info(message_151_4);
 
     // Show details for problematic files
     if (result.modified.len > 0) {
         log.info("");
-        log.info(try pc.red(allocator, "Modified files:"));
+        const message_156_1 = try pc.red(allocator, "Modified files:");
+        defer allocator.free(message_156_1);
+        log.info(message_156_1);
         for (result.modified) |file| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{25CF}"), file }));
+            const message_158_1 = try pc.red(allocator, "\u{25CF}");
+            defer allocator.free(message_158_1);
+            const message_158_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_158_1, file });
+            defer allocator.free(message_158_2);
+            log.info(message_158_2);
         }
     }
 
     if (result.new.len > 0) {
         log.info("");
-        log.info(try pc.yellow(allocator, "New files:"));
+        const message_164_1 = try pc.yellow(allocator, "New files:");
+        defer allocator.free(message_164_1);
+        log.info(message_164_1);
         for (result.new) |file| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.yellow(allocator, "+"), file }));
+            const message_166_1 = try pc.yellow(allocator, "+");
+            defer allocator.free(message_166_1);
+            const message_166_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_166_1, file });
+            defer allocator.free(message_166_2);
+            log.info(message_166_2);
         }
     }
 
     if (result.removed.len > 0) {
         log.info("");
-        log.info(try pc.red(allocator, "Removed files:"));
+        const message_172_1 = try pc.red(allocator, "Removed files:");
+        defer allocator.free(message_172_1);
+        log.info(message_172_1);
         for (result.removed) |file| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "-"), file }));
+            const message_174_1 = try pc.red(allocator, "-");
+            defer allocator.free(message_174_1);
+            const message_174_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_174_1, file });
+            defer allocator.free(message_174_2);
+            log.info(message_174_2);
         }
     }
 
     if (recordMismatchCount > 0) {
         log.info("");
-        log.info(try pc.red(allocator, "Asset record mismatches (missing or wrong id/hash):"));
+        const message_180_1 = try pc.red(allocator, "Asset record mismatches (missing or wrong id/hash):");
+        defer allocator.free(message_180_1);
+        log.info(message_180_1);
         for (result.recordMismatches.?) |path| {
-            log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{25CF}"), path }));
+            const message_182_1 = try pc.red(allocator, "\u{25CF}");
+            defer allocator.free(message_182_1);
+            const message_182_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_182_1, path });
+            defer allocator.free(message_182_2);
+            log.info(message_182_2);
         }
     }
 
@@ -188,19 +293,59 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     // Database file summary (only when we ran database file verification, i.e. full verify without path)
     //
     if (dbFileResult) |fileResult| {
-        log.info(try pc.bold(allocator, "Database files:"));
-        log.info(try std.fmt.allocPrint(allocator, "  Total files:    {s}", .{try pc.cyan(allocator, try countText(allocator, fileResult.totalFiles))}));
-        log.info(try std.fmt.allocPrint(allocator, "  Total size:     {s}", .{try pc.cyan(allocator, try format.formatBytes(allocator, @floatFromInt(fileResult.totalSize), format.defaultFormatBytesOptions))}));
-        log.info(try std.fmt.allocPrint(allocator, "  Valid files:    {s}", .{if (fileResult.validFiles == fileResult.totalFiles) try pc.green(allocator, try countText(allocator, fileResult.validFiles)) else try pc.yellow(allocator, try countText(allocator, fileResult.validFiles))}));
-        log.info(try std.fmt.allocPrint(allocator, "  Invalid files:  {s}", .{if (fileResult.invalidFiles.len > 0) try pc.red(allocator, try countText(allocator, fileResult.invalidFiles.len)) else try pc.green(allocator, "0")}));
+        const message_192_1 = try pc.bold(allocator, "Database files:");
+        defer allocator.free(message_192_1);
+        log.info(message_192_1);
+        const message_193_1 = try countText(allocator, fileResult.totalFiles);
+        defer allocator.free(message_193_1);
+        const message_193_2 = try pc.cyan(allocator, message_193_1);
+        defer allocator.free(message_193_2);
+        const message_193_3 = try std.fmt.allocPrint(allocator, "  Total files:    {s}", .{message_193_2});
+        defer allocator.free(message_193_3);
+        log.info(message_193_3);
+        const message_194_1 = try format.formatBytes(allocator, @floatFromInt(fileResult.totalSize), format.defaultFormatBytesOptions);
+        defer allocator.free(message_194_1);
+        const message_194_2 = try pc.cyan(allocator, message_194_1);
+        defer allocator.free(message_194_2);
+        const message_194_3 = try std.fmt.allocPrint(allocator, "  Total size:     {s}", .{message_194_2});
+        defer allocator.free(message_194_3);
+        log.info(message_194_3);
+        const message_195_1 = try countText(allocator, fileResult.validFiles);
+        defer allocator.free(message_195_1);
+        const message_195_2 = try pc.green(allocator, message_195_1);
+        defer allocator.free(message_195_2);
+        const message_195_3 = try countText(allocator, fileResult.validFiles);
+        defer allocator.free(message_195_3);
+        const message_195_4 = try pc.yellow(allocator, message_195_3);
+        defer allocator.free(message_195_4);
+        const message_195_5 = try std.fmt.allocPrint(allocator, "  Valid files:    {s}", .{if (fileResult.validFiles == fileResult.totalFiles) message_195_2 else message_195_4});
+        defer allocator.free(message_195_5);
+        log.info(message_195_5);
+        const message_196_1 = try countText(allocator, fileResult.invalidFiles.len);
+        defer allocator.free(message_196_1);
+        const message_196_2 = try pc.red(allocator, message_196_1);
+        defer allocator.free(message_196_2);
+        const message_196_3 = try pc.green(allocator, "0");
+        defer allocator.free(message_196_3);
+        const message_196_4 = try std.fmt.allocPrint(allocator, "  Invalid files:  {s}", .{if (fileResult.invalidFiles.len > 0) message_196_2 else message_196_3});
+        defer allocator.free(message_196_4);
+        log.info(message_196_4);
 
         // Show details for invalid database files
         if (fileResult.errors.len > 0) {
             log.info("");
-            log.info(try pc.red(allocator, "Invalid database files:"));
+            const message_201_1 = try pc.red(allocator, "Invalid database files:");
+            defer allocator.free(message_201_1);
+            log.info(message_201_1);
             for (fileResult.errors) |fileError| {
-                log.info(try std.fmt.allocPrint(allocator, "  {s} {s}", .{ try pc.red(allocator, "\u{25CF}"), fileError.file }));
-                log.info(try std.fmt.allocPrint(allocator, "    {s}", .{fileError.@"error"}));
+                const message_203_1 = try pc.red(allocator, "\u{25CF}");
+                defer allocator.free(message_203_1);
+                const message_203_2 = try std.fmt.allocPrint(allocator, "  {s} {s}", .{ message_203_1, fileError.file });
+                defer allocator.free(message_203_2);
+                log.info(message_203_2);
+                const message_204_1 = try std.fmt.allocPrint(allocator, "    {s}", .{fileError.@"error"});
+                defer allocator.free(message_204_1);
+                log.info(message_204_1);
             }
         }
         log.info("");
@@ -213,23 +358,37 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const assetFilesOk = result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.numFailures == 0 and recordMismatchCount == 0;
 
     if (dbFilesOk and assetFilesOk) {
-        log.info(try pc.green(allocator, "\u{2705} Database verification passed - all files are intact"));
+        const message_217_1 = try pc.green(allocator, "\u{2705} Database verification passed - all files are intact");
+        defer allocator.free(message_217_1);
+        log.info(message_217_1);
     }
     else {
         if (dbFileResult != null and !dbFilesOk) {
-            log.info(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{274C} Database file verification failed - {d} file(s) have issues", .{dbFileResult.?.invalidFiles.len})));
+            const message_221_1 = try std.fmt.allocPrint(allocator, "\u{274C} Database file verification failed - {d} file(s) have issues", .{dbFileResult.?.invalidFiles.len});
+            defer allocator.free(message_221_1);
+            const message_221_2 = try pc.red(allocator, message_221_1);
+            defer allocator.free(message_221_2);
+            log.info(message_221_2);
         }
         if (!assetFilesOk) {
-            log.info(try pc.yellow(allocator, "\u{26A0}\u{FE0F} Asset file verification found issues - see details above"));
+            const message_224_1 = try pc.yellow(allocator, "\u{26A0}\u{FE0F} Asset file verification found issues - see details above");
+            defer allocator.free(message_224_1);
+            log.info(message_224_1);
         }
         if (recordMismatchCount > 0) {
-            log.info(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{274C} Asset record verification failed - {d} asset(s) have missing or wrong database record", .{recordMismatchCount})));
+            const message_227_1 = try std.fmt.allocPrint(allocator, "\u{274C} Asset record verification failed - {d} asset(s) have missing or wrong database record", .{recordMismatchCount});
+            defer allocator.free(message_227_1);
+            const message_227_2 = try pc.red(allocator, message_227_1);
+            defer allocator.free(message_227_2);
+            log.info(message_227_2);
         }
     }
 
     // Show follow-up commands
     log.info("");
-    log.info(try pc.bold(allocator, "Next steps:"));
+    const message_233_1 = try pc.bold(allocator, "Next steps:");
+    defer allocator.free(message_233_1);
+    log.info(message_233_1);
     const hasProblems = verifyFoundProblems(result, dbFileResult);
     if (hasProblems) {
         log.info("    # Fix database issues by restoring from source");
@@ -238,13 +397,19 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     }
     else {
         log.info("    # Create a backup copy of your database");
-        log.info(try std.fmt.allocPrint(allocator, "    psi replicate --db {s} --dest <other-db-path>", .{databaseDir}));
+        const message_242_1 = try std.fmt.allocPrint(allocator, "    psi replicate --db {s} --dest <other-db-path>", .{databaseDir});
+        defer allocator.free(message_242_1);
+        log.info(message_242_1);
         log.info("");
         log.info("    # Synchronize changes between two databases that have been independently changed");
-        log.info(try std.fmt.allocPrint(allocator, "    psi sync --db {s} --dest <other-db-path>", .{databaseDir}));
+        const message_245_1 = try std.fmt.allocPrint(allocator, "    psi sync --db {s} --dest <other-db-path>", .{databaseDir});
+        defer allocator.free(message_245_1);
+        log.info(message_245_1);
         log.info("");
         log.info("    # Compare this database with another location");
-        log.info(try std.fmt.allocPrint(allocator, "    psi compare --db {s} --dest <other-db-path>", .{databaseDir}));
+        const message_248_1 = try std.fmt.allocPrint(allocator, "    psi compare --db {s} --dest <other-db-path>", .{databaseDir});
+        defer allocator.free(message_248_1);
+        log.info(message_248_1);
         log.info("");
         log.info("    # View database summary and tree hash");
         log.info("    psi summary");
@@ -258,5 +423,5 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     // fine while the command was printing that 180 assets had no record: measured against a real
     // 2,292 asset library synced from a mobile, where exactly that happened and the run reported a
     // pass.
-    exit(io, log, if (hasProblems) 1 else 0);
+    exit(io, allocator, log, if (hasProblems) 1 else 0);
 }

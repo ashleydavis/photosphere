@@ -57,7 +57,7 @@ bun run test:ziggy:and   # Android emulator or attached device
 bun run test:ziggy:ios   # iOS simulator or connected device (needs macOS with Xcode)
 ```
 
-`bun run test:zig` runs `zig build test` at the root of the repository: the unit tests of every package in `packages-zig` and the tests of the Zig CLI, in one build. Ziggy's own tests run in its repository. `-Dtest-file=<package>/<file>.test.zig` (for the CLI `-Dcli-test-file=<file>.test.zig`) runs one file.
+`bun run test:zig` runs `zig build test` at the root of the repository: the unit tests of every package in `packages-zig` and the tests of the Zig CLI, in one build. Ziggy's own tests run in its repository. `-Dtest-file=<package>/<file>.test.zig` (for the CLI `-Dcli-test-file=<file>.test.zig`) runs one file. `zig build compile` compiles every Zig source file and test set without running anything, including the Windows backend, the Windows native app check and the Android APK; the macOS and iOS cores need a Mac with Xcode.
 
 ### Hunting flaky tests
 

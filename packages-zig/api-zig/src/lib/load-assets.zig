@@ -21,10 +21,12 @@ const ILoadAssetsData = load_assets_types.ILoadAssetsData;
 // empty. Smoke test 26, s3-database-lifecycle, failed that way on Windows and macOS.
 //
 pub fn loadAssets(allocator: std.mem.Allocator, io: std.Io, log: ILog, queue: *TaskQueue, databasePath: []const u8, loadId: []const u8) !void {
+    const jobId = try std.fmt.allocPrint(allocator, "load:{s}", .{databasePath});
+    defer allocator.free(jobId);
     const data: ILoadAssetsData = .{
         .databasePath = databasePath,
         .job = .{
-            .id = try std.fmt.allocPrint(allocator, "load:{s}", .{databasePath}),
+            .id = jobId,
             .name = "Loading assets",
             .cancelSource = loadId,
         },
@@ -32,6 +34,8 @@ pub fn loadAssets(allocator: std.mem.Allocator, io: std.Io, log: ILog, queue: *T
     const text = try std.json.Stringify.valueAlloc(allocator, data, .{
         .emit_null_optional_fields = false,
     });
-    const dataValue = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-    _ = try queue.addTask(io, allocator, log, "load-assets", dataValue, loadId, .Interactive);
+    defer allocator.free(text);
+    var dataValue = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+    defer dataValue.deinit();
+    _ = try queue.addTask(io, allocator, log, "load-assets", dataValue.value, loadId, .Interactive);
 }

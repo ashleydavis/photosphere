@@ -15,14 +15,14 @@ const LOCK_PATH = ".db/write.lock";
 
 test "acquireWriteLock acquires a free lock for the session on the first attempt" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
 
     try std.testing.expect(try write_lock.acquireWriteLock(allocator, io, log, storage.asStorage(), "session-1", 3));
 
     const lockInfo = (try storage.asStorage().checkWriteLock(allocator, io, LOCK_PATH)).?;
+    defer allocator.free(lockInfo.owner);
     try std.testing.expectEqualStrings("session-1", lockInfo.owner);
 }
 
@@ -33,10 +33,9 @@ test "acquireWriteLock returns false and warns who holds the lock when it stays 
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     _ = try storage.asStorage().acquireWriteLock(allocator, io, memory.log, LOCK_PATH, "other-owner");
 
     try std.testing.expect(!try write_lock.acquireWriteLock(allocator, io, memory.log, storage.asStorage(), "session-1", 1));
@@ -47,10 +46,9 @@ test "acquireWriteLock returns false and warns who holds the lock when it stays 
 
 test "releaseWriteLock releases the lock so another owner can acquire it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expect(try write_lock.acquireWriteLock(allocator, io, log, storage.asStorage(), "session-1", 1));
 
     try write_lock.releaseWriteLock(allocator, io, log, storage.asStorage());
@@ -79,9 +77,7 @@ test "acquireWriteLock returns false and says the lock looks free when it was le
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var memoryStorage = MemoryStorage.init(allocator);
     const storage = memoryStorage.asStorage();
     var refusingVTable = storage.vtable.*;
@@ -104,13 +100,12 @@ test "acquireWriteLock reports a lock held for more than a minute in minutes, wi
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     const heldSinceMs = std.Io.Clock.real.now(io).toMilliseconds() - 90 * 60 * 1000;
-    try storage.locks.put(allocator, LOCK_PATH, .{
-        .owner = "other-owner",
+    try storage.locks.put(allocator, try allocator.dupe(u8, LOCK_PATH), .{
+        .owner = try allocator.dupe(u8, "other-owner"),
         .acquiredAt = .{ .epochMilliseconds = heldSinceMs },
         .timestamp = heldSinceMs,
     });
@@ -122,17 +117,18 @@ test "acquireWriteLock reports a lock held for more than a minute in minutes, wi
 
 test "refreshWriteLock keeps the lock for the session and moves its timestamp on" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit();
     try std.testing.expect(try write_lock.acquireWriteLock(allocator, io, log, storage.asStorage(), "session-1", 1));
     const before = (try storage.asStorage().checkWriteLock(allocator, io, LOCK_PATH)).?;
+    defer allocator.free(before.owner);
 
     try io.sleep(.fromMilliseconds(20), .awake);
     try write_lock.refreshWriteLock(allocator, io, log, storage.asStorage(), "session-1");
 
     const after = (try storage.asStorage().checkWriteLock(allocator, io, LOCK_PATH)).?;
+    defer allocator.free(after.owner);
     try std.testing.expectEqualStrings("session-1", after.owner);
     try std.testing.expect(after.timestamp > before.timestamp);
 }

@@ -10,13 +10,12 @@
 //
 
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const media_file_database = @import("media-file-database.zig");
 const database_base_dir = @import("database-base-dir.zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const checkDatabaseExists = media_file_database.checkDatabaseExists;
 
 //
@@ -43,28 +42,36 @@ pub const ICheckDatabaseExistsResult = struct {
 // The context is ignored.)
 //
 pub fn checkDatabaseExistsHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
     // (Reading the task data into the typed struct fails when databasePath is not a string. The failure is reported
     // as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(ICheckDatabaseExistsData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(ICheckDatabaseExistsData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The check-database-exists task data is not valid: databasePath must be a string", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
 
-    const exists = try checkDatabaseExists(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    const exists = try checkDatabaseExists(allocator, io, log, base_dir, data.databasePath, native_caller);
     const result: ICheckDatabaseExistsResult = .{
         .exists = exists,
     };
-    const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return try std.json.Stringify.valueAlloc(allocator, result, .{ .emit_null_optional_fields = false });
 }

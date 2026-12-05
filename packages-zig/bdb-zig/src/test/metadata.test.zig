@@ -8,6 +8,7 @@ const bdb = @import("bdb-zig");
 const utils = @import("utils-zig");
 const serialization_zig = @import("serialization-zig");
 const MemoryStorage = @import("memory-storage.zig").MemoryStorage;
+const js_object_builders = @import("js-object-builders.zig");
 const bson = serialization_zig.bson;
 const BsonValue = bson.BsonValue;
 const BsonDocument = bson.BsonDocument;
@@ -210,17 +211,18 @@ fn timestampOf(metadata: BsonDocument) i64 {
 
 test "inserting puts a timestamp on the entire record" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174001";
     const timestamp: i64 = 1000;
     timestampProvider.setTimestamp(timestamp);
 
     var record = try simpleRecord(allocator, id);
+    defer js_object_builders.deinitDocumentTree(allocator, record);
 
     try collection.insertOne(io, log, &record, timestamp);
 
@@ -232,12 +234,12 @@ test "inserting puts a timestamp on the entire record" {
 
 test "updating a root field sets the timestamp for that field but not others" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174002";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -245,9 +247,12 @@ test "updating a root field sets the timestamp for that field but not others" {
     const updateTimestamp = timestampProvider.now();
 
     var record = try simpleRecord(allocator, id);
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))});
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
 
     try collection.insertOne(io, log, &record, insertTimestamp);
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))}), .{ .timestamp = updateTimestamp });
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = updateTimestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);
@@ -265,12 +270,12 @@ test "updating a root field sets the timestamp for that field but not others" {
 
 test "updating a nested field sets the timestamp for the nested field but not others" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174003";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -288,15 +293,18 @@ test "updating a nested field sets the timestamp for the nested field but not ot
             field("zip", string("10001")),
         })),
     });
-
-    try collection.insertOne(io, log, &record, insertTimestamp);
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{
         field("address", try object(allocator, &.{
             field("street", string("456 Oak Ave")),
             field("city", string("New York")), // Unchanged
             // zip not set
         })),
-    }), .{ .timestamp = updateTimestamp });
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
+
+    try collection.insertOne(io, log, &record, insertTimestamp);
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = updateTimestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);
@@ -316,12 +324,12 @@ test "updating a nested field sets the timestamp for the nested field but not ot
 
 test "updating multiple fields at once updates their timestamps" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174005";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -329,12 +337,15 @@ test "updating multiple fields at once updates their timestamps" {
     const updateTimestamp = timestampProvider.now();
 
     var record = try simpleRecord(allocator, id);
-
-    try collection.insertOne(io, log, &record, insertTimestamp);
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{
         field("name", string("Jane Doe")),
         field("age", number(31)),
-    }), .{ .timestamp = updateTimestamp });
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
+
+    try collection.insertOne(io, log, &record, insertTimestamp);
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = updateTimestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);
@@ -353,12 +364,12 @@ test "updating multiple fields at once updates their timestamps" {
 
 test "updating a single field multiple times updates its timestamp each time" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174006";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -368,10 +379,15 @@ test "updating a single field multiple times updates its timestamp each time" {
     const update2Timestamp = timestampProvider.now();
 
     var record = try simpleRecord(allocator, id);
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const update1 = try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))});
+    defer js_object_builders.deinitDocumentTree(allocator, update1);
+    const update2 = try BsonDocument.fromFields(allocator, &.{field("name", string("Bob Smith"))});
+    defer js_object_builders.deinitDocumentTree(allocator, update2);
 
     try collection.insertOne(io, log, &record, insertTimestamp);
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))}), .{ .timestamp = update1Timestamp });
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{field("name", string("Bob Smith"))}), .{ .timestamp = update2Timestamp });
+    _ = try collection.updateOne(io, log, id, update1, .{ .timestamp = update1Timestamp });
+    _ = try collection.updateOne(io, log, id, update2, .{ .timestamp = update2Timestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);
@@ -384,23 +400,26 @@ test "updating a single field multiple times updates its timestamp each time" {
 
 test "deleting a field with newer timestamp preserves metadata entry" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174008";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
 
     var record = try simpleRecord(allocator, id);
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))});
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
 
     try collection.insertOne(io, log, &record, insertTimestamp);
 
     timestampProvider.advance(100);
     const updateTimestamp = timestampProvider.now();
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{field("name", string("Jane Doe"))}), .{ .timestamp = updateTimestamp });
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = updateTimestamp });
 
     // Verify name has metadata
     var internal = try getInternalRecord(collection, log, id);
@@ -411,7 +430,9 @@ test "deleting a field with newer timestamp preserves metadata entry" {
     // Delete the name field with a newer timestamp
     timestampProvider.advance(100);
     const deletionTimestamp = timestampProvider.now();
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{field("name", .undefined)}), .{ .timestamp = deletionTimestamp });
+    const deletion = try BsonDocument.fromFields(allocator, &.{field("name", .undefined)});
+    defer js_object_builders.deinitDocumentTree(allocator, deletion);
+    _ = try collection.updateOne(io, log, id, deletion, .{ .timestamp = deletionTimestamp });
 
     internal = try getInternalRecord(collection, log, id);
 
@@ -430,12 +451,12 @@ test "deleting a field with newer timestamp preserves metadata entry" {
 // is now stamped above the record.
 test "updating nested object with the same timestamp as the record stamps the change above it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-426614174009";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -448,16 +469,19 @@ test "updating nested object with the same timestamp as the record stamps the ch
             field("city", string("New York")),
         })),
     });
-
-    try collection.insertOne(io, log, &record, insertTimestamp);
-
-    // Update the entire address with the same timestamp
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{
         field("address", try object(allocator, &.{
             field("street", string("456 Oak Ave")),
             field("city", string("Boston")),
         })),
-    }), .{ .timestamp = insertTimestamp });
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
+
+    try collection.insertOne(io, log, &record, insertTimestamp);
+
+    // Update the entire address with the same timestamp
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = insertTimestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);
@@ -475,12 +499,12 @@ test "updating nested object with the same timestamp as the record stamps the ch
 
 test "deeply nested fields track timestamps correctly" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
     var timestampProvider = MockTimestampProvider.init(1000);
     const collection = try newCollection(allocator, &storage, &timestampProvider);
+    defer collection.deinit();
     const id = "123e4567-e89b-12d3-a456-42661417400a";
     const insertTimestamp: i64 = 1000;
     timestampProvider.setTimestamp(insertTimestamp);
@@ -499,9 +523,8 @@ test "deeply nested fields track timestamps correctly" {
             })),
         })),
     });
-
-    try collection.insertOne(io, log, &record, insertTimestamp);
-    _ = try collection.updateOne(io, log, id, try BsonDocument.fromFields(allocator, &.{
+    defer js_object_builders.deinitDocumentTree(allocator, record);
+    const updates = try BsonDocument.fromFields(allocator, &.{
         field("address", try object(allocator, &.{
             field("street", string("123 Main St")),
             field("city", string("New York")),
@@ -510,7 +533,11 @@ test "deeply nested fields track timestamps correctly" {
                 field("name", string("Canada")),
             })),
         })),
-    }), .{ .timestamp = updateTimestamp });
+    });
+    defer js_object_builders.deinitDocumentTree(allocator, updates);
+
+    try collection.insertOne(io, log, &record, insertTimestamp);
+    _ = try collection.updateOne(io, log, id, updates, .{ .timestamp = updateTimestamp });
 
     const internal = try getInternalRecord(collection, log, id);
     try std.testing.expect(internal != null);

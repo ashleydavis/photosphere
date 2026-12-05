@@ -69,11 +69,29 @@ pub fn readdir(allocator: std.mem.Allocator, io: std.Io, directoryPath: []const 
     defer directory.close(io);
 
     var entryNames: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (entryNames.items) |entryName| {
+            allocator.free(entryName);
+        }
+        entryNames.deinit(allocator);
+    }
     var iterator = directory.iterate();
     while (try iterator.next(io)) |entry| {
-        try entryNames.append(allocator, try allocator.dupe(u8, entry.name));
+        const entryName = try allocator.dupe(u8, entry.name);
+        errdefer allocator.free(entryName);
+        try entryNames.append(allocator, entryName);
     }
-    return entryNames.items;
+    return try entryNames.toOwnedSlice(allocator);
+}
+
+//
+// Frees the names readdir returned and the list holding them.
+//
+pub fn deinitReaddir(allocator: std.mem.Allocator, entryNames: []const []const u8) void {
+    for (entryNames) |entryName| {
+        allocator.free(entryName);
+    }
+    allocator.free(entryNames);
 }
 
 //
@@ -155,6 +173,7 @@ extern "kernel32" fn GetDiskFreeSpaceExW(
 //
 pub fn statfsPath(allocator: std.mem.Allocator, filePath: []const u8) !IStatFs {
     const pathZ = try allocator.dupeZ(u8, filePath);
+    defer allocator.free(pathZ);
     switch (builtin.os.tag) {
         .linux => {
             comptime std.debug.assert(@sizeOf(usize) == 8);
@@ -195,6 +214,7 @@ pub fn statfsPath(allocator: std.mem.Allocator, filePath: []const u8) !IStatFs {
             var askedForParent = false;
             while (true) {
                 const pathW = try std.unicode.utf8ToUtf16LeAllocZ(allocator, measuredPath);
+                defer allocator.free(pathW);
                 if (GetDiskFreeSpaceExW(pathW.ptr, &freeBytesAvailable, &totalBytes, &totalFreeBytes) != .FALSE) {
                     break;
                 }

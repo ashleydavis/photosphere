@@ -59,6 +59,7 @@ fn appendToLastRow(allocator: std.mem.Allocator, rows: *std.ArrayList(std.ArrayL
 //
 fn pushRow(allocator: std.mem.Allocator, rows: *std.ArrayList(std.ArrayList(u8)), text: []const u8) !void {
     var row: std.ArrayList(u8) = .empty;
+    errdefer row.deinit(allocator);
     try row.appendSlice(allocator, text);
     try rows.append(allocator, row);
 }
@@ -119,7 +120,8 @@ fn wrapWord(allocator: std.mem.Allocator, rows: *std.ArrayList(std.ArrayList(u8)
     // It's possible that the last row we copy over is only
     // ansi escape characters, handle this edge-case
     if (visible == 0 and rows.items[rows.items.len - 1].items.len > 0 and rows.items.len > 1) {
-        const last = rows.pop().?;
+        var last = rows.pop().?;
+        defer last.deinit(allocator);
         try rows.items[rows.items.len - 1].appendSlice(allocator, last.items);
     }
 }
@@ -179,6 +181,10 @@ fn wrapLine(allocator: std.mem.Allocator, writer: *std.Io.Writer, string: []cons
     var escapeUrl: ?[]const u8 = null;
 
     var rows: std.ArrayList(std.ArrayList(u8)) = .empty;
+    defer rows.deinit(allocator);
+    defer for (rows.items) |*row| {
+        row.deinit(allocator);
+    };
     try pushRow(allocator, &rows, "");
 
     var word_iterator = std.mem.splitScalar(u8, string, ' ');
@@ -222,6 +228,7 @@ fn wrapLine(allocator: std.mem.Allocator, writer: *std.Io.Writer, string: []cons
     }
 
     var pre_string: std.ArrayList(u8) = .empty;
+    defer pre_string.deinit(allocator);
     for (rows.items, 0..) |row, row_index| {
         if (row_index > 0) {
             try pre_string.append(allocator, '\n');
@@ -283,8 +290,10 @@ fn wrapLine(allocator: std.mem.Allocator, writer: *std.Io.Writer, string: []cons
 pub fn wrapAnsi(allocator: std.mem.Allocator, string: []const u8, columns: ?usize) ![]const u8 {
     const normalized = try std.mem.replaceOwned(u8, allocator, string, "\r\n", "\n");
     const column_count = columns orelse return normalized;
+    defer allocator.free(normalized);
 
     var allocating_writer = std.Io.Writer.Allocating.init(allocator);
+    errdefer allocating_writer.deinit();
     const writer = &allocating_writer.writer;
     var line_iterator = std.mem.splitScalar(u8, normalized, '\n');
     var first = true;
@@ -295,5 +304,5 @@ pub fn wrapAnsi(allocator: std.mem.Allocator, string: []const u8, columns: ?usiz
         first = false;
         try wrapLine(allocator, writer, line, column_count);
     }
-    return allocating_writer.written();
+    return try allocating_writer.toOwnedSlice();
 }

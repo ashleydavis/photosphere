@@ -57,7 +57,20 @@ pub fn saveMerkleTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, merkl
     };
 
     if (tree.dirty) {
-        tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+        const rebuiltMerkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+        // The merkle tree this replaces came from the loaded file, or from the previous rebuild, and nothing else frees
+        // it. Free it with deinit on a tree holding only `merkle`, so that the sort tree, the metadata, the id and the
+        // string and hash tables the real tree still owns are left alone.
+        if (tree.merkle) |oldMerkle| {
+            var oldTree: IMerkleTree = .{
+                .id = "",
+                .dirty = false,
+                .merkle = oldMerkle,
+                .version = tree.version,
+            };
+            oldTree.deinit(allocator);
+        }
+        tree.merkle = rebuiltMerkle;
         tree.dirty = false;
     }
 
@@ -72,17 +85,19 @@ pub fn loadMerkleTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, asset
 }
 
 //
-// Gets the root hash for the files merkle tree.
-// Returns undefined if the merkle tree doesn't exist or has no root hash.
+// Gets the root hash for the files merkle tree, allocated with allocator.
+// Returns null if the merkle tree doesn't exist or has no root hash.
 //
 pub fn getFilesRootHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage) !?[]const u8 {
-    const tree = try loadMerkleTree(allocator, io, log, assetStorage) orelse {
+    var tree = try loadMerkleTree(allocator, io, log, assetStorage) orelse {
         return null;
     };
+    // The hash borrows the tree's hash table or file buffer, so it is copied before the tree is freed.
+    defer tree.deinit(allocator);
     const merkle = tree.merkle orelse {
         return null;
     };
-    return merkle.hash;
+    return try allocator.dupe(u8, merkle.hash);
 }
 
 //
@@ -99,9 +114,11 @@ pub fn getDatabaseContentHash(allocator: std.mem.Allocator, io: std.Io, log: ILo
     const filesRootHash = try getFilesRootHash(allocator, io, log, assetStorage) orelse {
         return null;
     };
+    defer allocator.free(filesRootHash);
     const bsonRootHash = try bdb.merkle_tree.getDatabaseRootHash(allocator, io, log, assetStorage, BSON_DB_PATH) orelse {
         return null;
     };
+    defer allocator.free(bsonRootHash);
     const combined = merkle_tree.combineHashes(filesRootHash, bsonRootHash);
     return try allocator.dupe(u8, &combined);
 }
@@ -112,6 +129,9 @@ pub fn getDatabaseContentHash(allocator: std.mem.Allocator, io: std.Io, log: ILo
 //
 fn buildStampPartial(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, extra: IDatabaseState) !IDatabaseState {
     var partial: IDatabaseState = extra;
+    // The content hash this returns is allocated and owned by the caller, which frees it after the merge. A partial never
+    // carries one of its own, so clearing it here leaves the returned allocation the only content hash the struct holds.
+    partial.contentHash = null;
     const contentHash = try getDatabaseContentHash(allocator, io, log, assetStorage);
     if (contentHash) |hash| {
         partial.contentHash = hash;
@@ -127,7 +147,10 @@ fn buildStampPartial(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetS
 // full sync (which self-heals the state file), never data loss.
 //
 pub fn stampDatabaseState(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, rawStorage: IStorage, extra: IDatabaseState) !void {
-    try api.database_state.mergeDatabaseState(allocator, io, log, rawStorage, try buildStampPartial(allocator, io, log, assetStorage, extra));
+    const partial = try buildStampPartial(allocator, io, log, assetStorage, extra);
+    // The partial's content hash is the only allocation in it. The merge copies it into the state file and keeps nothing.
+    defer if (partial.contentHash) |hash| allocator.free(hash);
+    try api.database_state.mergeDatabaseState(allocator, io, log, rawStorage, partial);
 }
 
 //
@@ -136,6 +159,7 @@ pub fn stampDatabaseState(allocator: std.mem.Allocator, io: std.Io, log: ILog, a
 //
 pub fn stampDatabaseModified(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, rawStorage: IStorage) !void {
     var lastModifiedAt: std.Io.Writer.Allocating = .init(allocator);
+    defer lastModifiedAt.deinit();
     try js_date.writeIsoString(&lastModifiedAt.writer, std.Io.Clock.real.now(io).toMilliseconds());
     try stampDatabaseState(allocator, io, log, assetStorage, rawStorage, .{
         .lastModifiedAt = lastModifiedAt.written(),
@@ -148,7 +172,10 @@ pub fn stampDatabaseModified(allocator: std.mem.Allocator, io: std.Io, log: ILog
 // lock (replicate, repair). Does nothing if the lock cannot be acquired.
 //
 pub fn stampDatabaseStateLocked(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, rawStorage: IStorage, sessionId: []const u8, extra: IDatabaseState) !void {
-    try api.database_state.updateDatabaseStateLocked(allocator, io, log, rawStorage, sessionId, try buildStampPartial(allocator, io, log, assetStorage, extra));
+    const partial = try buildStampPartial(allocator, io, log, assetStorage, extra);
+    // The partial's content hash is the only allocation in it. The update copies it into the state file and keeps nothing.
+    defer if (partial.contentHash) |hash| allocator.free(hash);
+    try api.database_state.updateDatabaseStateLocked(allocator, io, log, rawStorage, sessionId, partial);
 }
 
 //
@@ -236,19 +263,17 @@ const IReadAndHashResult = struct {
 //
 fn readAndHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, fileName: []const u8) !IReadAndHashResult {
     var infoOperation: retry_operations.InfoOperation("() => storage.info(fileName)") = .{
-        .allocator = allocator,
         .storage = storage,
         .fileName = fileName,
     };
-    const info = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("No info for file listed in storage: {s}", .{fileName});
     };
     var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await storage.readStream(fileName))") = .{
-        .allocator = allocator,
         .storage = storage,
         .fileName = fileName,
     };
-    const hash = try retry(io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, try std.fmt.allocPrint(allocator, "Failed to hash file {s}", .{fileName}));
+    const hash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, try std.fmt.allocPrint(allocator, "Failed to hash file {s}", .{fileName}));
     return .{
         .fileName = fileName,
         .hash = hash,
@@ -280,6 +305,9 @@ const ReadAndHashTask = struct {
     // Reads and hashes the file, recording the error when it fails.
     //
     fn run(self: *ReadAndHashTask, io: std.Io, log: ILog) void {
+        // This file's context message lives here and is freed when the task ends.
+        // TODO: On an S3 origin this also frees the request call that storage.info and readStream leave unfreed. It
+        // cannot be removed until that ownership is fixed. See docs/s3-call-ownership-problem.md.
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         if (readAndHash(arena.allocator(), io, log, self.storage, self.fileName)) |result| {
@@ -307,12 +335,17 @@ pub fn buildFilesTree(
     uuidGenerator: IUuidGenerator,
 ) !IBuildFilesTreeResult {
     var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(storage)") = .{
-        .allocator = allocator,
         .storage = storage,
     };
-    const existingTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null);
-    const newTreeId = if (existingTree) |existing| existing.id else try uuidGenerator.generate(allocator, io);
+    var existingTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null);
+    // The tree the new one is built from is freed here; the new tree takes its own copy of the id.
+    defer if (existingTree) |*existing| {
+        existing.deinit(allocator);
+    };
+    const newTreeId = if (existingTree) |existing| try allocator.dupe(u8, existing.id) else try uuidGenerator.generate(allocator, io);
     var merkleTree = merkle_tree.createTree(newTreeId);
+    merkleTree.ownsId = true;
+    errdefer merkleTree.deinit(allocator);
     var databaseMetadata: BsonDocument = undefined;
     if (existingTree != null and existingTree.?.databaseMetadata != null) {
         databaseMetadata = try media_file_database.copyDatabaseMetadata(allocator, existingTree.?.databaseMetadata.?);
@@ -320,15 +353,24 @@ pub fn buildFilesTree(
     else {
         databaseMetadata = try media_file_database.emptyDatabaseMetadata(allocator);
     }
+    // Attached now, before anything that can fail, so a failure frees the metadata with the tree.
+    merkleTree.databaseMetadata = databaseMetadata;
     var filesImported: u64 = 0;
     var fileCount: u64 = 0;
 
     const BATCH_SIZE = 100;
     const ignorePatterns = [_]walk_directory.IgnorePattern{matchesDbDirectory};
     var files = try walk_directory.walkDirectory(allocator, io, storage, "", &ignorePatterns);
+    defer files.deinit();
     var batches = batchGenerator(IOrderedFile, allocator, &files, BATCH_SIZE);
     while (try batches.next(log)) |batch| {
+        defer allocator.free(batch);
+        // The walker hands each path to its caller, which owns it; the tree takes its own copy of the name below.
+        defer for (batch) |file| {
+            allocator.free(file.fileName);
+        };
         const tasks = try allocator.alloc(ReadAndHashTask, batch.len);
+        defer allocator.free(tasks);
         for (batch, tasks) |file, *task| {
             task.* = .{
                 .storage = storage,
@@ -350,11 +392,16 @@ pub fn buildFilesTree(
 
         for (tasks) |*task| {
             const result = task.result.?;
+            // An item the tree already holds is replaced in place, and that update keeps the name it already has. Only
+            // copy the name when this is a new item, so the copy the update does not keep is never made.
+            const isNewItem = merkle_tree.findItemInTree(merkleTree.sort, result.fileName) == null;
             merkleTree = try merkle_tree.upsertItem(allocator, &merkleTree, .{
-                .name = result.fileName,
+                .name = if (isNewItem) try allocator.dupe(u8, result.fileName) else result.fileName,
                 .hash = try allocator.dupe(u8, &result.hash),
                 .length = result.length,
                 .lastModified = result.lastModified,
+                .ownsName = isNewItem,
+                .ownsHash = true,
             });
             fileCount += 1;
             if (std.mem.startsWith(u8, result.fileName, "asset/")) {
@@ -365,13 +412,11 @@ pub fn buildFilesTree(
     }
 
     try databaseMetadata.put(allocator, "filesImported", .{ .number = @floatFromInt(filesImported) });
-    merkleTree.databaseMetadata = databaseMetadata;
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, storage)") = .{
-        .allocator = allocator,
         .merkleTree = &merkleTree,
         .storage = storage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     return .{
         .merkleTree = merkleTree,
         .fileCount = fileCount,

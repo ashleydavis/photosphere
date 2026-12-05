@@ -11,6 +11,9 @@ pub const SequenceUuidGenerator = struct {
     // The index of the next id to hand out.
     next: usize = 0,
 
+    // Every id handed out, freed by deinit.
+    generated: std.ArrayList([]const u8) = .empty,
+
     //
     // Gets the IUuidGenerator interface for this generator.
     //
@@ -19,6 +22,14 @@ pub const SequenceUuidGenerator = struct {
             .ptr = self,
             .vtable = &vtable,
         };
+    }
+
+    //
+    // Frees the list that held the handed-out ids. Each id belongs to the caller that generated it, as the production
+    // generators' ids do, so those callers free them.
+    //
+    pub fn deinit(self: *SequenceUuidGenerator, allocator: std.mem.Allocator) void {
+        self.generated.deinit(allocator);
     }
 
     //
@@ -36,6 +47,9 @@ pub const SequenceUuidGenerator = struct {
         const self: *SequenceUuidGenerator = @ptrCast(@alignCast(ptr));
         const index = @min(self.next, self.ids.len - 1);
         self.next += 1;
-        return allocator.dupe(u8, self.ids[index]);
+        const id = try allocator.dupe(u8, self.ids[index]);
+        errdefer allocator.free(id);
+        try self.generated.append(allocator, id);
+        return id;
     }
 };

@@ -31,7 +31,10 @@ var uuid_generator: utils.test_uuid_generator.TestUuidGenerator = .{};
 // Creates a new empty tree for use as a stub.
 //
 fn makeTree(allocator: std.mem.Allocator) !IMerkleTree {
-    return merkle_tree.createTree(try uuid_generator.generate(allocator));
+    var tree = merkle_tree.createTree(try uuid_generator.generate(allocator));
+    // The generated id belongs to the tree, which frees it when it is destroyed.
+    tree.ownsId = true;
+    return tree;
 }
 
 //
@@ -102,30 +105,27 @@ const RefState = struct {
 
 test "get returns undefined when loader returns undefined" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var state: RefState = .{ .stored = null };
-    var ref = state.makeRef(arena.allocator());
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try std.testing.expectEqual(@as(?*IMerkleTree, null), try ref.get(io, log));
 }
 
 test "get returns the tree when loader returns one" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const tree = try makeTree(arena.allocator());
+    const tree = try makeTree(std.testing.allocator);
     var state: RefState = .{ .stored = tree };
-    var ref = state.makeRef(arena.allocator());
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     const result = (try ref.get(io, log)).?;
     try std.testing.expectEqualStrings(tree.id, result.id);
 }
 
 test "get only calls loader once (caches result)" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     _ = try ref.get(io, log);
     _ = try ref.get(io, log);
     try std.testing.expectEqual(@as(u32, 1), state.loadCount);
@@ -133,10 +133,9 @@ test "get only calls loader once (caches result)" {
 
 test "upsert creates a tree via creator when tree is undefined" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var state: RefState = .{ .stored = null };
-    var ref = state.makeRef(arena.allocator());
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     const tree = (try ref.get(io, log)).?;
     try std.testing.expect(tree.sort != null);
@@ -144,10 +143,9 @@ test "upsert creates a tree via creator when tree is undefined" {
 
 test "upsert inserts item into existing tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     const tree = (try ref.get(io, log)).?;
     try std.testing.expectEqual(@as(u32, 1), tree.sort.?.leafCount);
@@ -155,10 +153,9 @@ test "upsert inserts item into existing tree" {
 
 test "upsert marks the ref as dirty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.commit(io, log);
     try std.testing.expectEqual(@as(u32, 1), state.saveCount);
@@ -166,25 +163,21 @@ test "upsert marks the ref as dirty" {
 
 test "remove on empty tree is a no-op" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var state: RefState = .{ .stored = null };
-    var ref = state.makeRef(arena.allocator());
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.remove(io, log, "file1");
     try std.testing.expectEqual(@as(?*IMerkleTree, null), try ref.get(io, log));
 }
 
 test "remove deletes an existing item" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.commit(io, log);
 
-    // flush to reset dirty, then remove
-    try ref.flush();
     try ref.remove(io, log, "file1");
     // After removing the only item, _tree is set to undefined internally
     try std.testing.expectEqual(@as(?*IMerkleTree, null), try ref.get(io, log));
@@ -192,19 +185,17 @@ test "remove deletes an existing item" {
 
 test "remove sets tree to undefined when it becomes empty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
 
-    // commit and flush so we can remove cleanly
+    // commit so we can remove cleanly
     try ref.commit(io, log);
-    try ref.flush();
 
     try ref.remove(io, log, "file1");
     try ref.commit(io, log);
-    // After commit/flush cycle, stored tree is cleared by deleter
+    // After the remove commits, stored tree is cleared by deleter
     // get() now reloads from storage, which was deleted
     try std.testing.expectEqual(@as(?*IMerkleTree, null), try ref.get(io, log));
     try std.testing.expectEqual(@as(?IMerkleTree, null), state.stored);
@@ -212,10 +203,9 @@ test "remove sets tree to undefined when it becomes empty" {
 
 test "commit saves the tree when dirty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.commit(io, log);
     try std.testing.expectEqual(@as(u32, 1), state.saveCount);
@@ -223,14 +213,12 @@ test "commit saves the tree when dirty" {
 
 test "commit calls deleter when tree is empty after remove" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.commit(io, log);
 
-    try ref.flush();
     try ref.remove(io, log, "file1");
     try ref.commit(io, log);
     try std.testing.expectEqual(@as(u32, 1), state.deleteCount);
@@ -238,10 +226,14 @@ test "commit calls deleter when tree is empty after remove" {
 
 test "commit is a no-op when not dirty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
+    defer {
+        if (state.stored) |*tree| {
+            tree.deinit(std.testing.allocator);
+        }
+    }
     try ref.commit(io, log);
     try std.testing.expectEqual(@as(u32, 0), state.saveCount);
     try std.testing.expectEqual(@as(u32, 0), state.deleteCount);
@@ -249,10 +241,9 @@ test "commit is a no-op when not dirty" {
 
 test "commit clears the dirty flag" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.commit(io, log);
     // second commit should be a no-op
@@ -260,44 +251,11 @@ test "commit clears the dirty flag" {
     try std.testing.expectEqual(@as(u32, 1), state.saveCount);
 }
 
-test "flush resets loaded state so next get reloads from storage" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
-
-    _ = try ref.get(io, log);
-    try ref.flush();
-    _ = try ref.get(io, log);
-    try std.testing.expectEqual(@as(u32, 2), state.loadCount);
-}
-
-test "flush throws when dirty" {
-    const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
-    try ref.upsert(io, log, makeItem("file1"));
-    try std.testing.expectError(error.Thrown, ref.flush());
-    try std.testing.expectEqualStrings("Cannot flush a dirty MerkleRef \u{2014} call commit() first.", utils.errors.lastErrorMessage());
-}
-
-test "flush does not throw when not dirty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
-    try ref.flush();
-}
-
 test "multiple upserts accumulate items in the tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     try ref.upsert(io, log, makeItem("file2"));
     try ref.upsert(io, log, makeItem("file3"));
@@ -307,10 +265,9 @@ test "multiple upserts accumulate items in the tree" {
 
 test "get rebuilds the merkle tree when the tree is dirty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var state: RefState = .{ .stored = try makeTree(arena.allocator()) };
-    var ref = state.makeRef(arena.allocator());
+    var state: RefState = .{ .stored = try makeTree(std.testing.allocator) };
+    var ref = state.makeRef(std.testing.allocator);
+    defer ref.deinit();
     try ref.upsert(io, log, makeItem("file1"));
     const tree = (try ref.get(io, log)).?;
     try std.testing.expect(!tree.dirty);
@@ -319,11 +276,10 @@ test "get rebuilds the merkle tree when the tree is dirty" {
 
 test "remove on a loaded tree without items is a no-op that leaves the ref clean" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var state: RefState = .{ .stored = try makeTree(allocator) };
     var ref = state.makeRef(allocator);
+    defer ref.deinit();
     try ref.remove(io, log, "file1");
     try std.testing.expect((try ref.get(io, log)) != null);
     try ref.commit(io, log);

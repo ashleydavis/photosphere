@@ -55,10 +55,21 @@ pub fn configureLog(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, 
 
     // getProcessTmpDir rather than the operating system's temporary directory, so the logs land wherever the rest of this process's
     // temporary state lives. Under test that is the per-test directory, which keeps one suite's logs out of another's.
-    const logsDir = try node_utils.path.join(allocator, &.{ try node_utils.fs.getProcessTmpDir(allocator, io), "photosphere", "logs" });
+    const processTmpDir = try node_utils.fs.getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    const logsDir = try node_utils.path.join(allocator, &.{ processTmpDir, "photosphere", "logs" });
+    defer allocator.free(logsDir);
     const userArgs = process_argv.userArgs();
     const joined = try std.mem.join(allocator, " ", userArgs);
+    defer allocator.free(joined);
     const command = if (joined.len > 0) joined else "unknown";
+    const header = try headerLines(allocator, io, consoleLog, toolRunner);
+    defer {
+        for (header) |line| {
+            allocator.free(line);
+        }
+        allocator.free(header);
+    }
     const logger = try FileLog.start(allocator, io, .{
         .file_prefix = "psi",
         .title = "Photosphere CLI Log",
@@ -66,7 +77,7 @@ pub fn configureLog(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, 
         .command = command,
         .version = config.version,
         // The file log does not exist until this returns, so what finding the header writes goes to the console log.
-        .header_lines = try headerLines(allocator, io, consoleLog, toolRunner),
+        .header_lines = header,
         .verbose = options.verbose orelse false,
         .debug = options.debug orelse false,
         .tools = options.tools orelse false,
@@ -81,7 +92,7 @@ pub fn configureLog(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, 
 //
 // The termination callback: closes the file log, writing its footers. A failure to write them is reported on the console.
 //
-fn closeAtExit(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
+fn closeAtExit(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
     _ = exitCode;
     const logger: *FileLog = @ptrCast(@alignCast(context.?));
     logger.close(io) catch |err| {
@@ -93,22 +104,25 @@ fn closeAtExit(context: ?*anyopaque, io: std.Io, _: ILog, exitCode: u8) anyerror
 // The CLI's own lines of the log files' header: its build, the versions of the tools built into it and the whole command line.
 //
 fn headerLines(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner) ![]const []const u8 {
-    const imageMagick = try tools.Image.verifyImageMagick(allocator, io, log, toolRunner);
-    const ffmpeg = try tools.Video.verifyFfmpeg(allocator, io, log, toolRunner);
-    const ffprobe = try tools.Video.verifyFfprobe(allocator, io, log, toolRunner);
+    var imageMagick = try tools.Image.verifyImageMagick(allocator, io, log, toolRunner);
+    defer imageMagick.deinit(allocator);
+    var ffmpeg = try tools.Video.verifyFfmpeg(allocator, io, log, toolRunner);
+    defer ffmpeg.deinit(allocator);
+    var ffprobe = try tools.Video.verifyFfprobe(allocator, io, log, toolRunner);
+    defer ffprobe.deinit(allocator);
     return try allocator.dupe([]const u8, &.{
-        "--- Photosphere Version ---",
-        config.version,
+        try allocator.dupe(u8, "--- Photosphere Version ---"),
+        try allocator.dupe(u8, config.version),
         try std.fmt.allocPrint(allocator, "Build Commit: {s}", .{config.buildMetadata.commitHash}),
         try std.fmt.allocPrint(allocator, "Build Date: {s}", .{config.buildMetadata.buildDate}),
         try std.fmt.allocPrint(allocator, "Nightly Build: {}", .{config.buildMetadata.isNightly}),
-        "",
-        "--- Tool Versions ---",
-        if (imageMagick.available) try std.fmt.allocPrint(allocator, "ImageMagick: {s}", .{imageMagick.version orelse "undefined"}) else "ImageMagick: not found",
-        if (ffmpeg.available) try std.fmt.allocPrint(allocator, "FFmpeg: {s}", .{ffmpeg.version orelse "undefined"}) else "FFmpeg: not found",
-        if (ffprobe.available) try std.fmt.allocPrint(allocator, "FFprobe: {s}", .{ffprobe.version orelse "undefined"}) else "FFprobe: not found",
-        "",
-        "--- Command ---",
+        try allocator.dupe(u8, ""),
+        try allocator.dupe(u8, "--- Tool Versions ---"),
+        if (imageMagick.available) try std.fmt.allocPrint(allocator, "ImageMagick: {s}", .{imageMagick.version orelse "undefined"}) else try allocator.dupe(u8, "ImageMagick: not found"),
+        if (ffmpeg.available) try std.fmt.allocPrint(allocator, "FFmpeg: {s}", .{ffmpeg.version orelse "undefined"}) else try allocator.dupe(u8, "FFmpeg: not found"),
+        if (ffprobe.available) try std.fmt.allocPrint(allocator, "FFprobe: {s}", .{ffprobe.version orelse "undefined"}) else try allocator.dupe(u8, "FFprobe: not found"),
+        try allocator.dupe(u8, ""),
+        try allocator.dupe(u8, "--- Command ---"),
         try std.mem.join(allocator, " ", process_argv.getArgv()),
     });
 }

@@ -29,10 +29,8 @@ fn expectEvent(app: *TestApp, expected: []const u8) !void {
 //
 fn sendOnMain(app: *TestApp, comptime send: fn (services: HandlerServices, io: std.Io, arena: std.mem.Allocator) anyerror!void) !void {
     const Call = struct {
-        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, allocator: std.mem.Allocator) anyerror!void {
-            var arena = std.heap.ArenaAllocator.init(allocator);
-            defer arena.deinit();
-            try send(services, io, arena.allocator());
+        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, _: std.mem.Allocator) anyerror!void {
+            try send(services, io, std.testing.allocator);
         }
     };
     try app.onMainThread(@as(u8, 0), Call.run);

@@ -18,6 +18,7 @@ const test_heic = "../test/heic/tiled.heic";
 //
 fn tempFilePath(allocator: std.mem.Allocator, tmp_dir: std.testing.TmpDir, name: []const u8) ![]const u8 {
     const current_path = try std.process.currentPathAlloc(std.testing.io, allocator);
+    defer allocator.free(current_path);
     return try std.fs.path.join(allocator, &.{ current_path, ".zig-cache", "tmp", &tmp_dir.sub_path, name });
 }
 
@@ -31,9 +32,7 @@ test "isHeicContentType is true for HEIC and HEIF still pictures and nothing els
 }
 
 test "dimensionsFromProbe takes the size of a tile grid, and of the one picture when there is no grid" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // What ffprobe reports for a grid: its tiles as streams of their own size, and the grid as a stream group with the picture's size.
     const grid =
@@ -55,9 +54,7 @@ test "dimensionsFromProbe takes the size of a tile grid, and of the one picture 
 }
 
 test "dimensionsFromProbe fails loudly on a report it cannot take a size from" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.testing.expectError(error.Thrown, heic.dimensionsFromProbe(allocator, "not json"));
     try std.testing.expectError(error.Thrown, heic.dimensionsFromProbe(allocator, "{\"streams\":[]}"));
@@ -67,23 +64,19 @@ test "dimensionsFromProbe fails loudly on a report it cannot take a size from" {
 
 test "getHeicInfo reads the size of a tiled HEIC with the bundled ffprobe" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     const environment = try inherited_environment.inherit(std.testing.allocator);
     defer inherited_environment.restore(std.testing.allocator, environment);
     defer mediaTools.deinit();
 
-    const info = try heic.getHeicInfo(arena.allocator(), std.testing.io, log, mediaTools.runner(), test_heic);
+    const info = try heic.getHeicInfo(std.testing.allocator, std.testing.io, log, mediaTools.runner(), test_heic);
     try std.testing.expectEqual(@as(f64, 1000), info.dimensions.width);
     try std.testing.expectEqual(@as(f64, 700), info.dimensions.height);
 }
 
 test "decodeHeic joins and trims the tiles of a HEIC into a JPEG of the picture's size" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var mediaTools = try MediaTools.init();
     const environment = try inherited_environment.inherit(std.testing.allocator);
     defer inherited_environment.restore(std.testing.allocator, environment);
@@ -92,6 +85,7 @@ test "decodeHeic joins and trims the tiles of a HEIC into a JPEG of the picture'
     defer tmp_dir.cleanup();
 
     const outputPath = try tempFilePath(allocator, tmp_dir, "decoded.jpg");
+    defer allocator.free(outputPath);
     try heic.decodeHeic(allocator, std.testing.io, log, mediaTools.runner(), test_heic, outputPath);
 
     // The bundled ImageMagick reads the JPEG FFmpeg wrote, at the size of the whole picture, not of a tile.
@@ -105,14 +99,12 @@ test "decodeHeic joins and trims the tiles of a HEIC into a JPEG of the picture'
 
 test "getFileInfo reads a HEIC with ffprobe rather than ImageMagick" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     const environment = try inherited_environment.inherit(std.testing.allocator);
     defer inherited_environment.restore(std.testing.allocator, environment);
     defer mediaTools.deinit();
 
-    const info = (try tools.getFileInfo(arena.allocator(), std.testing.io, log, mediaTools.runner(), test_heic, "image/heic")).?;
+    const info = (try tools.getFileInfo(std.testing.allocator, std.testing.io, log, mediaTools.runner(), test_heic, "image/heic")).?;
     try std.testing.expectEqual(@as(f64, 1000), info.dimensions.width);
     try std.testing.expectEqual(@as(f64, 700), info.dimensions.height);
 }
@@ -122,9 +114,7 @@ test "getHeicInfo and decodeHeic work on a HEIC whose name holds $, a backtick a
     // and as the output. The method is to copy the tiled HEIC under such a name, read its size, and decode it to a JPEG with such a
     // name.
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var mediaTools = try MediaTools.init();
     const environment = try inherited_environment.inherit(std.testing.allocator);
     defer inherited_environment.restore(std.testing.allocator, environment);
@@ -136,6 +126,7 @@ test "getHeicInfo and decodeHeic work on a HEIC whose name holds $, a backtick a
     // `"` is a reserved character in Windows file names, so it is left out there.
     const specialName = if (builtin.os.tag == .windows) "Trip $5 `a`" else "Trip $5 `a` \"b\"";
     const heicPath = try tempFilePath(allocator, tmp_dir, specialName ++ ".heic");
+    defer allocator.free(heicPath);
     try std.Io.Dir.cwd().copyFile(test_heic, std.Io.Dir.cwd(), heicPath, std.testing.io, .{});
 
     const info = try heic.getHeicInfo(allocator, std.testing.io, log, mediaTools.runner(), heicPath);
@@ -143,6 +134,7 @@ test "getHeicInfo and decodeHeic work on a HEIC whose name holds $, a backtick a
     try std.testing.expectEqual(@as(f64, 700), info.dimensions.height);
 
     const outputPath = try tempFilePath(allocator, tmp_dir, specialName ++ ".jpg");
+    defer allocator.free(outputPath);
     try heic.decodeHeic(allocator, std.testing.io, log, mediaTools.runner(), heicPath, outputPath);
     const decoded = (try tools.getFileInfo(allocator, std.testing.io, log, mediaTools.runner(), outputPath, "image/jpeg")).?;
     try std.testing.expectEqual(@as(f64, 1000), decoded.dimensions.width);

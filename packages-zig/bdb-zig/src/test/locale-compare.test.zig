@@ -4,11 +4,11 @@ const fixtures = @import("fixtures.zig");
 const locale_compare = bdb.locale_compare;
 
 test "localeCompare matches String.prototype.localeCompare for every golden pair" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const fixture = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    const parsed = try fixtures.readJsonFixture(allocator, io, "js-values.json");
+    defer parsed.deinit();
+    const fixture = parsed.value;
     const strings = fixture.object.get("localeStrings").?.array.items;
     const matrix = fixture.object.get("localeMatrix").?.array.items;
     var mismatches: usize = 0;

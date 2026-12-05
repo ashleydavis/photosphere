@@ -60,6 +60,21 @@ pub const Collector = struct {
     }
 
     //
+    // Frees the text the completion callback copied.
+    //
+    pub fn deinit(self: *Collector) void {
+        if (self.lastErrorMessage.len > 0) {
+            self.allocator.free(self.lastErrorMessage);
+        }
+        if (self.lastErrorName.len > 0) {
+            self.allocator.free(self.lastErrorName);
+        }
+        if (self.lastOutput.len > 0) {
+            self.allocator.free(self.lastOutput);
+        }
+    }
+
+    //
     // The completion callback.
     //
     pub fn onComplete(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator, timers: Timers, _: ILog, result: types.ITaskResult) anyerror!void {
@@ -71,13 +86,22 @@ pub const Collector = struct {
         if (result.status == .Failed) {
             self.failed += 1;
             const message = result.errorMessage orelse "";
+            if (self.lastErrorMessage.len > 0) {
+                self.allocator.free(self.lastErrorMessage);
+            }
             self.lastErrorMessage = try self.allocator.dupe(u8, message);
             const name = result.@"error".?.name;
+            if (self.lastErrorName.len > 0) {
+                self.allocator.free(self.lastErrorName);
+            }
             self.lastErrorName = try self.allocator.dupe(u8, name);
         }
         else {
             if (result.outputs) |outputs| {
                 if (outputs == .string) {
+                    if (self.lastOutput.len > 0) {
+                        self.allocator.free(self.lastOutput);
+                    }
                     self.lastOutput = try self.allocator.dupe(u8, outputs.string);
                 }
             }
@@ -182,19 +206,22 @@ fn addTask(pool: *WorkerPool, log: ILog, allocator: std.mem.Allocator, @"type": 
 //
 // Returns the text of the task data.
 //
-fn echoHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
-    _ = log;
+fn echoHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
+    _ = services;
     _ = timers;
     _ = io;
     _ = context;
-    return .{ .string = try std.fmt.allocPrint(allocator, "echo {s}", .{data.string}) };
+    const echoText = try std.fmt.allocPrint(allocator, "echo {s}", .{data.string});
+    defer allocator.free(echoText);
+    const value: std.json.Value = .{ .string = echoText };
+    return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
 }
 
 //
 // Always fails.
 //
-fn failingHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
-    _ = log;
+fn failingHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
+    _ = services;
     _ = timers;
     _ = allocator;
     _ = io;
@@ -206,16 +233,19 @@ fn failingHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log:
 //
 // Sends two messages, one of type "progress".
 //
-fn messagingHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
+fn messagingHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = timers;
+    _ = context;
     _ = data;
     var progress: std.json.ObjectMap = .empty;
+    defer progress.deinit(allocator);
     try progress.put(allocator, "type", .{ .string = "progress" });
-    context.sendEvent(io, allocator, log, .{ .object = progress });
+    try services.sendEvent(io, allocator, std.json.Value{ .object = progress });
     var other: std.json.ObjectMap = .empty;
+    defer other.deinit(allocator);
     try other.put(allocator, "type", .{ .string = "other" });
-    context.sendEvent(io, allocator, log, .{ .object = other });
-    return .null;
+    try services.sendEvent(io, allocator, std.json.Value{ .object = other });
+    return null;
 }
 
 //
@@ -226,46 +256,57 @@ var blocking_queues: helpers.BlockingTaskQueues = .init();
 //
 // Blocks until released (or cancelled), telling the test thread when it starts and ends.
 //
-fn blockingHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
-    _ = log;
+fn blockingHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = timers;
+    _ = context;
     _ = data;
-    blocking_queues.runBlockingTask(io, allocator, context);
-    return .null;
+    blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "started" })) catch @panic("out of memory telling the test a task started");
+    defer blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "ended" })) catch @panic("out of memory telling the test a task ended");
+    while (!services.isCancelled(io, allocator)) {
+        if (blocking_queues.release.take(io, allocator, .{ .duration = .{ .raw = .fromMilliseconds(2), .clock = .awake } })) |message| {
+            allocator.free(message.text);
+        }
+        if (blocking_queues.release.isClosed(io)) {
+            return null;
+        }
+    }
+    return null;
 }
 
 //
 // Runs `magick -version` through the tools built into the program, made on the task's thread, and returns what it printed.
 //
-fn magickVersionHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, _: types.ITaskContext) anyerror!std.json.Value {
+fn magickVersionHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = timers;
+    _ = context;
     _ = data;
     var tools = media_tools.ThreadTools.init();
-    const result = try node_utils.in_process_tools.runTool(allocator, io, log, tools.runner(), "magick", &.{"-version"});
-    return .{ .string = result.stdout };
+    const result = try node_utils.in_process_tools.runTool(allocator, io, services.log, tools.runner(), "magick", &.{"-version"});
+    defer if (result.stdout.len > 0) allocator.free(result.stdout);
+    const value: std.json.Value = .{ .string = result.stdout };
+    return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
 }
 
 //
 // The task types the workers of the tests run.
 //
 pub const test_tasks = [_]ziggy.task_runner.TaskHandlerEntry{
-    .{ .name = "echo", .handler = ziggy.task_runner.fromQueueHandler(echoHandler) },
-    .{ .name = "fail", .handler = ziggy.task_runner.fromQueueHandler(failingHandler) },
-    .{ .name = "message", .handler = ziggy.task_runner.fromQueueHandler(messagingHandler) },
-    .{ .name = "block", .handler = ziggy.task_runner.fromQueueHandler(blockingHandler) },
-    .{ .name = "magick-version", .handler = ziggy.task_runner.fromQueueHandler(magickVersionHandler) },
+    .{ .name = "echo", .handler = echoHandler },
+    .{ .name = "fail", .handler = failingHandler },
+    .{ .name = "message", .handler = messagingHandler },
+    .{ .name = "block", .handler = blockingHandler },
+    .{ .name = "magick-version", .handler = magickVersionHandler },
 };
 
 test "runs a task on a worker and reports its outputs" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 2, 10000, "session", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
     const backend = pool.queueBackend();
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try backend.onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     const taskId = try backend.addTask(allocator, std.testing.io, log, "echo", .{ .string = "hi" }, "source", "task-1", null);
     defer allocator.free(taskId);
@@ -277,13 +318,12 @@ test "runs a task on a worker and reports its outputs" {
 
 test "generates a task ID when none is given" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, "echo", .{ .string = "x" }, "source", null, null);
     defer allocator.free(taskId);
@@ -293,13 +333,12 @@ test "generates a task ID when none is given" {
 
 test "reports a failed task with the error name and message" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     try addTask(pool, log, allocator, "fail", .null, "source", null);
     try addTask(pool, log, allocator, "no-such-type", .null, "source", null);
@@ -316,9 +355,7 @@ test "reports a failed task with the error name and message" {
 // stdout.
 //
 test "a failed task's error is logged when verbose logging is on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = true,
         .debug = false,
@@ -326,7 +363,9 @@ test "a failed task's error is logged when verbose logging is on" {
     });
     defer memory.deinit();
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
@@ -337,6 +376,7 @@ test "a failed task's error is logged when verbose logging is on" {
     // The CLI's pool writes the line from the completion callback initContext registers.
     _ = try pool.queueBackend().onTaskComplete(pool_allocator, .{ .context = null, .function = cli.init_cmd.writeFailedTaskLine });
     var collector = Collector.init(allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(pool_allocator, .{ .context = &collector, .function = Collector.onComplete });
     try addTask(pool, memory.log, pool_allocator, "fail", .null, "source", null);
     try collector.waitForCompleted(memory.log, pool, pool_allocator, timer_list.interface(), 1);
@@ -347,13 +387,12 @@ test "a failed task's error is logged when verbose logging is on" {
 
 test "forwards task messages to the message callbacks" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     _ = try pool.queueBackend().onTaskEvent(allocator, "progress", .{ .context = &collector, .function = Collector.onTypedMessage });
     const unsubscribe = try pool.queueBackend().onAnyTaskEvent(allocator, .{ .context = &collector, .function = Collector.onAnyMessage });
@@ -371,15 +410,14 @@ test "forwards task messages to the message callbacks" {
 
 test "creates workers lazily up to maxWorkers" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     blocking_queues.reset();
     var blocking: helpers.BlockingTaskCount = .{};
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 2, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     var index: usize = 0;
     while (index < 4) {
@@ -403,9 +441,7 @@ test "creates workers lazily up to maxWorkers" {
 
 test "cancelTasks drops pending tasks and signals running tasks" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     blocking_queues.reset();
     var blocking: helpers.BlockingTaskCount = .{};
     const pool_allocator = std.testing.allocator;
@@ -413,6 +449,7 @@ test "cancelTasks drops pending tasks and signals running tasks" {
     const pool = try createPool(pool_allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, pool_allocator, timer_list.interface(), log);
     var collector = Collector.init(allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(pool_allocator, .{ .context = &collector, .function = Collector.onComplete });
     _ = try pool.queueBackend().onTaskAdded(pool_allocator, "db", .{ .context = &collector, .function = Collector.onAdded });
     _ = try pool.queueBackend().onTasksCancelled(pool_allocator, "db", .{ .context = &collector, .function = Collector.onCancelled });
@@ -437,30 +474,28 @@ test "cancelTasks drops pending tasks and signals running tasks" {
 
 test "shutdown terminates the workers" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     // The CLI stops its workers as the process ends, which frees nothing, so the pool is made with the arena.
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 2, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     try addTask(pool, log, allocator, "echo", .{ .string = "x" }, "source", null);
     try collector.waitForCompleted(log, pool, allocator, timer_list.interface(), 1);
-    pool.stopWorkers(std.testing.io);
+    pool.stopWorkers(std.testing.io, allocator);
     try std.testing.expectEqual(@as(usize, 0), pool.workers.items.len);
 }
 
 test "a task on a worker runs the tools built into the program, made on its own thread" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = TimerList.init();
     const pool = try createPool(allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     try addTask(pool, log, allocator, "magick-version", .null, "source", null);
     try collector.waitForCompleted(log, pool, allocator, timer_list.interface(), 1);
@@ -468,7 +503,9 @@ test "a task on a worker runs the tools built into the program, made on its own 
     try std.testing.expectEqual(@as(usize, 0), collector.failed);
 
     // What the task printed is the version of the ImageMagick built into the program, read here from the library itself.
-    const builtInVersion = (try media_tools.ImageMagick.runMagick(std.testing.io, log, arena.allocator(), &.{"-version"})).output;
+    const builtInRun = try media_tools.ImageMagick.runMagick(std.testing.io, log, std.testing.allocator, &.{"-version"});
+    defer std.testing.allocator.free(builtInRun.output);
+    const builtInVersion = builtInRun.output;
     try std.testing.expect(std.mem.indexOf(u8, builtInVersion, "Version: ImageMagick ") != null);
     try std.testing.expectEqualStrings(builtInVersion, collector.lastOutput);
 }

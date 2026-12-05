@@ -74,5 +74,6 @@ pub fn toNetworkConnectionType(reported: []const u8) NetworkConnectionType {
 //
 pub fn readNetworkConnectionType(io: std.Io, allocator: std.mem.Allocator, host: INetworkStatusHost) !NetworkConnectionType {
     const reported = try host.networkConnectionType(io, allocator);
+    defer allocator.free(reported);
     return toNetworkConnectionType(reported);
 }

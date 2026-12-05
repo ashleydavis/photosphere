@@ -21,52 +21,57 @@ const IStoredAutoImportSettings = struct {
 
 //
 // Settings with automatic import switched on (or off) and the sources the JSON text gives, as they would be stored.
-// (Zig: the settings are the JSON they were stored as.)
+// (Zig: the settings are the JSON they were stored as.) The caller deinits the parse when it is done with the value.
 //
-fn settingsWith(allocator: std.mem.Allocator, enabled: bool, sourcesJson: []const u8) !std.json.Value {
+fn settingsWith(allocator: std.mem.Allocator, enabled: bool, sourcesJson: []const u8) !std.json.Parsed(std.json.Value) {
     const settings: IStoredAutoImportSettings = .{
         .enabled = enabled,
         .sources = .{
             .text = sourcesJson,
         },
     };
-    const text = try json.stringify(allocator, settings);
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    const text = try std.json.Stringify.valueAlloc(allocator, settings, .{ .emit_null_optional_fields = false });
+    defer allocator.free(text);
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 test "planAutoImport does not run when nothing has been stored" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqual(false, (try planAutoImport(arena.allocator(), null, null, &WHOLE_LIBRARY_SOURCES)).shouldRun);
+    const allocator = std.testing.allocator;
+    const plan = try planAutoImport(allocator, null, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
+    try std.testing.expectEqual(false, plan.shouldRun);
 }
 
 test "planAutoImport does not run when automatic import is switched off" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqual(false, (try planAutoImport(allocator, try settingsWith(allocator, false, "[]"), null, &WHOLE_LIBRARY_SOURCES)).shouldRun);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, false, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
+    try std.testing.expectEqual(false, plan.shouldRun);
 }
 
 test "planAutoImport runs when automatic import is switched on" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqual(true, (try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), null, &WHOLE_LIBRARY_SOURCES)).shouldRun);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
+    try std.testing.expectEqual(true, plan.shouldRun);
 }
 
 test "planAutoImport watches the whole library when no albums are chosen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), null, &WHOLE_LIBRARY_SOURCES);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqualDeep(@as([]const auto_import.IAutoImportSource, &WHOLE_LIBRARY_SOURCES), plan.settings.sources);
 }
 
 test "planAutoImport watches the given default sources when none are chosen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const folder_default = [_]auto_import.IAutoImportSource{
         .{
             .folder = .{
@@ -75,58 +80,65 @@ test "planAutoImport watches the given default sources when none are chosen" {
             },
         },
     };
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), null, &folder_default);
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &folder_default);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqualDeep(@as([]const auto_import.IAutoImportSource, &folder_default), plan.settings.sources);
 }
 
 test "planAutoImport watches the chosen albums when there are some" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[{\"type\":\"device-album\",\"albumId\":\"camera\"}]"), null, &WHOLE_LIBRARY_SOURCES);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[{\"type\":\"device-album\",\"albumId\":\"camera\"}]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqual(@as(usize, 1), plan.settings.sources.len);
     try std.testing.expectEqualStrings("camera", plan.settings.sources[0].@"device-album".albumId);
 }
 
 test "planAutoImport drops a malformed stored source rather than failing to start" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const stored = try settingsWith(allocator, true, "[{\"type\":\"device-album\"},{\"type\":\"device-album\",\"albumId\":\"camera\"}]");
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[{\"type\":\"device-album\"},{\"type\":\"device-album\",\"albumId\":\"camera\"}]");
+    defer settings.deinit();
 
-    const plan = try planAutoImport(allocator, stored, null, &WHOLE_LIBRARY_SOURCES);
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqual(@as(usize, 1), plan.settings.sources.len);
     try std.testing.expectEqualStrings("camera", plan.settings.sources[0].@"device-album".albumId);
 }
 
 test "planAutoImport chooses the default database location when none has been chosen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), null, &WHOLE_LIBRARY_SOURCES);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, null, &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqual(true, plan.isNewDefault);
     try std.testing.expectEqualStrings(DEFAULT_DATABASE_FOLDER_NAME, plan.databasePath);
 }
 
 test "planAutoImport uses the chosen default database when there is one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), "my-photos", &WHOLE_LIBRARY_SOURCES);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, "my-photos", &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqual(false, plan.isNewDefault);
     try std.testing.expectEqualStrings("my-photos", plan.databasePath);
 }
 
 test "planAutoImport an empty stored default counts as none chosen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const plan = try planAutoImport(allocator, try settingsWith(allocator, true, "[]"), "", &WHOLE_LIBRARY_SOURCES);
+    const allocator = std.testing.allocator;
+    var settings = try settingsWith(allocator, true, "[]");
+    defer settings.deinit();
+    const plan = try planAutoImport(allocator, settings.value, "", &WHOLE_LIBRARY_SOURCES);
+    defer allocator.free(plan.settings.sources);
 
     try std.testing.expectEqual(true, plan.isNewDefault);
     try std.testing.expectEqualStrings(DEFAULT_DATABASE_FOLDER_NAME, plan.databasePath);

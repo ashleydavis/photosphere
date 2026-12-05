@@ -92,7 +92,15 @@ const CoreFixture = struct {
     //
     fn deinit(fixture: *CoreFixture, log: ILog) void {
         const io = fixture.virtual_time.io();
-        fixture.core.deinit(std.testing.allocator);
+        const allocator = std.testing.allocator;
+        var cachedStorages = fixture.core.storageCache.iterator();
+        while (cachedStorages.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            var cachedStorage = entry.value_ptr.*;
+            cachedStorage.deinit(allocator);
+        }
+        fixture.core.storageCache.deinit(allocator);
+        fixture.core.deinit(allocator);
         fixture.database.deinit(io, log);
         fixture.virtual_time.deinit();
     }
@@ -113,31 +121,28 @@ const CoreFixture = struct {
     fn served(fixture: *CoreFixture, log: ILog, allocator: std.mem.Allocator, assetId: []const u8, assetType: []const u8, databasePath: []const u8) ![]u8 {
         const io = fixture.virtual_time.io();
         const stream = try fixture.core.assetServerCore().serveAsset(allocator, allocator, io, log, assetId, assetType, databasePath);
-        defer stream.destroy(io);
+        defer stream.destroy(allocator, io);
         return stream.reader().allocRemaining(allocator, .unlimited);
     }
 };
 
 test "serveAsset streams the asset bytes for the given id/type/db" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-serve");
     defer fixture.deinit(log);
     try fixture.putAsset(log, allocator, "asset-1", "thumb");
 
     const bytes = try fixture.served(log, allocator, "asset-1", "thumb", fixture.database.dir);
+    defer allocator.free(bytes);
 
     try std.testing.expectEqualStrings("abcd", bytes);
 }
 
 test "serveAsset serves each asset type from the same storage" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-types");
     defer fixture.deinit(log);
@@ -147,6 +152,7 @@ test "serveAsset serves each asset type from the same storage" {
 
     for ([_][]const u8{ "thumb", "display", "asset" }) |assetType| {
         const bytes = try fixture.served(log, allocator, "asset-1", assetType, fixture.database.dir);
+        defer allocator.free(bytes);
         try std.testing.expectEqualStrings("abcd", bytes);
     }
     try std.testing.expectEqual(@as(u32, 1), fixture.core.storageCache.count());
@@ -154,19 +160,19 @@ test "serveAsset serves each asset type from the same storage" {
 
 test "serveAsset caches storage per database path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-cache");
     defer fixture.deinit(log);
     try fixture.putAsset(log, allocator, "asset-1", "thumb");
     try fixture.putAsset(log, allocator, "asset-2", "thumb");
 
-    _ = try fixture.served(log, allocator, "asset-1", "thumb", fixture.database.dir);
-    const first = fixture.core.storageCache.get(fixture.database.dir).?;
-    _ = try fixture.served(log, allocator, "asset-2", "thumb", fixture.database.dir);
-    const second = fixture.core.storageCache.get(fixture.database.dir).?;
+    const firstBytes = try fixture.served(log, allocator, "asset-1", "thumb", fixture.database.dir);
+    allocator.free(firstBytes);
+    const first = fixture.core.storageCache.get(fixture.database.dir).?.storage;
+    const secondBytes = try fixture.served(log, allocator, "asset-2", "thumb", fixture.database.dir);
+    allocator.free(secondBytes);
+    const second = fixture.core.storageCache.get(fixture.database.dir).?.storage;
 
     // Storage is only created once for the same database path.
     try std.testing.expectEqual(@as(u32, 1), fixture.core.storageCache.count());
@@ -175,9 +181,7 @@ test "serveAsset caches storage per database path" {
 
 test "serveAsset creates separate storage for different database paths" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-paths-one");
     defer fixture.deinit(log);
@@ -189,7 +193,9 @@ test "serveAsset creates separate storage for different database paths" {
     try media_file_database.writeAssetStream(allocator, fixture.virtual_time.io(), log, other.database.assetStorage, other.rawStorage, "putter", "asset-1", "thumb", "image/jpeg", &stream, 4);
 
     const one = try fixture.served(log, allocator, "asset-1", "thumb", fixture.database.dir);
+    defer allocator.free(one);
     const two = try fixture.served(log, allocator, "asset-1", "thumb", other.dir);
+    defer allocator.free(two);
 
     try std.testing.expectEqual(@as(u32, 2), fixture.core.storageCache.count());
     try std.testing.expectEqualStrings("abcd", one);
@@ -198,9 +204,7 @@ test "serveAsset creates separate storage for different database paths" {
 
 test "serveAsset propagates a missing-asset error" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-missing");
     defer fixture.deinit(log);
@@ -243,6 +247,8 @@ const LockSpyStream = struct {
         const lock = self.rawStorage.checkWriteLock(self.allocator, self.io, ".db/write.lock") catch return error.ReadFailed;
         if (lock) |held| {
             self.ownerSeen = self.allocator.dupe(u8, held.owner) catch return error.ReadFailed;
+            var heldLock = held;
+            heldLock.deinit(self.allocator);
         }
         try writer.writeAll("abcd");
         return 4;
@@ -272,19 +278,23 @@ const LockSpyStream = struct {
 
 test "writeAsset writes the stream via writeAssetStream with the session id" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-write");
     defer fixture.deinit(log);
     const io = fixture.virtual_time.io();
     var spy = LockSpyStream.init(fixture.database.rawStorage, io, allocator);
+    defer if (spy.ownerSeen) |ownerSeen| {
+        allocator.free(ownerSeen);
+    };
 
     try fixture.core.assetServerCore().writeAsset(allocator, io, log, "asset-1", "display", fixture.database.dir, "image/jpeg", &spy.interface, 4);
 
     // The bytes are in the database at the asset's path, and the core held the write lock under its session id while it wrote.
-    const written = try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ fixture.database.dir, "display", "asset-1" }));
+    const writtenPath = try std.fs.path.join(allocator, &.{ fixture.database.dir, "display", "asset-1" });
+    defer allocator.free(writtenPath);
+    const written = try test_files.readFile(allocator, io, writtenPath);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings("abcd", written);
     try std.testing.expectEqualStrings(SESSION_ID, spy.ownerSeen.?);
     try std.testing.expect((try fixture.database.rawStorage.checkWriteLock(allocator, io, ".db/write.lock")) == null);
@@ -292,9 +302,7 @@ test "writeAsset writes the stream via writeAssetStream with the session id" {
 
 test "applyDatabaseOps delegates to the apply-database-ops library with context identity" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var fixture: CoreFixture = undefined;
     try fixture.init(log, allocator, "core-apply");
     defer fixture.deinit(log);
@@ -305,6 +313,7 @@ test "applyDatabaseOps delegates to the apply-database-ops library with context 
             .origFileName = "x.jpg",
         },
     });
+    defer allocator.free(setOpText);
     const opText = try utils.json.stringify(allocator, IOpJson{
         .databaseId = fixture.database.dir,
         .collectionName = "metadata",
@@ -313,13 +322,19 @@ test "applyDatabaseOps delegates to the apply-database-ops library with context 
             .text = setOpText,
         },
     });
-    const op = try api.database_op.databaseOpFromJson(try std.json.parseFromSliceLeaky(std.json.Value, allocator, opText, .{}));
+    defer allocator.free(opText);
+    const opParsed = try std.json.parseFromSlice(std.json.Value, allocator, opText, .{});
+    defer opParsed.deinit();
+    const op = try api.database_op.databaseOpFromJson(opParsed.value);
 
     try fixture.core.assetServerCore().applyDatabaseOps(allocator, io, log, &.{op});
 
     const reopened = try node_api.open_storage.openStorage(allocator, io, log, "", fixture.database.dir, null, null, null);
-    const database = try media_file_database.createMediaFileDatabase(allocator, reopened.storage, fixture.database.uuidGenerator.uuidGenerator(), fixture.database.timestampProvider.timestampProvider());
-    const loaded = (try database.metadataCollection.getOne(io, log, "a1b2c3d4-e5f6-7890-abcd-ef1234567890")).?;
+    defer reopened.deinit(allocator);
+    var database = try media_file_database.createMediaFileDatabase(allocator, reopened.storage, fixture.database.uuidGenerator.uuidGenerator(), fixture.database.timestampProvider.timestampProvider());
+    defer database.deinit();
+    var loaded = (try database.metadataCollection.getOne(io, log, "a1b2c3d4-e5f6-7890-abcd-ef1234567890")).?;
+    defer loaded.deinitFields(allocator);
     try std.testing.expectEqualStrings("x.jpg", loaded.get("origFileName").?.string);
     try std.testing.expect((try fixture.database.rawStorage.checkWriteLock(allocator, io, ".db/write.lock")) == null);
 }

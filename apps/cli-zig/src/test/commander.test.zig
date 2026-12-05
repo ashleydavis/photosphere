@@ -50,6 +50,12 @@ const IRecorder = struct {
     // The recorded events, each one a JSON object.
     events: std.ArrayList([]const u8) = .empty,
 
+    // The parser contexts the fixture's options point at, freed when the recorder is freed.
+    parserContexts: std.ArrayList(*IParserContext) = .empty,
+
+    // The values the recording option parser built, freed when the recorder is freed.
+    parsedValues: std.ArrayList([]const u8) = .empty,
+
     //
     // The output configuration that writes to the captures.
     //
@@ -62,6 +68,26 @@ const IRecorder = struct {
             .getOutHasColors = reportColors,
             .getErrHasColors = reportColors,
         };
+    }
+
+    //
+    // Frees the captures and the recorded events.
+    //
+    fn deinit(self: *IRecorder) void {
+        self.stdout.deinit();
+        self.stderr.deinit();
+        for (self.events.items) |event| {
+            self.allocator.free(event);
+        }
+        self.events.deinit(self.allocator);
+        for (self.parserContexts.items) |context| {
+            self.allocator.destroy(context);
+        }
+        self.parserContexts.deinit(self.allocator);
+        for (self.parsedValues.items) |parsedValue| {
+            self.allocator.free(parsedValue);
+        }
+        self.parsedValues.deinit(self.allocator);
     }
 };
 
@@ -132,7 +158,7 @@ fn recordHook(recorder: *IRecorder, thisCommand: *Command, actionCommand: *Comma
     try stringify.objectField("opts");
     try writeOptionValues(&stringify, thisCommand.opts());
     try stringify.endObject();
-    try recorder.events.append(recorder.allocator, json.written());
+    try recorder.events.append(recorder.allocator, try json.toOwnedSlice());
 }
 
 //
@@ -159,7 +185,7 @@ fn recordAction(recorder: *IRecorder, args: []const ArgumentValue, options: *con
     try stringify.objectField("opts");
     try writeOptionValues(&stringify, options);
     try stringify.endObject();
-    try recorder.events.append(recorder.allocator, json.written());
+    try recorder.events.append(recorder.allocator, try json.toOwnedSlice());
 }
 
 //
@@ -179,9 +205,11 @@ fn recordParser(context: *IParserContext, value: ?[]const u8, previous: ?OptionV
     try stringify.objectField("previous");
     try writeOptionValue(&stringify, previous);
     try stringify.endObject();
-    try recorder.events.append(recorder.allocator, json.written());
+    try recorder.events.append(recorder.allocator, try json.toOwnedSlice());
+    const parsedValue = try std.mem.concat(recorder.allocator, u8, &.{ "parsed:", value orelse "undefined" });
+    try recorder.parsedValues.append(recorder.allocator, parsedValue);
     return .{
-        .string = try std.mem.concat(recorder.allocator, u8, &.{ "parsed:", value orelse "undefined" }),
+        .string = parsedValue,
     };
 }
 
@@ -243,6 +271,7 @@ fn buildCommand(allocator: std.mem.Allocator, command: *Command, definition: std
             const mandatory = optionDefinition.object.get("mandatory") != null;
             if (optionDefinition.object.get("parser")) |parser| {
                 const context = try allocator.create(IParserContext);
+                try recorder.parserContexts.append(allocator, context);
                 context.* = .{
                     .recorder = recorder,
                     .flags = flags,
@@ -340,16 +369,15 @@ fn describeResult(allocator: std.mem.Allocator, program: *Command, outcome: anye
         }
     }
     try stringify.endObject();
-    return json.written();
+    return json.toOwnedSlice();
 }
 
 test "programs parse and render help exactly like commander.js" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const fixture = try helpers.loadFixture(allocator, "commander/programs.json");
+    defer fixture.deinit();
     var caseCount: usize = 0;
-    for (fixture.array.items) |programFixture| {
+    for (fixture.value.array.items) |programFixture| {
         const definition = programFixture.object.get("program").?.object;
         testHelpWidth = switch (programFixture.object.get("helpWidth").?) {
             .integer => |width| @intCast(width),
@@ -358,22 +386,30 @@ test "programs parse and render help exactly like commander.js" {
         testColors = helpers.boolField(programFixture, "colors");
         for (programFixture.object.get("cases").?.array.items) |testCase| {
             const argv = try helpers.stringArray(allocator, testCase.object.get("argv").?);
+            defer allocator.free(argv);
             errdefer std.debug.print("program: {s}\nargv: {f}\n", .{ helpers.stringField(programFixture, "title"), std.json.fmt(argv, .{}) });
 
             var recorder = createRecorder(allocator);
+            defer recorder.deinit();
             const program = Command.init(allocator, helpers.stringField(programFixture.object.get("program").?, "name"));
+            defer program.deinit();
             _ = program.configureOutput(recorder.output());
             try buildCommand(allocator, program, definition, &recorder);
 
             const outcome = program.parse(argv);
             const result = try describeResult(allocator, program, outcome);
-            try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(allocator, testCase.object.get("result").?, .{}), result);
+            defer allocator.free(result);
+            const expectedResult = try std.json.Stringify.valueAlloc(allocator, testCase.object.get("result").?, .{});
+            defer allocator.free(expectedResult);
+            try std.testing.expectEqualStrings(expectedResult, result);
             try std.testing.expectEqualStrings(helpers.stringField(testCase, "stdout"), recorder.stdout.written());
             try std.testing.expectEqualStrings(helpers.stringField(testCase, "stderr"), recorder.stderr.written());
             const expectedEvents = testCase.object.get("events").?.array.items;
             try std.testing.expectEqual(expectedEvents.len, recorder.events.items.len);
             for (expectedEvents, recorder.events.items) |expectedEvent, recordedEvent| {
-                try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(allocator, expectedEvent, .{}), recordedEvent);
+                const expectedJson = try std.json.Stringify.valueAlloc(allocator, expectedEvent, .{});
+                defer allocator.free(expectedJson);
+                try std.testing.expectEqualStrings(expectedJson, recordedEvent);
             }
             caseCount += 1;
         }
@@ -433,47 +469,73 @@ test "Option parses its flags" {
 }
 
 test "Option.is and attributeName" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const destKey = Option.init("--dk, --dest-key <keyfile>", "");
     try std.testing.expect(destKey.is("--dk"));
     try std.testing.expect(destKey.is("--dest-key"));
     try std.testing.expect(!destKey.is("--dest"));
-    try std.testing.expectEqualStrings("destKey", try destKey.attributeName(allocator));
-    try std.testing.expectEqualStrings("generateKey", try Option.init("-g, --generate-key", "").attributeName(allocator));
-    try std.testing.expectEqualStrings("browser", try Option.init("--no-browser", "").attributeName(allocator));
-    try std.testing.expectEqualStrings("q", try Option.init("-q", "").attributeName(allocator));
+    const destKeyName = try destKey.attributeName(allocator);
+    defer allocator.free(destKeyName);
+    try std.testing.expectEqualStrings("destKey", destKeyName);
+    const generateKeyName = try Option.init("-g, --generate-key", "").attributeName(allocator);
+    defer allocator.free(generateKeyName);
+    try std.testing.expectEqualStrings("generateKey", generateKeyName);
+    const browserName = try Option.init("--no-browser", "").attributeName(allocator);
+    defer allocator.free(browserName);
+    try std.testing.expectEqualStrings("browser", browserName);
+    const shortName = try Option.init("-q", "").attributeName(allocator);
+    defer allocator.free(shortName);
+    try std.testing.expectEqualStrings("q", shortName);
     try std.testing.expect(!Option.init("-q", "").is("--q"));
 }
 
 test "camelcase joins dashed words" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("pageSize", try commander.camelcase(allocator, "page-size"));
-    try std.testing.expectEqualStrings("s3Cred", try commander.camelcase(allocator, "s3-cred"));
-    try std.testing.expectEqualStrings("plain", try commander.camelcase(allocator, "plain"));
+    const allocator = std.testing.allocator;
+    const pageSize = try commander.camelcase(allocator, "page-size");
+    defer allocator.free(pageSize);
+    try std.testing.expectEqualStrings("pageSize", pageSize);
+    const s3Cred = try commander.camelcase(allocator, "s3-cred");
+    defer allocator.free(s3Cred);
+    try std.testing.expectEqualStrings("s3Cred", s3Cred);
+    const plain = try commander.camelcase(allocator, "plain");
+    defer allocator.free(plain);
+    try std.testing.expectEqualStrings("plain", plain);
+}
+
+//
+// Runs humanReadableArgName, frees the text and compares it with the expected text.
+//
+fn expectArgName(allocator: std.mem.Allocator, expected: []const u8, argument: Argument) !void {
+    const text = try commander.humanReadableArgName(allocator, argument);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
+}
+
+//
+// Runs suggestSimilar, frees the text and compares it with the expected text.
+//
+fn expectSuggestion(allocator: std.mem.Allocator, expected: []const u8, word: []const u8, candidates: []const []const u8) !void {
+    const text = try commander.suggestSimilar(allocator, word, candidates);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
 }
 
 test "Argument parses required, optional and variadic declarations" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const files = Argument.init("<files...>", "The files.");
     try std.testing.expect(files.required);
     try std.testing.expect(files.variadic);
     try std.testing.expectEqualStrings("files", files.name());
-    try std.testing.expectEqualStrings("<files...>", try commander.humanReadableArgName(allocator, files));
+    try expectArgName(allocator, "<files...>", files);
 
     const command = Argument.init("[command]", "");
     try std.testing.expect(!command.required);
     try std.testing.expect(!command.variadic);
-    try std.testing.expectEqualStrings("[command]", try commander.humanReadableArgName(allocator, command));
+    try expectArgName(allocator, "[command]", command);
 
     const optionalList = Argument.init("[rest...]", "");
-    try std.testing.expectEqualStrings("[rest...]", try commander.humanReadableArgName(allocator, optionalList));
+    try expectArgName(allocator, "[rest...]", optionalList);
 
     const bare = Argument.init("file", "");
     try std.testing.expect(bare.required);
@@ -486,9 +548,7 @@ test "Argument parses required, optional and variadic declarations" {
 }
 
 test "editDistance counts transpositions as one edit and counts UTF-16 units" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectEqual(@as(usize, 0), try commander.editDistance(allocator, "full", "full"));
     try std.testing.expectEqual(@as(usize, 1), try commander.editDistance(allocator, "flul", "full"));
     try std.testing.expectEqual(@as(usize, 1), try commander.editDistance(allocator, "ful", "full"));
@@ -499,21 +559,17 @@ test "editDistance counts transpositions as one edit and counts UTF-16 units" {
 }
 
 test "suggestSimilar suggests the closest candidates" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("\n(Did you mean --full?)", try commander.suggestSimilar(allocator, "--flul", &.{ "--full", "--force", "--help" }));
-    try std.testing.expectEqualStrings("\n(Did you mean one of --dest, --test?)", try commander.suggestSimilar(allocator, "--fest", &.{ "--test", "--dest", "--dest" }));
-    try std.testing.expectEqualStrings("", try commander.suggestSimilar(allocator, "--zzzzzz", &.{ "--full", "--force" }));
-    try std.testing.expectEqualStrings("", try commander.suggestSimilar(allocator, "--x", &.{}));
-    try std.testing.expectEqualStrings("\n(Did you mean replicate?)", try commander.suggestSimilar(allocator, "replicat", &.{ "replicate", "rep", "a" }));
-    try std.testing.expectEqualStrings("", try commander.suggestSimilar(allocator, "--a", &.{ "--b", "-c" }));
+    const allocator = std.testing.allocator;
+    try expectSuggestion(allocator, "\n(Did you mean --full?)", "--flul", &.{ "--full", "--force", "--help" });
+    try expectSuggestion(allocator, "\n(Did you mean one of --dest, --test?)", "--fest", &.{ "--test", "--dest", "--dest" });
+    try expectSuggestion(allocator, "", "--zzzzzz", &.{ "--full", "--force" });
+    try expectSuggestion(allocator, "", "--x", &.{});
+    try expectSuggestion(allocator, "\n(Did you mean replicate?)", "replicat", &.{ "replicate", "rep", "a" });
+    try expectSuggestion(allocator, "", "--a", &.{ "--b", "-c" });
 }
 
 test "displayWidth, jsLength and stripColor measure in UTF-16 code units" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expectEqual(@as(usize, 4), commander.displayWidth("\x1b[1mBold\x1b[22m"));
     try std.testing.expectEqual(@as(usize, 4), commander.displayWidth("\x1b[1;31mBold"));
     try std.testing.expectEqual(@as(usize, 4), commander.displayWidth("\x1b[xy"));
@@ -521,9 +577,15 @@ test "displayWidth, jsLength and stripColor measure in UTF-16 code units" {
     try std.testing.expectEqual(@as(usize, 3), commander.jsLength("a\u{2192}b"));
     try std.testing.expectEqual(@as(usize, 2), commander.jsLength("\u{1F4F7}"));
     try std.testing.expectEqual(@as(usize, 2), commander.jsLength("\xff\xc3"));
-    try std.testing.expectEqualStrings("Bold text", try commander.stripColor(allocator, "\x1b[1mBold\x1b[22m text"));
-    try std.testing.expectEqualStrings("plain", try commander.stripColor(allocator, "plain"));
-    try std.testing.expectEqualStrings("\x1b[x", try commander.stripColor(allocator, "\x1b[x"));
+    const stripped = try commander.stripColor(allocator, "\x1b[1mBold\x1b[22m text");
+    defer allocator.free(stripped);
+    try std.testing.expectEqualStrings("Bold text", stripped);
+    const plain = try commander.stripColor(allocator, "plain");
+    defer allocator.free(plain);
+    try std.testing.expectEqualStrings("plain", plain);
+    const unmatched = try commander.stripColor(allocator, "\x1b[x");
+    defer allocator.free(unmatched);
+    try std.testing.expectEqualStrings("\x1b[x", unmatched);
 }
 
 test "isJsWhitespace matches the regular expression class \\s" {
@@ -537,57 +599,66 @@ test "isJsWhitespace matches the regular expression class \\s" {
 }
 
 test "stringifyOptionValue writes JSON like JSON.stringify" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("false", try commander.stringifyOptionValue(allocator, .{ .boolean = false }));
-    try std.testing.expectEqualStrings("true", try commander.stringifyOptionValue(allocator, .{ .boolean = true }));
-    try std.testing.expectEqualStrings("\"say \\\"hi\\\"\"", try commander.stringifyOptionValue(allocator, .{ .string = "say \"hi\"" }));
+    const allocator = std.testing.allocator;
+    const falseText = try commander.stringifyOptionValue(allocator, .{ .boolean = false });
+    defer allocator.free(falseText);
+    try std.testing.expectEqualStrings("false", falseText);
+    const trueText = try commander.stringifyOptionValue(allocator, .{ .boolean = true });
+    defer allocator.free(trueText);
+    try std.testing.expectEqualStrings("true", trueText);
+    const stringText = try commander.stringifyOptionValue(allocator, .{ .string = "say \"hi\"" });
+    defer allocator.free(stringText);
+    try std.testing.expectEqualStrings("\"say \\\"hi\\\"\"", stringText);
 }
 
 test "useColor follows NO_COLOR, FORCE_COLOR and CLICOLOR_FORCE" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expect(commander.useColor(null) == null);
 
     var empty = std.process.Environ.Map.init(allocator);
+    defer empty.deinit();
     try std.testing.expect(commander.useColor(&empty) == null);
 
     var noColor = std.process.Environ.Map.init(allocator);
+    defer noColor.deinit();
     try noColor.put("NO_COLOR", "1");
     try std.testing.expectEqual(@as(?bool, false), commander.useColor(&noColor));
 
     var emptyNoColor = std.process.Environ.Map.init(allocator);
+    defer emptyNoColor.deinit();
     try emptyNoColor.put("NO_COLOR", "");
     try std.testing.expect(commander.useColor(&emptyNoColor) == null);
 
     var forceOff = std.process.Environ.Map.init(allocator);
+    defer forceOff.deinit();
     try forceOff.put("FORCE_COLOR", "0");
     try std.testing.expectEqual(@as(?bool, false), commander.useColor(&forceOff));
 
     var forceFalse = std.process.Environ.Map.init(allocator);
+    defer forceFalse.deinit();
     try forceFalse.put("FORCE_COLOR", "false");
     try std.testing.expectEqual(@as(?bool, false), commander.useColor(&forceFalse));
 
     var forceOn = std.process.Environ.Map.init(allocator);
+    defer forceOn.deinit();
     try forceOn.put("FORCE_COLOR", "1");
     try std.testing.expectEqual(@as(?bool, true), commander.useColor(&forceOn));
 
     var forceEmpty = std.process.Environ.Map.init(allocator);
+    defer forceEmpty.deinit();
     try forceEmpty.put("FORCE_COLOR", "");
     try std.testing.expect(commander.useColor(&forceEmpty) == null);
 
     var cliColorForce = std.process.Environ.Map.init(allocator);
+    defer cliColorForce.deinit();
     try cliColorForce.put("CLICOLOR_FORCE", "");
     try std.testing.expectEqual(@as(?bool, true), commander.useColor(&cliColorForce));
 }
 
 test "the getters return what the builders set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const program = Command.init(allocator, "");
+    defer program.deinit();
     try std.testing.expectEqualStrings("", program.getName());
     try std.testing.expect(program.getAlias() == null);
     const list = program
@@ -606,17 +677,17 @@ test "the getters return what the builders set" {
 
     // A parse gives the program its default name when it has none.
     const unnamed = Command.init(allocator, "");
+    defer unnamed.deinit();
     try unnamed.parse(&.{});
     try std.testing.expectEqualStrings("program", unnamed.getName());
 }
 
 test "option values can be set and read" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const program = Command.init(allocator, "tool")
         .option("--db <path>", "The database.", .{ .string = "x" })
         .option("--no-color", "No color.", null);
+    defer program.deinit();
     try std.testing.expectEqualStrings("x", program.getOptionValue("db").?.string);
     try std.testing.expect(program.getOptionValue("color").?.boolean);
     try program.setOptionValue("db", .{ .string = "y" });
@@ -627,13 +698,13 @@ test "option values can be set and read" {
 }
 
 test "parseOptions separates operands and unknown arguments" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const program = Command.init(allocator, "tool")
         .option("--db <path>", "", null)
         .option("-y, --yes", "", null);
+    defer program.deinit();
     const parsed = try program.parseOptions(&.{ "first", "--db", "x", "--unknown", "after", "-y", "--", "last" });
+    defer parsed.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), parsed.operands.len);
     try std.testing.expectEqualStrings("first", parsed.operands[0]);
     try std.testing.expectEqual(@as(usize, 4), parsed.unknown.len);
@@ -646,13 +717,13 @@ test "parseOptions separates operands and unknown arguments" {
 }
 
 test "an option without a parser, value or flag kind is set to the empty string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const program = Command.init(allocator, "tool");
+    defer program.deinit();
     const context: u8 = 0;
     _ = program.optionWithArgParser("--value <text>", "", &context, undefinedParser);
-    _ = try program.parseOptions(&.{ "--value", "x" });
+    const parsed = try program.parseOptions(&.{ "--value", "x" });
+    defer parsed.deinit(allocator);
     try std.testing.expectEqualStrings("", program.getOptionValue("value").?.string);
 }
 
@@ -667,11 +738,11 @@ fn undefinedParser(context: *const u8, value: ?[]const u8, previous: ?OptionValu
 }
 
 test "error writes the message and exits with the given code" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recorder = createRecorder(allocator);
+    defer recorder.deinit();
     const program = Command.init(allocator, "tool").configureOutput(recorder.output());
+    defer program.deinit();
     const subcommand = program.command("sub", .{});
     try std.testing.expectEqual(error.Exit, subcommand.@"error"("error: custom", .{}));
     try std.testing.expectEqualStrings("error: custom\n", recorder.stderr.written());
@@ -690,11 +761,11 @@ test "error writes the message and exits with the given code" {
 }
 
 test "copyInheritedSettings shares the output and copies the exit and help settings" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const source = Command.init(allocator, "source").exitOverride().helpOption(false);
+    defer source.deinit();
     const target = Command.init(allocator, "target").copyInheritedSettings(source);
+    defer target.deinit();
     try std.testing.expect(target.exitOverridden);
     try std.testing.expect(!target.helpOptionEnabled);
     try std.testing.expect(target.outputConfiguration == source.outputConfiguration);
@@ -703,13 +774,13 @@ test "copyInheritedSettings shares the output and copies the exit and help setti
 }
 
 test "helpInformation and outputHelp render the help of a command" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     testHelpWidth = null;
     testColors = false;
     var recorder = createRecorder(allocator);
+    defer recorder.deinit();
     const program = Command.init(allocator, "tool").configureOutput(recorder.output());
+    defer program.deinit();
     const sub = program
         .command("sub <input> [rest...]", .{})
         .alias("s")
@@ -726,23 +797,29 @@ test "helpInformation and outputHelp render the help of a command" {
         \\  -h, --help   display help for command
         \\
     ;
-    try std.testing.expectEqualStrings(expected, try sub.helpInformation(false));
+    const helpInformation = try sub.helpInformation(false);
+    defer allocator.free(helpInformation);
+    try std.testing.expectEqualStrings(expected, helpInformation);
     try sub.outputHelp(true);
     try std.testing.expectEqualStrings("Before.\n" ++ expected, recorder.stderr.written());
     try std.testing.expectEqualStrings("", recorder.stdout.written());
 
     // Without options, subcommands, arguments or a help option the usage is empty.
     const bare = Command.init(allocator, "bare").helpOption(false);
-    try std.testing.expectEqualStrings("", try bare.usage(allocator));
+    defer bare.deinit();
+    const bareUsage = try bare.usage(allocator);
+    defer allocator.free(bareUsage);
+    try std.testing.expectEqualStrings("", bareUsage);
     const helper = Help{};
-    try std.testing.expectEqualStrings("bare ", try helper.commandUsage(allocator, bare));
+    const commandUsage = try helper.commandUsage(allocator, bare);
+    defer allocator.free(commandUsage);
+    try std.testing.expectEqualStrings("bare ", commandUsage);
 }
 
 test "arguments trims the names as String.prototype.trim does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const program = Command.init(allocator, "");
+    defer program.deinit();
 
     // `names.trim().split(/ +/)`: a no-break space and an em space are whitespace to trim.
     _ = program.arguments("\u{A0}<source>  [destination]\u{2003}");

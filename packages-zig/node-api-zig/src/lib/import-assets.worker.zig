@@ -37,7 +37,6 @@ const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
 const acquireWriteLock = api.write_lock.acquireWriteLock;
 const releaseWriteLock = api.write_lock.releaseWriteLock;
-const loadDatabaseState = api.database_state.loadDatabaseState;
 const IImportedAsset = api.import_assets_types.IImportedAsset;
 const ISkippedImport = api.import_assets_types.ISkippedImport;
 const IImportAssetsResult = api.import_assets_types.IImportAssetsResult;
@@ -56,10 +55,8 @@ const BsonDocument = serialization_zig.bson.BsonDocument;
 const BsonValue = serialization_zig.bson.BsonValue;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
 const TaskStatus = task_queue_zig.types.TaskStatus;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const ITaskResult = task_queue_zig.types.ITaskResult;
 const IJobTag = task_queue_zig.types.IJobTag;
-const sendJobProgress = task_queue_zig.job_progress.sendJobProgress;
 const resolveStorageCredentials = resolve_storage_credentials.resolveStorageCredentials;
 const stampDatabaseModified = tree.stampDatabaseModified;
 const getHashCacheDir = hash_cache.getHashCacheDir;
@@ -68,7 +65,8 @@ const IImportScanner = import_scanner.IImportScanner;
 const IScannedImportFile = import_scanner.IScannedImportFile;
 const ManualImportScanner = manual_import_scanner.ManualImportScanner;
 const createAutoImportScanner = create_auto_import_scanner.createAutoImportScanner;
-const SaveHashCacheOperation = create_auto_import_scanner.SaveHashCacheOperation;
+const saveHashCacheSwallowed = create_auto_import_scanner.saveHashCacheSwallowed;
+const saveHashCacheWithRetry = create_auto_import_scanner.saveHashCacheWithRetry;
 const IAutoImportScannerProgress = auto_import_scanner.IAutoImportScannerProgress;
 const IHashFileData = hash_file_worker.IHashFileData;
 const IHashFileResult = hash_file_worker.IHashFileResult;
@@ -187,6 +185,12 @@ pub const IImportAssetsData = struct {
 //
 pub fn describeImportProgress(allocator: std.mem.Allocator, imported: u64, skipped: u64, failed: u64) ![]const u8 {
     var parts: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (parts.items) |part| {
+            allocator.free(part);
+        }
+        parts.deinit(allocator);
+    }
     try parts.append(allocator, try std.fmt.allocPrint(allocator, "{d} imported", .{imported}));
     try parts.append(allocator, try std.fmt.allocPrint(allocator, "{d} already there", .{skipped}));
     if (failed > 0) {
@@ -226,8 +230,21 @@ pub const IImportOptions = struct {
 // (Each asset record is carried as the base64
 // of its BSON serialization, as in IAssetDatabaseData.)
 //
-pub fn importAssetsResultToJson(allocator: std.mem.Allocator, result: IImportAssetsResult) !std.json.Value {
+pub fn importAssetsResultToJson(allocator: std.mem.Allocator, result: IImportAssetsResult) ![]const u8 {
     var imported: std.json.Array = .init(allocator);
+    defer {
+        for (imported.items) |item| {
+            var object = item.object;
+            // The asset text is the only string this function allocated for the object; the id and path borrow.
+            if (object.get("asset")) |assetValue| {
+                if (assetValue == .string) {
+                    allocator.free(assetValue.string);
+                }
+            }
+            object.deinit(allocator);
+        }
+        imported.deinit();
+    }
     for (result.imported) |importedAsset| {
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "assetId", .{
@@ -244,6 +261,13 @@ pub fn importAssetsResultToJson(allocator: std.mem.Allocator, result: IImportAss
         });
     }
     var skipped: std.json.Array = .init(allocator);
+    defer {
+        for (skipped.items) |item| {
+            var object = item.object;
+            object.deinit(allocator);
+        }
+        skipped.deinit();
+    }
     for (result.skipped) |skippedImport| {
         var object: std.json.ObjectMap = .empty;
         try object.put(allocator, "logicalPath", .{
@@ -257,6 +281,7 @@ pub fn importAssetsResultToJson(allocator: std.mem.Allocator, result: IImportAss
         });
     }
     var output: std.json.ObjectMap = .empty;
+    defer output.deinit(allocator);
     try output.put(allocator, "imported", .{
         .array = imported,
     });
@@ -266,27 +291,15 @@ pub fn importAssetsResultToJson(allocator: std.mem.Allocator, result: IImportAss
     try output.put(allocator, "failedCount", .{
         .integer = @intCast(result.failedCount),
     });
-    return .{
-        .object = output,
-    };
-}
-
-//
-// Converts a typed value to the JSON value it is queued or sent as, leaving out optional fields that are not set.
-//
-fn toJsonValue(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
-    const text = try std.json.Stringify.valueAlloc(allocator, value, .{
-        .emit_null_optional_fields = false,
-    });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    return std.json.Stringify.valueAlloc(allocator, std.json.Value{ .object = output }, .{ .emit_null_optional_fields = false });
 }
 
 //
 // A single pending database update gathered from a completed upload-asset task.
 //
 const IPendingDatabaseUpdate = struct {
-    // The asset data returned by the upload-asset worker.
-    assetData: IAssetDatabaseData,
+    // The asset data returned by the upload-asset worker, as JSON text.
+    assetDataText: []const u8,
 
     // Logical path of the file being imported (for logging).
     logicalPath: []const u8,
@@ -301,6 +314,32 @@ const IPendingDatabaseUpdate = struct {
     // once the database write has actually landed.
     cacheKey: []const u8,
 };
+
+//
+// Frees what a pending database update owns once it has been written.
+//
+fn freePendingDatabaseUpdate(allocator: std.mem.Allocator, item: IPendingDatabaseUpdate) void {
+    allocator.free(item.assetDataText);
+    allocator.free(item.logicalPath);
+    allocator.free(item.expectedHash);
+    allocator.free(item.cacheKey);
+}
+
+//
+// Frees the copies a waiting hash-file entry owns.
+//
+fn freeHashFileData(allocator: std.mem.Allocator, hashData: IHashFileData) void {
+    allocator.free(hashData.filePath);
+    if (hashData.fileStat.contentType) |contentType| {
+        allocator.free(contentType);
+    }
+    allocator.free(hashData.contentType);
+    if (hashData.cacheIdentity) |cacheIdentity| {
+        allocator.free(cacheIdentity.key);
+    }
+    allocator.free(hashData.logicalPath);
+    allocator.free(hashData.assetId);
+}
 
 //
 // The operation that flushes the import record, passed to swallowError.
@@ -368,8 +407,11 @@ const ImportRun = struct {
     // The task data.
     data: IImportAssetsData,
 
+    // The task's services.
+    services: ziggy.task_runner.TaskServices,
+
     // The task's context.
-    context: ITaskContext,
+    task_context: ziggy.task_runner.TaskContext,
 
     // The same outcome the messages report, gathered so a caller that cannot see the messages
     // (an orchestrator task running in a worker) can still read what happened.
@@ -451,9 +493,9 @@ const ImportRun = struct {
     // The index of the first file in filesAwaitingHash that has not been handed out.
     filesAwaitingHashHead: usize,
 
-    // Files that have been hashed and are waiting for an upload-asset task. Held here rather than
+    // Files that have been hashed and are waiting for an upload-asset task, as their task data JSON. Held here rather than
     // queued straight away for the same reason, and drained ahead of the hash queue below.
-    assetsAwaitingUpload: std.ArrayList(IUploadAssetData),
+    assetsAwaitingUpload: std.ArrayList([]const u8),
 
     // The index of the first upload in assetsAwaitingUpload that has not been handed out.
     assetsAwaitingUploadHead: usize,
@@ -461,11 +503,6 @@ const ImportRun = struct {
     // How many hash-file and upload-asset tasks this import currently has in flight. Never allowed
     // above maxConcurrentChildTasks.
     childTasksInFlight: u32,
-
-    // The modified stamp this run last wrote, so the next batch can tell its own writes apart from
-    // somebody else.'s. Undefined until the first batch commits, which is why the first batch of a run
-    // always drops its caches: it cannot know what happened before it started.
-    lastModifiedAtWrittenByThisRun: ?[]const u8,
 
     // The timer that next drains pendingDatabaseUpdates in a batch, or null when none is set (see scheduleProcessQueue).
     processQueueTimer: ?TimerId,
@@ -480,6 +517,78 @@ const ImportRun = struct {
     // How many files the scan had reported as ignored, so one file-ignored message is sent per newly
     // ignored file (scanPaths reports a cumulative count).
     prevIgnoredCount: u64,
+
+    //
+    // Frees everything the run owns: the result lists, the work still waiting its turn, and the
+    // maps.
+    //
+    // Only the slices this struct allocated are freed. The paths, ids and hashes the lists carry
+    // borrow from the parsed task data, the uploaded asset records or the database's own records,
+    // and are freed by whoever owns them.
+    //
+    fn deinit(self: *ImportRun) void {
+        const allocator = self.allocator;
+
+        // Keys and values both borrow from the database's internal records, which outlive the run.
+        self.existingAssetIdsByHash.deinit(allocator);
+
+        // Both the path and the cache key are the run's own copies, made in visitFile.
+        var cacheKeyIterator = self.cacheKeysByPath.iterator();
+        while (cacheKeyIterator.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.*);
+        }
+        self.cacheKeysByPath.deinit(allocator);
+
+        // Entries before the head have already been handed to a hash-file task and freed there.
+        for (self.filesAwaitingHash.items[self.filesAwaitingHashHead..]) |hashData| {
+            freeHashFileData(allocator, hashData);
+        }
+        self.filesAwaitingHash.deinit(allocator);
+
+        // Entries before the head have already been queued and are not freed here.
+        for (self.assetsAwaitingUpload.items[self.assetsAwaitingUploadHead..]) |text| {
+            allocator.free(text);
+        }
+        self.assetsAwaitingUpload.deinit(allocator);
+
+        // Uploads whose database write never happened still own every string in them.
+        for (self.pendingDatabaseUpdates.items) |item| {
+            freePendingDatabaseUpdate(allocator, item);
+        }
+        self.pendingDatabaseUpdates.deinit(allocator);
+
+        // Each entry owns its id, path and timestamp.
+        for (self.recordEntries.items) |entry| {
+            allocator.free(entry.assetId);
+            allocator.free(entry.logicalPath);
+            allocator.free(entry.importedAt);
+        }
+        self.recordEntries.deinit(allocator);
+
+        // Each imported asset owns the record decoded for it, and copies of its id and path.
+        for (self.imported.items) |*entry| {
+            allocator.free(entry.assetId);
+            allocator.free(entry.logicalPath);
+            entry.asset.deinit(allocator);
+        }
+        self.imported.deinit(allocator);
+
+        // Each skipped file owns its path and hash.
+        for (self.skipped.items) |entry| {
+            allocator.free(entry.logicalPath);
+            allocator.free(entry.contentHash);
+        }
+        self.skipped.deinit(allocator);
+
+        // The buffers in the set are the run's copies, kept for files whose database write has not landed; free them with
+        // the buckets.
+        var queuedHashIterator = self.hashesQueuedForImport.values();
+        while (queuedHashIterator.next()) |hash| {
+            allocator.free(hash);
+        }
+        self.hashesQueuedForImport.deinit();
+    }
 
     //
     // Waits for the given milliseconds, reading the worker's messages meanwhile, so the callbacks of the child tasks and the timers
@@ -510,20 +619,22 @@ const ImportRun = struct {
     // `new Date(timestampProvider.dateNow()).toISOString()`.
     //
     fn nowIsoString(self: *ImportRun) ![]const u8 {
-        return self.context.timestampProvider.dateNow(self.io).toISOString(self.allocator);
+        return self.services.task.worker.timestamp_provider.dateNow(self.io).toISOString(self.allocator);
     }
 
     //
     // Sends a task event made of string fields.
     //
     fn sendStringMessage(self: *ImportRun, log: ILog, fields: []const [2][]const u8) !void {
+        _ = log;
         var message: std.json.ObjectMap = .empty;
+        defer message.deinit(self.allocator);
         for (fields) |field| {
             try message.put(self.allocator, field[0], .{
                 .string = field[1],
             });
         }
-        self.context.sendEvent(self.io, self.allocator, log, .{
+        try self.services.sendEvent(self.io, self.allocator, std.json.Value{
             .object = message,
         });
     }
@@ -542,9 +653,17 @@ const ImportRun = struct {
             return;
         }
 
-        const entriesToWrite = self.recordEntries.items;
+        const entriesToWrite = self.recordEntries;
         self.recordEntries = .empty;
-        recordImports(self.allocator, self.io, log, self.data.storageDescriptor.databasePath, entriesToWrite);
+        recordImports(self.allocator, self.io, log, self.data.storageDescriptor.databasePath, entriesToWrite.items);
+        // recordImports has written them out, so the strings each entry owns and the list's buffer are
+        // freed here.
+        for (entriesToWrite.items) |entry| {
+            self.allocator.free(entry.assetId);
+            self.allocator.free(entry.logicalPath);
+            self.allocator.free(entry.importedAt);
+        }
+        self.allocator.free(entriesToWrite.allocatedSlice());
     }
 
     //
@@ -552,7 +671,14 @@ const ImportRun = struct {
     // passed.
     //
     fn recordImportOutcome(self: *ImportRun, log: ILog, entry: IImportRecordEntry) !void {
-        try self.recordEntries.append(self.allocator, entry);
+        // The strings the caller passes borrow from a parsed task result that is freed when it is done, and the
+        // record is written later, so the entry keeps its own copies.
+        var ownedEntry = entry;
+        ownedEntry.assetId = try self.allocator.dupe(u8, entry.assetId);
+        errdefer self.allocator.free(ownedEntry.assetId);
+        ownedEntry.logicalPath = try self.allocator.dupe(u8, entry.logicalPath);
+        errdefer self.allocator.free(ownedEntry.logicalPath);
+        try self.recordEntries.append(self.allocator, ownedEntry);
         if (self.recordEntries.items.len >= IMPORT_RECORD_FLUSH_SIZE) {
             var flushOperation: FlushImportRecordOperation = .{
                 .run_state = self,
@@ -570,10 +696,7 @@ const ImportRun = struct {
             return;
         }
 
-        var saveOperation: SaveHashCacheOperation = .{
-            .cache = &self.localHashCache,
-        };
-        _ = swallowError(self.io, log, &saveOperation);
+        saveHashCacheSwallowed(self.allocator, &self.localHashCache, self.io, log);
     }
 
     //
@@ -617,7 +740,11 @@ const ImportRun = struct {
     // filling the sandbox with copies of every photo it has ever looked at.
     //
     fn releaseFile(self: *ImportRun, log: ILog, filePath: []const u8) void {
-        _ = self.cacheKeysByPath.remove(filePath);
+        if (self.cacheKeysByPath.fetchRemove(filePath)) |removed| {
+            // Both are the run's own copies, made in visitFile, so they go with the entry.
+            self.allocator.free(removed.key);
+            self.allocator.free(removed.value);
+        }
         // Started rather than waited for. This runs inside the completion callback of a child task,
         // and anything awaited there lets the end of the run arrive before the callback has finished
         // recording what the child did: an upload whose database write had not been queued yet was
@@ -637,9 +764,11 @@ const ImportRun = struct {
     // added. Then tells the scanner the import has finished with it.
     //
     fn skipFile(self: *ImportRun, log: ILog, hashFileData: IHashFileData, contentHash: []const u8) !void {
+        // The task's parsed result, which these borrow, is freed when its outcome is recorded, and the report
+        // is built at the end of the run, so the entry keeps its own copies.
         try self.skipped.append(self.allocator, .{
-            .logicalPath = hashFileData.logicalPath,
-            .contentHash = contentHash,
+            .logicalPath = try self.allocator.dupe(u8, hashFileData.logicalPath),
+            .contentHash = try self.allocator.dupe(u8, contentHash),
         });
         try self.recordImportOutcome(log, .{
             .assetId = hashFileData.assetId,
@@ -665,18 +794,25 @@ const ImportRun = struct {
     // database sooner. Called once per completion, so a slot is refilled the moment one frees.
     //
     fn dispatchChildTasks(self: *ImportRun, log: ILog) !void {
-        if (self.context.isCancelled(self.io, self.allocator)) {
+        if (self.services.isCancelled(self.io, self.allocator)) {
             // Nothing more goes to the queue once the import has been cancelled. What is already
             // waiting is abandoned, and awaitAllTasks below stops as soon as the running ones settle.
             return;
         }
 
-        while (self.childTasksInFlight < self.context.maxConcurrentChildTasks) {
+        while (self.childTasksInFlight < self.task_context.max_concurrent_child_tasks) {
             if (self.assetsAwaitingUploadCount() > 0) {
-                const uploadData = self.assetsAwaitingUpload.items[self.assetsAwaitingUploadHead];
+                const upload_text = self.assetsAwaitingUpload.items[self.assetsAwaitingUploadHead];
                 self.assetsAwaitingUploadHead += 1;
+                defer self.allocator.free(upload_text);
                 self.childTasksInFlight += 1;
-                _ = try self.queue.addTask(self.io, self.allocator, log, "upload-asset", try toJsonValue(self.allocator, uploadData), null, null);
+                const upload_json = try std.json.parseFromSlice(std.json.Value, self.allocator, upload_text, .{});
+                defer upload_json.deinit();
+                // The id is made here and handed over, so the queue is never mid-way through making one of
+                // its own when adding the task fails.
+                const uploadTaskId = try self.services.task.worker.uuid_generator.generate(self.allocator, self.io);
+                defer self.allocator.free(uploadTaskId);
+                _ = try self.queue.addTask(self.io, self.allocator, log, "upload-asset", upload_json.value, uploadTaskId, null);
                 continue;
             }
 
@@ -685,9 +821,22 @@ const ImportRun = struct {
             }
             const hashData = self.filesAwaitingHash.items[self.filesAwaitingHashHead];
             self.filesAwaitingHashHead += 1;
+            // The queue copies the task data, so the strings this waiting entry owns are freed whether the
+            // task was added or adding it failed.
+            defer freeHashFileData(self.allocator, hashData);
 
             self.childTasksInFlight += 1;
-            _ = try self.queue.addTask(self.io, self.allocator, log, "hash-file", try toJsonValue(self.allocator, hashData), null, null);
+            const hashDataText = try std.json.Stringify.valueAlloc(self.allocator, hashData, .{
+                .emit_null_optional_fields = false,
+            });
+            defer self.allocator.free(hashDataText);
+            const hashDataJson = try std.json.parseFromSlice(std.json.Value, self.allocator, hashDataText, .{});
+            defer hashDataJson.deinit();
+            // The id is made here and handed over, so the queue is never mid-way through making one of its
+            // own when adding the task fails.
+            const hashTaskId = try self.services.task.worker.uuid_generator.generate(self.allocator, self.io);
+            defer self.allocator.free(hashTaskId);
+            _ = try self.queue.addTask(self.io, self.allocator, log, "hash-file", hashDataJson.value, hashTaskId, null);
         }
     }
 
@@ -707,26 +856,9 @@ const ImportRun = struct {
             return false;
         }
 
-        // The cached shards and index pages are dropped only when somebody else has written to the
-        // database since this run last did.
-        //
-        // Dropping them unconditionally, which is what this used to do, makes every batch read back
-        // what it already had: about one and three quarter reads per record, against none when the
-        // caches are kept, and those reads grow with the database because an index page holds every
-        // record in it. On a mobile each one crosses the embedded engine bridge.
-        //
-        // The check is the database.'s own modified stamp, which every writer updates under this
-        // same lock, compared against what this run wrote when it last held the lock. It is read here
-        // rather than before the lock because a database read outside the lock says nothing: another
-        // writer can change it in the moment between.
-        const stateBeforeWriting = try loadDatabaseState(allocator, io, log, self.rawStorage);
-        const lastModifiedAt: ?[]const u8 = if (stateBeforeWriting) |state| state.lastModifiedAt else null;
-        const databaseChangedElsewhere = !optionalStringsEqual(lastModifiedAt, self.lastModifiedAtWrittenByThisRun);
-        if (databaseChangedElsewhere) {
-            try self.bsonDatabase.flush();
-        }
-
-        log.verbose(try std.fmt.allocPrint(allocator, "Have write lock, processing {d} items.", .{itemsToProcess.len}));
+        const message = try std.fmt.allocPrint(allocator, "Have write lock, processing {d} items.", .{itemsToProcess.len});
+        defer allocator.free(message);
+        log.verbose(message);
 
         const writeResult = self.writeLockedBatch(log, itemsToProcess);
         try releaseWriteLock(allocator, io, log, self.rawStorage);
@@ -744,60 +876,76 @@ const ImportRun = struct {
         const io = self.io;
 
         var loadOperation: LoadMerkleTreeOperation("() => loadMerkleTree(storage)") = .{
-            .allocator = allocator,
             .storage = self.storage,
         };
-        var merkleTree: IMerkleTree = try retry(io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
+        var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwError("Failed to load merkle tree.", .{});
         };
+        // Frees the loaded file buffer, the string and hash tables, the sort tree and the merkle tree this batch ends with.
+        defer merkleTree.deinit(allocator);
 
         for (itemsToProcess) |item| {
-            const assetData = item.assetData;
+            const asset_data_parsed = try std.json.parseFromSlice(IAssetDatabaseData, allocator, item.assetDataText, .{});
+            defer asset_data_parsed.deinit();
+            const assetData = asset_data_parsed.value;
             const logicalPath = item.logicalPath;
 
             merkleTree = try addItem(allocator, &merkleTree, .{
-                .name = assetData.assetPath,
+                .name = try allocator.dupe(u8, assetData.assetPath),
                 .hash = try hexToBuffer(allocator, assetData.assetHash),
                 .length = assetData.assetLength,
                 .lastModified = assetData.assetLastModified,
+                .ownsName = true,
+                .ownsHash = true,
             });
 
             if (assetData.thumbPath) |thumbPath| {
                 merkleTree = try addItem(allocator, &merkleTree, .{
-                    .name = thumbPath,
+                    .name = try allocator.dupe(u8, thumbPath),
                     .hash = try hexToBuffer(allocator, assetData.thumbHash.?),
                     .length = assetData.thumbLength.?,
                     .lastModified = assetData.thumbLastModified.?,
+                    .ownsName = true,
+                    .ownsHash = true,
                 });
             }
 
             if (assetData.displayPath) |displayPath| {
                 merkleTree = try addItem(allocator, &merkleTree, .{
-                    .name = displayPath,
+                    .name = try allocator.dupe(u8, displayPath),
                     .hash = try hexToBuffer(allocator, assetData.displayHash.?),
                     .length = assetData.displayLength.?,
                     .lastModified = assetData.displayLastModified.?,
+                    .ownsName = true,
+                    .ownsHash = true,
                 });
             }
 
-            const assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
+            var assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
             if (!self.data.dryRun) {
-                var insertedRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
-                try self.metadataCollection.insertOne(io, log, &insertedRecord, null);
+                // The collection copies the field list into its shard but keeps the keys and values, pointing into this
+                // record. The record is kept in `imported` until the run ends, so ImportRun.deinit frees those keys and
+                // values once, after the last write and before the database is freed.
+                try self.metadataCollection.insertOne(io, log, &assetRecord, null);
 
                 // Recorded only here, on the far side of the write, so an id in the cache always
                 // means the asset really is in the database rather than that an import once
                 // intended to put it there. The next run reads this and skips the file without
                 // asking the database. A dry run records nothing, because it wrote nothing: an id
                 // from a dry run would make the next real import skip a file it never took in.
-                _ = try self.localHashCache.setAssetId(item.cacheKey, assetData.assetId);
+                _ = try self.localHashCache.setAssetId(self.allocator, item.cacheKey, assetData.assetId);
             }
 
-            log.verbose(try std.fmt.allocPrint(allocator, "Added file \"{s}\" to the database with ID \"{s}\".", .{ logicalPath, assetData.assetId }));
+            const message = try std.fmt.allocPrint(allocator, "Added file \"{s}\" to the database with ID \"{s}\".", .{ logicalPath, assetData.assetId });
+            defer allocator.free(message);
+            log.verbose(message);
             const micro = recordMicro(assetRecord);
+            // The id comes from the parsed upload result, which is freed at the end of this batch, and the path
+            // from the pending update, which is freed once the batch is written. The report is serialized long
+            // after both, so the entry keeps its own copies.
             try self.imported.append(allocator, .{
-                .assetId = assetData.assetId,
-                .logicalPath = logicalPath,
+                .assetId = try allocator.dupe(u8, assetData.assetId),
+                .logicalPath = try allocator.dupe(u8, logicalPath),
                 .asset = assetRecord,
             });
             try self.recordImportOutcome(log, .{
@@ -814,6 +962,7 @@ const ImportRun = struct {
             // necessarily the one on screen, and an arrival in another one is not that gallery's
             // to show.
             var arrival: std.json.ObjectMap = .empty;
+            defer arrival.deinit(allocator);
             try arrival.put(allocator, "type", .{
                 .string = "import-success",
             });
@@ -841,10 +990,38 @@ const ImportRun = struct {
             }
             // (Zig: the upload carries the record encoded, so this sends the decoded record as
             // JSON. The gallery sets its layout fields on it, so it has to be an object.)
+            var assetObject = try bson_json.bsonDocumentToJsonObject(allocator, assetRecord);
+            // Frees the arrays and nested objects the conversion allocated. Their strings and keys are the BSON record's
+            // own slices, so they are left alone. sendEvent serializes the arrival before these defers run.
+            defer {
+                const JsonContainers = struct {
+                    fn free(innerAllocator: std.mem.Allocator, value: *std.json.Value) void {
+                        switch (value.*) {
+                            .array => |*array| {
+                                for (array.items) |*nestedItem| {
+                                    free(innerAllocator, nestedItem);
+                                }
+                                array.deinit();
+                            },
+                            .object => |*object| {
+                                for (object.values()) |*nestedValue| {
+                                    free(innerAllocator, nestedValue);
+                                }
+                                object.deinit(innerAllocator);
+                            },
+                            else => {},
+                        }
+                    }
+                };
+                for (assetObject.values()) |*value| {
+                    JsonContainers.free(allocator, value);
+                }
+                assetObject.deinit(allocator);
+            }
             try arrival.put(allocator, "asset", .{
-                .object = try bson_json.bsonDocumentToJsonObject(allocator, assetRecord),
+                .object = assetObject,
             });
-            self.context.sendEvent(self.io, self.allocator, log, .{
+            try self.services.sendEvent(self.io, self.allocator, std.json.Value{
                 .object = arrival,
             });
         }
@@ -863,11 +1040,10 @@ const ImportRun = struct {
 
         if (!self.data.dryRun) {
             var saveOperation: SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, storage)") = .{
-                .allocator = allocator,
                 .merkleTree = &merkleTree,
                 .storage = self.storage,
             };
-            try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+            try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
 
             try self.bsonDatabase.commit(io, log);
 
@@ -904,16 +1080,28 @@ const ImportRun = struct {
         self.isProcessingQueue = true;
         defer self.isProcessingQueue = false;
 
-        const itemsToProcess = self.pendingDatabaseUpdates.items;
+        const pending = self.pendingDatabaseUpdates;
         self.pendingDatabaseUpdates = .empty;
+        // The list is detached so a completion arriving while the batch is written goes to a fresh
+        // list. Its buffer is freed however the write ends: on success each entry's strings are
+        // freed too, and on failure the entries are copied back to the fresh list which then owns them.
+        defer self.allocator.free(pending.allocatedSlice());
+        const itemsToProcess = pending.items;
 
-        const processed = try self.processPendingDatabaseUpdates(log, itemsToProcess);
+        const processed = self.processPendingDatabaseUpdates(log, itemsToProcess) catch |err| {
+            try self.pendingDatabaseUpdates.appendSlice(self.allocator, itemsToProcess);
+            return err;
+        };
         if (!processed) {
             try self.pendingDatabaseUpdates.appendSlice(self.allocator, itemsToProcess);
         }
         else {
             for (itemsToProcess) |item| {
-                _ = try self.hashesQueuedForImport.delete(item.expectedHash);
+                // The removed buffer is the copy queued for this file, which this run owns.
+                if (try self.hashesQueuedForImport.delete(item.expectedHash)) |queuedHash| {
+                    self.allocator.free(queuedHash);
+                }
+                freePendingDatabaseUpdate(self.allocator, item);
             }
         }
     }
@@ -969,7 +1157,7 @@ const ImportRun = struct {
     fn recordChildTaskOutcome(self: *ImportRun, log: ILog, timers: Timers, taskResult: ITaskResult) !void {
         const allocator = self.allocator;
 
-        if (self.context.isCancelled(self.io, self.allocator)) {
+        if (self.services.isCancelled(self.io, self.allocator)) {
             return;
         }
 
@@ -981,16 +1169,24 @@ const ImportRun = struct {
         }
 
         if (std.mem.eql(u8, taskResult.type, "hash-file")) {
-            const hashFileData = try std.json.parseFromValueLeaky(IHashFileData, allocator, taskResult.inputs, .{
+            const hash_file_data_parsed = try std.json.parseFromValue(IHashFileData, allocator, taskResult.inputs, .{
                 .ignore_unknown_fields = true,
                 .allocate = .alloc_always,
             });
+            defer hash_file_data_parsed.deinit();
+            const hashFileData = hash_file_data_parsed.value;
             if (taskResult.status == TaskStatus.Succeeded) {
-                const hashResult = try std.json.parseFromValueLeaky(IHashFileResult, allocator, taskResult.outputs orelse .null, .{
+                const hash_result_parsed = try std.json.parseFromValue(IHashFileResult, allocator, taskResult.outputs orelse .null, .{
                     .ignore_unknown_fields = true,
                     .allocate = .alloc_always,
                 });
+                defer hash_result_parsed.deinit();
+                const hashResult = hash_result_parsed.value;
                 const hashBuffer = try hexToBuffer(allocator, hashResult.hash);
+                // The set of hashes queued for import compares buffer contents and does not own them, and it outlives this
+                // callback, so a buffer put in it is kept until the file's database write lands and freed there.
+                var hashBufferOwned = true;
+                defer if (hashBufferOwned) allocator.free(hashBuffer);
 
                 if (!hashResult.hashFromCache) {
                     if (hashFileData.cacheIdentity) |cacheIdentity| {
@@ -998,14 +1194,14 @@ const ImportRun = struct {
                         // photo library reported, not the temporary copy's own path and modified time:
                         // the copy is deleted the moment the import finishes and its modified time was
                         // minted by the copy, so an entry describing it would never match anything again.
-                        try self.localHashCache.addSourceHash(cacheIdentity.key, .{
+                        try self.localHashCache.addSourceHash(self.allocator, cacheIdentity.key, .{
                             .hash = hashBuffer,
                             .lastModified = cacheIdentity.lastModified,
                             .length = cacheIdentity.length,
                         });
                     }
                     else {
-                        try self.localHashCache.addHash(hashFileData.filePath, .{
+                        try self.localHashCache.addHash(self.allocator, hashFileData.filePath, .{
                             .hash = hashBuffer,
                             .lastModified = hashFileData.fileStat.lastModified,
                             .length = hashFileData.fileStat.length,
@@ -1035,7 +1231,7 @@ const ImportRun = struct {
                 // The database already holds this file, and now the cache says so too, which is what
                 // lets the next run skip it without asking the database at all.
                 if (existingAssetId) |assetId| {
-                    _ = try self.localHashCache.setAssetId(self.cacheKeyOfPath(hashFileData.filePath), assetId);
+                    _ = try self.localHashCache.setAssetId(self.allocator, self.cacheKeyOfPath(hashFileData.filePath), assetId);
                 }
 
                 if (filesAlreadyAdded) {
@@ -1049,7 +1245,8 @@ const ImportRun = struct {
                     }
                     else {
                         _ = try self.hashesQueuedForImport.add(hashBuffer);
-                        try self.assetsAwaitingUpload.append(allocator, .{
+                        hashBufferOwned = false;
+                        const upload_data: IUploadAssetData = .{
                             .filePath = hashFileData.filePath,
                             .fileStat = hashFileData.fileStat,
                             .contentType = hashFileData.contentType,
@@ -1061,12 +1258,17 @@ const ImportRun = struct {
                             .dryRun = hashFileData.dryRun,
                             .assetId = hashFileData.assetId,
                             .expectedHash = hashResult.hash,
-                        });
+                        };
+                        try self.assetsAwaitingUpload.append(allocator, try std.json.Stringify.valueAlloc(allocator, upload_data, .{
+                            .emit_null_optional_fields = false,
+                        }));
                     }
                 }
             }
             else if (taskResult.status == TaskStatus.Failed) {
-                log.err(try std.fmt.allocPrint(allocator, "Failed to hash file \"{s}\": {s}", .{ hashFileData.logicalPath, taskResult.errorMessage orelse "undefined" }));
+                const message = try std.fmt.allocPrint(allocator, "Failed to hash file \"{s}\": {s}", .{ hashFileData.logicalPath, taskResult.errorMessage orelse "undefined" });
+                defer allocator.free(message);
+                log.err(message);
                 self.failedCount += 1;
                 try self.recordImportOutcome(log, .{
                     .assetId = hashFileData.assetId,
@@ -1084,26 +1286,38 @@ const ImportRun = struct {
             }
         }
         else if (std.mem.eql(u8, taskResult.type, "upload-asset")) {
-            const uploadData = try std.json.parseFromValueLeaky(IUploadAssetData, allocator, taskResult.inputs, .{
+            const upload_data_parsed = try std.json.parseFromValue(IUploadAssetData, allocator, taskResult.inputs, .{
                 .ignore_unknown_fields = true,
                 .allocate = .alloc_always,
             });
+            defer upload_data_parsed.deinit();
+            const uploadData = upload_data_parsed.value;
             if (taskResult.status == TaskStatus.Succeeded) {
                 const outputs = taskResult.outputs orelse .null;
                 if (outputs == .null) {
                     return errors.throwError("The upload-asset task succeeded but returned no output", .{});
                 }
-                const uploadResult = try std.json.parseFromValueLeaky(IUploadAssetResult, allocator, outputs, .{
+                const upload_result_parsed = try std.json.parseFromValue(IUploadAssetResult, allocator, outputs, .{
                     .ignore_unknown_fields = true,
                     .allocate = .alloc_always,
                 });
+                defer upload_result_parsed.deinit();
+                const uploadResult = upload_result_parsed.value;
 
+                const asset_data_text = try std.json.Stringify.valueAlloc(allocator, uploadResult.assetData, .{
+                    .emit_null_optional_fields = false,
+                });
+                errdefer allocator.free(asset_data_text);
+                const logical_path = try allocator.dupe(u8, uploadData.logicalPath);
+                errdefer allocator.free(logical_path);
+                const cache_key = try allocator.dupe(u8, self.cacheKeyOfPath(uploadData.filePath));
+                errdefer allocator.free(cache_key);
                 try self.pendingDatabaseUpdates.append(allocator, .{
-                    .assetData = uploadResult.assetData,
-                    .logicalPath = uploadData.logicalPath,
+                    .assetDataText = asset_data_text,
+                    .logicalPath = logical_path,
                     .totalSize = uploadResult.totalSize,
                     .expectedHash = try hexToBuffer(allocator, uploadData.expectedHash),
-                    .cacheKey = self.cacheKeyOfPath(uploadData.filePath),
+                    .cacheKey = cache_key,
                 });
                 // Queued and scheduled with nothing awaited in between, so the update is on the list
                 // before this callback yields. An await here would let the end of the run look at an
@@ -1116,7 +1330,9 @@ const ImportRun = struct {
                 self.releaseFile(log, uploadData.filePath);
             }
             else if (taskResult.status == TaskStatus.Failed) {
-                log.err(try std.fmt.allocPrint(allocator, "Failed to upload file \"{s}\": {s}", .{ uploadData.logicalPath, taskResult.errorMessage orelse "undefined" }));
+                const message = try std.fmt.allocPrint(allocator, "Failed to upload file \"{s}\": {s}", .{ uploadData.logicalPath, taskResult.errorMessage orelse "undefined" });
+                defer allocator.free(message);
+                log.err(message);
                 self.failedCount += 1;
                 try self.recordImportOutcome(log, .{
                     .assetId = uploadData.assetId,
@@ -1191,10 +1407,12 @@ const ImportRun = struct {
     // import-success, import-skipped and import-failed per file.
     //
     fn sendImportProgress(self: *ImportRun, log: ILog, currentItem: ?[]const u8) !void {
+        _ = log;
         const allocator = self.allocator;
         const importedCount: u64 = self.imported.items.len;
         const skippedCount: u64 = self.skipped.items.len;
         var message: std.json.ObjectMap = .empty;
+        defer message.deinit(allocator);
         try message.put(allocator, "type", .{
             .string = "import-progress",
         });
@@ -1220,14 +1438,28 @@ const ImportRun = struct {
                 .string = item,
             });
         }
-        self.context.sendEvent(self.io, self.allocator, log, .{
+        try self.services.sendEvent(self.io, self.allocator, std.json.Value{
             .object = message,
         });
 
         // The same counters again, as the job the interface lists and can cancel. Indeterminate,
         // because the scanner streams: how many files there are to import is not known until the
         // run that imports them has finished.
-        try sendJobProgress(allocator, self.io, log, self.context, self.data.job, self.runStartedAt, try describeImportProgress(allocator, importedCount, skippedCount + self.skippedBeforeOpening, self.failedCount));
+        if (self.data.job) |job_tag| {
+            const progressMessage = try describeImportProgress(allocator, importedCount, skippedCount + self.skippedBeforeOpening, self.failedCount);
+            // sendEvent serializes the value before it returns, so the description is freed afterwards.
+            defer allocator.free(progressMessage);
+            try self.services.sendEvent(self.io, self.allocator, .{
+                .type = "job-progress",
+                .job = .{
+                    .id = job_tag.id,
+                    .name = job_tag.name,
+                    .cancelSource = job_tag.cancelSource,
+                },
+                .startedAt = self.runStartedAt,
+                .progressMessage = progressMessage,
+            });
+        }
     }
 
     //
@@ -1236,7 +1468,9 @@ const ImportRun = struct {
     fn visitFile(context: ?*anyopaque, log: ILog, result: IScannedImportFile) anyerror!void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
         const allocator = self.allocator;
-        if (self.context.isCancelled(self.io, self.allocator)) {
+        // The paths belong to the scanner that pushed the file, and are only valid during this call: the import keeps its own
+        // copies of them.
+        if (self.services.isCancelled(self.io, self.allocator)) {
             return;
         }
 
@@ -1264,7 +1498,7 @@ const ImportRun = struct {
             .googleApiKey = self.data.googleApiKey,
             .sessionId = self.data.sessionId,
             .dryRun = self.data.dryRun,
-            .assetId = try self.context.uuidGenerator.generate(allocator, self.io),
+            .assetId = try self.services.task.worker.uuid_generator.generate(allocator, self.io),
         });
         try self.dispatchChildTasks(log);
     }
@@ -1288,13 +1522,14 @@ const ImportRun = struct {
         self.prevIgnoredCount = state.numFilesIgnored;
         if (newIgnored > 0) {
             var message: std.json.ObjectMap = .empty;
+            defer message.deinit(allocator);
             try message.put(allocator, "type", .{
                 .string = "file-ignored",
             });
             try message.put(allocator, "count", .{
                 .integer = @intCast(newIgnored),
             });
-            self.context.sendEvent(self.io, self.allocator, log, .{
+            try self.services.sendEvent(self.io, self.allocator, std.json.Value{
                 .object = message,
             });
         }
@@ -1328,31 +1563,24 @@ const CaughtUpFlushOperation = struct {
         defer run_state.flushing = false;
         const written = run_state.pendingCacheWrites;
         run_state.pendingCacheWrites = 0;
-        try run_state.localHashCache.save(io, log);
+        try run_state.localHashCache.save(run_state.allocator, io, log);
         try run_state.flushImportRecord(log);
         if (written > 0) {
             // Said out loud because an entry that is only in memory does nothing for the
             // next run: it would hash and copy the same file again.
-            log.info(try std.fmt.allocPrint(run_state.allocator, "Import saved {d} hash cache entries.", .{written}));
+            const message = try std.fmt.allocPrint(run_state.allocator, "Import saved {d} hash cache entries.", .{written});
+            defer run_state.allocator.free(message);
+            log.info(message);
         }
     }
 };
-
-//
-// Whether two optional strings are equal (null equals only null).
-//
-fn optionalStringsEqual(left: ?[]const u8, right: ?[]const u8) bool {
-    if (left == null or right == null) {
-        return left == null and right == null;
-    }
-    return std.mem.eql(u8, left.?, right.?);
-}
 
 //
 // Decodes hex text to the bytes it stands for.
 //
 fn hexToBuffer(allocator: std.mem.Allocator, hex: []const u8) ![]const u8 {
     const buffer = try allocator.alloc(u8, hex.len / 2);
+    errdefer allocator.free(buffer);
     return std.fmt.hexToBytes(buffer, hex);
 }
 
@@ -1410,12 +1638,38 @@ fn recordMicro(assetRecord: BsonDocument) ?[]const u8 {
 // that are new, and batches all database writes under a single write lock per batch.
 // (Zig: the task data and output are JSON values holding IImportAssetsData and IImportAssetsResult.)
 //
-pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, taskData: std.json.Value, context: ITaskContext) anyerror!std.json.Value {
+pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, taskData: std.json.Value) anyerror!?[]const u8 {
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
     const data = try std.json.parseFromValueLeaky(IImportAssetsData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     });
-    const uuidGenerator = context.uuidGenerator;
-    const maxConcurrentChildTasks = context.maxConcurrentChildTasks;
+    // parseFromValueLeaky allocates every string and slice of the struct on the allocator, with nothing that tracks them, so
+    // they are freed here. `options` is a std.json.Value, which the parser returns by reference into taskData, so it is not owned.
+    defer {
+        for (data.paths) |importPath| {
+            allocator.free(importPath);
+        }
+        allocator.free(data.paths);
+        allocator.free(data.storageDescriptor.databasePath);
+        if (data.storageDescriptor.encryptionKey) |encryptionKey| {
+            allocator.free(encryptionKey);
+        }
+        if (data.googleApiKey) |googleApiKey| {
+            allocator.free(googleApiKey);
+        }
+        allocator.free(data.sessionId);
+        if (data.job) |job| {
+            allocator.free(job.id);
+            allocator.free(job.name);
+            if (job.cancelSource) |cancelSource| {
+                allocator.free(cancelSource);
+            }
+        }
+    }
+    const uuidGenerator = services.task.worker.uuid_generator;
+    const maxConcurrentChildTasks = context.max_concurrent_child_tasks;
 
     if (maxConcurrentChildTasks < 1) {
         return errors.throwError("import-assets needs maxConcurrentChildTasks to be a whole number of at least 1, got {d}.", .{maxConcurrentChildTasks});
@@ -1424,20 +1678,50 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
     const isAuto = isAutoImport(data.options);
 
     const hashCacheDir = try getHashCacheDir(allocator, data.storageDescriptor.databasePath);
+    defer allocator.free(hashCacheDir);
 
-    const credentials = try resolveStorageCredentials(allocator, io, log, data.storageDescriptor.databasePath, data.storageDescriptor.encryptionKey, null, context.nativeCaller);
-    const loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
-    const created = try createStorage(allocator, io, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.storageDescriptor.databasePath, credentials.s3Config, loadedKeys.options);
-
-    const bsonDatabase = try BsonDatabase.init(allocator, created.storage, ".db/bson", uuidGenerator, context.timestampProvider);
+    const credentials = try resolveStorageCredentials(allocator, io, log, data.storageDescriptor.databasePath, data.storageDescriptor.encryptionKey, null, native_caller);
+    // Frees the resolved key PEMs, their list, and the S3 credential strings when they were copied rather than borrowed.
+    defer {
+        for (credentials.encryptionKeyPems) |keyPem| {
+            allocator.free(keyPem.privateKeyPem);
+            allocator.free(keyPem.publicKeyPem);
+        }
+        allocator.free(credentials.encryptionKeyPems);
+        if (credentials.s3ConfigIsOwned) {
+            if (credentials.s3Config) |s3Config| {
+                if (s3Config.region) |region| {
+                    allocator.free(region);
+                }
+                allocator.free(s3Config.accessKeyId);
+                allocator.free(s3Config.secretAccessKey);
+                if (s3Config.endpoint) |endpoint| {
+                    allocator.free(endpoint);
+                }
+            }
+        }
+    }
+    var loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
+    // The storage keeps the key map it is given, so the keys are freed last, after every use of the storage.
+    defer loadedKeys.deinit(allocator);
+    const databaseBaseDir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(databaseBaseDir);
+    var created = try createStorage(allocator, io, databaseBaseDir, data.storageDescriptor.databasePath, credentials.s3Config, loadedKeys.options);
+    // Frees the storage objects and strings, its copy of the encryption keys and the S3 client with its threads and sockets.
+    defer created.deinit(allocator);
+    var bsonDatabase = try BsonDatabase.init(allocator, created.storage, ".db/bson", uuidGenerator, services.task.worker.timestamp_provider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer bsonDatabase.deinit();
     const metadataCollection = try bsonDatabase.collection("metadata");
 
     const run = try allocator.create(ImportRun);
+    defer allocator.destroy(run);
     run.* = .{
         .allocator = allocator,
         .io = io,
         .data = data,
-        .context = context,
+        .services = services,
+        .task_context = context,
         .imported = .empty,
         .skipped = .empty,
         .failedCount = 0,
@@ -1453,7 +1737,7 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
         .bsonDatabase = bsonDatabase,
         .metadataCollection = metadataCollection,
         .existingAssetIdsByHash = .empty,
-        .localHashCache = try HashCache.init(hashCacheDir, false),
+        .localHashCache = try HashCache.init(allocator, hashCacheDir, false),
         .cacheKeysByPath = .empty,
         .hashesQueuedForImport = BufferSet.init(allocator),
         .filesAddedToCache = 0,
@@ -1465,13 +1749,16 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
         .assetsAwaitingUpload = .empty,
         .assetsAwaitingUploadHead = 0,
         .childTasksInFlight = 0,
-        .lastModifiedAtWrittenByThisRun = null,
         .processQueueTimer = null,
         .scanner = undefined,
         .skippedBeforeOpening = 0,
         .prevIgnoredCount = 0,
     };
-    defer run.localHashCache.deinit();
+    // Frees the run's lists, maps and the strings they own, on every exit path including an error.
+    // Registered before the later defers so it runs after them: the final flush and the queue
+    // shutdown still read what it frees.
+    defer run.deinit();
+    defer run.localHashCache.deinit(allocator);
 
     // Every hash the database already holds, and the asset it belongs to.
     //
@@ -1486,14 +1773,14 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
     //
     try loadExistingHashes(run, log);
 
-    _ = try run.localHashCache.load(io, log);
+    _ = try run.localHashCache.load(allocator, io, log);
 
     // A drain still due when the run ends is cleared, so its timer never runs on a run that is gone.
     defer if (run.processQueueTimer) |id| {
         timers.clearTimeout(id);
     };
 
-    run.queue = try TaskQueue.init(allocator, context.uuidGenerator, data.sessionId);
+    run.queue = try TaskQueue.init(allocator, services.task.worker.uuid_generator, data.sessionId);
     defer run.queue.deinit(io, allocator, log);
 
     //
@@ -1506,34 +1793,54 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
         .function = ImportRun.onTaskComplete,
     });
 
-    const sessionTempDir = try path.join(allocator, &.{ try getProcessTmpDir(allocator, io), "photosphere", try uuidGenerator.generate(allocator, io) });
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    const sessionUuid = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(sessionUuid);
+    const sessionTempDir = try path.join(allocator, &.{ processTmpDir, "photosphere", sessionUuid });
+    defer allocator.free(sessionTempDir);
     try ensureDir(io, sessionTempDir);
+
+    // The manual scanner is a plain struct, so freeing it needs no deinit. It is declared here so it outlives the scan
+    // and is freed when the handler returns rather than at the end of the branch that creates it.
+    var manualScanner: ?*ManualImportScanner = null;
+    defer if (manualScanner) |scanner| allocator.destroy(scanner);
+
+    // The automatic scanner holds the maps of what it pushed until the run has finished with every
+    // file, so both its entries and the scanner itself are freed here, after the scan and the last
+    // release call.
+    var autoScanner: ?*auto_import_scanner.AutoImportScanner = null;
+    defer if (autoScanner) |scanner| {
+        scanner.deinit(allocator);
+        allocator.destroy(scanner);
+    };
 
     // Where the files come from. The orchestrator below does not know which of the two it has: it
     // asks for files and takes what it is given. The only difference it can see is that a manual
     // scan returns when the paths have been walked, and an automatic one does not return until the
     // task is cancelled.
     if (isAuto) {
-        const autoScanner = try createAutoImportScanner(allocator, .{
+        autoScanner = try createAutoImportScanner(allocator, .{
             .importOptions = data.options.?,
             .storage = created.storage,
             .metadataCollection = metadataCollection,
             .localHashCache = &run.localHashCache,
             .sessionTempDir = sessionTempDir,
-            .context = context,
+            .services = services,
+            .nativeCaller = native_caller,
             .onProgress = .{
                 .context = run,
                 .function = ImportRun.onScannerProgress,
             },
         });
-        run.scanner = autoScanner.importScanner();
+        run.scanner = autoScanner.?.importScanner();
     }
     else {
-        const manualScanner = try allocator.create(ManualImportScanner);
-        manualScanner.* = ManualImportScanner.init(data.paths, .{
+        manualScanner = try allocator.create(ManualImportScanner);
+        manualScanner.?.* = ManualImportScanner.init(data.paths, .{
             .ignorePatterns = &.{".db"},
         }, sessionTempDir, uuidGenerator);
-        run.scanner = manualScanner.importScanner();
+        run.scanner = manualScanner.?.importScanner();
     }
 
     defer {
@@ -1573,14 +1880,14 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
     // an uploaded asset with its database write never queued, so the file was uploaded and then
     // not in the database.
     while (run.childTasksInFlight > 0 or run.filesAwaitingHashCount() > 0 or run.assetsAwaitingUploadCount() > 0) {
-        if (context.isCancelled(io, allocator)) {
+        if (services.isCancelled(io, allocator)) {
             break;
         }
         try run.waitAWhile(log, timers, 50);
     }
 
-    if (context.isCancelled(io, allocator)) {
-        return importAssetsResultToJson(allocator, runResult(run));
+    if (services.isCancelled(io, allocator)) {
+        return try importAssetsResultToJson(allocator, runResult(run));
     }
 
     // Drain what a due timer would have, now, and wait for any in-progress batch to finish.
@@ -1600,21 +1907,24 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
     while (run.pendingDatabaseUpdates.items.len > 0) {
         const processed = try run.processPendingDatabaseUpdates(log, run.pendingDatabaseUpdates.items);
         if (!processed) {
-            log.err(try std.fmt.allocPrint(allocator, "Failed to acquire write lock for final {d} pending database updates; retrying.", .{run.pendingDatabaseUpdates.items.len}));
+            const message = try std.fmt.allocPrint(allocator, "Failed to acquire write lock for final {d} pending database updates; retrying.", .{run.pendingDatabaseUpdates.items.len});
+            defer allocator.free(message);
+            log.err(message);
             try run.waitAWhile(log, timers, 1000);
         }
         else {
             for (run.pendingDatabaseUpdates.items) |item| {
-                _ = try run.hashesQueuedForImport.delete(item.expectedHash);
+                // The removed buffer is the copy queued for this file, which this run owns.
+                if (try run.hashesQueuedForImport.delete(item.expectedHash)) |queuedHash| {
+                    allocator.free(queuedHash);
+                }
+                freePendingDatabaseUpdate(allocator, item);
             }
-            run.pendingDatabaseUpdates = .empty;
+            run.pendingDatabaseUpdates.clearRetainingCapacity();
         }
     }
 
-    var saveOperation: SaveHashCacheOperation = .{
-        .cache = &run.localHashCache,
-    };
-    _ = try retryOrLog(io, log, &saveOperation, "Failed to save hash cache", 3, 1000, 2);
+    saveHashCacheWithRetry(allocator, &run.localHashCache, io, log, "Failed to save hash cache");
 
     // The last word on what this run did, sent after the photos it queued have actually landed.
     //
@@ -1625,7 +1935,7 @@ pub fn importAssetsHandler(allocator: std.mem.Allocator, io: std.Io, timers: Tim
     // looked like: `0 imported` repeatedly, and then the run ended.
     try run.sendImportProgress(log, null);
 
-    return importAssetsResultToJson(allocator, runResult(run));
+    return try importAssetsResultToJson(allocator, runResult(run));
 }
 
 //
@@ -1662,6 +1972,18 @@ fn loadExistingHashes(run: *ImportRun, log: ILog) !void {
     var next: ?[]const u8 = null;
     while (true) {
         const page = try run.metadataCollection.getAll(run.io, log, next);
+        defer {
+            // The records are copies that borrow their values from the shard's internal records, so only the lists the
+            // collection allocated are freed here.
+            for (@constCast(page.records)) |*record| {
+                record.deinitFields(run.allocator);
+            }
+            run.allocator.free(page.records);
+        }
+        // The token the previous page returned belongs to the caller and is no longer needed once the next page is read.
+        if (next) |token| {
+            run.allocator.free(token);
+        }
         for (page.records) |record| {
             const hash = record.get("hash") orelse {
                 continue;

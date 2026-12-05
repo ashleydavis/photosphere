@@ -38,6 +38,20 @@ pub const Reply = struct {
 
     // The body.
     body: []u8,
+
+    //
+    // Frees the body and the headers this reply owns.
+    //
+    pub fn deinit(self: Reply, allocator: std.mem.Allocator) void {
+        if (self.contentType) |value| allocator.free(value);
+        if (self.allowOrigin) |value| allocator.free(value);
+        if (self.allowMethods) |value| allocator.free(value);
+        if (self.allowHeaders) |value| allocator.free(value);
+        if (self.allow) |value| allocator.free(value);
+        if (self.contentSecurityPolicy) |value| allocator.free(value);
+        if (self.contentTypeOptions) |value| allocator.free(value);
+        allocator.free(self.body);
+    }
 };
 
 //
@@ -60,7 +74,9 @@ pub fn send(allocator: std.mem.Allocator, io: std.Io, method: std.http.Method, p
         .io = io,
     };
     defer client.deinit();
-    const uri = try std.Uri.parse(try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{ port, target }));
+    const uriText = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{ port, target });
+    defer allocator.free(uriText);
+    const uri = try std.Uri.parse(uriText);
     var request = try client.request(method, uri, .{
         .headers = .{
             .content_type = if (options.contentType) |value| .{ .override = value } else .omit,

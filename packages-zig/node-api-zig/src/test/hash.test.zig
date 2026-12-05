@@ -24,9 +24,8 @@ test "computeHash of an empty stream is the sha256 of nothing" {
 }
 
 test "computeHash hashes streams larger than its buffer" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const data = try arena.allocator().alloc(u8, 300 * 1024 + 17);
+    const data = try std.testing.allocator.alloc(u8, 300 * 1024 + 17);
+    defer std.testing.allocator.free(data);
     for (data, 0..) |*byte, index| {
         byte.* = @truncate(index *% 31 +% 7);
     }
@@ -38,10 +37,9 @@ test "computeHash hashes streams larger than its buffer" {
 }
 
 test "computeAssetHash returns the hash with the length and date of the file stat" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var reader = std.Io.Reader.fixed("abc");
-    const hashed = try hash.computeAssetHash(arena.allocator(), &reader, .{ .length = 3, .lastModified = 1234 });
+    const hashed = try hash.computeAssetHash(std.testing.allocator, &reader, .{ .length = 3, .lastModified = 1234 });
+    defer std.testing.allocator.free(hashed.hash);
     try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &std.fmt.bytesToHex(hashed.hash[0..32].*, .lower));
     try std.testing.expectEqual(@as(u64, 3), hashed.length);
     try std.testing.expectEqual(@as(i64, 1234), hashed.lastModified);
@@ -84,28 +82,30 @@ test "there is no native file hasher when crypto is Node's own" {
 }
 
 test "streams the file through a JS hash when no native hasher is handed in" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "photosphere-hash-test");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
     const contents = "the quick brown fox";
     const filePath = try writeTestFile(allocator, io, workingDir, "streamed.bin", contents);
+    defer allocator.free(filePath);
 
     var expected: [32]u8 = undefined;
     Sha256.hash(contents, &expected, .{});
-    try std.testing.expectEqualSlices(u8, &expected, try hash.computeFileHash(allocator, io, filePath, null));
+    const digest = try hash.computeFileHash(allocator, io, filePath, null);
+    defer allocator.free(digest);
+    try std.testing.expectEqualSlices(u8, &expected, digest);
 }
 
 test "uses the native hasher when one is handed in, and hands it the file's path" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "photosphere-hash-test");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
     const filePath = try writeTestFile(allocator, io, workingDir, "native.bin", "the quick brown fox");
+    defer allocator.free(filePath);
 
     // Deliberately answers something the streaming path could never produce, so the test can
     // tell which path ran rather than assuming it from the digest coming out right.
@@ -118,29 +118,33 @@ test "uses the native hasher when one is handed in, and hands it the file's path
         .context = &standIn,
         .function = NativeHasherStandIn.hashFile,
     });
+    defer allocator.free(digest);
 
+    defer allocator.free(standIn.askedFor.?);
     try std.testing.expectEqualSlices(u8, &sentinel, digest);
     try std.testing.expectEqualStrings(filePath, standIn.askedFor.?);
 }
 
 test "the native path and the streaming path agree on the same bytes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "photosphere-hash-test");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
     // The one property that is not negotiable. These digests are the identity of every asset and
     // the key of the hash cache, so a native hash differing from the streamed one by a byte
     // would make every database already written look wrong, and silently: photos would
     // re-import and the cache would never hit.
     const contents = try allocator.alloc(u8, 3 * 1024 * 1024);
+    defer allocator.free(contents);
     for (contents, 0..) |*byte, index| {
         byte.* = @intCast(index % 251);
     }
     const filePath = try writeTestFile(allocator, io, workingDir, "agreement.bin", contents);
+    defer allocator.free(filePath);
 
     const streamed = try hash.computeFileHash(allocator, io, filePath, null);
+    defer allocator.free(streamed);
 
     // Stands in for the platform hash: the same algorithm over the same bytes.
     var platformDigest: [32]u8 = undefined;
@@ -152,20 +156,23 @@ test "the native path and the streaming path agree on the same bytes" {
         .context = &standIn,
         .function = NativeHasherStandIn.hashFile,
     });
+    defer allocator.free(nativelyHashed);
+    defer allocator.free(standIn.askedFor.?);
 
     try std.testing.expectEqualSlices(u8, streamed, nativelyHashed);
 }
 
 test "hashes an empty file the same way down both paths" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "photosphere-hash-test");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
     const filePath = try writeTestFile(allocator, io, workingDir, "empty.bin", "");
+    defer allocator.free(filePath);
 
     const streamed = try hash.computeFileHash(allocator, io, filePath, null);
+    defer allocator.free(streamed);
     var emptyDigest: [32]u8 = undefined;
     Sha256.hash("", &emptyDigest, .{});
     try std.testing.expectEqualSlices(u8, &emptyDigest, streamed);
@@ -177,13 +184,13 @@ test "hashes an empty file the same way down both paths" {
         .context = &standIn,
         .function = NativeHasherStandIn.hashFile,
     });
+    defer allocator.free(nativelyHashed);
+    defer allocator.free(standIn.askedFor.?);
     try std.testing.expectEqualSlices(u8, streamed, nativelyHashed);
 }
 
 test "computeFileHash reports a missing file the way Node does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try std.testing.expectError(error.Thrown, hash.computeFileHash(allocator, io, "no-such-dir/no-such-file.bin", null));
     try std.testing.expectEqualStrings("ENOENT: no such file or directory, open 'no-such-dir/no-such-file.bin'", utils.errors.lastErrorMessage());
@@ -191,23 +198,23 @@ test "computeFileHash reports a missing file the way Node does" {
 
 test "getHashFromCache answers from an entry whose length and date match the file, with the file's own stat" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-from-cache");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
-    var cache = try node_api.hash_cache.HashCache.init(cacheDir, false);
-    defer cache.deinit();
-    _ = try cache.load(io, log);
+    var cache = try node_api.hash_cache.HashCache.init(allocator, cacheDir, false);
+    defer cache.deinit(allocator);
+    _ = try cache.load(allocator, io, log);
     const digest = [_]u8{0x11} ** 32;
-    try cache.addHash("/photos/a.jpg", .{
+    try cache.addHash(allocator, "/photos/a.jpg", .{
         .hash = &digest,
         .length = 10,
         .lastModified = 5000,
     });
 
     const hit = (try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 10, .lastModified = 5000 }, &cache, null)).?;
+    defer allocator.free(hit.hash);
     try std.testing.expectEqualSlices(u8, &digest, hit.hash);
     try std.testing.expectEqual(@as(u64, 10), hit.length);
     try std.testing.expectEqual(@as(i64, 5000), hit.lastModified);
@@ -220,17 +227,16 @@ test "getHashFromCache answers from an entry whose length and date match the fil
 
 test "getHashFromCache looks an item up under its identity and compares against the identity" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-from-cache-identity");
+    defer allocator.free(cacheDir);
     defer temp_dirs.removeTempDir(io, cacheDir);
-    var cache = try node_api.hash_cache.HashCache.init(cacheDir, false);
-    defer cache.deinit();
-    _ = try cache.load(io, log);
+    var cache = try node_api.hash_cache.HashCache.init(allocator, cacheDir, false);
+    defer cache.deinit(allocator);
+    _ = try cache.load(allocator, io, log);
     const digest = [_]u8{0x22} ** 32;
-    try cache.addSourceHash("library-item-1", .{
+    try cache.addSourceHash(allocator, "library-item-1", .{
         .hash = &digest,
         .length = 99,
         .lastModified = 7000,
@@ -242,6 +248,7 @@ test "getHashFromCache looks an item up under its identity and compares against 
         .length = 99,
         .lastModified = 7000,
     })).?;
+    defer allocator.free(hit.hash);
     try std.testing.expectEqualSlices(u8, &digest, hit.hash);
     try std.testing.expectEqual(@as(i64, 123456), hit.lastModified);
 
@@ -254,18 +261,18 @@ test "getHashFromCache looks an item up under its identity and compares against 
 
 test "validateAndHash hashes a valid image" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const contents = try test_files.readFile(allocator, io, "../test/test.png");
+    defer allocator.free(contents);
 
     const hashed = (try hash.validateAndHash(allocator, io, log, runner, "../test/test.png", .{ .length = contents.len, .lastModified = 42 }, "image/png", "test.png")).?;
+    defer allocator.free(hashed.hash);
 
     var expected: [32]u8 = undefined;
     Sha256.hash(contents, &expected, .{});
@@ -276,29 +283,28 @@ test "validateAndHash hashes a valid image" {
 
 test "validateAndHash returns undefined for a file that fails its validation" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
     const runner = mediaTools.runner();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "validate-and-hash");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
     // The validation logs the failure; a passing test must write nothing to stderr, so the log is muted.
     const filePath = try writeTestFile(allocator, io, workingDir, "broken.png", "this is not a png");
+    defer allocator.free(filePath);
 
     try std.testing.expect(try hash.validateAndHash(allocator, io, log, runner, filePath, .{ .length = 17, .lastModified = 42 }, "image/png", "broken.png") == null);
 }
 
 test "computeFileHash passes on a failure to open the file that is not a missing file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const workingDir = try temp_dirs.makeTempDir(allocator, io, "compute-file-hash-is-dir");
+    defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
     // A directory exists but cannot be hashed as a file, and the error says why rather than claiming the file is

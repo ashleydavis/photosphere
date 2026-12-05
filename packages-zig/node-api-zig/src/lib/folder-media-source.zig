@@ -37,6 +37,29 @@ const IScannedItem = struct {
 };
 
 //
+// Frees one scanned item's copies of what the scan found.
+//
+fn freeScannedItem(allocator: std.mem.Allocator, scannedItem: IScannedItem) void {
+    allocator.free(scannedItem.item.sourceId);
+    allocator.free(scannedItem.item.filePath);
+    allocator.free(scannedItem.item.displayName);
+    allocator.free(scannedItem.item.contentType);
+    if (scannedItem.diskPath) |diskPath| {
+        allocator.free(diskPath);
+    }
+}
+
+//
+// Frees a list of scanned items and everything each one owns.
+//
+fn freeScannedItems(allocator: std.mem.Allocator, scannedItems: []const IScannedItem) void {
+    for (scannedItems) |scannedItem| {
+        freeScannedItem(allocator, scannedItem);
+    }
+    allocator.free(scannedItems);
+}
+
+//
 // Sort predicate for the scanned items: `left.item.sourceId.localeCompare(right.item.sourceId)`.
 //
 fn scannedItemLessThan(context: void, left: IScannedItem, right: IScannedItem) bool {
@@ -66,6 +89,9 @@ const FolderScan = struct {
     fn visit(context: ?*anyopaque, _: ILog, result: FileScannedResult) anyerror!void {
         const self: *FolderScan = @ptrCast(@alignCast(context.?));
         const allocator = self.allocator;
+        // The scanner hands over the path it made for this file, and this keeps its own copies.
+        defer allocator.free(result.filePath);
+        defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) allocator.free(result.logicalPath);
 
         // A non-recursive folder takes only the files sitting directly in it. The
         // scanner always walks the whole tree, so the filtering happens here.
@@ -112,6 +138,10 @@ pub const FolderMediaSource = struct {
     // deleteItems, so cleanup never guesses at a path.
     diskPathsBySourceId: std.StringHashMapUnmanaged([]const u8),
 
+    // The cached scan as the items a reader lists, rebuilt for each page from scannedItems. The items
+    // it holds borrow the scan's strings, so the reader must not free them.
+    pageItems: ?[]IMediaItem,
+
     //
     // Creates the source.
     //
@@ -123,7 +153,23 @@ pub const FolderMediaSource = struct {
             .uuidGenerator = uuidGenerator,
             .scannedItems = null,
             .diskPathsBySourceId = .empty,
+            .pageItems = null,
         };
+    }
+
+    //
+    // Frees the folders, the cached scan and the map over it, then the source itself.
+    //
+    pub fn deinit(self: *FolderMediaSource, allocator: std.mem.Allocator) void {
+        self.diskPathsBySourceId.deinit(allocator);
+        if (self.pageItems) |pageItems| {
+            allocator.free(pageItems);
+        }
+        if (self.scannedItems) |scannedItems| {
+            freeScannedItems(allocator, scannedItems);
+        }
+        allocator.free(self.folders);
+        allocator.destroy(self);
     }
 
     //
@@ -144,7 +190,16 @@ pub const FolderMediaSource = struct {
         .openItem = openItemErased,
         .closeItem = closeItemErased,
         .deleteItems = deleteItemsErased,
+        .deinit = deinitErased,
     };
+
+    //
+    // IMediaSource.deinit for this implementation.
+    //
+    fn deinitErased(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        const self: *FolderMediaSource = @ptrCast(@alignCast(ptr));
+        self.deinit(allocator);
+    }
 
     //
     // IMediaSource.listPage for this implementation.
@@ -184,10 +239,18 @@ pub const FolderMediaSource = struct {
     fn scan(self: *FolderMediaSource, io: std.Io, log: ILog) ![]IScannedItem {
         const allocator = self.allocator;
         var scanned: std.ArrayList(IScannedItem) = .empty;
+        errdefer {
+            for (scanned.items) |scannedItem| {
+                freeScannedItem(allocator, scannedItem);
+            }
+            scanned.deinit(allocator);
+        }
 
         for (self.folders) |folder| {
             const currentPath = try std.process.currentPathAlloc(io, allocator);
+            defer allocator.free(currentPath);
             const folderPath = try std.fs.path.resolve(allocator, &.{ currentPath, folder.path });
+            defer allocator.free(folderPath);
 
             var folderScan: FolderScan = .{
                 .allocator = allocator,
@@ -218,6 +281,8 @@ pub const FolderMediaSource = struct {
         // folders sort against each other.
         std.mem.sort(IScannedItem, scanned.items, {}, scannedItemLessThan);
 
+        // The map borrows its keys and values from the scanned items, so only its own buckets are freed here.
+        self.diskPathsBySourceId.deinit(allocator);
         self.diskPathsBySourceId = .empty;
         for (scanned.items) |scannedItem| {
             if (scannedItem.diskPath) |diskPath| {
@@ -225,7 +290,7 @@ pub const FolderMediaSource = struct {
             }
         }
 
-        return scanned.items;
+        return scanned.toOwnedSlice(allocator);
     }
 
     //
@@ -233,7 +298,11 @@ pub const FolderMediaSource = struct {
     //
     pub fn listPage(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) !IMediaSourceListPage {
         if (cursor == null or self.scannedItems == null) {
-            self.scannedItems = try self.scan(io, log);
+            const newItems = try self.scan(io, log);
+            if (self.scannedItems) |oldItems| {
+                freeScannedItems(allocator, oldItems);
+            }
+            self.scannedItems = newItems;
         }
 
         var startIndex: usize = 0;
@@ -242,15 +311,19 @@ pub const FolderMediaSource = struct {
             if (cursorIndex == null) {
                 // The item the cursor named is gone, so the cached listing cannot be trusted to
                 // position us. Rescan and resume at the first item that sorts after the cursor,
-                // which keeps the backfill moving forwards rather than starting over.
-                self.scannedItems = try self.scan(io, log);
-                startIndex = self.scannedItems.?.len;
-                for (self.scannedItems.?, 0..) |scannedItem, index| {
+                // which keeps the backfill moving forwards rather than starting over. The cursor
+                // borrows from the old scan, so it is compared before the old scan is freed.
+                const newItems = try self.scan(io, log);
+                startIndex = newItems.len;
+                for (newItems, 0..) |scannedItem, index| {
                     if (localeCompare(scannedItem.item.sourceId, cursorSourceId) > 0) {
                         startIndex = index;
                         break;
                     }
                 }
+                const oldItems = self.scannedItems.?;
+                self.scannedItems = newItems;
+                freeScannedItems(allocator, oldItems);
             }
             else {
                 startIndex = cursorIndex.? + 1;
@@ -258,16 +331,20 @@ pub const FolderMediaSource = struct {
         }
 
         const scannedItems = self.scannedItems.?;
-        const page = scannedItems[@min(startIndex, scannedItems.len)..@min(startIndex + pageSize, scannedItems.len)];
-        const endIndex = startIndex + page.len;
-        const items = try allocator.alloc(IMediaItem, page.len);
-        for (page, 0..) |scannedItem, index| {
-            items[index] = scannedItem.item;
+        if (self.pageItems) |oldPageItems| {
+            allocator.free(oldPageItems);
         }
+        const allItems = try allocator.alloc(IMediaItem, scannedItems.len);
+        for (scannedItems, 0..) |scannedItem, index| {
+            allItems[index] = scannedItem.item;
+        }
+        self.pageItems = allItems;
+        const page = allItems[@min(startIndex, allItems.len)..@min(startIndex + pageSize, allItems.len)];
+        const endIndex = startIndex + page.len;
         return .{
-            .items = items,
-            .nextCursor = if (endIndex < scannedItems.len and page.len > 0)
-                page[page.len - 1].item.sourceId
+            .items = page,
+            .nextCursor = if (endIndex < allItems.len and page.len > 0)
+                page[page.len - 1].sourceId
             else
                 null,
         };
@@ -312,6 +389,7 @@ pub const FolderMediaSource = struct {
     //
     pub fn deleteItems(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) !void {
         var undeletable: std.ArrayList([]const u8) = .empty;
+        defer undeletable.deinit(allocator);
 
         for (sourceIds) |sourceId| {
             const diskPath = self.diskPathsBySourceId.get(sourceId) orelse {

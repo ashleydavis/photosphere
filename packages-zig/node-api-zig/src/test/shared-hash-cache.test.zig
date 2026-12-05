@@ -16,19 +16,19 @@ const forgetSharedHashCaches = hash_cache.forgetSharedHashCaches;
 //
 // Writes one entry into the cache on disk, as a separate writer would.
 //
-fn writeAnEntry(log: ILog, cacheDir: []const u8, key: []const u8, length: u64) !void {
+fn writeAnEntry(allocator: std.mem.Allocator, log: ILog, cacheDir: []const u8, key: []const u8, length: u64) !void {
     const io = std.testing.io;
-    var writable = try HashCache.init(cacheDir, false);
-    defer writable.deinit();
-    _ = try writable.load(io, log);
+    var writable = try HashCache.init(allocator, cacheDir, false);
+    defer writable.deinit(allocator);
+    _ = try writable.load(allocator, io, log);
     var randomHash: [32]u8 = undefined;
     io.random(&randomHash);
-    try writable.addHash(key, .{
+    try writable.addHash(allocator, key, .{
         .hash = &randomHash,
         .length = length,
         .lastModified = 1700000000000,
     });
-    try writable.save(io, log);
+    try writable.save(allocator, io, log);
 }
 
 //
@@ -36,7 +36,6 @@ fn writeAnEntry(log: ILog, cacheDir: []const u8, key: []const u8, length: u64) !
 //
 const SharedCacheTest = struct {
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The cache directory of the test.
     cacheDir: []const u8,
@@ -45,18 +44,17 @@ const SharedCacheTest = struct {
     // Creates the directory and forgets the caches earlier tests loaded.
     //
     fn init(self: *SharedCacheTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        self.cacheDir = try temp_dirs.makeTempDir(self.arena.allocator(), std.testing.io, "shared-hash-cache-test");
-        forgetSharedHashCaches();
+        self.cacheDir = try temp_dirs.makeTempDir(std.testing.allocator, std.testing.io, "shared-hash-cache-test");
+        forgetSharedHashCaches(std.testing.allocator);
     }
 
     //
     // Removes the directory.
     //
     fn deinit(self: *SharedCacheTest) void {
-        forgetSharedHashCaches();
+        forgetSharedHashCaches(std.testing.allocator);
         temp_dirs.removeTempDir(std.testing.io, self.cacheDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.cacheDir);
     }
 };
 
@@ -66,10 +64,10 @@ test "two readers of an unchanged cache get the same one" {
     try context.init();
     defer context.deinit();
     const io = std.testing.io;
-    try writeAnEntry(log, context.cacheDir, "photo-1.jpg", 100);
+    try writeAnEntry(std.testing.allocator, log, context.cacheDir, "photo-1.jpg", 100);
 
-    const first = try loadSharedHashCache(io, log, context.cacheDir);
-    const second = try loadSharedHashCache(io, log, context.cacheDir);
+    const first = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
+    const second = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
 
     try std.testing.expect(second == first);
 }
@@ -79,20 +77,25 @@ test "a cache that has been written since is read again" {
     var context: SharedCacheTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    try writeAnEntry(log, context.cacheDir, "photo-1.jpg", 100);
-    const first = try loadSharedHashCache(io, log, context.cacheDir);
+    try writeAnEntry(std.testing.allocator, log, context.cacheDir, "photo-1.jpg", 100);
+    const first = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
     const firstEntryCount = first.getEntryCount();
 
-    try writeAnEntry(log, context.cacheDir, "photo-2.jpg", 200);
-    const second = try loadSharedHashCache(io, log, context.cacheDir);
+    try writeAnEntry(std.testing.allocator, log, context.cacheDir, "photo-2.jpg", 200);
+    const second = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
 
     // (The replaced cache is freed, and a new one can be allocated at the same address, so the cache is told
     // apart by what it holds rather than by its identity.)
     try std.testing.expectEqual(@as(u32, 1), firstEntryCount);
     try std.testing.expectEqual(@as(u32, 2), second.getEntryCount());
-    try std.testing.expect(try second.getHash(allocator, "photo-2.jpg") != null);
+    const foundEntry = try second.getHash(allocator, "photo-2.jpg");
+    try std.testing.expect(foundEntry != null);
+    if (foundEntry) |value| {
+        var entry = value;
+        entry.deinit(allocator);
+    }
 }
 
 test "a cache that is not there yet is read once it appears" {
@@ -100,15 +103,20 @@ test "a cache that is not there yet is read once it appears" {
     var context: SharedCacheTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const before = try loadSharedHashCache(io, log, context.cacheDir);
+    const before = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
     try std.testing.expect(try before.getHash(allocator, "photo-1.jpg") == null);
 
-    try writeAnEntry(log, context.cacheDir, "photo-1.jpg", 100);
+    try writeAnEntry(std.testing.allocator, log, context.cacheDir, "photo-1.jpg", 100);
 
-    const after = try loadSharedHashCache(io, log, context.cacheDir);
-    try std.testing.expect(try after.getHash(allocator, "photo-1.jpg") != null);
+    const after = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
+    const foundEntry = try after.getHash(allocator, "photo-1.jpg");
+    try std.testing.expect(foundEntry != null);
+    if (foundEntry) |value| {
+        var entry = value;
+        entry.deinit(allocator);
+    }
 }
 
 test "caches in different directories are kept apart" {
@@ -116,14 +124,15 @@ test "caches in different directories are kept apart" {
     var context: SharedCacheTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const otherDir = try temp_dirs.makeTempDir(allocator, io, "shared-hash-cache-other-test");
+    defer allocator.free(otherDir);
     defer temp_dirs.removeTempDir(io, otherDir);
-    try writeAnEntry(log, context.cacheDir, "photo-1.jpg", 100);
+    try writeAnEntry(std.testing.allocator, log, context.cacheDir, "photo-1.jpg", 100);
 
-    const here = try loadSharedHashCache(io, log, context.cacheDir);
-    const there = try loadSharedHashCache(io, log, otherDir);
+    const here = try loadSharedHashCache(std.testing.allocator, io, log, context.cacheDir);
+    const there = try loadSharedHashCache(std.testing.allocator, io, log, otherDir);
 
     try std.testing.expect(there != here);
     try std.testing.expect(try there.getHash(allocator, "photo-1.jpg") == null);

@@ -43,6 +43,16 @@ pub const RecordingQueueBackend = struct {
     }
 
     //
+    // Frees the tasks it recorded.
+    //
+    pub fn deinit(self: *RecordingQueueBackend) void {
+        for (self.addedTasks.items) |task| {
+            self.allocator.free(task.type);
+        }
+        self.addedTasks.deinit(self.allocator);
+    }
+
+    //
     // Gets the IQueueBackend interface of this backend.
     //
     pub fn queueBackend(self: *RecordingQueueBackend) IQueueBackend {

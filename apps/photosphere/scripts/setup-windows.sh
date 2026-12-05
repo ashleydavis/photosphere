@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 
-# One time setup for building and packaging the Windows native app: fetches the WebView2 SDK and the WiX Toolset, and
-# installs Microsoft's C++ toolchain and the Windows SDK when they are missing. See setup-windows.md.
+# One time setup for building and packaging the Windows native app: fetches the WiX Toolset, and installs Microsoft's C++ toolchain
+# and the Windows SDK when they are missing. The WebView2 SDK is fetched by setup.sh on every platform. See setup-windows.md.
 
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/windows-common.sh"
-
-bash "$WINDOWS_SCRIPTS_DIR/fetch-webview2.sh"
 
 bash "$WINDOWS_SCRIPTS_DIR/fetch-wix.sh"
 

@@ -17,6 +17,16 @@ const errors = utils.errors;
 pub const TomlValue = std.json.Value;
 
 //
+// Frees a key list parseKey returned and the keys in it.
+//
+fn freeKeys(allocator: std.mem.Allocator, keys: [][]const u8) void {
+    for (keys) |key| {
+        allocator.free(key);
+    }
+    allocator.free(keys);
+}
+
+//
 // The maximum nesting depth accepted by stringify.
 //
 const default_max_depth: u32 = 1000;
@@ -33,8 +43,34 @@ pub fn parse(allocator: std.mem.Allocator, source: []const u8) !TomlValue {
         .root = .{ .object = .empty },
         .current_path = .empty,
     };
+    defer parser.freeCurrentPath();
+    errdefer deinit(allocator, &parser.root);
     try parser.parseDocument();
     return parser.root;
+}
+
+//
+// Frees a value parse built: its tables, arrays, keys and strings. Every key and string is copied, so this frees the whole
+// value. Do not call it on a value built from string literals, whose strings belong to the code that wrote them.
+//
+pub fn deinit(allocator: std.mem.Allocator, value: *TomlValue) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*item| {
+                deinit(allocator, item);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.keys(), object.values()) |key, *item| {
+                allocator.free(key);
+                deinit(allocator, item);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
 }
 
 //
@@ -55,6 +91,33 @@ const Parser = struct {
 
     // Keys of the table selected by the most recent [table] or [[array]] header.
     current_path: std.ArrayList([]const u8),
+
+    //
+    // Frees the keys of the current path and empties it.
+    //
+    fn freeCurrentPath(self: *Parser) void {
+        for (self.current_path.items) |key| {
+            self.allocator.free(key);
+        }
+        self.current_path.deinit(self.allocator);
+    }
+
+    //
+    // Sets a key as the parser's current path, taking ownership of the keys.
+    //
+    fn setCurrentPath(self: *Parser, keys: [][]const u8) void {
+        self.freeCurrentPath();
+        self.current_path = .fromOwnedSlice(keys);
+    }
+
+    //
+    // Puts a key into a table, copying it so that the table owns the key and its value can be freed by deinit.
+    //
+    fn putKey(self: *Parser, table: *std.json.ObjectMap, key: []const u8, value: TomlValue) !void {
+        const owned_key = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned_key);
+        try table.put(self.allocator, owned_key, value);
+    }
 
     //
     // Throws a parse error that reports the line and column of the current position.
@@ -187,13 +250,14 @@ const Parser = struct {
         self.position += 1;
         self.skipWhitespace();
         const keys = try self.parseKey();
+        errdefer freeKeys(self.allocator, keys);
         self.skipWhitespace();
         if (self.peek() != ']') {
             return self.fail("expected ']' at the end of a table header");
         }
         self.position += 1;
         _ = try self.resolveTable(&self.root.object, keys);
-        self.current_path = .fromOwnedSlice(keys);
+        self.setCurrentPath(keys);
     }
 
     //
@@ -203,6 +267,7 @@ const Parser = struct {
         self.position += 2;
         self.skipWhitespace();
         const keys = try self.parseKey();
+        errdefer freeKeys(self.allocator, keys);
         self.skipWhitespace();
         if (!self.startsWith("]]")) {
             return self.fail("expected ']]' at the end of an array of tables header");
@@ -219,10 +284,11 @@ const Parser = struct {
         }
         else {
             var array = std.json.Array.init(self.allocator);
+            errdefer array.deinit();
             try array.append(.{ .object = .empty });
-            try parent.put(self.allocator, last_key, .{ .array = array });
+            try self.putKey(parent, last_key, .{ .array = array });
         }
-        self.current_path = .fromOwnedSlice(keys);
+        self.setCurrentPath(keys);
     }
 
     //
@@ -250,7 +316,7 @@ const Parser = struct {
                 }
             }
             else {
-                try table.put(self.allocator, key, .{ .object = .empty });
+                try self.putKey(table, key, .{ .object = .empty });
                 table = &table.getPtr(key).?.object;
             }
         }
@@ -262,19 +328,26 @@ const Parser = struct {
     //
     fn parseKeyValue(self: *Parser, table: *std.json.ObjectMap) !void {
         const keys = try self.parseKey();
+        defer freeKeys(self.allocator, keys);
         self.skipWhitespace();
         if (self.peek() != '=') {
             return self.fail("expected '=' after a key");
         }
         self.position += 1;
         self.skipWhitespace();
-        const value = try self.parseValue();
+        var value = try self.parseValue();
+        var value_owned = true;
+        defer if (value_owned) {
+            deinit(self.allocator, &value);
+        };
+
         const target = try self.resolveTable(table, keys[0 .. keys.len - 1]);
         const last_key = keys[keys.len - 1];
         if (target.contains(last_key)) {
             return self.fail("cannot redefine an existing key");
         }
-        try target.put(self.allocator, last_key, value);
+        try self.putKey(target, last_key, value);
+        value_owned = false;
     }
 
     //
@@ -282,6 +355,12 @@ const Parser = struct {
     //
     fn parseKey(self: *Parser) ![][]const u8 {
         var keys: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (keys.items) |key| {
+                self.allocator.free(key);
+            }
+            keys.deinit(self.allocator);
+        }
         while (true) {
             self.skipWhitespace();
             const character = self.peek() orelse return self.fail("expected a key");
@@ -302,7 +381,7 @@ const Parser = struct {
                 if (self.position == start) {
                     return self.fail("invalid character in a key");
                 }
-                try keys.append(self.allocator, self.source[start..self.position]);
+                try keys.append(self.allocator, try self.allocator.dupe(u8, self.source[start..self.position]));
             }
             self.skipWhitespace();
             if (self.peek() != '.') {
@@ -384,6 +463,7 @@ const Parser = struct {
     fn parseBasicString(self: *Parser) ![]const u8 {
         self.position += 1;
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(self.allocator);
         while (true) {
             const character = self.peek() orelse return self.fail("unterminated string");
             self.position += 1;
@@ -421,7 +501,7 @@ const Parser = struct {
         }
         const text = self.source[start..self.position];
         self.position += 1;
-        return text;
+        return try self.allocator.dupe(u8, text);
     }
 
     //
@@ -454,6 +534,7 @@ const Parser = struct {
         self.position += 3;
         self.skipFirstNewline();
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(self.allocator);
         while (true) {
             const character = self.peek() orelse return self.fail("unterminated string");
             if (character == '"') {
@@ -518,7 +599,7 @@ const Parser = struct {
                     }
                     const text = self.source[start .. self.position + quote_count - 3];
                     self.position += quote_count;
-                    return text;
+                    return try self.allocator.dupe(u8, text);
                 }
                 self.position += quote_count;
                 continue;
@@ -533,6 +614,10 @@ const Parser = struct {
     fn parseArray(self: *Parser) anyerror!TomlValue {
         self.position += 1;
         var array = std.json.Array.init(self.allocator);
+        errdefer {
+            var partial: TomlValue = .{ .array = array };
+            deinit(self.allocator, &partial);
+        }
         while (true) {
             self.skipWhitespaceCommentsAndNewlines();
             const character = self.peek() orelse return self.fail("unterminated array");
@@ -559,6 +644,7 @@ const Parser = struct {
     fn parseInlineTable(self: *Parser) anyerror!TomlValue {
         self.position += 1;
         var table: TomlValue = .{ .object = .empty };
+        errdefer deinit(self.allocator, &table);
         self.skipWhitespace();
         if (self.peek() == '}') {
             self.position += 1;
@@ -611,7 +697,7 @@ const Parser = struct {
             return self.fail("expected a value");
         }
         if (isDateOrTime(token)) {
-            return .{ .string = token };
+            return .{ .string = try self.allocator.dupe(u8, token) };
         }
 
         var sign_length: usize = 0;
@@ -629,6 +715,7 @@ const Parser = struct {
         }
 
         var digits: std.ArrayList(u8) = .empty;
+        defer digits.deinit(self.allocator);
         for (token, 0..) |character, index| {
             if (character == '_') {
                 const previous_is_digit = index > 0 and std.ascii.isHex(token[index - 1]);
@@ -745,8 +832,9 @@ fn formatKey(writer: *std.Io.Writer, key: []const u8) !void {
 //
 fn formatKeyAlloc(allocator: std.mem.Allocator, key: []const u8) ![]const u8 {
     var allocating_writer = std.Io.Writer.Allocating.init(allocator);
+    errdefer allocating_writer.deinit();
     try formatKey(&allocating_writer.writer, key);
-    return allocating_writer.written();
+    return try allocating_writer.toOwnedSlice();
 }
 
 //
@@ -863,6 +951,7 @@ fn stringifyArrayTable(allocator: std.mem.Allocator, array: std.json.Array, key:
         return failMaximumDepth();
     }
     var result: std.ArrayList(u8) = .empty;
+    defer result.deinit(allocator);
     for (array.items) |item| {
         if (result.items.len != 0) {
             try result.append(allocator, '\n');
@@ -872,9 +961,11 @@ fn stringifyArrayTable(allocator: std.mem.Allocator, array: std.json.Array, key:
         if (item == .null) {
             return failObjectKeysOfNull();
         }
-        try result.appendSlice(allocator, try stringifyTable(allocator, null, item.object, key, depth));
+        const table = try stringifyTable(allocator, null, item.object, key, depth);
+        defer allocator.free(table);
+        try result.appendSlice(allocator, table);
     }
-    return result.items;
+    return try result.toOwnedSlice(allocator);
 }
 
 //
@@ -885,26 +976,41 @@ fn stringifyTable(allocator: std.mem.Allocator, tableKey: ?[]const u8, object: s
         return failMaximumDepth();
     }
     var preamble_writer = std.Io.Writer.Allocating.init(allocator);
+    defer preamble_writer.deinit();
     const preamble_output = &preamble_writer.writer;
     var tables: std.ArrayList(u8) = .empty;
+    defer tables.deinit(allocator);
     for (object.keys(), object.values()) |object_key, value| {
         if (value == .null) {
             continue;
         }
         const key = try formatKeyAlloc(allocator, object_key);
+        defer allocator.free(key);
         if (isArrayOfTables(value)) {
             if (tables.items.len != 0) {
                 try tables.append(allocator, '\n');
             }
-            const array_key = if (prefix.len != 0) try std.mem.concat(allocator, u8, &.{ prefix, ".", key }) else key;
-            try tables.appendSlice(allocator, try stringifyArrayTable(allocator, value.array, array_key, depth - 1));
+            const usesPrefix = prefix.len != 0;
+            const array_key = if (usesPrefix) try std.mem.concat(allocator, u8, &.{ prefix, ".", key }) else key;
+            defer if (usesPrefix) {
+                allocator.free(array_key);
+            };
+            const table = try stringifyArrayTable(allocator, value.array, array_key, depth - 1);
+            defer allocator.free(table);
+            try tables.appendSlice(allocator, table);
         }
         else if (value == .object) {
-            const table_key = if (prefix.len != 0) try std.mem.concat(allocator, u8, &.{ prefix, ".", key }) else key;
+            const usesPrefix = prefix.len != 0;
+            const table_key = if (usesPrefix) try std.mem.concat(allocator, u8, &.{ prefix, ".", key }) else key;
+            defer if (usesPrefix) {
+                allocator.free(table_key);
+            };
             if (tables.items.len != 0) {
                 try tables.append(allocator, '\n');
             }
-            try tables.appendSlice(allocator, try stringifyTable(allocator, table_key, value.object, table_key, depth - 1));
+            const table = try stringifyTable(allocator, table_key, value.object, table_key, depth - 1);
+            defer allocator.free(table);
+            try tables.appendSlice(allocator, table);
         }
         else {
             try preamble_output.writeAll(key);
@@ -913,26 +1019,32 @@ fn stringifyTable(allocator: std.mem.Allocator, tableKey: ?[]const u8, object: s
             try preamble_output.writeByte('\n');
         }
     }
-    var preamble: []const u8 = preamble_writer.written();
+    const preamble: []const u8 = preamble_writer.written();
 
-    // Create table only if necessary
+    // The result is always a fresh allocation, so the two buffers above can be freed on the way out.
+    var header: []const u8 = preamble;
+    var headerOwned = false;
     if (tableKey) |table_key| {
         if (preamble.len != 0 or tables.items.len == 0) {
             if (preamble.len != 0) {
-                preamble = try std.fmt.allocPrint(allocator, "[{s}]\n{s}", .{ table_key, preamble });
+                header = try std.fmt.allocPrint(allocator, "[{s}]\n{s}", .{ table_key, preamble });
             }
             else {
-                preamble = try std.mem.concat(allocator, u8, &.{ "[", table_key, "]" });
+                header = try std.mem.concat(allocator, u8, &.{ "[", table_key, "]" });
             }
+            headerOwned = true;
         }
     }
-    if (preamble.len != 0 and tables.items.len != 0) {
-        return std.fmt.allocPrint(allocator, "{s}\n{s}", .{ preamble, tables.items });
+    defer if (headerOwned) {
+        allocator.free(header);
+    };
+    if (header.len != 0 and tables.items.len != 0) {
+        return std.fmt.allocPrint(allocator, "{s}\n{s}", .{ header, tables.items });
     }
-    if (preamble.len != 0) {
-        return preamble;
+    if (header.len != 0) {
+        return allocator.dupe(u8, header);
     }
-    return tables.items;
+    return allocator.dupe(u8, tables.items);
 }
 
 //
@@ -944,6 +1056,7 @@ pub fn stringify(allocator: std.mem.Allocator, value: TomlValue) ![]const u8 {
     }
     const text = try stringifyTable(allocator, null, value.object, "", default_max_depth);
     if (text.len == 0 or text[text.len - 1] != '\n') {
+        defer allocator.free(text);
         return std.fmt.allocPrint(allocator, "{s}\n", .{text});
     }
     return text;
@@ -955,6 +1068,10 @@ pub fn stringify(allocator: std.mem.Allocator, value: TomlValue) ![]const u8 {
 // left out. This is the TOML counterpart of `utils.json.stringify`.
 //
 pub fn stringifyStruct(allocator: std.mem.Allocator, value: anytype) ![]const u8 {
-    const json_text = try utils.json.stringify(allocator, value);
-    return stringify(allocator, try std.json.parseFromSliceLeaky(TomlValue, allocator, json_text, .{}));
+    const json_text = try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
+    defer allocator.free(json_text);
+
+    var parsed = try std.json.parseFromSlice(TomlValue, allocator, json_text, .{});
+    defer parsed.deinit();
+    return stringify(allocator, parsed.value);
 }

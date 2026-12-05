@@ -28,6 +28,7 @@ const VALID_UUID = "12345678-1234-5678-9abc-123456789abc";
 //
 fn getPublicKeyHash(allocator: std.mem.Allocator) ![]const u8 {
     const encryptKeyPair = try fixture_keys.loadFixtureKeyPair(allocator, std.testing.io);
+    defer encryptKeyPair.deinit(allocator);
     const digest = try hashPublicKey(allocator, encryptKeyPair.publicKey);
     return try allocator.dupe(u8, &digest);
 }
@@ -52,6 +53,7 @@ fn buildTree(allocator: std.mem.Allocator, leafNames: []const []const u8) !IMerk
             .hash = try makeHash(allocator, name),
             .length = 0,
             .lastModified = std.Io.Clock.real.now(std.testing.io).toMilliseconds(),
+            .ownsHash = true,
         });
     }
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
@@ -61,55 +63,63 @@ fn buildTree(allocator: std.mem.Allocator, leafNames: []const []const u8) !IMerk
 
 test "encryptFile writes file to writeStorage" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     var tree = try buildTree(allocator, &.{"asset/f1"});
+    defer tree.deinit(allocator);
     try readStorage.write(allocator, io, "asset/f1", "application/octet-stream", "hello");
 
-    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, try getPublicKeyHash(allocator), &tree);
+    const publicKeyHash = try getPublicKeyHash(allocator);
+    defer allocator.free(publicKeyHash);
+    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, publicKeyHash, &tree);
 
     try std.testing.expect(try writeStorage.fileExists(allocator, io, "asset/f1"));
     const written = try writeStorage.read(allocator, io, log, "asset/f1");
+    defer if (written) |content| allocator.free(content);
     try std.testing.expectEqualStrings("hello", written.?);
 }
 
 test "encryptFile updates merkle tree entry after writing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     const content = "update me";
     var contentReader: std.Io.Reader = .fixed(content);
     const contentHash = try computeHash(&contentReader);
-    var tree = try buildTree(allocator, &.{"asset/f1"});
+    var tree = try buildTree(allocator, &.{});
+    defer tree.deinit(allocator);
     tree = try merkle_tree.upsertItem(allocator, &tree, .{
         .name = "asset/f1",
         .hash = try allocator.dupe(u8, &contentHash),
         .length = content.len,
         .lastModified = std.Io.Clock.real.now(io).toMilliseconds(),
+        .ownsHash = true,
     });
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
     tree.dirty = false;
     try readStorage.write(allocator, io, "asset/f1", "application/octet-stream", content);
 
-    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, try getPublicKeyHash(allocator), &tree);
+    const publicKeyHash = try getPublicKeyHash(allocator);
+    defer allocator.free(publicKeyHash);
+    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, publicKeyHash, &tree);
 
     const info = try merkle_tree.getItemInfo(&tree, "asset/f1");
     try std.testing.expect(info != null);
@@ -118,22 +128,25 @@ test "encryptFile updates merkle tree entry after writing" {
 
 test "encryptFile does not update merkle tree when file has no existing tree entry" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     // Tree has no entry for "asset/f1"
     var tree = try buildTree(allocator, &.{});
+    defer tree.deinit(allocator);
     try readStorage.write(allocator, io, "asset/f1", "application/octet-stream", "no tree entry");
 
-    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, try getPublicKeyHash(allocator), &tree);
+    const publicKeyHash = try getPublicKeyHash(allocator);
+    defer allocator.free(publicKeyHash);
+    _ = try encryptFile(allocator, io, log, "asset/f1", readStorage, writeStorage, readStorage, publicKeyHash, &tree);
 
     try std.testing.expect(try writeStorage.fileExists(allocator, io, "asset/f1"));
     try std.testing.expect(try merkle_tree.getItemInfo(&tree, "asset/f1") == null);
@@ -141,21 +154,24 @@ test "encryptFile does not update merkle tree when file has no existing tree ent
 
 test "encryptFile does not update merkle tree for .db/ files" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     var tree = try buildTree(allocator, &.{});
+    defer tree.deinit(allocator);
     try readStorage.write(allocator, io, ".db/something", "application/octet-stream", "db file");
 
-    _ = try encryptFile(allocator, io, log, ".db/something", readStorage, writeStorage, readStorage, try getPublicKeyHash(allocator), &tree);
+    const publicKeyHash = try getPublicKeyHash(allocator);
+    defer allocator.free(publicKeyHash);
+    _ = try encryptFile(allocator, io, log, ".db/something", readStorage, writeStorage, readStorage, publicKeyHash, &tree);
 
     try std.testing.expect(try writeStorage.fileExists(allocator, io, ".db/something"));
     // Tree should be unmodified (no entry for .db/ files)
@@ -165,19 +181,22 @@ test "encryptFile does not update merkle tree for .db/ files" {
 
 test "encryptFile throws when source file does not exist" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var capture: sync_helpers.Capture = undefined;
     capture.start(allocator);
-    defer capture.stop();
+    defer capture.deinit();
     var readStore = MemoryStorage.init(allocator);
+    defer readStore.deinit(allocator);
     var writeStore = MemoryStorage.init(allocator);
+    defer writeStore.deinit(allocator);
     const readStorage = readStore.asStorage();
     const writeStorage = writeStore.asStorage();
     var tree = try buildTree(allocator, &.{});
+    defer tree.deinit(allocator);
 
-    try std.testing.expectError(error.Thrown, encryptFile(allocator, io, log, "missing/file.dat", readStorage, writeStorage, readStorage, try getPublicKeyHash(allocator), &tree));
+    const publicKeyHash = try getPublicKeyHash(allocator);
+    defer allocator.free(publicKeyHash);
+    try std.testing.expectError(error.Thrown, encryptFile(allocator, io, log, "missing/file.dat", readStorage, writeStorage, readStorage, publicKeyHash, &tree));
     try std.testing.expect(std.mem.indexOf(u8, errors.errorMessage(error.Thrown), "does not exist") != null);
 }

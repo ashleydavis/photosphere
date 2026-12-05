@@ -38,11 +38,20 @@ pub fn logHandler(allocator: std.mem.Allocator, log: ILog, toolsShown: bool) !Lo
 }
 
 //
+// Frees a handler made by logHandler and the target it points at. The worker pool must have stopped using it first.
+//
+pub fn freeLogHandler(allocator: std.mem.Allocator, handler: LogHandler) void {
+    const target: *IWorkerLogTarget = @ptrCast(@alignCast(handler.user_data.?));
+    allocator.destroy(target);
+}
+
+//
 // The handler's write: writes the line a worker sent with writeWorkerLog, building it in an arena of its own.
 //
-fn writeHandledLine(user_data: ?*anyopaque, workerId: u32, taskId: ?[]const u8, message_json: []const u8) void {
+fn writeHandledLine(user_data: ?*anyopaque, allocator: std.mem.Allocator, workerId: u32, taskId: ?[]const u8, message_json: []const u8) void {
     const target: *IWorkerLogTarget = @ptrCast(@alignCast(user_data.?));
-    var arena_state = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    // The arena holds the decoded message and every prefix this line builds, and frees them when the handler returns.
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     writeWorkerLog(arena_state.allocator(), target.log, target.toolsShown, workerId, taskId, message_json);
 }
@@ -55,23 +64,45 @@ fn writeHandledLine(user_data: ?*anyopaque, workerId: u32, taskId: ?[]const u8, 
 // only a log file keeps. WorkerLogBun writes no debug lines. The text is the worker's log message (IWorkerLogMessage).
 //
 pub fn writeWorkerLog(arena: std.mem.Allocator, log: ILog, toolsShown: bool, workerId: u32, taskId: ?[]const u8, text: []const u8) void {
-    const message = worker_messages.decode(worker_messages.IWorkerLogMessage, arena, text) catch |err| {
+    var message_parsed = worker_messages.decode(worker_messages.IWorkerLogMessage, arena, text) catch |err| {
         std.debug.panic("could not read a worker's log message ({s}): {s}", .{ @errorName(err), text });
     };
+    defer message_parsed.deinit();
+    const message = message_parsed.value;
     switch (message.level) {
-        .info => log.info(prefixMessage(arena, workerId, taskId, message.message)),
-        .verbose => log.verbose(prefixMessage(arena, workerId, taskId, message.message)),
-        .@"error" => log.err(prefixMessage(arena, workerId, taskId, message.message)),
-        .warn => log.warn(prefixMessage(arena, workerId, taskId, message.message)),
+        .info => {
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.info(line);
+        },
+        .verbose => {
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.verbose(line);
+        },
+        .@"error" => {
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.err(line);
+        },
+        .warn => {
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.warn(line);
+        },
         .exception => {
-            log.err(prefixMessage(arena, workerId, taskId, message.message));
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.err(line);
             if (message.@"error") |errorText| {
                 log.err(errorText);
             }
         },
         .debug => {},
         .tool => if (!toolsShown) {
-            log.tool(prefixMessage(arena, workerId, taskId, message.message), .{
+            const line = prefixMessage(arena, workerId, taskId, message.message);
+            defer arena.free(line);
+            log.tool(line, .{
                 .stdout = if (message.toolData) |data| data.stdout else null,
                 .stderr = if (message.toolData) |data| data.stderr else null,
             });
@@ -80,7 +111,13 @@ pub fn writeWorkerLog(arena: std.mem.Allocator, log: ILog, toolsShown: bool, wor
             writeToolStream(arena, log, workerId, taskId, message.message, "stdout", data.stdout);
             writeToolStream(arena, log, workerId, taskId, message.message, "stderr", data.stderr);
         },
-        .event => log.info(prefixMessage(arena, workerId, taskId, std.fmt.allocPrint(arena, "[EVENT] {s}", .{message.message}) catch @panic("out of memory writing a log line"))),
+        .event => {
+            const eventText = std.fmt.allocPrint(arena, "[EVENT] {s}", .{message.message}) catch @panic("out of memory writing a log line");
+            defer arena.free(eventText);
+            const line = prefixMessage(arena, workerId, taskId, eventText);
+            defer arena.free(line);
+            log.info(line);
+        },
     }
 }
 
@@ -93,7 +130,11 @@ fn writeToolStream(arena: std.mem.Allocator, log: ILog, workerId: u32, taskId: ?
     if (written.len == 0) {
         return;
     }
-    log.info(prefixMessage(arena, workerId, taskId, std.fmt.allocPrint(arena, "== {s} {s} ==\n{s}", .{ toolName, stream, written }) catch @panic("out of memory writing a log line")));
+    const combined = std.fmt.allocPrint(arena, "== {s} {s} ==\n{s}", .{ toolName, stream, written }) catch @panic("out of memory writing a log line");
+    defer arena.free(combined);
+    const line = prefixMessage(arena, workerId, taskId, combined);
+    defer arena.free(line);
+    log.info(line);
 }
 
 //

@@ -85,7 +85,15 @@ pub const ISystemInfo = struct {
     nodeVersion: []const u8,
 
     // `process.cwd()`.
-    workingDirectory: []const u8,
+    workingDirectory: [:0]const u8,
+
+    //
+    // Frees the values getSystemInfo allocated.
+    //
+    pub fn deinit(self: ISystemInfo, allocator: std.mem.Allocator) void {
+        allocator.free(self.release);
+        allocator.free(self.workingDirectory);
+    }
 };
 
 //
@@ -100,6 +108,15 @@ pub const IToolVersions = struct {
 
     // The ffprobe version line.
     ffprobe: []const u8,
+
+    //
+    // Frees the three version lines.
+    //
+    pub fn deinit(self: IToolVersions, allocator: std.mem.Allocator) void {
+        allocator.free(self.imagemagick);
+        allocator.free(self.ffmpeg);
+        allocator.free(self.ffprobe);
+    }
 };
 
 
@@ -164,9 +181,9 @@ fn validateActualBehavior(context: ?*anyopaque, value: ?[]const u8) ?[]const u8 
 //
 // Ends the bug report when a prompt was cancelled.
 //
-fn cancelled(io: std.Io, log: ILog) noreturn {
+fn cancelled(io: std.Io, allocator: std.mem.Allocator, log: ILog) noreturn {
     outro(io, "Bug report cancelled.", .{}) catch {};
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -179,13 +196,27 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
 
     // Get system information
     const systemInfo = try getSystemInfo(allocator, io);
+    defer systemInfo.deinit(allocator);
     const toolVersions = try getToolVersions(allocator, io, log, toolRunner);
+    defer toolVersions.deinit(allocator);
 
     // Get latest log file and header
     const latestLogFile = getLatestLogFile(allocator, io);
+    defer {
+        if (latestLogFile) |logFile| {
+            allocator.free(logFile);
+        }
+    }
     const logHeader = try getLogHeader(allocator, io, latestLogFile);
+    defer allocator.free(logHeader);
 
     var bugInfo: IBugInfo = undefined;
+    var stepsToReproduceOwned: ?[]const u8 = null;
+    defer {
+        if (stepsToReproduceOwned) |stepsText| {
+            allocator.free(stepsText);
+        }
+    }
 
     if (!(options.yes orelse false)) {
         // Prompt user for bug report details
@@ -197,7 +228,7 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         });
 
         if (isCancel(title)) {
-            cancelled(io, log);
+            cancelled(io, allocator, log);
         }
 
         const description = try text(allocator, io, .{
@@ -207,23 +238,31 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         });
 
         if (isCancel(description)) {
-            cancelled(io, log);
+            cancelled(io, allocator, log);
         }
 
         // Steps to reproduce
 
         var steps: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (steps.items) |stepText| {
+                allocator.free(stepText);
+            }
+            steps.deinit(allocator);
+        }
         var stepNumber: usize = 1;
 
         while (true) {
+            const stepMessage = try std.fmt.allocPrint(allocator, "Step {d}:", .{stepNumber});
+            defer allocator.free(stepMessage);
             const step = try text(allocator, io, .{
-                .message = try std.fmt.allocPrint(allocator, "Step {d}:", .{stepNumber}),
+                .message = stepMessage,
                 .placeholder = if (stepNumber == 1) "e.g., Run command 'psi add /path/to/photos'" else "Next step, or press Enter to finish",
                 .validate = .{ .context = @ptrCast(&stepNumber), .function = validateStep },
             });
 
             if (isCancel(step)) {
-                cancelled(io, log);
+                cancelled(io, allocator, log);
             }
 
             const stepText = utils.js_string.trim(step.value);
@@ -238,6 +277,7 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         }
 
         const stepsToReproduce = try std.mem.join(allocator, "\n", steps.items);
+        stepsToReproduceOwned = stepsToReproduce;
 
         const expectedBehavior = try text(allocator, io, .{
             .message = "Expected behavior:",
@@ -246,7 +286,7 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         });
 
         if (isCancel(expectedBehavior)) {
-            cancelled(io, log);
+            cancelled(io, allocator, log);
         }
 
         const actualBehavior = try text(allocator, io, .{
@@ -256,7 +296,7 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         });
 
         if (isCancel(actualBehavior)) {
-            cancelled(io, log);
+            cancelled(io, allocator, log);
         }
 
         bugInfo = .{
@@ -280,9 +320,11 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
 
     // Generate bug report template (with log header)
     const bugReportTemplate = try generateBugReportTemplate(allocator, io, systemInfo, toolVersions, version, bugInfo, logHeader);
+    defer allocator.free(bugReportTemplate);
 
     // Create GitHub issue URL
     const githubUrl = try createGitHubIssueUrl(allocator, bugInfo.title, bugReportTemplate);
+    defer allocator.free(githubUrl);
 
     // Prepare summary information
     const summaryInfo = try std.fmt.allocPrint(allocator, "Title: {s}\nPhotosphere Version: {s}\nSystem: {s} {s} ({s})\nTools: {s}, {s}, {s}\nLog File: {s}", .{
@@ -296,11 +338,20 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         toolVersions.ffprobe,
         latestLogFile orelse "None available",
     });
+    defer allocator.free(summaryInfo);
 
-    const logInfo = if (latestLogFile != null)
-        try std.fmt.allocPrint(allocator, "\n\n{s}\n{s}", .{ try pc.blue(allocator, "\u{1F4CE} Log File Information:"), try pc.dim(allocator, "The log file path is included in the bug report template.\nYou can attach it to the GitHub issue by dragging and dropping the file.") })
-    else
-        "";
+    const logInfo = if (latestLogFile != null) blk: {
+        const logTitle = try pc.blue(allocator, "\u{1F4CE} Log File Information:");
+        defer allocator.free(logTitle);
+        const logNote = try pc.dim(allocator, "The log file path is included in the bug report template.\nYou can attach it to the GitHub issue by dragging and dropping the file.");
+        defer allocator.free(logNote);
+        break :blk try std.fmt.allocPrint(allocator, "\n\n{s}\n{s}", .{ logTitle, logNote });
+    } else "";
+    defer {
+        if (latestLogFile != null) {
+            allocator.free(logInfo);
+        }
+    }
 
     if (options.browser orelse true) {
         if (open(allocator, io, log, githubUrl)) {
@@ -328,7 +379,7 @@ pub fn bugReportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, too
         }), .{});
     }
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }
 
 //
@@ -350,6 +401,7 @@ pub fn getSystemInfo(allocator: std.mem.Allocator, io: std.Io) !ISystemInfo {
 //
 pub fn getToolVersions(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner) !IToolVersions {
     const versions = try getBuiltInToolVersions(allocator, io, log, toolRunner);
+    defer versions.deinit(allocator);
     return .{
         .imagemagick = try std.fmt.allocPrint(allocator, "ImageMagick v{s}", .{versions.magick}),
         .ffmpeg = try std.fmt.allocPrint(allocator, "ffmpeg v{s}", .{versions.ffmpeg}),
@@ -388,7 +440,10 @@ fn nameOrder(context: void, left: ILogFileEntry, right: ILogFileEntry) bool {
 // The body of getLatestLogFile inside its try block (errors become null).
 //
 fn getLatestLogFileUnsafe(allocator: std.mem.Allocator, io: std.Io) !?[]const u8 {
-    const logsDir = try node_utils.path.join(allocator, &.{ try getProcessTmpDir(allocator, io), "photosphere", "logs" });
+    const processTempDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTempDir);
+    const logsDir = try node_utils.path.join(allocator, &.{ processTempDir, "photosphere", "logs" });
+    defer allocator.free(logsDir);
     if (!node_utils.fs.pathExists(io, logsDir)) {
         return null;
     }
@@ -396,6 +451,12 @@ fn getLatestLogFileUnsafe(allocator: std.mem.Allocator, io: std.Io) !?[]const u8
     var directory = try std.Io.Dir.cwd().openDir(io, logsDir, .{ .iterate = true });
     defer directory.close(io);
     var logFiles: std.ArrayList(ILogFileEntry) = .empty;
+    defer {
+        for (logFiles.items) |logFile| {
+            allocator.free(logFile.path);
+        }
+        logFiles.deinit(allocator);
+    }
     var iterator = directory.iterate();
     while (try iterator.next(io)) |entry| {
         if (std.mem.startsWith(u8, entry.name, "psi-") and std.mem.endsWith(u8, entry.name, ".log")) {
@@ -412,7 +473,10 @@ fn getLatestLogFileUnsafe(allocator: std.mem.Allocator, io: std.Io) !?[]const u8
     }
     std.sort.block(ILogFileEntry, logFiles.items, {}, newerFirst);
 
-    return if (logFiles.items.len > 0) logFiles.items[0].path else null;
+    if (logFiles.items.len > 0) {
+        return try allocator.dupe(u8, logFiles.items[0].path);
+    }
+    return null;
 }
 
 //
@@ -433,15 +497,17 @@ const log_start_marker = "--- Log Start ---";
 //
 pub fn getLogHeader(allocator: std.mem.Allocator, io: std.Io, logFilePath: ?[]const u8) ![]const u8 {
     if (logFilePath == null or !node_utils.fs.pathExists(io, logFilePath.?)) {
-        return "No log file available";
+        return allocator.dupe(u8, "No log file available");
     }
 
     const logContent = node_utils.node_fs.readFile(allocator, io, logFilePath.?) catch |err| {
         return std.fmt.allocPrint(allocator, "Error reading log file: {s}", .{utils.errors.errorMessage(err)});
     };
+    defer allocator.free(logContent);
     const logStartIndex = std.mem.indexOf(u8, logContent, log_start_marker) orelse {
         // If no "--- Log Start ---" marker found, return first 50 lines
         var lines: std.ArrayList([]const u8) = .empty;
+        defer lines.deinit(allocator);
         var iterator = std.mem.splitScalar(u8, logContent, '\n');
         while (iterator.next()) |line| {
             if (lines.items.len == 50) {
@@ -453,13 +519,18 @@ pub fn getLogHeader(allocator: std.mem.Allocator, io: std.Io, logFilePath: ?[]co
     };
 
     // Return everything up to (and including) the "--- Log Start ---" line
-    return logContent[0 .. logStartIndex + log_start_marker.len];
+    return allocator.dupe(u8, logContent[0 .. logStartIndex + log_start_marker.len]);
 }
 
 //
 // Generates the body of the GitHub issue.
 //
 pub fn generateBugReportTemplate(allocator: std.mem.Allocator, io: std.Io, systemInfo: ISystemInfo, toolVersions: IToolVersions, photosphereVersion: []const u8, bugInfo: IBugInfo, logHeader: []const u8) ![]const u8 {
+    const latestLogFileResult = getLatestLogFile(allocator, io);
+    defer if (latestLogFileResult) |path| {
+        allocator.free(path);
+    };
+    const latestLogFile = latestLogFileResult orelse "No log file available";
     return std.fmt.allocPrint(allocator,
         \\## Bug Description
         \\{s}
@@ -513,7 +584,7 @@ pub fn generateBugReportTemplate(allocator: std.mem.Allocator, io: std.Io, syste
         toolVersions.ffmpeg,
         toolVersions.ffprobe,
         logHeader,
-        getLatestLogFile(allocator, io) orelse "No log file available",
+        latestLogFile,
     });
 }
 
@@ -541,6 +612,7 @@ fn appendFormEncoded(allocator: std.mem.Allocator, output: *std.ArrayList(u8), v
 pub fn createGitHubIssueUrl(allocator: std.mem.Allocator, title: []const u8, body: []const u8) ![]const u8 {
     const baseUrl = "https://github.com/ashleydavis/photosphere/issues/new";
     var params: std.ArrayList(u8) = .empty;
+    defer params.deinit(allocator);
     try params.appendSlice(allocator, "title=");
     try appendFormEncoded(allocator, &params, title);
     try params.appendSlice(allocator, "&body=");

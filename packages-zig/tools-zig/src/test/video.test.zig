@@ -6,14 +6,14 @@ const MediaTools = media_tools.MediaTools;
 
 test "verifyFfprobe and verifyFfmpeg find the ffprobe and ffmpeg built into the program" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var mediaTools = try MediaTools.init();
     defer mediaTools.deinit();
-    const ffprobeStatus = try tools.Video.verifyFfprobe(allocator, io, log, mediaTools.runner());
-    const ffmpegStatus = try tools.Video.verifyFfmpeg(allocator, io, log, mediaTools.runner());
+    var ffprobeStatus = try tools.Video.verifyFfprobe(allocator, io, log, mediaTools.runner());
+    defer ffprobeStatus.deinit(allocator);
+    var ffmpegStatus = try tools.Video.verifyFfmpeg(allocator, io, log, mediaTools.runner());
+    defer ffmpegStatus.deinit(allocator);
     try std.testing.expect(ffprobeStatus.available);
     try std.testing.expect(ffprobeStatus.version != null);
     try std.testing.expect(ffprobeStatus.@"error" == null);

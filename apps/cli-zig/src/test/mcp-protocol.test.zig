@@ -104,6 +104,11 @@ fn testServer(allocator: std.mem.Allocator) !McpServer {
 //
 fn expectAnswer(server: *McpServer, allocator: std.mem.Allocator, line: []const u8, expected: ?[]const u8) !void {
     const answer = try server.handleMessage(allocator, io, line);
+    defer {
+        if (answer) |answerLine| {
+            allocator.free(answerLine);
+        }
+    }
     if (expected) |expectedLine| {
         try std.testing.expectEqualStrings(expectedLine, answer orelse "(no answer)");
     }
@@ -113,10 +118,9 @@ fn expectAnswer(server: *McpServer, allocator: std.mem.Allocator, line: []const 
 }
 
 test "initialize answers with the requested protocol version when it is supported, and the latest otherwise" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}
@@ -136,10 +140,9 @@ test "initialize answers with the requested protocol version when it is supporte
 }
 
 test "initialize reports the params it is missing the way the SDK does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
@@ -159,10 +162,9 @@ test "initialize reports the params it is missing the way the SDK does" {
 }
 
 test "ping answers with an empty result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":7,"method":"ping"}
@@ -177,10 +179,9 @@ test "ping answers with an empty result" {
 }
 
 test "tools/list reports each tool with the JSON Schema of its input" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     const expected =
         \\{"result":{"tools":[{"name":"echo","description":"Echoes its arguments.","inputSchema":{"type":"object","properties":{"text":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":200,"default":20},"label":{"type":"string"},"flag":{"type":"boolean","default":false},"names":{"type":"array","items":{"type":"string"}},"kind":{"type":"string","enum":["original","display","thumb"],"default":"original"}},"required":["text"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"},"execution":{"taskSupport":"forbidden"}},{"name":"nothing","description":"Takes nothing.","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{}},"execution":{"taskSupport":"forbidden"}},{"name":"fail","description":"Always fails.","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{}},"execution":{"taskSupport":"forbidden"}}]},"jsonrpc":"2.0","id":2}
@@ -197,9 +198,7 @@ test "tools/list reports each tool with the JSON Schema of its input" {
 
 test "the tools of psi mcp are listed with the input schemas the SDK reports for them" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var toolContext: cli.mcp_types.IMcpToolContext = .{
         .uuidGenerator = undefined,
         .timestampProvider = undefined,
@@ -209,9 +208,12 @@ test "the tools of psi mcp are listed with the input schemas the SDK reports for
         .allocator = allocator,
     };
     const server = try cli.mcp.createMcpServer(allocator, &toolContext);
+    defer allocator.destroy(server);
+    defer server.deinit(allocator);
 
     // The second line of mcp-session-expected.jsonl is the recorded answer to tools/list (id 2).
     const expected = try std.Io.Dir.cwd().readFileAlloc(io, "src/test/fixtures/mcp-session-expected.jsonl", allocator, .unlimited);
+    defer allocator.free(expected);
     var lines = std.mem.splitScalar(u8, expected, '\n');
     _ = lines.next();
     try expectAnswer(server, allocator,
@@ -220,10 +222,9 @@ test "the tools of psi mcp are listed with the input schemas the SDK reports for
 }
 
 test "tools/call calls the tool with its arguments checked, the defaults filled in and unknown fields left out" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"extra":1,"text":"hi"}}}
@@ -245,10 +246,9 @@ test "tools/call calls the tool with its arguments checked, the defaults filled 
 }
 
 test "tools/call answers an unknown tool, invalid arguments and a failing tool with an error result" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}
@@ -280,10 +280,9 @@ test "tools/call answers an unknown tool, invalid arguments and a failing tool w
 }
 
 test "tools/call reports params that are missing or of the wrong type the way the SDK does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}
@@ -308,10 +307,9 @@ test "tools/call reports params that are missing or of the wrong type the way th
 }
 
 test "unknown methods are not found, and notifications and responses get no answer" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator,
         \\{"jsonrpc":"2.0","id":9,"method":"resources/list"}
@@ -330,10 +328,9 @@ test "unknown methods are not found, and notifications and responses get no answ
 }
 
 test "lines that are not JSON-RPC 2.0 requests are answered with the JSON-RPC errors" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try expectAnswer(&server, allocator, "not json",
         \\{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
@@ -369,21 +366,20 @@ test "lines that are not JSON-RPC 2.0 requests are answered with the JSON-RPC er
 }
 
 test "registering a tool twice fails like the SDK" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
 
     try std.testing.expectError(error.Thrown, server.registerTool(allocator, "echo", .{ .description = "Again.", .inputSchema = &.{} }, null, echo));
     try std.testing.expectEqualStrings("Tool echo is already registered", utils.errors.lastErrorMessage());
 }
 
 test "serve answers each line on stdout and returns when its input ends" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var server = try testServer(allocator);
+    defer server.deinit(allocator);
     var stdout_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stdout_capture.deinit();
     utils.console.setCapture(&stdout_capture.writer, null);
     defer utils.console.setCapture(null, null);
 
@@ -406,37 +402,46 @@ test "serve answers each line on stdout and returns when its input ends" {
 }
 
 test "toJsonSchema writes the JSON Schema zod-to-json-schema writes, and the SDK's schema for an input without fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
+    var emptySchema = try input_schema.toJsonSchema(allocator, &.{});
+    defer emptySchema.deinit(allocator);
+    const emptySchemaText = try protocol.stringifyCompact(allocator, emptySchema);
+    defer allocator.free(emptySchemaText);
     try std.testing.expectEqualStrings(
         \\{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{}}
-    , try protocol.stringifyCompact(allocator, try input_schema.toJsonSchema(allocator, &.{})));
+    , emptySchemaText);
 
     // No field is required: the "required" list is left out.
-    try std.testing.expectEqualStrings(
-        \\{"type":"object","properties":{"query":{"type":"string","default":""},"pageId":{"type":"string"}},"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
-    , try protocol.stringifyCompact(allocator, try input_schema.toJsonSchema(allocator, &.{
+    var fieldsSchema = try input_schema.toJsonSchema(allocator, &.{
         .{ .name = "query", .fieldType = .string, .presence = .{ .default = .{ .string = "" } } },
         .{ .name = "pageId", .fieldType = .string, .presence = .optional },
-    })));
+    });
+    defer fieldsSchema.deinit(allocator);
+    const fieldsSchemaText = try protocol.stringifyCompact(allocator, fieldsSchema);
+    defer allocator.free(fieldsSchemaText);
+    try std.testing.expectEqualStrings(
+        \\{"type":"object","properties":{"query":{"type":"string","default":""},"pageId":{"type":"string"}},"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
+    , fieldsSchemaText);
 }
 
 //
 // Checks arguments against the echo input and expects the issues, as the SDK formats them.
 //
 fn expectIssues(allocator: std.mem.Allocator, argumentsJson: []const u8, expected: []const u8) !void {
-    const arguments = (try jsonParse(allocator, argumentsJson)).document;
-    const result = try input_schema.parseArguments(allocator, &echo_input, arguments);
+    var argumentsValue = try jsonParse(allocator, argumentsJson);
+    defer argumentsValue.deinit(allocator);
+    const arguments = argumentsValue.document;
+    var result = try input_schema.parseArguments(allocator, &echo_input, arguments);
+    defer result.deinit(allocator);
     try std.testing.expect(result == .failure);
-    try std.testing.expectEqualStrings(expected, try input_schema.formatIssues(allocator, result.failure));
+    const issues = try input_schema.formatIssues(allocator, result.failure);
+    defer allocator.free(issues);
+    try std.testing.expectEqualStrings(expected, issues);
 }
 
 test "parseArguments reports the issues zod 3 reports, for every field that has one, in the order of the fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // Integer checks: not an integer, then below the minimum, then above the maximum; every one that fails.
     try expectIssues(allocator,
@@ -614,22 +619,26 @@ test "parsedType names values the way zod does" {
 }
 
 test "stringifyCompact writes JSON like JSON.stringify" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const value = try jsonParse(allocator,
+    var value = try jsonParse(allocator,
         \\{"a":[1,2.5,-3e-7,"x\"y\n",true,null,{}],"b":{"c":1e21}}
     );
+    defer value.deinit(allocator);
+    const valueText = try protocol.stringifyCompact(allocator, value);
+    defer allocator.free(valueText);
     try std.testing.expectEqualStrings(
         \\{"a":[1,2.5,-3e-7,"x\"y\n",true,null,{}],"b":{"c":1e+21}}
-    , try protocol.stringifyCompact(allocator, value));
+    , valueText);
 
     // Undefined fields are left out, like JSON.stringify leaves them out.
     var document: BsonDocument = .empty;
+    defer document.deinitFields(allocator);
     try document.put(allocator, "gone", .undefined);
     try document.put(allocator, "kept", .{ .number = 1 });
+    const documentText = try protocol.stringifyCompact(allocator, .{ .document = document });
+    defer allocator.free(documentText);
     try std.testing.expectEqualStrings(
         \\{"kept":1}
-    , try protocol.stringifyCompact(allocator, .{ .document = document }));
+    , documentText);
 }

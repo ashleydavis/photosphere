@@ -9,6 +9,7 @@ const IKeychainPayload = keychain_types.IKeychainPayload;
 const toKeychainName = keychain_types.toKeychainName;
 const fromKeychainName = keychain_types.fromKeychainName;
 const runCommand = keychain_types.runCommand;
+const spawn = keychain_types.spawn;
 const errors = utils.errors;
 
 //
@@ -26,15 +27,23 @@ threadlocal var toolChecked: bool = false;
 // Returns ok=true on success, or ok=false with an error message on failure.
 //
 fn checkPrereqsOnce(allocator: std.mem.Allocator, io: std.Io) IPrereqCheckResult {
-    if (runCommand(allocator, io, &.{ "powershell", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()" })) |_| {
-        return .{ .ok = true, .message = null };
-    }
-    else |_| {
+    const result = spawn(allocator, io, &.{ "powershell", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()" }, null) catch {
         return .{
             .ok = false,
             .message = "PowerShell is not available. PowerShell is required to use the Windows Credential Vault. Install PowerShell from https://aka.ms/powershell",
         };
+    };
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (result.code) |code| {
+        if (code == 0) {
+            return .{ .ok = true, .message = null };
+        }
     }
+    return .{
+        .ok = false,
+        .message = "PowerShell is not available. PowerShell is required to use the Windows Credential Vault. Install PowerShell from https://aka.ms/powershell",
+    };
 }
 
 //
@@ -50,7 +59,8 @@ fn checkTool(allocator: std.mem.Allocator, io: std.Io) !void {
     if (!result.ok) {
         return errors.throwError("{s}", .{result.message.?});
     }
-    _ = try runCommand(allocator, io, &.{ "powershell", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()" });
+    const versionOutput = try runCommand(allocator, io, &.{ "powershell", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()" });
+    allocator.free(versionOutput);
 }
 
 //
@@ -65,6 +75,7 @@ const WINRT_PREAMBLE = "[void][Windows.Security.Credentials.PasswordVault,Window
 //
 fn runPowerShell(allocator: std.mem.Allocator, io: std.Io, script: []const u8) ![]const u8 {
     const command = try std.mem.concat(allocator, u8, &.{ WINRT_PREAMBLE, script });
+    defer allocator.free(command);
     return runCommand(allocator, io, &.{ "powershell", "-NoProfile", "-Command", command });
 }
 
@@ -114,13 +125,17 @@ pub const WindowsKeychainVault = struct {
     //
     // Retrieves a secret by name from the Windows Credential Vault.
     // Returns null if no secret with that name exists.
+    // The returned secret's strings are allocated with the allocator and owned by the caller.
     //
     pub fn get(self: *WindowsKeychainVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?ISecret {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
+        defer allocator.free(keychainName);
         const escapedService = try escapeSingleQuotes(allocator, KEYCHAIN_SERVICE);
+        defer allocator.free(escapedService);
         const escapedAccount = try escapeSingleQuotes(allocator, keychainName);
+        defer allocator.free(escapedAccount);
         const script = try std.fmt.allocPrint(allocator,
             \\$vault = New-Object Windows.Security.Credentials.PasswordVault;
             \\try {{
@@ -131,13 +146,15 @@ pub const WindowsKeychainVault = struct {
             \\    exit 1
             \\}}
         , .{ escapedService, escapedAccount });
+        defer allocator.free(script);
         const raw = runPowerShell(allocator, io, script) catch {
             return null;
         };
+        defer allocator.free(raw);
         if (raw.len == 0) {
             return null;
         }
-        const payload = std.json.parseFromSliceLeaky(IKeychainPayload, allocator, raw, .{
+        var parsed = std.json.parseFromSlice(IKeychainPayload, allocator, raw, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
 
@@ -146,7 +163,13 @@ pub const WindowsKeychainVault = struct {
         }) catch |err| {
             return errors.throwError("JSON Parse error: {s}", .{@errorName(err)});
         };
-        return .{ .name = name, .type = payload.type, .value = payload.value };
+        defer parsed.deinit();
+        const ownedName = try allocator.dupe(u8, name);
+        errdefer allocator.free(ownedName);
+        const ownedType = try allocator.dupe(u8, parsed.value.type);
+        errdefer allocator.free(ownedType);
+        const ownedValue = try allocator.dupe(u8, parsed.value.value);
+        return .{ .name = ownedName, .type = ownedType, .value = ownedValue };
     }
 
     //
@@ -156,10 +179,16 @@ pub const WindowsKeychainVault = struct {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, secret.name);
+        defer allocator.free(keychainName);
         const payload: IKeychainPayload = .{ .type = secret.type, .value = secret.value };
-        const json = try escapeSingleQuotes(allocator, try std.json.Stringify.valueAlloc(allocator, payload, .{}));
+        const plainJson = try std.json.Stringify.valueAlloc(allocator, payload, .{});
+        defer allocator.free(plainJson);
+        const json = try escapeSingleQuotes(allocator, plainJson);
+        defer allocator.free(json);
         const escapedService = try escapeSingleQuotes(allocator, KEYCHAIN_SERVICE);
+        defer allocator.free(escapedService);
         const escapedAccount = try escapeSingleQuotes(allocator, keychainName);
+        defer allocator.free(escapedAccount);
         const script = try std.fmt.allocPrint(allocator,
             \\$vault = New-Object Windows.Security.Credentials.PasswordVault;
             \\try {{
@@ -169,16 +198,20 @@ pub const WindowsKeychainVault = struct {
             \\$cred = New-Object Windows.Security.Credentials.PasswordCredential('{s}', '{s}', '{s}');
             \\$vault.Add($cred);
         , .{ escapedService, escapedAccount, escapedService, escapedAccount, json });
-        _ = try runPowerShell(allocator, io, script);
+        defer allocator.free(script);
+        const output = try runPowerShell(allocator, io, script);
+        allocator.free(output);
     }
 
     //
     // Returns all photosphere secrets from the Windows Credential Vault by
     // searching for entries under the photosphere resource.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and owned by the caller.
     //
     pub fn list(self: *WindowsKeychainVault, allocator: std.mem.Allocator, io: std.Io) ![]ISecret {
         try checkTool(allocator, io);
         const escapedService = try escapeSingleQuotes(allocator, KEYCHAIN_SERVICE);
+        defer allocator.free(escapedService);
         const script = try std.fmt.allocPrint(allocator,
             \\$vault = New-Object Windows.Security.Credentials.PasswordVault;
             \\try {{
@@ -188,11 +221,21 @@ pub const WindowsKeychainVault = struct {
             \\    }}
             \\}} catch {{}}
         , .{escapedService});
+        defer allocator.free(script);
         const output = runPowerShell(allocator, io, script) catch {
             return &.{};
         };
+        defer allocator.free(output);
 
         var secrets: std.ArrayList(ISecret) = .empty;
+        errdefer {
+            for (secrets.items) |secret| {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
+            secrets.deinit(allocator);
+        }
         var lines = std.mem.splitScalar(u8, output, '\n');
         while (lines.next()) |line| {
             const keychainName = utils.js_string.trim(line);
@@ -200,7 +243,12 @@ pub const WindowsKeychainVault = struct {
                 const name = fromKeychainName(keychainName);
                 const secret = try self.get(allocator, io, name);
                 if (secret) |found_secret| {
-                    try secrets.append(allocator, found_secret);
+                    secrets.append(allocator, found_secret) catch |err| {
+                        allocator.free(found_secret.name);
+                        allocator.free(found_secret.type);
+                        allocator.free(found_secret.value);
+                        return err;
+                    };
                 }
             }
         }
@@ -215,8 +263,11 @@ pub const WindowsKeychainVault = struct {
         _ = self;
         try checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
+        defer allocator.free(keychainName);
         const escapedService = try escapeSingleQuotes(allocator, KEYCHAIN_SERVICE);
+        defer allocator.free(escapedService);
         const escapedAccount = try escapeSingleQuotes(allocator, keychainName);
+        defer allocator.free(escapedAccount);
         const script = try std.fmt.allocPrint(allocator,
             \\$vault = New-Object Windows.Security.Credentials.PasswordVault;
             \\try {{
@@ -224,7 +275,9 @@ pub const WindowsKeychainVault = struct {
             \\    $vault.Remove($cred);
             \\}} catch {{}}
         , .{ escapedService, escapedAccount });
-        _ = try runPowerShell(allocator, io, script);
+        defer allocator.free(script);
+        const output = try runPowerShell(allocator, io, script);
+        allocator.free(output);
     }
 
     //

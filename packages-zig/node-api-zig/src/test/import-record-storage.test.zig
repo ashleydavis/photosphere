@@ -21,8 +21,9 @@ const recordImports = node_api.import_record_storage.recordImports;
 // One import, with everything filled in.
 //
 fn makeEntry(allocator: std.mem.Allocator, logicalPath: []const u8, source: ImportSource) !IImportRecordEntry {
+    _ = allocator;
     return .{
-        .assetId = try std.mem.concat(allocator, u8, &.{ "asset-", logicalPath }),
+        .assetId = logicalPath,
         .logicalPath = logicalPath,
         .outcome = .imported,
         .importedAt = "2026-01-01T00:00:00.000Z",
@@ -38,7 +39,6 @@ const RecordTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory the test's files live in.
     runRoot: []const u8,
@@ -51,12 +51,13 @@ const RecordTest = struct {
     // filesystem without any of them reaching the developer's real record or each other's.
     //
     fn init(self: *RecordTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
         self.runRoot = try temp_dirs.makeTempDir(allocator, io, "import-record-test");
-        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try std.fs.path.join(allocator, &.{ self.runRoot, "cache" }));
+        const cacheDir = try std.fs.path.join(allocator, &.{ self.runRoot, "cache" });
+        defer allocator.free(cacheDir);
+        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDir);
         self.databasePath = try std.fs.path.join(allocator, &.{ self.runRoot, "photos" });
     }
 
@@ -68,7 +69,8 @@ const RecordTest = struct {
             std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
         };
         temp_dirs.removeTempDir(std.testing.io, self.runRoot);
-        self.arena.deinit();
+        std.testing.allocator.free(self.runRoot);
+        std.testing.allocator.free(self.databasePath);
         self.test_env.deinit(log);
     }
 };
@@ -78,9 +80,10 @@ test "a database that has imported nothing reads as empty" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const record = try loadImportRecord(allocator, std.testing.io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
 
     try std.testing.expectEqual(@as(usize, 0), record.entries.len);
     try std.testing.expectEqual(false, record.truncated);
@@ -91,7 +94,7 @@ test "what was recorded is what comes back" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     recordImports(allocator, io, log, context.databasePath, &.{
@@ -100,6 +103,7 @@ test "what was recorded is what comes back" {
     });
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
     try std.testing.expectEqual(@as(usize, 2), record.entries.len);
     try std.testing.expectEqualStrings("two", record.entries[0].logicalPath);
     try std.testing.expectEqualStrings("one", record.entries[1].logicalPath);
@@ -112,13 +116,14 @@ test "a later import is added to what was already there" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     recordImports(allocator, io, log, context.databasePath, &.{try makeEntry(allocator, "one", .manual)});
     recordImports(allocator, io, log, context.databasePath, &.{try makeEntry(allocator, "two", .manual)});
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
     try std.testing.expectEqual(@as(usize, 2), record.entries.len);
     try std.testing.expectEqualStrings("two", record.entries[0].logicalPath);
     try std.testing.expectEqualStrings("one", record.entries[1].logicalPath);
@@ -129,16 +134,20 @@ test "it is written to the local path and nowhere else" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     recordImports(allocator, io, log, context.databasePath, &.{try makeEntry(allocator, "one", .manual)});
 
     // The location is the whole point of this file: a local path derived from the database path,
     // not a path inside the database, so nothing that copies the database can carry it.
-    const written = try test_files.readFile(allocator, io, try getImportRecordPath(allocator, context.databasePath));
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, written, .{});
-    try std.testing.expectEqualStrings("one", parsed.object.get("entries").?.array.items[0].object.get("logicalPath").?.string);
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    const written = try test_files.readFile(allocator, io, record_path);
+    defer allocator.free(written);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, written, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("one", parsed.value.object.get("entries").?.array.items[0].object.get("logicalPath").?.string);
 }
 
 test "the record is created outside the database, which is left untouched" {
@@ -146,7 +155,7 @@ test "the record is created outside the database, which is left untouched" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     try std.Io.Dir.cwd().createDirPath(io, context.databasePath);
 
@@ -158,7 +167,9 @@ test "the record is created outside the database, which is left untouched" {
     defer databaseDir.close(io);
     var entries = databaseDir.iterate();
     try std.testing.expect(try entries.next(io) == null);
-    try std.testing.expect(!std.mem.startsWith(u8, try getImportRecordPath(allocator, context.databasePath), context.databasePath));
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try std.testing.expect(!std.mem.startsWith(u8, record_path, context.databasePath));
 }
 
 test "the cache directory is made when it is not there yet" {
@@ -166,11 +177,13 @@ test "the cache directory is made when it is not there yet" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Nothing creates this directory ahead of the first import, so the first write has to.
-    const recordDir = std.fs.path.dirname(try getImportRecordPath(allocator, context.databasePath)).?;
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    const recordDir = std.fs.path.dirname(record_path).?;
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, recordDir, .{}));
 
     recordImports(allocator, io, log, context.databasePath, &.{try makeEntry(allocator, "one", .manual)});
@@ -183,12 +196,14 @@ test "recording nothing does not write" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     recordImports(allocator, io, log, context.databasePath, &.{});
 
-    try std.testing.expect(!test_files.fileExists(io, try getImportRecordPath(allocator, context.databasePath)));
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try std.testing.expect(!test_files.fileExists(io, record_path));
 }
 
 test "a record that is not JSON reads as empty rather than throwing" {
@@ -196,11 +211,14 @@ test "a record that is not JSON reads as empty rather than throwing" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    try test_files.writeFile(io, try getImportRecordPath(allocator, context.databasePath), "this is not a record");
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try test_files.writeFile(io, record_path, "this is not a record");
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
 
     try std.testing.expectEqual(@as(usize, 0), record.entries.len);
 }
@@ -210,11 +228,14 @@ test "JSON that is not a record reads as empty rather than throwing" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
-    try test_files.writeFile(io, try getImportRecordPath(allocator, context.databasePath), "{\"somethingElse\":true}");
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try test_files.writeFile(io, record_path, "{\"somethingElse\":true}");
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
 
     try std.testing.expectEqual(@as(usize, 0), record.entries.len);
 }
@@ -224,14 +245,17 @@ test "a record that cannot be read reads as empty rather than throwing" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // A directory where the file should be: reading it fails the way an unreadable file does.
     // This is a note about what happened, not the photos. It is not worth refusing to open a
     // database over.
-    try std.Io.Dir.cwd().createDirPath(io, try getImportRecordPath(allocator, context.databasePath));
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try std.Io.Dir.cwd().createDirPath(io, record_path);
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
 
     try std.testing.expectEqual(@as(usize, 0), record.entries.len);
     try std.testing.expectEqual(false, record.truncated);
@@ -242,12 +266,14 @@ test "a record that cannot be written does not fail the import" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     // The cache root is a file, so the directory the record needs cannot be created.
     const blockedDir = try temp_dirs.makeTempDir(allocator, io, "import-record-blocked");
+    defer allocator.free(blockedDir);
     defer temp_dirs.removeTempDir(io, blockedDir);
     const blockedRoot = try std.fs.path.join(allocator, &.{ blockedDir, "cache" });
+    defer allocator.free(blockedRoot);
     try test_files.writeFile(io, blockedRoot, "not a directory");
     try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", blockedRoot);
 
@@ -255,7 +281,9 @@ test "a record that cannot be written does not fail the import" {
     // turn a successful import into a failed one. (recordImports returns nothing, so it cannot fail.)
     recordImports(allocator, io, log, context.databasePath, &.{try makeEntry(allocator, "one", .manual)});
 
-    try std.testing.expect(!test_files.fileExists(io, try getImportRecordPath(allocator, context.databasePath)));
+    const record_path = try getImportRecordPath(allocator, context.databasePath);
+    defer allocator.free(record_path);
+    try std.testing.expect(!test_files.fileExists(io, record_path));
 }
 
 test "the record stays capped across many imports" {
@@ -263,12 +291,18 @@ test "the record stays capped across many imports" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     var batch: usize = 0;
     while (batch < 3) : (batch += 1) {
         const entries = try allocator.alloc(IImportRecordEntry, 400);
+        defer {
+            for (entries) |entry| {
+                allocator.free(entry.logicalPath);
+            }
+            allocator.free(entries);
+        }
         for (entries, 0..) |*entry, index| {
             entry.* = try makeEntry(allocator, try std.fmt.allocPrint(allocator, "batch-{d}-file-{d}", .{ batch, index }), .manual);
         }
@@ -276,6 +310,7 @@ test "the record stays capped across many imports" {
     }
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
     try std.testing.expectEqual(@as(usize, MAX_IMPORT_RECORD_ENTRIES), record.entries.len);
     try std.testing.expectEqual(true, record.truncated);
     // The newest survived, which is the half of the cap that matters.
@@ -307,25 +342,27 @@ fn recordOneWriter(index: usize, queue: *MessageQueue) void {
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
     const io = threaded.io();
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const message = queue.take(io, allocator, .none).?;
-    const start = std.json.parseFromSliceLeaky(IWriterStart, allocator, message.text, .{}) catch |err| {
+    defer allocator.free(message.text);
+    var start = std.json.parseFromSlice(IWriterStart, allocator, message.text, .{}) catch |err| {
         std.debug.panic("A writer could not read its start message: {s}", .{@errorName(err)});
     };
-    var own_environment = ziggy.worker.environmentFromJson(allocator, start.environment) catch |err| {
+    defer start.deinit();
+    var own_environment = ziggy.worker.environmentFromJson(allocator, start.value.environment) catch |err| {
         std.debug.panic("A writer could not read the environment: {s}", .{@errorName(err)});
     };
+    defer own_environment.deinit();
     node_utils.process_env.setEnvironMap(&own_environment);
     defer node_utils.process_env.setEnvironMap(null);
     const logicalPath = std.fmt.allocPrint(allocator, "writer-{d}", .{index}) catch |err| {
         std.debug.panic("A writer could not name its entry: {s}", .{@errorName(err)});
     };
+    defer allocator.free(logicalPath);
     const entry = makeEntry(allocator, logicalPath, .manual) catch |err| {
         std.debug.panic("A writer could not make its entry: {s}", .{@errorName(err)});
     };
-    recordImports(allocator, io, log, start.databasePath, &.{entry});
+    recordImports(allocator, io, log, start.value.databasePath, &.{entry});
 }
 
 test "writers into one database at the same time all survive" {
@@ -333,17 +370,20 @@ test "writers into one database at the same time all survive" {
     var context: RecordTest = undefined;
     try context.init();
     defer context.deinit(log);
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // The CLI and the desktop app can import into the same database at once. A plain
     // read-modify-write loses all but the last of these, because each reads the same record
     // before any of them has written.
     const writerCount = 8;
+    var environment = try ziggy.worker.environmentJson(allocator, test_environment.getEnvironment());
+    defer test_environment.freeBuiltContainers(allocator, &environment);
     const startText = try std.json.Stringify.valueAlloc(allocator, IWriterStart{
         .databasePath = context.databasePath,
-        .environment = try ziggy.worker.environmentJson(allocator, test_environment.getEnvironment()),
+        .environment = environment,
     }, .{});
+    defer allocator.free(startText);
     var queues: [writerCount]MessageQueue = undefined;
     for (&queues) |*queue| {
         queue.* = MessageQueue.init();
@@ -363,13 +403,17 @@ test "writers into one database at the same time all survive" {
     }
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
+    defer api.import_record.freeImportRecord(allocator, record);
     const recorded = try allocator.alloc([]const u8, record.entries.len);
+    defer allocator.free(recorded);
     for (record.entries, 0..) |entry, index| {
         recorded[index] = entry.logicalPath;
     }
     string_lists.sortStrings(recorded);
     try std.testing.expectEqual(@as(usize, writerCount), recorded.len);
     for (recorded, 0..) |logicalPath, index| {
-        try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "writer-{d}", .{index}), logicalPath);
+        const expected = try std.fmt.allocPrint(allocator, "writer-{d}", .{index});
+        defer allocator.free(expected);
+        try std.testing.expectEqualStrings(expected, logicalPath);
     }
 }

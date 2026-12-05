@@ -1,13 +1,13 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const ILog = @import("utils-zig").log.ILog;
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
 const storage_zig = @import("storage-zig");
 const bdb = @import("bdb-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const resolve_storage_credentials = @import("resolve-storage-credentials.zig");
 const hash_cache = @import("hash-cache.zig");
 const media_source = @import("media-source.zig");
@@ -27,7 +27,6 @@ const database_base_dir = @import("database-base-dir.zig");
 const loadEncryptionKeysFromPem = @import("encryption-zig").key_utils.loadEncryptionKeysFromPem;
 const BsonDatabase = bdb.database.BsonDatabase;
 const IBsonCollection = bdb.collection.IBsonCollection;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const resolveStorageCredentials = resolve_storage_credentials.resolveStorageCredentials;
 const getHashCacheDir = hash_cache.getHashCacheDir;
 const HashCache = hash_cache.HashCache;
@@ -71,15 +70,6 @@ pub const SOURCE_CLEANUP_BATCH_SIZE = 50;
 // How many items are read from the source per page while looking for what to delete.
 //
 pub const CLEANUP_PAGE_SIZE = 50;
-
-//
-// Folders are the source kind node-api can serve. Registered here as well as by the import scanner
-// because this task can run on its own, before an import has been started in this process.
-// (Called from registerMediaSourceBuilders.)
-//
-pub fn registerFolderMediaSourceBuilder() !void {
-    try media_source_registry.registerMediaSourceBuilder("folder", create_auto_import_scanner.buildFolderMediaSource);
-}
 
 //
 // Payload for the cleanup-sources task.
@@ -136,9 +126,10 @@ const RemoveSessionTempDirOperation = struct {
 // id of an item that has been deleted, and deleting the wrong photo is not recoverable.
 //
 fn isInTheDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, localHashCache: *HashCache, metadataCollection: *IBsonCollection, item: IMediaItem) !bool {
-    const cacheEntry = try localHashCache.getHash(allocator, item.sourceId) orelse {
+    var cacheEntry = try localHashCache.getHash(allocator, item.sourceId) orelse {
         return false;
     };
+    defer cacheEntry.deinit(allocator);
 
     if (cacheEntry.length != item.size or cacheEntry.lastModified != item.createdAt) {
         return false;
@@ -147,10 +138,18 @@ fn isInTheDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, localHas
     // Asked of the database itself even when an asset id is recorded, because this deletes the
     // user's only copy of a photo. An id in the cache is good enough to skip an import; it is
     // not good enough to delete anything.
+    const hashText = try std.fmt.allocPrint(allocator, "{x}", .{cacheEntry.hash});
+    defer allocator.free(hashText);
     const hashIndex = try metadataCollection.sortIndex("hash", .asc);
     const existingRecords = try hashIndex.findByValue(io, log, .{
-        .string = try std.fmt.allocPrint(allocator, "{x}", .{cacheEntry.hash}),
+        .string = hashText,
     }, null);
+    defer {
+        for (@constCast(existingRecords)) |*record| {
+            record.deinitFields(hashIndex.allocator);
+        }
+        hashIndex.allocator.free(existingRecords);
+    }
     return existingRecords.len > 0;
 }
 
@@ -163,43 +162,81 @@ fn defaultSources(allocator: std.mem.Allocator, io: std.Io) ![]const IAutoImport
     if (builtin.os.tag == .ios or builtin.abi.isAndroid()) {
         return &api.auto_import.WHOLE_LIBRARY_SOURCES;
     }
-    return foldersAsSources(allocator, try getDefaultPhotoFolders(allocator, io));
+    const folderPaths = try getDefaultPhotoFolders(allocator, io);
+    // The sources borrow the paths, so only the list is freed here.
+    defer allocator.free(folderPaths);
+    return foldersAsSources(allocator, folderPaths);
 }
 
 //
 // Deletes the photos the device still holds that the database already has.
 // (Zig: the task data and output are JSON values holding ICleanupSourcesData and ICleanupSourcesResult.)
 //
-pub fn cleanupSourcesHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers, log: utils.log.ILog, taskData: std.json.Value, context: ITaskContext) anyerror!std.json.Value {
-    const data = try std.json.parseFromValueLeaky(ICleanupSourcesData, allocator, taskData, .{
+pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, taskData: std.json.Value) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = try std.json.parseFromValue(ICleanupSourcesData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     });
+    defer parsed.deinit();
+    const data = parsed.value;
     var settings = try normaliseAutoImportSettings(allocator, data.settings);
+    defer allocator.free(settings.sources);
+    var sourcesOwnPaths = false;
     if (settings.sources.len == 0) {
         settings.sources = try defaultSources(allocator, io);
+        sourcesOwnPaths = true;
     }
+    // The default sources own the paths they were built with; configured ones borrow theirs.
+    defer if (sourcesOwnPaths) {
+        for (settings.sources) |source| {
+            switch (source) {
+                .folder => |folder| allocator.free(folder.path),
+                .@"device-album" => |album| allocator.free(album.albumId),
+            }
+        }
+    };
     if (settings.sources.len == 0) {
         return errors.throwError("Cleanup was asked to run with no sources configured, and this device has no photo folders to look in instead. There is nowhere to look.", .{});
     }
 
-    const sessionTempDir = try path.join(allocator, &.{ try getProcessTmpDir(allocator, io), "photosphere", try context.uuidGenerator.generate(allocator, io) });
+    const processTmpDir = try getProcessTmpDir(allocator, io);
+    defer allocator.free(processTmpDir);
+    const sessionId = try services.task.worker.uuid_generator.generate(allocator, io);
+    defer allocator.free(sessionId);
+    const sessionTempDir = try path.join(allocator, &.{ processTmpDir, "photosphere", sessionId });
+    defer allocator.free(sessionTempDir);
     try ensureDir(io, sessionTempDir);
 
-    const credentials = try resolveStorageCredentials(allocator, io, log, data.storageDescriptor.databasePath, data.storageDescriptor.encryptionKey, null, context.nativeCaller);
-    const loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
-    const created = try createStorage(allocator, io, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.storageDescriptor.databasePath, credentials.s3Config, loadedKeys.options);
-    const bsonDatabase = try BsonDatabase.init(allocator, created.storage, ".db/bson", context.uuidGenerator, context.timestampProvider);
+    const credentials = try resolveStorageCredentials(allocator, io, log, data.storageDescriptor.databasePath, data.storageDescriptor.encryptionKey, null, native_caller);
+    var loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
+    // The storage keeps a copy of the keys, so the originals are freed last, after every use of the storage.
+    defer loadedKeys.deinit(allocator);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+    var created = try createStorage(allocator, io, base_dir, data.storageDescriptor.databasePath, credentials.s3Config, loadedKeys.options);
+    // Frees the storage objects and key copies this result owns, and the S3 client.
+    defer created.deinit(allocator);
+    var bsonDatabase = try BsonDatabase.init(allocator, created.storage, ".db/bson", services.task.worker.uuid_generator, services.task.worker.timestamp_provider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer bsonDatabase.deinit();
     const metadataCollection = try bsonDatabase.collection("metadata");
 
-    var localHashCache = try HashCache.init(try getHashCacheDir(allocator, data.storageDescriptor.databasePath), true);
-    defer localHashCache.deinit();
-    _ = try localHashCache.load(io, log);
+    const hashCacheDir = try getHashCacheDir(allocator, data.storageDescriptor.databasePath);
+    defer allocator.free(hashCacheDir);
+    var localHashCache = try HashCache.init(allocator, hashCacheDir, true);
+    defer localHashCache.deinit(allocator);
+    _ = try localHashCache.load(allocator, io, log);
 
     const source = try buildMediaSource(allocator, settings.sources, .{
         .sessionTempDir = sessionTempDir,
-        .uuidGenerator = context.uuidGenerator,
-        .nativeCaller = context.nativeCaller,
+        .uuidGenerator = services.task.worker.uuid_generator,
+        .nativeCaller = native_caller,
     });
+    // The source was built for this task, whatever its types, so it owns everything it holds.
+    defer source.deinit(allocator);
 
     defer {
         var removeOperation: RemoveSessionTempDirOperation = .{
@@ -209,6 +246,7 @@ pub fn cleanupSourcesHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers
     }
 
     var deletableSourceIds: std.ArrayList([]const u8) = .empty;
+    defer deletableSourceIds.deinit(allocator);
     var considered: u64 = 0;
     var cursor: ?[]const u8 = null;
 
@@ -221,39 +259,46 @@ pub fn cleanupSourcesHandler(allocator: std.mem.Allocator, io: std.Io, _: Timers
             }
         }
         cursor = page.nextCursor;
-        if (cursor == null or context.isCancelled(io, allocator)) {
+        if (cursor == null or services.isCancelled(io, allocator)) {
             break;
         }
     }
 
     if (data.dryRun or deletableSourceIds.items.len == 0) {
-        return resultToJson(allocator, .{
+        const resultJson = try resultToJson(allocator, .{
             .considered = considered,
             .deletableSourceIds = deletableSourceIds.items,
             .deletedSourceIds = &.{},
             .failedSourceIds = &.{},
         });
+        defer resultJson.deinit();
+        return try std.json.Stringify.valueAlloc(allocator, resultJson.value, .{ .emit_null_optional_fields = false });
     }
 
     const cleanupResult = try runSourceCleanup(allocator, io, source, deletableSourceIds.items, SOURCE_CLEANUP_BATCH_SIZE);
+    defer allocator.free(cleanupResult.deletedSourceIds);
+    defer allocator.free(cleanupResult.failedSourceIds);
     if (cleanupResult.failedSourceIds.len > 0) {
         // Not retried: a source that refused once will refuse again, and looping would ask the
         // user the same question forever. Said out loud so the files are known to still be there.
         log.err(try std.fmt.allocPrint(allocator, "Cleanup could not delete {d} source file(s): {s}", .{ cleanupResult.failedSourceIds.len, try std.mem.join(allocator, ", ", cleanupResult.failedSourceIds) }));
     }
 
-    return resultToJson(allocator, .{
+    const resultJson = try resultToJson(allocator, .{
         .considered = considered,
         .deletableSourceIds = deletableSourceIds.items,
         .deletedSourceIds = cleanupResult.deletedSourceIds,
         .failedSourceIds = cleanupResult.failedSourceIds,
     });
+    defer resultJson.deinit();
+    return try std.json.Stringify.valueAlloc(allocator, resultJson.value, .{ .emit_null_optional_fields = false });
 }
 
 //
 // Converts the result to the JSON value returned as the task output.
 //
-fn resultToJson(allocator: std.mem.Allocator, result: ICleanupSourcesResult) !std.json.Value {
+fn resultToJson(allocator: std.mem.Allocator, result: ICleanupSourcesResult) !std.json.Parsed(std.json.Value) {
     const text = try std.json.Stringify.valueAlloc(allocator, result, .{});
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }

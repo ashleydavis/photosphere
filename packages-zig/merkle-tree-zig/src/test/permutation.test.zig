@@ -20,16 +20,17 @@ fn createPermutationTree(allocator: std.mem.Allocator, permutation: []const []co
 }
 
 test "should produce same tree for permutation 1 [a-b-c-d-e] and N" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const permutations = try merkle_verify.generatePermutations(allocator, &.{ "a", "b", "c", "d", "e" });
-    const comparisonTree = try createPermutationTree(allocator, permutations[0]);
+    defer merkle_verify.freePermutations(allocator, permutations);
+    var comparisonTree = try createPermutationTree(allocator, permutations[0]);
+    defer comparisonTree.deinit(allocator);
 
     // Test that every other permutation produces the same tree as the first permutation.
     for (permutations[1..]) |permutation| {
-        const permutationTree = try createPermutationTree(allocator, permutation);
+        var permutationTree = try createPermutationTree(allocator, permutation);
+        defer permutationTree.deinit(allocator);
         const root = permutationTree.merkle;
         try std.testing.expect(root != null);
         try std.testing.expectEqualSlices(u8, comparisonTree.merkle.?.hash, root.?.hash);

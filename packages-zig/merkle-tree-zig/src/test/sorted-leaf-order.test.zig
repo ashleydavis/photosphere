@@ -63,6 +63,7 @@ fn verifyLeafNodesAreSorted(leafNodes: []const []const u8) bool {
 fn buildLeafOrder(allocator: std.mem.Allocator, permutation: []const []const u8) ![]const []const u8 {
     // Create a new tree for this permutation
     var merkleTree: IMerkleTree = merkle_tree.createTree("test-tree");
+    defer merkleTree.deinit(allocator);
 
     // Add each file in the permutation order
     for (permutation) |fileName| {
@@ -70,18 +71,19 @@ fn buildLeafOrder(allocator: std.mem.Allocator, permutation: []const []const u8)
     }
 
     var leafNames: std.ArrayList([]const u8) = .empty;
+    errdefer leafNames.deinit(allocator);
     try getLeafNodesInOrder(allocator, &leafNames, merkleTree.sort);
-    return leafNames.items;
+    return leafNames.toOwnedSlice(allocator);
 }
 
 test "permutation N should maintain sorted leaf order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const permutations = try generatePermutations(allocator, &.{ "a", "b", "c", "d", "e" });
+    defer merkle_verify.freePermutations(allocator, permutations);
     for (permutations) |permutation| {
         const leafNodes = try buildLeafOrder(allocator, permutation);
+        defer allocator.free(leafNodes);
         try std.testing.expectEqual(@as(usize, 5), leafNodes.len); // Verify we have all 5 files
         for ([_][]const u8{ "a", "b", "c", "d", "e" }) |name| {
             try std.testing.expect(merkle_verify.containsName(leafNodes, name));
@@ -90,14 +92,14 @@ test "permutation N should maintain sorted leaf order" {
 }
 
 test "documents overall behavior of leaf node ordering" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const permutations = try generatePermutations(allocator, &.{ "a", "b", "c", "d", "e" });
+    defer merkle_verify.freePermutations(allocator, permutations);
     var resultCount: usize = 0;
     for (permutations) |permutation| {
         const leafNodes = try buildLeafOrder(allocator, permutation);
+        defer allocator.free(leafNodes);
         _ = verifyLeafNodesAreSorted(leafNodes);
         resultCount += 1;
     }
@@ -105,9 +107,7 @@ test "documents overall behavior of leaf node ordering" {
 }
 
 test "should maintain sorted order with different file sets" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const testCases = [_][]const []const u8{
         &.{ "x", "a", "z" },
@@ -124,8 +124,10 @@ test "should maintain sorted order with different file sets" {
 
     for (testCases, expectedSortedOrders) |files, expectedSortedOrder| {
         const permutations = try generatePermutations(allocator, files);
+        defer merkle_verify.freePermutations(allocator, permutations);
         for (permutations) |permutation| {
             const leafNodes = try buildLeafOrder(allocator, permutation);
+            defer allocator.free(leafNodes);
             try std.testing.expect(verifyLeafNodesAreSorted(leafNodes));
             try std.testing.expectEqual(expectedSortedOrder.len, leafNodes.len);
             for (expectedSortedOrder, leafNodes) |expected, actual| {

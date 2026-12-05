@@ -55,7 +55,9 @@ const FeedServer = struct {
             .body = body,
         });
         self.thread = try std.Thread.spawn(.{}, serveOne, .{ &self.orders, &self.events });
-        self.port = (try thread_messages.take(Listening, &self.events, io, allocator)).port;
+        const listening = try thread_messages.take(Listening, &self.events, io, allocator);
+        defer listening.deinit();
+        self.port = listening.value.port;
     }
 
     //
@@ -76,16 +78,16 @@ const FeedServer = struct {
     fn serveOne(orders: *MessageQueue, events: *MessageQueue) void {
         var thread_allocator: ThreadAllocator = .init;
         defer thread_allocator.deinit();
-        var arena_state = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        const allocator = std.testing.allocator;
         var threaded: std.Io.Threaded = .init_single_threaded;
         threaded.allocator = thread_allocator.allocator();
         defer threaded.deinit();
         const io = threaded.io();
-        const order = thread_messages.take(Order, orders, io, arena) catch |err| {
+        const parsed_order = thread_messages.take(Order, orders, io, allocator) catch |err| {
             std.debug.panic("The feed server got no order: {s}", .{@errorName(err)});
         };
+        defer parsed_order.deinit();
+        const order = parsed_order.value;
         const address = std.Io.net.IpAddress.parse("127.0.0.1", 0) catch unreachable;
         var server = address.listen(io, .{
             .reuse_address = true,
@@ -93,7 +95,7 @@ const FeedServer = struct {
             std.debug.panic("The feed server could not listen: {s}", .{@errorName(err)});
         };
         defer server.deinit(io);
-        thread_messages.post(events, io, arena, Listening{
+        thread_messages.post(events, io, allocator, Listening{
             .port = server.socket.address.getPort(),
         }) catch |err| {
             std.debug.panic("The feed server could not tell the test its port: {s}", .{@errorName(err)});
@@ -133,13 +135,13 @@ fn fetchServed(allocator: std.mem.Allocator, status: std.http.Status, body: []co
     var server: FeedServer = undefined;
     try server.start(std.testing.io, allocator, status, body);
     defer server.stop();
-    return fetchNews(allocator, std.testing.io, try server.url(allocator));
+    const url = try server.url(allocator);
+    defer allocator.free(url);
+    return fetchNews(allocator, std.testing.io, url);
 }
 
 test "returns parsed items when the YAML is valid" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const items = try fetchServed(arena.allocator(), .ok,
+    const items = try fetchServed(std.testing.allocator, .ok,
         \\items:
         \\  - id: a
         \\    message: Hello
@@ -149,6 +151,7 @@ test "returns parsed items when the YAML is valid" {
         \\    duration: 5000
         \\
     );
+    defer node_api.news_fetcher.deinitNewsItems(std.testing.allocator, items);
     try std.testing.expectEqual(@as(usize, 2), items.len);
     try std.testing.expectEqualStrings("a", items[0].id);
     try std.testing.expectEqualStrings("Hello", items[0].message);
@@ -158,53 +161,43 @@ test "returns parsed items when the YAML is valid" {
 }
 
 test "throws when the YAML is malformed" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, fetchServed(arena.allocator(), .ok, "::: not yaml :::\n  bad\n - indent"));
+    try std.testing.expectError(error.Thrown, fetchServed(std.testing.allocator, .ok, "::: not yaml :::\n  bad\n - indent"));
 }
 
 test "throws when items is missing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, fetchServed(arena.allocator(), .ok, "other: stuff\n"));
+    try std.testing.expectError(error.Thrown, fetchServed(std.testing.allocator, .ok, "other: stuff\n"));
     try std.testing.expectEqualStrings("Invalid news feed: missing items array", utils.errors.lastErrorMessage());
 }
 
 test "throws when an item is missing id" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, fetchServed(arena.allocator(), .ok, "items:\n  - message: Hello\n"));
+    try std.testing.expectError(error.Thrown, fetchServed(std.testing.allocator, .ok, "items:\n  - message: Hello\n"));
     try std.testing.expectEqualStrings("Invalid news item: missing id", utils.errors.lastErrorMessage());
 }
 
 test "throws when an item is missing message" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, fetchServed(arena.allocator(), .ok, "items:\n  - id: a\n"));
+    try std.testing.expectError(error.Thrown, fetchServed(std.testing.allocator, .ok, "items:\n  - id: a\n"));
     try std.testing.expectEqualStrings("Invalid news item: missing message", utils.errors.lastErrorMessage());
 }
 
 test "returns an empty array when items is empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqual(@as(usize, 0), (try fetchServed(arena.allocator(), .ok, "items: []\n")).len);
+    const items = try fetchServed(std.testing.allocator, .ok, "items: []\n");
+    defer node_api.news_fetcher.deinitNewsItems(std.testing.allocator, items);
+    try std.testing.expectEqual(@as(usize, 0), items.len);
 }
 
 test "throws when the HTTP response is not ok" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, fetchServed(arena.allocator(), .internal_server_error, ""));
+    try std.testing.expectError(error.Thrown, fetchServed(std.testing.allocator, .internal_server_error, ""));
     try std.testing.expectEqualStrings("Failed to fetch news feed: HTTP 500", utils.errors.lastErrorMessage());
 }
 
 test "reads from disk for file:// URLs" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dir = try temp_dirs.makeTempDir(allocator, io, "news-fetcher");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const filePath = try std.fs.path.join(allocator, &.{ dir, "news feed.yaml" });
+    defer allocator.free(filePath);
     try test_files.writeFile(io, filePath,
         \\items:
         \\  - id: a
@@ -220,10 +213,13 @@ test "reads from disk for file:// URLs" {
 
     // A file URL has forward slashes and a slash before a Windows drive letter ("file:///C:/dir").
     const forwardSlashDir = try allocator.dupe(u8, dir);
+    defer allocator.free(forwardSlashDir);
     std.mem.replaceScalar(u8, forwardSlashDir, '\\', '/');
     const slashBeforeDrive = if (std.mem.startsWith(u8, forwardSlashDir, "/")) "" else "/";
     const url = try std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashDir, "/news%20feed.yaml" });
+    defer allocator.free(url);
     const items = try fetchNews(allocator, io, url);
+    defer node_api.news_fetcher.deinitNewsItems(allocator, items);
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("From file", items[0].message);
     try std.testing.expectEqualStrings("Open", items[0].link.?.label);
@@ -233,13 +229,13 @@ test "reads from disk for file:// URLs" {
 }
 
 test "a link label that is not a string is printed as a JavaScript template string prints it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dir = try temp_dirs.makeTempDir(allocator, io, "news-fetcher-labels");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const filePath = try std.fs.path.join(allocator, &.{ dir, "feed.yaml" });
+    defer allocator.free(filePath);
     try test_files.writeFile(io, filePath,
         \\items:
         \\  - id: a
@@ -250,9 +246,13 @@ test "a link label that is not a string is printed as a JavaScript template stri
         \\
     );
     const forwardSlashPath = try allocator.dupe(u8, filePath);
+    defer allocator.free(forwardSlashPath);
     std.mem.replaceScalar(u8, forwardSlashPath, '\\', '/');
     const slashBeforeDrive = if (std.mem.startsWith(u8, forwardSlashPath, "/")) "" else "/";
-    const items = try fetchNews(allocator, io, try std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashPath }));
+    const url = try std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashPath });
+    defer allocator.free(url);
+    const items = try fetchNews(allocator, io, url);
+    defer node_api.news_fetcher.deinitNewsItems(allocator, items);
 
     // `${1e21}` is "1e+21", and `${[1, null, "b"]}` is "1,,b".
     try std.testing.expectEqualStrings("1e+21", items[0].link.?.label);
@@ -260,9 +260,7 @@ test "a link label that is not a string is printed as a JavaScript template stri
 }
 
 test "fileURLToPath parses the URL first, as Bun's fileURLToPath does" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const fileURLToPath = node_api.news_fetcher.fileURLToPath;
 
     if (builtin.os.tag == .windows) {
@@ -277,15 +275,25 @@ test "fileURLToPath parses the URL first, as Bun's fileURLToPath does" {
     }
 
     // The query and fragment are not part of the path, and `.` and `..` segments are resolved.
-    try std.testing.expectEqualStrings("/b/c", try fileURLToPath(allocator, "file:///a/../b/./c?x=1#y"));
+    const path = try fileURLToPath(allocator, "file:///a/../b/./c?x=1#y");
+    defer allocator.free(path);
+    try std.testing.expectEqualStrings("/b/c", path);
     // "localhost" is no host at all, and a backslash is a slash.
-    try std.testing.expectEqualStrings("/a/b", try fileURLToPath(allocator, "file://localhost/a\\b"));
+    const localhostPath = try fileURLToPath(allocator, "file://localhost/a\\b");
+    defer allocator.free(localhostPath);
+    try std.testing.expectEqualStrings("/a/b", localhostPath);
     // Percent-encoded bytes are decoded, and a % that starts no escape is kept.
-    try std.testing.expectEqualStrings("/a b/%zz/\u{E9}", try fileURLToPath(allocator, "file:///a%20b/%zz/%C3%A9"));
+    const encodedPath = try fileURLToPath(allocator, "file:///a%20b/%zz/%C3%A9");
+    defer allocator.free(encodedPath);
+    try std.testing.expectEqualStrings("/a b/%zz/\u{E9}", encodedPath);
     // An empty path is the root.
-    try std.testing.expectEqualStrings("/", try fileURLToPath(allocator, "file://"));
+    const rootPath = try fileURLToPath(allocator, "file://");
+    defer allocator.free(rootPath);
+    try std.testing.expectEqualStrings("/", rootPath);
     // A drive letter where the host would be is no host but the first segment of the path.
-    try std.testing.expectEqualStrings("/C:/a/b", try fileURLToPath(allocator, "file://C:/a/b"));
+    const drivePath = try fileURLToPath(allocator, "file://C:/a/b");
+    defer allocator.free(drivePath);
+    try std.testing.expectEqualStrings("/C:/a/b", drivePath);
 
     try std.testing.expectError(error.Thrown, fileURLToPath(allocator, "file://host/a/b"));
     try std.testing.expectEqualStrings("TypeError", utils.errors.lastErrorName());
@@ -297,13 +305,13 @@ test "fileURLToPath parses the URL first, as Bun's fileURLToPath does" {
 }
 
 test "writes the label and url of a link as a template string would" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dir = try temp_dirs.makeTempDir(allocator, io, "news-fetcher-links");
+    defer allocator.free(dir);
     defer temp_dirs.removeTempDir(io, dir);
     const filePath = try std.fs.path.join(allocator, &.{ dir, "news.yaml" });
+    defer allocator.free(filePath);
     try test_files.writeFile(io, filePath,
         \\items:
         \\  - id: array-and-float
@@ -331,9 +339,13 @@ test "writes the label and url of a link as a template string would" {
     );
 
     const forwardSlashPath = try allocator.dupe(u8, filePath);
+    defer allocator.free(forwardSlashPath);
     std.mem.replaceScalar(u8, forwardSlashPath, '\\', '/');
     const slashBeforeDrive = if (std.mem.startsWith(u8, forwardSlashPath, "/")) "" else "/";
-    const items = try fetchNews(allocator, io, try std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashPath }));
+    const url = try std.mem.concat(allocator, u8, &.{ "file://", slashBeforeDrive, forwardSlashPath });
+    defer allocator.free(url);
+    const items = try fetchNews(allocator, io, url);
+    defer node_api.news_fetcher.deinitNewsItems(allocator, items);
 
     try std.testing.expectEqual(@as(usize, 5), items.len);
     try std.testing.expectEqualStrings("a,,2", items[0].link.?.label);
@@ -349,13 +361,13 @@ test "writes the label and url of a link as a template string would" {
 
 // The URL parser drops tabs, newlines and carriage returns before it reads the path.
 test "fileURLToPath drops tabs, newlines and carriage returns from the URL" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // (The path's own separators are those of the platform, so this runs where they are slashes.)
     if (builtin.os.tag == .windows) {
         return;
     }
-    try std.testing.expectEqualStrings("/ab/cd", try node_api.news_fetcher.fileURLToPath(allocator, "file:///a\tb/c\nd\r"));
+    const cleanPath = try node_api.news_fetcher.fileURLToPath(allocator, "file:///a\tb/c\nd\r");
+    defer allocator.free(cleanPath);
+    try std.testing.expectEqualStrings("/ab/cd", cleanPath);
 }

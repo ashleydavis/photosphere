@@ -47,9 +47,7 @@ test "createTree creates an empty clean tree of the current version" {
 }
 
 test "createLeafNode and createParentNode compute counts, sizes and minName" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const left = try merkle_tree.createLeafNode(allocator, .{ .name = "a", .hash = "ha", .length = 10, .lastModified = 5 });
     const right = try merkle_tree.createLeafNode(allocator, .{ .name = "b", .hash = "hb", .length = 20, .lastModified = 6 });
@@ -60,6 +58,7 @@ test "createLeafNode and createParentNode compute counts, sizes and minName" {
     try std.testing.expectEqualStrings("a", left.minName);
 
     const parent = try merkle_tree.createParentNode(allocator, left, right);
+    defer merkle_verify.freeSortTree(allocator, parent);
     try std.testing.expectEqual(@as(u32, 3), parent.nodeCount);
     try std.testing.expectEqual(@as(u32, 2), parent.leafCount);
     try std.testing.expectEqual(@as(u64, 30), parent.size);
@@ -68,11 +67,10 @@ test "createLeafNode and createParentNode compute counts, sizes and minName" {
 }
 
 test "findItemInTree searches every leaf" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    var tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
     try std.testing.expectEqualStrings("D", merkle_tree.findItemInTree(tree.sort, "D").?.name.?);
     try std.testing.expect(merkle_tree.findItemInTree(tree.sort, "Z") == null);
     try std.testing.expect(merkle_tree.findItemInTree(null, "A") == null);
@@ -81,35 +79,34 @@ test "findItemInTree searches every leaf" {
 //
 // An updater that sets the size of the found leaf.
 //
-fn setSize(newSize: u64, node: *SortNode, targetName: []const u8) bool {
+fn setSize(newSize: u64, allocator: std.mem.Allocator, node: *SortNode, targetName: []const u8) bool {
+    _ = allocator;
     _ = targetName;
     node.size = newSize;
     return true;
 }
 
 test "updateNodeInTree updates the leaf and recalculates parent sizes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C" });
+    var tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C" });
+    defer tree.deinit(allocator);
     try std.testing.expectEqual(@as(u64, 3), tree.sort.?.size);
-    try std.testing.expectEqual(@as(?bool, true), merkle_tree.updateNodeInTree(bool, tree.sort.?, "C", @as(u64, 10), setSize));
+    try std.testing.expectEqual(@as(?bool, true), merkle_tree.updateNodeInTree(bool, allocator, tree.sort.?, "C", @as(u64, 10), setSize));
     try std.testing.expectEqual(@as(u64, 12), tree.sort.?.size);
-    try std.testing.expectEqual(@as(?bool, null), merkle_tree.updateNodeInTree(bool, tree.sort.?, "Z", @as(u64, 10), setSize));
+    try std.testing.expectEqual(@as(?bool, null), merkle_tree.updateNodeInTree(bool, allocator, tree.sort.?, "Z", @as(u64, 10), setSize));
 }
 
 test "addItem keeps the id, merkle tree, version and metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
     tree.version = 4;
     var metadata: bson.BsonDocument = .empty;
     try metadata.put(allocator, "filesImported", .{ .number = 1 });
     tree.databaseMetadata = metadata;
-    const updated = try merkle_tree.addItem(allocator, &tree, merkle_verify.createHashedItem("A"));
+    var updated = try merkle_tree.addItem(allocator, &tree, merkle_verify.createHashedItem("A"));
+    defer updated.deinit(allocator);
     try std.testing.expectEqualStrings(tree.id, updated.id);
     try std.testing.expectEqual(@as(u32, 4), updated.version);
     try std.testing.expect(updated.dirty);
@@ -117,12 +114,11 @@ test "addItem keeps the id, merkle tree, version and metadata" {
 }
 
 test "getItemInfo throws when the leaf has no lastModified date" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
     tree.sort = try merkle_verify.leaf(allocator, "A", 1);
+    defer merkle_verify.freeSortTree(allocator, tree.sort);
     try std.testing.expectError(error.Thrown, merkle_tree.getItemInfo(&tree, "A"));
     try std.testing.expectEqualStrings("Item A is missing lastModified date. This could be a bug.", errors.lastErrorMessage());
 
@@ -134,13 +130,13 @@ test "getItemInfo throws when the leaf has no lastModified date" {
 }
 
 test "parseUuid and stringifyUuid round trip and validate like the uuid package" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const bytes = try merkle_tree.parseUuid("12345678-1234-5678-9ABC-123456789abc");
     try std.testing.expectEqualSlices(u8, &.{ 0x12, 0x34, 0x56, 0x78, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc }, &bytes);
-    try std.testing.expectEqualStrings("12345678-1234-5678-9abc-123456789abc", try merkle_tree.stringifyUuid(allocator, &bytes));
+    const text = try merkle_tree.stringifyUuid(allocator, &bytes);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings("12345678-1234-5678-9abc-123456789abc", text);
 
     // The nil and max UUIDs are valid.
     _ = try merkle_tree.parseUuid("00000000-0000-0000-0000-000000000000");
@@ -158,13 +154,14 @@ test "parseUuid and stringifyUuid round trip and validate like the uuid package"
 }
 
 test "iterateLeaves works on merkle trees" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C" });
+    var tree = try merkle_verify.buildTree(allocator, &.{ "A", "B", "C" });
+    defer tree.deinit(allocator);
     const merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkle);
     var leaves = merkle_tree.iterateLeaves(merkle_tree.MerkleNode, allocator, merkle);
+    defer leaves.deinit();
     try std.testing.expectEqualStrings("A", (try leaves.next()).?.name.?);
     try std.testing.expectEqualStrings("B", (try leaves.next()).?.name.?);
     try std.testing.expectEqualStrings("C", (try leaves.next()).?.name.?);

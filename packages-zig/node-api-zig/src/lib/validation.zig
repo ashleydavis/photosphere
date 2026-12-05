@@ -15,7 +15,9 @@ const IFileStat = file_scanner.IFileStat;
 pub fn validateFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner, filePath: []const u8, contentType: []const u8, fileStat: IFileStat) !bool {
     // Check that it's not a zero-byte file.
     if (fileStat.length == 0) {
-        log.err(try std.fmt.allocPrint(allocator, "Invalid file {s} - zero-byte file", .{filePath}));
+        const message = try std.fmt.allocPrint(allocator, "Invalid file {s} - zero-byte file", .{filePath});
+        log.err(message);
+        allocator.free(message);
         return false;
     }
 
@@ -40,19 +42,30 @@ pub fn validateFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRun
 //
 fn validateImage(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner, filePath: []const u8, contentType: []const u8) !bool {
     const fileInfo = getFileInfo(allocator, io, log, toolRunner, filePath, contentType) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Invalid image {s} - analysis failed", .{filePath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Invalid image {s} - analysis failed", .{filePath});
+        log.exception(message, err);
+        allocator.free(message);
         return false;
     } orelse {
-        log.err(try std.fmt.allocPrint(allocator, "Invalid image {s} - failed to get file info", .{filePath}));
+        const message = try std.fmt.allocPrint(allocator, "Invalid image {s} - failed to get file info", .{filePath});
+        log.err(message);
+        allocator.free(message);
         return false;
     };
+    // Only the dimensions are used, and the metadata the information holds is this call's to free.
+    var info = fileInfo;
+    defer info.deinit(allocator);
 
-    if (fileInfo.dimensions.width > 0 and fileInfo.dimensions.height > 0) {
-        log.verbose(try std.fmt.allocPrint(allocator, "Valid image {s} - dimensions: {d}x{d}", .{ filePath, fileInfo.dimensions.width, fileInfo.dimensions.height }));
+    if (info.dimensions.width > 0 and info.dimensions.height > 0) {
+        const message = try std.fmt.allocPrint(allocator, "Valid image {s} - dimensions: {d}x{d}", .{ filePath, info.dimensions.width, info.dimensions.height });
+        log.verbose(message);
+        allocator.free(message);
         return true;
     }
     else {
-        log.err(try std.fmt.allocPrint(allocator, "Invalid image {s} - invalid dimensions: {d}x{d}", .{ filePath, fileInfo.dimensions.width, fileInfo.dimensions.height }));
+        const message = try std.fmt.allocPrint(allocator, "Invalid image {s} - invalid dimensions: {d}x{d}", .{ filePath, info.dimensions.width, info.dimensions.height });
+        log.err(message);
+        allocator.free(message);
         return false;
     }
 }
@@ -63,19 +76,30 @@ fn validateImage(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner
 //
 fn validateVideo(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: InProcessRunner, filePath: []const u8, contentType: []const u8) !bool {
     const fileInfo = getFileInfo(allocator, io, log, toolRunner, filePath, contentType) catch |err| {
-        log.exception(try std.fmt.allocPrint(allocator, "Invalid video {s} - analysis failed", .{filePath}), err);
+        const message = try std.fmt.allocPrint(allocator, "Invalid video {s} - analysis failed", .{filePath});
+        log.exception(message, err);
+        allocator.free(message);
         return false;
     } orelse {
-        log.err(try std.fmt.allocPrint(allocator, "Invalid video {s} - failed to get file info", .{filePath}));
+        const message = try std.fmt.allocPrint(allocator, "Invalid video {s} - failed to get file info", .{filePath});
+        log.err(message);
+        allocator.free(message);
         return false;
     };
+    // Only the dimensions are used, and the metadata the information holds is this call's to free.
+    var info = fileInfo;
+    defer info.deinit(allocator);
 
-    if (fileInfo.dimensions.width > 0 and fileInfo.dimensions.height > 0) {
-        log.verbose(try std.fmt.allocPrint(allocator, "Valid video {s} - dimensions: {d}x{d}", .{ filePath, fileInfo.dimensions.width, fileInfo.dimensions.height }));
+    if (info.dimensions.width > 0 and info.dimensions.height > 0) {
+        const message = try std.fmt.allocPrint(allocator, "Valid video {s} - dimensions: {d}x{d}", .{ filePath, info.dimensions.width, info.dimensions.height });
+        log.verbose(message);
+        allocator.free(message);
         return true;
     }
     else {
-        log.err(try std.fmt.allocPrint(allocator, "Invalid video {s} - invalid dimensions: {d}x{d}", .{ filePath, fileInfo.dimensions.width, fileInfo.dimensions.height }));
+        const message = try std.fmt.allocPrint(allocator, "Invalid video {s} - invalid dimensions: {d}x{d}", .{ filePath, info.dimensions.width, info.dimensions.height });
+        log.err(message);
+        allocator.free(message);
         return false;
     }
 }

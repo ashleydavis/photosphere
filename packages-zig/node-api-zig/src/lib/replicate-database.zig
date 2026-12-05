@@ -1,6 +1,7 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
+const node_utils = @import("node-utils-zig");
 const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const replicate = @import("replicate.zig");
@@ -39,6 +40,7 @@ pub const ReplicateProgressCallback = struct {
 //
 pub fn replicateDatabaseDataToJson(allocator: std.mem.Allocator, data: IReplicateDatabaseData) !std.json.Value {
     const text = try std.json.Stringify.valueAlloc(allocator, data, .{ .emit_null_optional_fields = false });
+    defer allocator.free(text);
     return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
 }
 
@@ -111,10 +113,21 @@ pub fn replicateDatabase(
         .name = try std.fmt.allocPrint(allocator, "Replicating to {s}", .{destName}),
         .cancelSource = data.sourcePath,
     };
-    const taskId = try queue.addTask(io, allocator, log, "replicate-database", try replicateDatabaseDataToJson(allocator, taggedData), null, null);
-    const result = try queue.awaitTask(io, allocator, timers, log, taskId);
+    defer allocator.free(taggedData.job.?.id);
+    defer allocator.free(taggedData.job.?.name);
+    var taskData = try replicateDatabaseDataToJson(allocator, taggedData);
+    defer node_utils.fs.deinitJsonValue(allocator, &taskData);
+    const taskId = try queue.addTask(io, allocator, log, "replicate-database", taskData, null, null);
+    defer allocator.free(taskId);
+    var result_parsed = try queue.awaitTask(io, allocator, timers, log, taskId);
+    defer {
+        if (result_parsed) |*parsed| {
+            parsed.deinit();
+        }
+    }
     queue.shutdown(io, allocator, log);
 
+    const result = if (result_parsed) |parsed| parsed.value else null;
     const taskResult = result orelse {
         return errors.throwError("Replication was cancelled before completion", .{});
     };
@@ -122,5 +135,24 @@ pub fn replicateDatabase(
         const errorMessage = taskResult.errorMessage orelse "";
         return errors.throwError("{s}", .{if (errorMessage.len > 0) errorMessage else "Replication failed"});
     }
-    return try std.json.parseFromValueLeaky(IReplicationResult, allocator, taskResult.outputs orelse .null, .{ .ignore_unknown_fields = true });
+    const parsed_result = try std.json.parseFromValue(IReplicationResult, allocator, taskResult.outputs orelse .null, .{ .ignore_unknown_fields = true });
+    defer parsed_result.deinit();
+    const value = parsed_result.value;
+    const pruned_files = try allocator.alloc([]const u8, value.prunedFiles.len);
+    errdefer allocator.free(pruned_files);
+    for (value.prunedFiles, 0..) |name, index| {
+        pruned_files[index] = try allocator.dupe(u8, name);
+    }
+    const missing_from_source = try allocator.alloc([]const u8, value.missingFromSource.len);
+    errdefer allocator.free(missing_from_source);
+    for (value.missingFromSource, 0..) |name, index| {
+        missing_from_source[index] = try allocator.dupe(u8, name);
+    }
+    return .{
+        .filesImported = value.filesImported,
+        .copiedFiles = value.copiedFiles,
+        .copiedRecords = value.copiedRecords,
+        .prunedFiles = pruned_files,
+        .missingFromSource = missing_from_source,
+    };
 }

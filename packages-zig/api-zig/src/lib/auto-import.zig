@@ -161,7 +161,8 @@ pub const IAutoImportPlan = struct {
 // which is the worst of both.
 //
 // (Zig has no untyped object, so the stored settings are the std.json.Value they were read as. A malformed source in them
-// is dropped by normaliseAutoImportSettings, and normalising allocates.)
+// is dropped by normaliseAutoImportSettings, and normalising allocates. The plan owns the sources it returns: the caller
+// frees plan.settings.sources with the same allocator.)
 //
 pub fn planAutoImport(
     allocator: std.mem.Allocator,
@@ -172,7 +173,10 @@ pub fn planAutoImport(
     var settings = try normaliseAutoImportSettings(allocator, storedSettings);
 
     if (settings.sources.len == 0) {
-        settings.sources = defaultSources;
+        // The plan always owns its sources so the caller frees them by one rule: the empty list normalising made is
+        // replaced by a copy of the defaults, which the caller frees with the same allocator.
+        allocator.free(settings.sources);
+        settings.sources = try allocator.dupe(IAutoImportSource, defaultSources);
     }
 
     const isNewDefault = defaultDatabasePath == null or defaultDatabasePath.?.len == 0;

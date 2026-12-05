@@ -54,6 +54,9 @@ const FakeMediaSource = struct {
     // The item ids that were released.
     releasedIds: std.ArrayList([]const u8) = .empty,
 
+    // The paths of the copies this source materialised, freed when it is deinited.
+    exportedPaths: std.ArrayList([]const u8) = .empty,
+
     // The pages the source answers with, replaceable so a test can make a photo appear part way
     // through a run.
     pages: []const IScriptedPage,
@@ -79,7 +82,16 @@ const FakeMediaSource = struct {
         .openItem = openItem,
         .closeItem = closeItem,
         .deleteItems = deleteItems,
+        .deinit = ignoreDeinit,
     };
+
+    //
+    // IMediaSource.deinit for this test source, which the test owns rather than the caller of the interface.
+    //
+    fn ignoreDeinit(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        _ = ptr;
+        _ = allocator;
+    }
 
     //
     // Answers the page scripted for the cursor, or an empty last page.
@@ -107,9 +119,27 @@ const FakeMediaSource = struct {
     fn openItem(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
         const self: *FakeMediaSource = @ptrCast(@alignCast(ptr));
         try self.exportedIds.append(self.allocator, item.sourceId);
-        const exportedPath = try path.join(allocator, &.{ self.exportDir, try std.fmt.allocPrint(allocator, "{s}.jpg", .{item.sourceId}) });
-        try test_files.writeFile(io, exportedPath, try std.fmt.allocPrint(allocator, "contents of {s}", .{item.sourceId}));
+        const fileName = try std.fmt.allocPrint(allocator, "{s}.jpg", .{item.sourceId});
+        defer allocator.free(fileName);
+        const exportedPath = try path.join(allocator, &.{ self.exportDir, fileName });
+        errdefer allocator.free(exportedPath);
+        try self.exportedPaths.append(self.allocator, exportedPath);
+        const contents = try std.fmt.allocPrint(allocator, "contents of {s}", .{item.sourceId});
+        defer allocator.free(contents);
+        try test_files.writeFile(io, exportedPath, contents);
         return exportedPath;
+    }
+
+    //
+    // Frees the recorded ids.
+    //
+    fn deinit(self: *FakeMediaSource) void {
+        for (self.exportedPaths.items) |exportedPath| {
+            self.allocator.free(exportedPath);
+        }
+        self.exportedPaths.deinit(self.allocator);
+        self.exportedIds.deinit(self.allocator);
+        self.releasedIds.deinit(self.allocator);
     }
 
     //
@@ -197,15 +227,15 @@ const Hooks = struct {
     // Recognises what the test asked it to.
     //
     fn alreadyImportedContentHash(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, _: ILog, item: IMediaItem) anyerror!?[]const u8 {
-        _ = allocator;
         _ = io;
         const self: *Hooks = @ptrCast(@alignCast(context.?));
+        // The caller frees the hash it is given.
         if (self.recogniseAll) {
-            return "some-hash";
+            return try allocator.dupe(u8, "some-hash");
         }
         if (self.recogniseOnly) |only| {
             if (std.mem.eql(u8, item.sourceId, only)) {
-                return "hash-of-already-in";
+                return try allocator.dupe(u8, "hash-of-already-in");
             }
         }
         return null;
@@ -230,6 +260,17 @@ const Hooks = struct {
             std.debug.panic("The progress report could not be kept: {s}", .{@errorName(err)});
         };
     }
+
+    //
+    // Frees the lists the hooks recorded.
+    //
+    fn deinit(self: *Hooks) void {
+        for (self.walkedLibraries.items) |library| {
+            self.allocator.free(library);
+        }
+        self.walkedLibraries.deinit(self.allocator);
+        self.progressReports.deinit(self.allocator);
+    }
 };
 
 //
@@ -237,7 +278,6 @@ const Hooks = struct {
 //
 const ScannerTest = struct {
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -252,11 +292,10 @@ const ScannerTest = struct {
     // Makes the directory.
     //
     fn init(self: *ScannerTest) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        self.tempDir = try temp_dirs.makeTempDir(self.arena.allocator(), std.testing.io, "auto-import-scanner");
+        self.tempDir = try temp_dirs.makeTempDir(std.testing.allocator, std.testing.io, "auto-import-scanner");
         self.generator = .{};
         self.hooks = .{
-            .allocator = self.arena.allocator(),
+            .allocator = std.testing.allocator,
         };
     }
 
@@ -264,8 +303,9 @@ const ScannerTest = struct {
     // Removes the directory.
     //
     fn deinit(self: *ScannerTest) void {
+        self.hooks.deinit();
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
     }
 
     //
@@ -273,7 +313,7 @@ const ScannerTest = struct {
     //
     fn sourceWithPages(self: *ScannerTest, pages: []const IScriptedPage) FakeMediaSource {
         return .{
-            .allocator = self.arena.allocator(),
+            .allocator = std.testing.allocator,
             .pages = pages,
             .exportDir = self.tempDir,
         };
@@ -318,10 +358,12 @@ const ScannerTest = struct {
     // Makes a scanner over a source with a fresh queue.
     //
     fn makeScanner(self: *ScannerTest, source: *FakeMediaSource) !AutoImportScanner {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const queue = try allocator.create(AutoImportQueue);
         queue.* = AutoImportQueue.init(allocator);
-        return AutoImportScanner.init(allocator, self.makeDeps(source, queue));
+        var scanner = AutoImportScanner.init(allocator, self.makeDeps(source, queue));
+        scanner.ownedQueue = queue;
+        return scanner;
     }
 };
 
@@ -345,6 +387,17 @@ const Pushed = struct {
         copy.logicalPath = try self.allocator.dupe(u8, result.logicalPath);
         try self.files.append(self.allocator, copy);
     }
+
+    //
+    // Frees the copies of every file pushed and the list of them.
+    //
+    fn deinit(self: *Pushed) void {
+        for (self.files.items) |file| {
+            self.allocator.free(file.filePath);
+            self.allocator.free(file.logicalPath);
+        }
+        self.files.deinit(self.allocator);
+    }
 };
 
 //
@@ -359,7 +412,7 @@ fn ignoreProgress(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const u8,
 //
 // Runs a scan to completion and returns the files it pushed.
 //
-fn runScan(log: ILog, allocator: std.mem.Allocator, scanner: *AutoImportScanner) ![]IScannedImportFile {
+fn runScan(log: ILog, allocator: std.mem.Allocator, scanner: *AutoImportScanner) !Pushed {
     var pushed: Pushed = .{
         .allocator = allocator,
     };
@@ -370,7 +423,7 @@ fn runScan(log: ILog, allocator: std.mem.Allocator, scanner: *AutoImportScanner)
         .context = null,
         .function = ignoreProgress,
     });
-    return pushed.files.items;
+    return pushed;
 }
 
 //
@@ -388,7 +441,7 @@ test "a single pass pushes the whole library and returns" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{
         .{
             .cursor = "",
@@ -405,12 +458,15 @@ test "a single pass pushes the whole library and returns" {
             },
         },
     });
+    defer source.deinit();
 
     var scanner = try context.makeScanner(&source);
-    const pushed = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     try expectStrings(&.{ "one", "two", "three" }, source.exportedIds.items);
-    try std.testing.expectEqual(@as(usize, 3), pushed.len);
+    try std.testing.expectEqual(@as(usize, 3), pushed.files.items.len);
 }
 
 test "tells the import what each pushed file really is" {
@@ -418,7 +474,7 @@ test "tells the import what each pushed file really is" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // The exported copy has a path and a modified time that were both minted by the copy, so the
     // identity is what the import files the hash under.
     var source = context.sourceWithPages(&.{.{
@@ -428,11 +484,14 @@ test "tells the import what each pushed file really is" {
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
 
     var scanner = try context.makeScanner(&source);
-    const pushed = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
-    const identity = pushed[0].cacheIdentity.?;
+    const identity = pushed.files.items[0].cacheIdentity.?;
     try std.testing.expectEqualStrings("one", identity.key);
     try std.testing.expectEqual(@as(u64, 1024), identity.length);
     try std.testing.expectEqual(@as(i64, 1), identity.lastModified);
@@ -443,7 +502,7 @@ test "an item already in the database is never opened and never pushed" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     // The whole point of asking before opening: on a mobile, opening an item copies the entire
     // photo out of the library, and hashing it reads that copy back.
     var source = context.sourceWithPages(&.{.{
@@ -453,14 +512,17 @@ test "an item already in the database is never opened and never pushed" {
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     context.hooks.recogniseOnly = "already-in";
 
     var scanner = try context.makeScanner(&source);
-    const pushed = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     try expectStrings(&.{"new-one"}, source.exportedIds.items);
-    try std.testing.expectEqual(@as(usize, 1), pushed.len);
-    try std.testing.expectEqualStrings("new-one.jpg", path.basename(pushed[0].filePath));
+    try std.testing.expectEqual(@as(usize, 1), pushed.files.items.len);
+    try std.testing.expectEqualStrings("new-one.jpg", path.basename(pushed.files.items[0].filePath));
 }
 
 test "nothing is opened at all when the whole library is already in the database" {
@@ -468,7 +530,7 @@ test "nothing is opened at all when the whole library is already in the database
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -476,13 +538,16 @@ test "nothing is opened at all when the whole library is already in the database
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     context.hooks.recogniseAll = true;
 
     var scanner = try context.makeScanner(&source);
-    const pushed = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), source.exportedIds.items.len);
-    try std.testing.expectEqual(@as(usize, 0), pushed.len);
+    try std.testing.expectEqual(@as(usize, 0), pushed.files.items.len);
 }
 
 test "counts what it recognised as already imported, so the progress can say so" {
@@ -490,7 +555,7 @@ test "counts what it recognised as already imported, so the progress can say so"
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -498,10 +563,13 @@ test "counts what it recognised as already imported, so the progress can say so"
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     context.hooks.recogniseAll = true;
 
     var scanner = try context.makeScanner(&source);
-    _ = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     const reports = context.hooks.progressReports.items;
     try std.testing.expectEqual(@as(u64, 2), reports[reports.len - 1]);
@@ -512,7 +580,7 @@ test "releasing a pushed file releases the copy the source made for it" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -520,10 +588,13 @@ test "releasing a pushed file releases the copy the source made for it" {
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
 
-    const pushed = try runScan(log, allocator, &scanner);
-    try scanner.release(allocator, std.testing.io, pushed[0].filePath);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
+    try scanner.release(allocator, std.testing.io, pushed.files.items[0].filePath);
 
     try expectStrings(&.{"one"}, source.releasedIds.items);
 }
@@ -533,7 +604,7 @@ test "releasing the same file twice releases the source item once" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -541,11 +612,14 @@ test "releasing the same file twice releases the source item once" {
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
 
-    const pushed = try runScan(log, allocator, &scanner);
-    try scanner.release(allocator, std.testing.io, pushed[0].filePath);
-    try scanner.release(allocator, std.testing.io, pushed[0].filePath);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
+    try scanner.release(allocator, std.testing.io, pushed.files.items[0].filePath);
+    try scanner.release(allocator, std.testing.io, pushed.files.items[0].filePath);
 
     try expectStrings(&.{"one"}, source.releasedIds.items);
 }
@@ -554,7 +628,7 @@ test "releasing something it never pushed does nothing" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -562,7 +636,9 @@ test "releasing something it never pushed does nothing" {
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
     var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
 
     try scanner.release(allocator, std.testing.io, "/somewhere/else.jpg");
 
@@ -574,7 +650,7 @@ test "reports the whole library once the run has read all of it" {
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{
         .{
             .cursor = "",
@@ -591,12 +667,16 @@ test "reports the whole library once the run has read all of it" {
             },
         },
     });
+    defer source.deinit();
 
     var scanner = try context.makeScanner(&source);
-    _ = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), context.hooks.walkedLibraries.items.len);
     const walked = try allocator.dupe([]const u8, context.hooks.walkedLibraries.items[0]);
+    defer allocator.free(walked);
     string_lists.sortStrings(walked);
     try expectStrings(&.{ "one", "three", "two" }, walked);
 }
@@ -606,7 +686,7 @@ test "a scan returns once the library has run dry, rather than waiting for more"
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -614,11 +694,14 @@ test "a scan returns once the library has run dry, rather than waiting for more"
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
 
     // Nothing cancels this scan. If it did not end by itself the test would hang here, which is
     // the point: the app is what starts the next run, a short while after this one ends.
     var scanner = try context.makeScanner(&source);
-    _ = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
 
     try expectStrings(&.{"one"}, source.exportedIds.items);
 }
@@ -628,7 +711,7 @@ test "a photo that arrives after the run has ended is taken in by the next run" 
     var context: ScannerTest = undefined;
     try context.init();
     defer context.deinit();
-    const allocator = context.arena.allocator();
+    const allocator = std.testing.allocator;
     var source = context.sourceWithPages(&.{.{
         .cursor = "",
         .page = .{
@@ -636,9 +719,12 @@ test "a photo that arrives after the run has ended is taken in by the next run" 
             .nextCursor = null,
         },
     }});
+    defer source.deinit();
 
     var scanner = try context.makeScanner(&source);
-    _ = try runScan(log, allocator, &scanner);
+    defer scanner.deinit(allocator);
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
     try expectStrings(&.{"existing"}, source.exportedIds.items);
 
     // A photo is taken after that run finished. Nothing is watching for it: the next run is what
@@ -652,7 +738,9 @@ test "a photo that arrives after the run has ended is taken in by the next run" 
     }};
 
     var nextRun = try context.makeScanner(&source);
-    _ = try runScan(log, allocator, &nextRun);
+    defer nextRun.deinit(allocator);
+    var pushedAgain = try runScan(log, allocator, &nextRun);
+    defer pushedAgain.deinit();
 
     var found = false;
     for (source.exportedIds.items) |sourceId| {
@@ -677,10 +765,12 @@ const CAPTURED_AT_MS: i64 = 1718443800000;
 //
 // Runs a scan over one library item captured at CAPTURED_AT_MS (or at the given time) and returns what it pushed.
 //
-fn scanOneLibraryItem(context: *ScannerTest, log: ILog, capturedAtMs: i64) ![]IScannedImportFile {
-    const allocator = context.arena.allocator();
+fn scanOneLibraryItem(context: *ScannerTest, log: ILog, capturedAtMs: i64) !Pushed {
+    const allocator = std.testing.allocator;
     const pages = try allocator.alloc(IScriptedPage, 1);
+    defer allocator.free(pages);
     const items = try allocator.alloc(IMediaItem, 1);
+    defer allocator.free(items);
     items[0] = makeItem("one", capturedAtMs);
     pages[0] = .{
         .cursor = "",
@@ -690,8 +780,11 @@ fn scanOneLibraryItem(context: *ScannerTest, log: ILog, capturedAtMs: i64) ![]IS
         },
     };
     const source = try allocator.create(FakeMediaSource);
+    defer allocator.destroy(source);
+    defer source.deinit();
     source.* = context.sourceWithPages(pages);
     var scanner = try context.makeScanner(source);
+    defer scanner.deinit(allocator);
     return runScan(log, allocator, &scanner);
 }
 
@@ -701,9 +794,10 @@ test "carries the library's date, not the copy's" {
     try context.init();
     defer context.deinit();
 
-    const pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    var pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    defer pushed.deinit();
 
-    try std.testing.expectEqual(CAPTURED_AT_MS, pushed[0].fileStat.lastModified);
+    try std.testing.expectEqual(CAPTURED_AT_MS, pushed.files.items[0].fileStat.lastModified);
 }
 
 test "is not the moment the copy was made" {
@@ -715,9 +809,10 @@ test "is not the moment the copy was made" {
     // imported, because the copy made during the import is what was measured.
     const startedScanningAtMs = std.Io.Clock.real.now(std.testing.io).toMilliseconds();
 
-    const pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    var pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    defer pushed.deinit();
 
-    try std.testing.expect(pushed[0].fileStat.lastModified < startedScanningAtMs);
+    try std.testing.expect(pushed.files.items[0].fileStat.lastModified < startedScanningAtMs);
 }
 
 test "carries the library's size, not the copy's" {
@@ -727,9 +822,10 @@ test "carries the library's size, not the copy's" {
     defer context.deinit();
     // The fake writes a short string as the copy, nothing like the 1024 bytes the library
     // reports for the item.
-    const pushed = try scanOneLibraryItem(&context, log, 1);
+    var pushed = try scanOneLibraryItem(&context, log, 1);
+    defer pushed.deinit();
 
-    try std.testing.expectEqual(@as(u64, 1024), pushed[0].fileStat.length);
+    try std.testing.expectEqual(@as(u64, 1024), pushed.files.items[0].fileStat.length);
 }
 
 test "keeps the content type the scan worked out" {
@@ -739,9 +835,10 @@ test "keeps the content type the scan worked out" {
     defer context.deinit();
     // Only the size and the date come from the library. What the file turned out to be is
     // still what reading it said, because that is read from the bytes themselves.
-    const pushed = try scanOneLibraryItem(&context, log, 1);
+    var pushed = try scanOneLibraryItem(&context, log, 1);
+    defer pushed.deinit();
 
-    try std.testing.expectEqualStrings("image/jpeg", pushed[0].fileStat.contentType.?);
+    try std.testing.expectEqualStrings("image/jpeg", pushed.files.items[0].fileStat.contentType.?);
 }
 
 test "agrees with the cache identity" {
@@ -751,8 +848,9 @@ test "agrees with the cache identity" {
     defer context.deinit();
     // They describe the same photo from the same two values, so a change to one that is not
     // made to the other is the bug that was here.
-    const pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    var pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
+    defer pushed.deinit();
 
-    try std.testing.expectEqual(pushed[0].cacheIdentity.?.length, pushed[0].fileStat.length);
-    try std.testing.expectEqual(pushed[0].cacheIdentity.?.lastModified, pushed[0].fileStat.lastModified);
+    try std.testing.expectEqual(pushed.files.items[0].cacheIdentity.?.length, pushed.files.items[0].fileStat.length);
+    try std.testing.expectEqual(pushed.files.items[0].cacheIdentity.?.lastModified, pushed.files.items[0].fileStat.lastModified);
 }

@@ -64,9 +64,10 @@ fn format(allocator: std.mem.Allocator, comptime fmt: []const u8, args: anytype)
 fn padEnd(allocator: std.mem.Allocator, value: []const u8, length: usize) ![]const u8 {
     const current = commander.jsLength(value);
     if (current >= length) {
-        return value;
+        return allocator.dupe(u8, value);
     }
     const padding = try allocator.alloc(u8, length - current);
+    defer allocator.free(padding);
     @memset(padding, ' ');
     return std.mem.concat(allocator, u8, &.{ value, padding });
 }
@@ -91,8 +92,12 @@ fn checkVaultPrereqs(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void 
     const vault = try getVault(getDefaultVaultType());
     const result = try vault.checkPrereqs(allocator, io);
     if (!result.ok) {
-        log.err(try pc.red(allocator, try format(allocator, "\u{2717} {s}", .{result.message orelse "undefined"})));
-        exit(io, log, 1);
+        const message_94_1 = try format(allocator, "\u{2717} {s}", .{result.message orelse "undefined"});
+        defer allocator.free(message_94_1);
+        const message_94_2 = try pc.red(allocator, message_94_1);
+        defer allocator.free(message_94_2);
+        log.err(message_94_2);
+        exit(io, allocator, log, 1);
     }
 }
 
@@ -278,12 +283,32 @@ fn validatePairingCode(context: ?*anyopaque, value: ?[]const u8) ?[]const u8 {
 //
 fn logSimilarSecretNames(allocator: std.mem.Allocator, io: std.Io, log: ILog, secretName: []const u8) !void {
     const similarSecretNames = try findSimilarSecretNames(allocator, io, secretName, null);
+    defer {
+        for (similarSecretNames) |similarSecretName| {
+            allocator.free(similarSecretName);
+        }
+        allocator.free(similarSecretNames);
+    }
     if (similarSecretNames.len > 0) {
         var lines: std.ArrayList([]const u8) = .empty;
-        for (similarSecretNames) |similarName| {
-            try lines.append(allocator, try format(allocator, "  \u{2022} {s}", .{try pc.cyan(allocator, similarName)}));
+        defer {
+            for (lines.items) |line| {
+                allocator.free(line);
+            }
+            lines.deinit(allocator);
         }
-        log.info(try format(allocator, "Did you mean:\n{s}", .{try std.mem.join(allocator, "\n", lines.items)}));
+        for (similarSecretNames) |similarName| {
+            const colored = try pc.cyan(allocator, similarName);
+            defer allocator.free(colored);
+            const line = try format(allocator, "  \u{2022} {s}", .{colored});
+            errdefer allocator.free(line);
+            try lines.append(allocator, line);
+        }
+        const message_286_1 = try std.mem.join(allocator, "\n", lines.items);
+        defer allocator.free(message_286_1);
+        const message_286_2 = try format(allocator, "Did you mean:\n{s}", .{message_286_1});
+        defer allocator.free(message_286_2);
+        log.info(message_286_2);
     }
 }
 
@@ -310,21 +335,33 @@ pub fn secretsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
 
     if (cmdOptions.yes orelse false) {
         if (cmdOptions.name == null or cmdOptions.name.?.len == 0 or cmdOptions.type == null or cmdOptions.type.?.len == 0 or cmdOptions.value == null or cmdOptions.value.?.len == 0) {
-            log.err(try pc.red(allocator, "\u{2717} --name, --type, and --value are required with --yes"));
-            exit(io, log, 1);
+            const message_313_1 = try pc.red(allocator, "\u{2717} --name, --type, and --value are required with --yes");
+            defer allocator.free(message_313_1);
+            log.err(message_313_1);
+            exit(io, allocator, log, 1);
         }
 
         cmdOptions.name = trim(cmdOptions.name.?);
 
         if (!isSecretType(cmdOptions.type.?)) {
-            log.err(try pc.red(allocator, try format(allocator, "\u{2717} Invalid secret type \"{s}\". Must be one of: {s}", .{ cmdOptions.type.?, try std.mem.join(allocator, ", ", &SECRET_TYPES) })));
-            exit(io, log, 1);
+            const message_320_1 = try std.mem.join(allocator, ", ", &SECRET_TYPES);
+            defer allocator.free(message_320_1);
+            const message_320_2 = try format(allocator, "\u{2717} Invalid secret type \"{s}\". Must be one of: {s}", .{ cmdOptions.type.?, message_320_1 });
+            defer allocator.free(message_320_2);
+            const message_320_3 = try pc.red(allocator, message_320_2);
+            defer allocator.free(message_320_3);
+            log.err(message_320_3);
+            exit(io, allocator, log, 1);
         }
 
         const existing = try vault.get(allocator, io, cmdOptions.name.?);
         if (existing != null) {
-            log.err(try pc.red(allocator, try format(allocator, "\u{2717} A secret named \"{s}\" already exists. Use \"secrets edit\" to update it.", .{cmdOptions.name.?})));
-            exit(io, log, 1);
+            const message_326_1 = try format(allocator, "\u{2717} A secret named \"{s}\" already exists. Use \"secrets edit\" to update it.", .{cmdOptions.name.?});
+            defer allocator.free(message_326_1);
+            const message_326_2 = try pc.red(allocator, message_326_1);
+            defer allocator.free(message_326_2);
+            log.err(message_326_2);
+            exit(io, allocator, log, 1);
         }
 
         try vault.set(allocator, io, .{
@@ -332,7 +369,11 @@ pub fn secretsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
             .type = cmdOptions.type.?,
             .value = cmdOptions.value.?,
         });
-        log.info(try pc.green(allocator, try format(allocator, "\u{2713} Secret \"{s}\" added.", .{cmdOptions.name.?})));
+        const message_335_1 = try format(allocator, "\u{2713} Secret \"{s}\" added.", .{cmdOptions.name.?});
+        defer allocator.free(message_335_1);
+        const message_335_2 = try pc.green(allocator, message_335_1);
+        defer allocator.free(message_335_2);
+        log.info(message_335_2);
         return;
     }
 
@@ -355,7 +396,7 @@ pub fn secretsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
     const existing = try vault.get(allocator, io, trimmedName);
     if (existing != null) {
         try outro(io, try pc.red(allocator, try format(allocator, "\u{2717} A secret named \"{s}\" already exists. Use \"secrets edit\" to update it.", .{trimmedName})), .{});
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     var typeOptions: [SECRET_TYPES.len]prompts.Option = undefined;
@@ -375,7 +416,9 @@ pub fn secretsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
         return;
     }
 
-    log.info(try pc.cyan(allocator, "Your secret will be stored securely in your OS keychain."));
+    const message_378_1 = try pc.cyan(allocator, "Your secret will be stored securely in your OS keychain.");
+    defer allocator.free(message_378_1);
+    log.info(message_378_1);
 
     var value: []const u8 = undefined;
 
@@ -428,14 +471,33 @@ pub fn secretsList(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
     try checkVaultPrereqs(allocator, io, log);
     const vault = try getVault(getDefaultVaultType());
     const secrets = try vault.list(allocator, io);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
 
     if (secrets.len == 0) {
-        log.info(try pc.yellow(allocator, "No secrets found."));
+        const message_433_1 = try pc.yellow(allocator, "No secrets found.");
+        defer allocator.free(message_433_1);
+        log.info(message_433_1);
         return;
     }
 
-    log.info(try pc.cyan(allocator, try format(allocator, "\n{s} {s} Value", .{ try padEnd(allocator, "Name", 40), try padEnd(allocator, "Type", 20) })));
+    const nameHeading = try padEnd(allocator, "Name", 40);
+    defer allocator.free(nameHeading);
+    const typeHeading = try padEnd(allocator, "Type", 20);
+    defer allocator.free(typeHeading);
+    const message_437_1 = try format(allocator, "\n{s} {s} Value", .{ nameHeading, typeHeading });
+    defer allocator.free(message_437_1);
+    const message_437_2 = try pc.cyan(allocator, message_437_1);
+    defer allocator.free(message_437_2);
+    log.info(message_437_2);
     var rule: std.ArrayList(u8) = .empty;
+    defer rule.deinit(allocator);
     for (0..80) |_| {
         try rule.appendSlice(allocator, "\u{2500}");
     }
@@ -443,7 +505,13 @@ pub fn secretsList(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
 
     for (secrets) |secret| {
         const masked = "****";
-        log.info(try format(allocator, "{s} {s} {s}", .{ try padEnd(allocator, secret.name, 40), try padEnd(allocator, secret.type, 20), masked }));
+        const namePadded = try padEnd(allocator, secret.name, 40);
+        defer allocator.free(namePadded);
+        const typePadded = try padEnd(allocator, secret.type, 20);
+        defer allocator.free(typePadded);
+        const message_446_1 = try format(allocator, "{s} {s} {s}", .{ namePadded, typePadded, masked });
+        defer allocator.free(message_446_1);
+        log.info(message_446_1);
     }
 
     log.info("");
@@ -457,7 +525,9 @@ fn selectSecret(allocator: std.mem.Allocator, io: std.Io, log: ILog, message: []
     const vault = try getVault(getDefaultVaultType());
     const secrets = try vault.list(allocator, io);
     if (secrets.len == 0) {
-        log.info(try pc.yellow(allocator, "No secrets found."));
+        const message_460_1 = try pc.yellow(allocator, "No secrets found.");
+        defer allocator.free(message_460_1);
+        log.info(message_460_1);
         return null;
     }
 
@@ -485,12 +555,18 @@ fn logStringEntries(log: ILog, allocator: std.mem.Allocator, string: []const u8)
         const width = std.unicode.utf8ByteSequenceLength(string[byteIndex]) catch 1;
         const end = @min(byteIndex + width, string.len);
         if (width == 4) {
-            log.info(try format(allocator, "  {d}: \u{FFFD}", .{unitIndex}));
+            const message_488_1 = try format(allocator, "  {d}: \u{FFFD}", .{unitIndex});
+            defer allocator.free(message_488_1);
+            log.info(message_488_1);
             unitIndex += 1;
-            log.info(try format(allocator, "  {d}: \u{FFFD}", .{unitIndex}));
+            const message_490_1 = try format(allocator, "  {d}: \u{FFFD}", .{unitIndex});
+            defer allocator.free(message_490_1);
+            log.info(message_490_1);
         }
         else {
-            log.info(try format(allocator, "  {d}: {s}", .{ unitIndex, string[byteIndex..end] }));
+            const message_493_1 = try format(allocator, "  {d}: {s}", .{ unitIndex, string[byteIndex..end] });
+            defer allocator.free(message_493_1);
+            log.info(message_493_1);
         }
         unitIndex += 1;
         byteIndex = end;
@@ -507,8 +583,10 @@ pub fn secretsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
 
     if (secretName == null) {
         if (cmdOptions.yes orelse false) {
-            log.err(try pc.red(allocator, "\u{2717} --name is required with --yes"));
-            exit(io, log, 1);
+            const message_510_1 = try pc.red(allocator, "\u{2717} --name is required with --yes");
+            defer allocator.free(message_510_1);
+            log.err(message_510_1);
+            exit(io, allocator, log, 1);
         }
 
         secretName = try selectSecret(allocator, io, log, "Select a secret to view:") orelse {
@@ -517,9 +595,13 @@ pub fn secretsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
     }
 
     const secret = try vault.get(allocator, io, secretName.?) orelse {
-        log.err(try pc.red(allocator, try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?})));
+        const message_520_1 = try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?});
+        defer allocator.free(message_520_1);
+        const message_520_2 = try pc.red(allocator, message_520_1);
+        defer allocator.free(message_520_2);
+        log.err(message_520_2);
         try logSimilarSecretNames(allocator, io, log, secretName.?);
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 
     if (!(cmdOptions.yes orelse false)) {
@@ -543,22 +625,40 @@ pub fn secretsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         return;
     }
 
-    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "\nName: "), secret.name }));
-    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "Type: "), secret.type }));
+    const message_546_1 = try pc.cyan(allocator, "\nName: ");
+    defer allocator.free(message_546_1);
+    const message_546_2 = try std.mem.concat(allocator, u8, &.{ message_546_1, secret.name });
+    defer allocator.free(message_546_2);
+    log.info(message_546_2);
+    const message_547_1 = try pc.cyan(allocator, "Type: ");
+    defer allocator.free(message_547_1);
+    const message_547_2 = try std.mem.concat(allocator, u8, &.{ message_547_1, secret.type });
+    defer allocator.free(message_547_2);
+    log.info(message_547_2);
 
     if (std.mem.eql(u8, secret.type, "s3-credentials")) {
         if (jsonParse(allocator, secret.value)) |parsed| {
-            log.info(try pc.cyan(allocator, "Value:"));
+            const message_551_1 = try pc.cyan(allocator, "Value:");
+            defer allocator.free(message_551_1);
+            log.info(message_551_1);
             // Object.entries: the keys of an object, the indexes of an array, the UTF-16 code units of a string.
             switch (parsed) {
                 .document => |document| {
                     for (document.fields.items) |field| {
-                        log.info(try format(allocator, "  {s}: {s}", .{ field.key, try js_value.toString(allocator, field.value) }));
+                        const message_556_1 = try js_value.toString(allocator, field.value);
+                        defer allocator.free(message_556_1);
+                        const message_556_2 = try format(allocator, "  {s}: {s}", .{ field.key, message_556_1 });
+                        defer allocator.free(message_556_2);
+                        log.info(message_556_2);
                     }
                 },
                 .array => |array| {
                     for (array, 0..) |item, index| {
-                        log.info(try format(allocator, "  {d}: {s}", .{ index, try js_value.toString(allocator, item) }));
+                        const message_561_1 = try js_value.toString(allocator, item);
+                        defer allocator.free(message_561_1);
+                        const message_561_2 = try format(allocator, "  {d}: {s}", .{ index, message_561_1 });
+                        defer allocator.free(message_561_2);
+                        log.info(message_561_2);
                     }
                 },
                 .string => |string| {
@@ -566,17 +666,29 @@ pub fn secretsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
                 },
                 // `Object.entries(null)` throws, and the catch logs the value.
                 .null => {
-                    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "Value: "), secret.value }));
+                    const message_569_1 = try pc.cyan(allocator, "Value: ");
+                    defer allocator.free(message_569_1);
+                    const message_569_2 = try std.mem.concat(allocator, u8, &.{ message_569_1, secret.value });
+                    defer allocator.free(message_569_2);
+                    log.info(message_569_2);
                 },
                 else => {},
             }
         }
         else |_| {
-            log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "Value: "), secret.value }));
+            const message_575_1 = try pc.cyan(allocator, "Value: ");
+            defer allocator.free(message_575_1);
+            const message_575_2 = try std.mem.concat(allocator, u8, &.{ message_575_1, secret.value });
+            defer allocator.free(message_575_2);
+            log.info(message_575_2);
         }
     }
     else {
-        log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "Value: "), secret.value }));
+        const message_579_1 = try pc.cyan(allocator, "Value: ");
+        defer allocator.free(message_579_1);
+        const message_579_2 = try std.mem.concat(allocator, u8, &.{ message_579_1, secret.value });
+        defer allocator.free(message_579_2);
+        log.info(message_579_2);
     }
 
     log.info("");
@@ -592,8 +704,10 @@ pub fn secretsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
 
     if (secretName == null) {
         if (cmdOptions.yes orelse false) {
-            log.err(try pc.red(allocator, "\u{2717} --name is required with --yes"));
-            exit(io, log, 1);
+            const message_595_1 = try pc.red(allocator, "\u{2717} --name is required with --yes");
+            defer allocator.free(message_595_1);
+            log.err(message_595_1);
+            exit(io, allocator, log, 1);
         }
 
         secretName = try selectSecret(allocator, io, log, "Select a secret to edit:") orelse {
@@ -602,9 +716,13 @@ pub fn secretsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
     }
 
     const secret = try vault.get(allocator, io, secretName.?) orelse {
-        log.err(try pc.red(allocator, try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?})));
+        const message_605_1 = try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?});
+        defer allocator.free(message_605_1);
+        const message_605_2 = try pc.red(allocator, message_605_1);
+        defer allocator.free(message_605_2);
+        log.err(message_605_2);
         try logSimilarSecretNames(allocator, io, log, secretName.?);
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 
     if (cmdOptions.yes orelse false) {
@@ -623,16 +741,22 @@ pub fn secretsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         const hasValue = cmdOptions.value != null and cmdOptions.value.?.len > 0;
         const hasValueFile = cmdOptions.valueFile != null and cmdOptions.valueFile.?.len > 0;
         if (!hasNewName and !hasValue and !hasValueFile) {
-            log.err(try pc.red(allocator, "\u{2717} --new-name, --value, or --value-file is required with --yes"));
-            exit(io, log, 1);
+            const message_626_1 = try pc.red(allocator, "\u{2717} --new-name, --value, or --value-file is required with --yes");
+            defer allocator.free(message_626_1);
+            log.err(message_626_1);
+            exit(io, allocator, log, 1);
         }
 
         var updatedValue = secret.value;
 
         if (hasValueFile) {
             if (!pathExists(io, cmdOptions.valueFile.?)) {
-                log.err(try pc.red(allocator, try format(allocator, "\u{2717} File not found: {s}", .{cmdOptions.valueFile.?})));
-                exit(io, log, 1);
+                const message_634_1 = try format(allocator, "\u{2717} File not found: {s}", .{cmdOptions.valueFile.?});
+                defer allocator.free(message_634_1);
+                const message_634_2 = try pc.red(allocator, message_634_1);
+                defer allocator.free(message_634_2);
+                log.err(message_634_2);
+                exit(io, allocator, log, 1);
             }
 
             updatedValue = try node_utils.node_fs.readFile(allocator, io, cmdOptions.valueFile.?);
@@ -652,7 +776,11 @@ pub fn secretsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
             .type = secret.type,
             .value = updatedValue,
         });
-        log.info(try pc.green(allocator, try format(allocator, "\u{2713} Secret \"{s}\" updated.", .{updatedName})));
+        const message_655_1 = try format(allocator, "\u{2713} Secret \"{s}\" updated.", .{updatedName});
+        defer allocator.free(message_655_1);
+        const message_655_2 = try pc.green(allocator, message_655_1);
+        defer allocator.free(message_655_2);
+        log.info(message_655_2);
         return;
     }
 
@@ -672,7 +800,9 @@ pub fn secretsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         return;
     }
 
-    log.info(try pc.cyan(allocator, "Your secret will be stored securely in your OS keychain."));
+    const message_675_1 = try pc.cyan(allocator, "Your secret will be stored securely in your OS keychain.");
+    defer allocator.free(message_675_1);
+    log.info(message_675_1);
 
     var newValue: ?[]const u8 = null;
 
@@ -727,8 +857,10 @@ pub fn secretsRemove(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOpt
 
     if (secretName == null) {
         if (cmdOptions.yes orelse false) {
-            log.err(try pc.red(allocator, "\u{2717} --name is required with --yes"));
-            exit(io, log, 1);
+            const message_730_1 = try pc.red(allocator, "\u{2717} --name is required with --yes");
+            defer allocator.free(message_730_1);
+            log.err(message_730_1);
+            exit(io, allocator, log, 1);
         }
 
         secretName = try selectSecret(allocator, io, log, "Select a secret to delete:") orelse {
@@ -739,9 +871,13 @@ pub fn secretsRemove(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOpt
     const secret = try vault.get(allocator, io, secretName.?);
 
     if (secret == null) {
-        log.err(try pc.red(allocator, try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?})));
+        const message_742_1 = try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{secretName.?});
+        defer allocator.free(message_742_1);
+        const message_742_2 = try pc.red(allocator, message_742_1);
+        defer allocator.free(message_742_2);
+        log.err(message_742_2);
         try logSimilarSecretNames(allocator, io, log, secretName.?);
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     if (!(cmdOptions.yes orelse false)) {
@@ -767,16 +903,30 @@ pub fn secretsClear(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOpti
     try checkVaultPrereqs(allocator, io, log);
     const vault = try getVault(getDefaultVaultType());
     const secrets = try vault.list(allocator, io);
+    defer {
+        for (secrets) |secret| {
+            allocator.free(secret.name);
+            allocator.free(secret.type);
+            allocator.free(secret.value);
+        }
+        allocator.free(secrets);
+    }
 
     if (secrets.len == 0) {
-        log.info(try pc.yellow(allocator, "No secrets found."));
+        const message_772_1 = try pc.yellow(allocator, "No secrets found.");
+        defer allocator.free(message_772_1);
+        log.info(message_772_1);
         return;
     }
 
     if (!(cmdOptions.yes orelse false)) {
-        log.info(try pc.cyan(allocator, "\nSecrets to be deleted:"));
+        const message_777_1 = try pc.cyan(allocator, "\nSecrets to be deleted:");
+        defer allocator.free(message_777_1);
+        log.info(message_777_1);
         for (secrets) |secret| {
-            log.info(try format(allocator, "  {s} ({s})", .{ secret.name, secret.type }));
+            const message_779_1 = try format(allocator, "  {s} ({s})", .{ secret.name, secret.type });
+            defer allocator.free(message_779_1);
+            log.info(message_779_1);
         }
         log.info("");
 
@@ -827,14 +977,20 @@ pub fn secretsImport(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOpt
     try checkVaultPrereqs(allocator, io, log);
     if (cmdOptions.yes orelse false) {
         if (cmdOptions.privateKey == null or cmdOptions.privateKey.?.len == 0) {
-            log.err(try pc.red(allocator, "\u{2717} --private-key is required with --yes"));
-            exit(io, log, 1);
+            const message_830_1 = try pc.red(allocator, "\u{2717} --private-key is required with --yes");
+            defer allocator.free(message_830_1);
+            log.err(message_830_1);
+            exit(io, allocator, log, 1);
         }
 
         const privatePath = trim(cmdOptions.privateKey.?);
         if (!pathExists(io, privatePath)) {
-            log.err(try pc.red(allocator, try format(allocator, "\u{2717} File not found: {s}", .{privatePath})));
-            exit(io, log, 1);
+            const message_836_1 = try format(allocator, "\u{2717} File not found: {s}", .{privatePath});
+            defer allocator.free(message_836_1);
+            const message_836_2 = try pc.red(allocator, message_836_1);
+            defer allocator.free(message_836_2);
+            log.err(message_836_2);
+            exit(io, allocator, log, 1);
         }
 
         const importedName = keyNameFromPath(privatePath);
@@ -846,7 +1002,11 @@ pub fn secretsImport(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOpt
             .type = "encryption-key",
             .value = privateKeyPem,
         });
-        log.info(try pc.green(allocator, try format(allocator, "\u{2713} Key imported as \"{s}\".", .{keyName})));
+        const message_849_1 = try format(allocator, "\u{2713} Key imported as \"{s}\".", .{keyName});
+        defer allocator.free(message_849_1);
+        const message_849_2 = try pc.green(allocator, message_849_1);
+        defer allocator.free(message_849_2);
+        log.info(message_849_2);
         return;
     }
 
@@ -934,8 +1094,12 @@ fn networkRequirementNote(allocator: std.mem.Allocator, io: std.Io) !void {
 //
 pub fn secretsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *ISecretsSendOptions) !void {
     const timeoutSeconds = init_cmd.parseShareTimeoutSeconds(cmdOptions.timeout) catch |err| {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)})));
-        exit(io, log, 1);
+        const message_937_1 = try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)});
+        defer allocator.free(message_937_1);
+        const message_937_2 = try pc.red(allocator, message_937_1);
+        defer allocator.free(message_937_2);
+        log.err(message_937_2);
+        exit(io, allocator, log, 1);
     };
 
     try checkVaultPrereqs(allocator, io, log);
@@ -949,9 +1113,13 @@ pub fn secretsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
     if (cmdOptions.name != null and cmdOptions.name.?.len > 0) {
         const secret = try vault.get(allocator, io, cmdOptions.name.?);
         if (secret == null) {
-            log.err(try pc.red(allocator, try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{cmdOptions.name.?})));
+            const message_952_1 = try format(allocator, "\u{2717} No secret named \"{s}\" found.", .{cmdOptions.name.?});
+            defer allocator.free(message_952_1);
+            const message_952_2 = try pc.red(allocator, message_952_1);
+            defer allocator.free(message_952_2);
+            log.err(message_952_2);
             try logSimilarSecretNames(allocator, io, log, cmdOptions.name.?);
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
         secretName = cmdOptions.name.?;
     }
@@ -959,8 +1127,12 @@ pub fn secretsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         // Pick from all vault secrets
         const secrets = try vault.list(allocator, io);
         if (secrets.len == 0) {
-            log.info(try pc.yellow(allocator, "No secrets found."));
-            log.info(try pc.dim(allocator, "Use \"psi secrets add\" to add a secret first."));
+            const message_962_1 = try pc.yellow(allocator, "No secrets found.");
+            defer allocator.free(message_962_1);
+            log.info(message_962_1);
+            const message_963_1 = try pc.dim(allocator, "Use \"psi secrets add\" to add a secret first.");
+            defer allocator.free(message_963_1);
+            log.info(message_963_1);
             return;
         }
 
@@ -977,22 +1149,42 @@ pub fn secretsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         secretName = selected.value;
     }
 
-    log.info(try pc.dim(allocator, "Hint: Run `psi secrets receive` on another device to receive this secret."));
+    const message_980_1 = try pc.dim(allocator, "Hint: Run `psi secrets receive` on another device to receive this secret.");
+    defer allocator.free(message_980_1);
+    log.info(message_980_1);
 
     // Build the payload
     const payload = try resolveSecretSharePayload(allocator, io, secretName, null);
 
-    log.info(try pc.cyan(allocator, "\nSecret to send:"));
-    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "  Name: "), secretName }));
-    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "  Type: "), payload.secretType }));
+    const message_985_1 = try pc.cyan(allocator, "\nSecret to send:");
+    defer allocator.free(message_985_1);
+    log.info(message_985_1);
+    const message_986_1 = try pc.cyan(allocator, "  Name: ");
+    defer allocator.free(message_986_1);
+    const message_986_2 = try std.mem.concat(allocator, u8, &.{ message_986_1, secretName });
+    defer allocator.free(message_986_2);
+    log.info(message_986_2);
+    const message_987_1 = try pc.cyan(allocator, "  Type: ");
+    defer allocator.free(message_987_1);
+    const message_987_2 = try std.mem.concat(allocator, u8, &.{ message_987_1, payload.secretType });
+    defer allocator.free(message_987_2);
+    log.info(message_987_2);
     log.info("");
 
     // Create sender (generates or uses supplied pairing code)
     var sender = try LanShareSender.init(try lan_share.lan_share_types.discoveryPort(), allocator, io, try payloadToJson(allocator, payload), cmdOptions.code);
 
     // Display the pairing code: the user must enter this on the receiver device
-    log.info(try pc.cyan(allocator, try format(allocator, "  Pairing code: {s}", .{try pc.bold(allocator, sender.pairingCode)})));
-    log.info(try pc.dim(allocator, "  Enter this code on the receiver device, then wait."));
+    const message_994_1 = try pc.bold(allocator, sender.pairingCode);
+    defer allocator.free(message_994_1);
+    const message_994_2 = try format(allocator, "  Pairing code: {s}", .{message_994_1});
+    defer allocator.free(message_994_2);
+    const message_994_3 = try pc.cyan(allocator, message_994_2);
+    defer allocator.free(message_994_3);
+    log.info(message_994_3);
+    const message_995_1 = try pc.dim(allocator, "  Enter this code on the receiver device, then wait.");
+    defer allocator.free(message_995_1);
+    log.info(message_995_1);
     log.info("");
 
     const spin = try spinner(allocator, io, !(cmdOptions.yes orelse false));
@@ -1034,8 +1226,10 @@ pub fn secretsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptio
         try outro(io, try pc.green(allocator, "\u{2713} Secret sent successfully!"), .{});
     }
     else {
-        log.err(try pc.red(allocator, "\u{2717} Pairing code rejected by receiver."));
-        exit(io, log, 1);
+        const message_1037_1 = try pc.red(allocator, "\u{2717} Pairing code rejected by receiver.");
+        defer allocator.free(message_1037_1);
+        log.err(message_1037_1);
+        exit(io, allocator, log, 1);
     }
 }
 
@@ -1058,8 +1252,12 @@ fn payloadString(payload: std.json.Value, field: []const u8) ![]const u8 {
 //
 pub fn secretsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *ISecretsReceiveOptions) !void {
     const timeoutSeconds = init_cmd.parseShareTimeoutSeconds(cmdOptions.timeout) catch |err| {
-        log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)})));
-        exit(io, log, 1);
+        const message_1061_1 = try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)});
+        defer allocator.free(message_1061_1);
+        const message_1061_2 = try pc.red(allocator, message_1061_1);
+        defer allocator.free(message_1061_2);
+        log.err(message_1061_2);
+        exit(io, allocator, log, 1);
     };
 
     try checkVaultPrereqs(allocator, io, log);
@@ -1069,14 +1267,18 @@ pub fn secretsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOp
 
     try networkRequirementNote(allocator, io);
 
-    log.info(try pc.dim(allocator, "Hint: Run `psi secrets send` on another device to send a secret."));
+    const message_1072_1 = try pc.dim(allocator, "Hint: Run `psi secrets send` on another device to send a secret.");
+    defer allocator.free(message_1072_1);
+    log.info(message_1072_1);
 
     var code: []const u8 = undefined;
 
     if (skipPrompts) {
         if (cmdOptions.code == null or cmdOptions.code.?.len == 0) {
-            log.err(try pc.red(allocator, "\u{2717} --code is required with --yes"));
-            exit(io, log, 1);
+            const message_1078_1 = try pc.red(allocator, "\u{2717} --code is required with --yes");
+            defer allocator.free(message_1078_1);
+            log.err(message_1078_1);
+            exit(io, allocator, log, 1);
         }
         code = cmdOptions.code.?;
     }
@@ -1098,8 +1300,8 @@ pub fn secretsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOp
     }
 
     var receiver = LanShareReceiver.init(try lan_share.lan_share_types.discoveryPort(), io, timeoutSeconds * 1000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(allocator);
+    try receiver.start(allocator, code);
 
     const spin = try spinner(allocator, io, !skipPrompts);
     try spin.start(log, "Waiting for sender on the local network... (Ctrl+C to cancel)");
@@ -1113,7 +1315,7 @@ pub fn secretsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOp
     };
     try process_signals.on(.SIGINT, sigintHandler);
 
-    const rawPayload = try receiver.receive(log);
+    const rawPayload = try receiver.receive(allocator, log);
     try process_signals.removeListener(.SIGINT, sigintHandler);
 
     if (rawPayload == null) {
@@ -1130,8 +1332,14 @@ pub fn secretsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOp
         .value = try payloadString(rawPayload.?, "value"),
     };
 
-    log.info(try pc.cyan(allocator, "\nReceived secret:"));
-    log.info(try std.mem.concat(allocator, u8, &.{ try pc.cyan(allocator, "  Type: "), payload.secretType }));
+    const message_1133_1 = try pc.cyan(allocator, "\nReceived secret:");
+    defer allocator.free(message_1133_1);
+    log.info(message_1133_1);
+    const message_1134_1 = try pc.cyan(allocator, "  Type: ");
+    defer allocator.free(message_1134_1);
+    const message_1134_2 = try std.mem.concat(allocator, u8, &.{ message_1134_1, payload.secretType });
+    defer allocator.free(message_1134_2);
+    log.info(message_1134_2);
     log.info("");
 
     var saveName: []const u8 = undefined;

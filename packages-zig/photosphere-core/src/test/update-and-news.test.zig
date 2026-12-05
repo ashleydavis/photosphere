@@ -17,9 +17,10 @@ test "mark-update-shown records the version as the last one shown" {
     const reply = try app.requestOk("mark-update-shown", "\"1.2.3\"");
     defer allocator.free(reply);
     try std.testing.expectEqualStrings("null", reply);
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const shown = (try node_api.news_state.getLastShownUpdateVersion(arena.allocator(), std.testing.io, log, try app.statePath(arena.allocator()))).?;
+    const state_path = try app.statePath(allocator);
+    defer allocator.free(state_path);
+    const shown = (try node_api.news_state.getLastShownUpdateVersion(allocator, std.testing.io, log, state_path)).?;
+    defer allocator.free(shown);
     try std.testing.expectEqualStrings("1.2.3", shown);
     try std.testing.expect(std.mem.indexOf(u8, (try app.consoleOut()), "Marked update notification as shown: v1.2.3") != null);
 }
@@ -42,9 +43,15 @@ test "mark-news-shown adds the id to the news items shown, once" {
     allocator.free(try app.requestOk("mark-news-shown", "\"news-one\""));
     allocator.free(try app.requestOk("mark-news-shown", "\"news-two\""));
     allocator.free(try app.requestOk("mark-news-shown", "\"news-one\""));
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const shown = try node_api.news_state.getShownNewsIds(arena.allocator(), std.testing.io, log, try app.statePath(arena.allocator()));
+    const state_path = try app.statePath(allocator);
+    defer allocator.free(state_path);
+    const shown = try node_api.news_state.getShownNewsIds(allocator, std.testing.io, log, state_path);
+    defer {
+        for (shown) |id| {
+            allocator.free(id);
+        }
+        allocator.free(shown);
+    }
     try std.testing.expectEqual(@as(usize, 2), shown.len);
     try std.testing.expectEqualStrings("news-one", shown[0]);
     try std.testing.expectEqualStrings("news-two", shown[1]);
@@ -75,11 +82,9 @@ test "a failing mark-shown request logs the error with the message of its handle
 //
 fn checkNewsOnMain(app: *TestApp) !void {
     const Call = struct {
-        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, allocator: std.mem.Allocator) anyerror!void {
+        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, _: std.mem.Allocator) anyerror!void {
             const log = services.log;
-            var arena = std.heap.ArenaAllocator.init(allocator);
-            defer arena.deinit();
-            try update_and_news.checkForNews(services, arena.allocator(), io, log, services.statePath());
+            try update_and_news.checkForNews(services, std.testing.allocator, io, log, services.statePath());
         }
     };
     try app.onMainThread(@as(u8, 0), Call.run);
@@ -90,11 +95,9 @@ fn checkNewsOnMain(app: *TestApp) !void {
 //
 fn checkUpdateOnMain(app: *TestApp, comptime version: []const u8) !void {
     const Call = struct {
-        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, allocator: std.mem.Allocator) anyerror!void {
+        fn run(_: u8, services: HandlerServices, _: Timers, io: std.Io, _: std.mem.Allocator) anyerror!void {
             const log = services.log;
-            var arena = std.heap.ArenaAllocator.init(allocator);
-            defer arena.deinit();
-            try update_and_news.checkForUpdate(services, arena.allocator(), io, log, services.statePath(), version);
+            try update_and_news.checkForUpdate(services, std.testing.allocator, io, log, services.statePath(), version);
         }
     };
     try app.onMainThread(@as(u8, 0), Call.run);

@@ -35,13 +35,14 @@ const seed_vault =
 ;
 
 test "dbs add links the secrets it is told to and creates the ones it is asked to create" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-add-prompts");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
     const keyPath = try std.fmt.allocPrint(allocator, "{s}/imported.key", .{root});
+    defer allocator.free(keyPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
         .sub_path = keyPath,
         .data = "IMPORTED-PEM",
@@ -56,12 +57,15 @@ test "dbs add links the secrets it is told to and creates the ones it is asked t
         .{ .waitFor = "Encryption key:", .keys = down ++ enter },
         .{ .waitFor = "Geocoding API key:", .keys = down ++ enter },
     });
+    defer linked.deinit(allocator);
     try std.testing.expectEqualStrings("", linked.stderr);
     try std.testing.expectEqual(@as(u8, 0), linked.exitCode);
     try helpers.expectContains(linked.stdout, "Add Database");
     try helpers.expectContains(linked.stdout, "\u{2713} Database \"linked\" added.");
 
     // Every secret is created: S3 credentials with an endpoint, an encryption key read from a file and an API key.
+    const keyPathWithEnter = try std.mem.concat(allocator, u8, &.{ keyPath, enter });
+    defer allocator.free(keyPathWithEnter);
     const created = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "add" }, &.{
         .{ .waitFor = "Database name:", .keys = "created" ++ enter },
         .{ .waitFor = "Description (optional):", .keys = enter },
@@ -73,10 +77,11 @@ test "dbs add links the secrets it is told to and creates the ones it is asked t
         .{ .waitFor = "Secret Access Key:", .keys = "SECRET" ++ enter },
         .{ .waitFor = "Encryption key:", .keys = down ++ down ++ enter },
         .{ .waitFor = "How would you like to provide the key?", .keys = down ++ enter },
-        .{ .waitFor = "Path to private key (.key):", .keys = try std.mem.concat(allocator, u8, &.{ keyPath, enter }) },
+        .{ .waitFor = "Path to private key (.key):", .keys = keyPathWithEnter },
         .{ .waitFor = "Geocoding API key:", .keys = down ++ down ++ enter },
         .{ .waitFor = "API key value:", .keys = "key123" ++ enter },
     });
+    defer created.deinit(allocator);
     try std.testing.expectEqualStrings("", created.stderr);
     try std.testing.expectEqual(@as(u8, 0), created.exitCode);
     try helpers.expectContains(created.stdout, "  \u{2713} S3 credential \"created:s3\" created");
@@ -84,6 +89,8 @@ test "dbs add links the secrets it is told to and creates the ones it is asked t
     try helpers.expectContains(created.stdout, "  \u{2713} API key \"created:geocoding\" created");
     try helpers.expectContains(created.stdout, "\u{2713} Database \"created\" added.");
 
+    const databasesToml = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(databasesToml);
     try std.testing.expectEqualStrings(
         \\[[databases]]
         \\name = "photos"
@@ -109,32 +116,36 @@ test "dbs add links the secrets it is told to and creates the ones it is asked t
         \\encryption_key = "created:encryption"
         \\geocoding_key = "created:geocoding"
         \\
-    , try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    , databasesToml);
     const vault = try helpers.readRootFile(allocator, root, "vault/vault.json");
+    defer allocator.free(vault);
     try helpers.expectContains(vault, "\"value\": \"{\\\"region\\\":\\\"eu-west-1\\\",\\\"accessKeyId\\\":\\\"AKID\\\",\\\"secretAccessKey\\\":\\\"SECRET\\\",\\\"endpoint\\\":\\\"http://host:9000\\\"}\"");
     try helpers.expectContains(vault, "\"name\": \"created:encryption\",\n    \"type\": \"encryption-key\",\n    \"value\": \"IMPORTED-PEM\"");
     try helpers.expectContains(vault, "\"name\": \"created:geocoding\",\n    \"type\": \"api-key\",\n    \"value\": \"key123\"");
 }
 
 test "dbs add refuses a name that is taken, asks for another name for a secret that is taken and can generate a key" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-add-taken");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const takenVault =
         \\{"dbx:s3":{"name":"dbx:s3","type":"s3-credentials","value":"{}"}}
     ;
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, takenVault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const nameTaken = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "add" }, &.{
         .{ .waitFor = "Database name:", .keys = "photos" ++ enter },
         .{ .waitFor = "Description (optional):", .keys = enter },
         .{ .waitFor = "Database path (filesystem or S3):", .keys = "/x" ++ enter },
     });
+    defer nameTaken.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 1), nameTaken.exitCode);
     try helpers.expectContains(nameTaken.stdout, "\u{2717} A database named \"photos\" already exists (/data/photos). Use a different name or remove the existing entry first.");
-    try std.testing.expectEqualStrings(seed_config, try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    const seedAfterTaken = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(seedAfterTaken);
+    try std.testing.expectEqualStrings(seed_config, seedAfterTaken);
 
     // The S3 credentials of dbx would be named dbx:s3, which the vault holds, so another name is asked for, and the
     // first one typed is taken too. The encryption key is generated.
@@ -153,12 +164,15 @@ test "dbs add refuses a name that is taken, asks for another name for a secret t
         .{ .waitFor = "How would you like to provide the key?", .keys = enter },
         .{ .waitFor = "Geocoding API key:", .keys = enter },
     });
+    defer created.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), created.exitCode);
     try helpers.expectContains(created.stdout, "  \u{26a0} A secret named \"dbx:s3\" already exists. Choose a different name.");
     try helpers.expectContains(created.stderr, "\u{2717} A secret named \"dbx:s3\" already exists in the vault. Choose a different name.");
     try helpers.expectContains(created.stdout, "  \u{2713} S3 credential \"dbx-credentials\" created");
     try helpers.expectContains(created.stdout, "  \u{2713} Encryption key \"dbx:encryption\" created");
-    try helpers.expectContains(try helpers.readRootFile(allocator, root, "vault/vault.json"), "-----BEGIN PRIVATE KEY-----");
+    const createdVault = try helpers.readRootFile(allocator, root, "vault/vault.json");
+    defer allocator.free(createdVault);
+    try helpers.expectContains(createdVault, "-----BEGIN PRIVATE KEY-----");
 }
 
 //
@@ -167,16 +181,17 @@ test "dbs add refuses a name that is taken, asks for another name for a secret t
 const cancel = "\x03";
 
 test "dbs add says it was cancelled, and stops, when any of its prompts is cancelled" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-add-cancel");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const nameCancelled = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "add" }, &.{
         .{ .waitFor = "Database name:", .keys = cancel },
     });
+    defer nameCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), nameCancelled.exitCode);
     try helpers.expectContains(nameCancelled.stdout, "Cancelled.");
 
@@ -184,6 +199,7 @@ test "dbs add says it was cancelled, and stops, when any of its prompts is cance
         .{ .waitFor = "Database name:", .keys = "one" ++ enter },
         .{ .waitFor = "Description (optional):", .keys = cancel },
     });
+    defer descriptionCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), descriptionCancelled.exitCode);
     try helpers.expectContains(descriptionCancelled.stdout, "Cancelled.");
 
@@ -193,6 +209,7 @@ test "dbs add says it was cancelled, and stops, when any of its prompts is cance
         .{ .waitFor = "Database path (filesystem or S3):", .keys = "/one" ++ enter },
         .{ .waitFor = "S3 credentials:", .keys = cancel },
     });
+    defer secretCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), secretCancelled.exitCode);
     try helpers.expectContains(secretCancelled.stdout, "Cancelled.");
 
@@ -204,6 +221,7 @@ test "dbs add says it was cancelled, and stops, when any of its prompts is cance
         .{ .waitFor = "Encryption key:", .keys = down ++ down ++ enter },
         .{ .waitFor = "How would you like to provide the key?", .keys = cancel },
     });
+    defer keyChoiceCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), keyChoiceCancelled.exitCode);
     try helpers.expectContains(keyChoiceCancelled.stdout, "Cancelled.");
 
@@ -215,6 +233,7 @@ test "dbs add says it was cancelled, and stops, when any of its prompts is cance
         .{ .waitFor = "Endpoint URL", .keys = enter },
         .{ .waitFor = "Region (e.g. us-east-1):", .keys = enter ++ cancel },
     });
+    defer requiredCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), requiredCancelled.exitCode);
     try helpers.expectContains(requiredCancelled.stdout, "This field is required");
     try helpers.expectContains(requiredCancelled.stdout, "Cancelled.");
@@ -226,24 +245,29 @@ test "dbs add says it was cancelled, and stops, when any of its prompts is cance
         .{ .waitFor = "S3 credentials:", .keys = down ++ down ++ enter },
         .{ .waitFor = "Endpoint URL", .keys = cancel },
     });
+    defer optionalCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), optionalCancelled.exitCode);
     try helpers.expectContains(optionalCancelled.stdout, "Cancelled.");
 
     // None of those added a database.
-    try std.testing.expectEqualStrings(seed_config, try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    const seedAtEnd = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(seedAtEnd);
+    try std.testing.expectEqualStrings(seed_config, seedAtEnd);
 }
 
 test "dbs edit changes a database picked from the list, with its secrets, and says when it is cancelled" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-edit-prompts");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     // The database is in the recents, which the rename has to carry to the new name.
+    const stateFilePath = try std.fmt.allocPrint(allocator, "{s}/config/state.json", .{root});
+    defer allocator.free(stateFilePath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{
-        .sub_path = try std.fmt.allocPrint(allocator, "{s}/config/state.json", .{root}),
+        .sub_path = stateFilePath,
         .data = "{\"databases\":{\"recent_names\":[\"photos\"]}}",
     });
 
@@ -258,10 +282,13 @@ test "dbs edit changes a database picked from the list, with its secrets, and sa
         .{ .waitFor = "Encryption key:", .keys = enter },
         .{ .waitFor = "Geocoding API key:", .keys = "\x1b[A" ++ enter },
     });
+    defer edited.deinit(allocator);
     try std.testing.expectEqualStrings("", edited.stderr);
     try std.testing.expectEqual(@as(u8, 0), edited.exitCode);
     try helpers.expectContains(edited.stdout, "Edit Database: photos");
     try helpers.expectContains(edited.stdout, "\u{2713} Database \"photos2\" updated.");
+    const editedToml = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(editedToml);
     try std.testing.expectEqualStrings(
         \\[[databases]]
         \\name = "photos2"
@@ -269,22 +296,26 @@ test "dbs edit changes a database picked from the list, with its secrets, and sa
         \\path = "/data/photos/more"
         \\encryption_key = "my-key"
         \\
-    , try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    , editedToml);
     const state_text = try helpers.readRootFile(allocator, root, "config/state.json");
-    const state = try std.json.parseFromSliceLeaky(std.json.Value, allocator, state_text, .{});
-    const recent_names = state.object.get("databases").?.object.get("recent_names").?.array.items;
+    defer allocator.free(state_text);
+    const state = try std.json.parseFromSlice(std.json.Value, allocator, state_text, .{});
+    defer state.deinit();
+    const recent_names = state.value.object.get("databases").?.object.get("recent_names").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), recent_names.len);
     try std.testing.expectEqualStrings("photos2", recent_names[0].string);
 
     const selectCancelled = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "edit" }, &.{
         .{ .waitFor = "Select a database to edit:", .keys = cancel },
     });
+    defer selectCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), selectCancelled.exitCode);
     try helpers.expectContains(selectCancelled.stdout, "Cancelled.");
 
     const nameCancelled = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "edit", "--name", "photos2" }, &.{
         .{ .waitFor = "Database name:", .keys = cancel },
     });
+    defer nameCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), nameCancelled.exitCode);
     try helpers.expectContains(nameCancelled.stdout, "Cancelled.");
 
@@ -292,6 +323,7 @@ test "dbs edit changes a database picked from the list, with its secrets, and sa
         .{ .waitFor = "Database name:", .keys = enter },
         .{ .waitFor = "Description:", .keys = cancel },
     });
+    defer descriptionCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), descriptionCancelled.exitCode);
     try helpers.expectContains(descriptionCancelled.stdout, "Cancelled.");
 
@@ -300,20 +332,22 @@ test "dbs edit changes a database picked from the list, with its secrets, and sa
         .{ .waitFor = "Description:", .keys = enter },
         .{ .waitFor = "Database path:", .keys = cancel },
     });
+    defer pathCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), pathCancelled.exitCode);
     try helpers.expectContains(pathCancelled.stdout, "Cancelled.");
 }
 
 test "dbs view, edit and remove with no databases say there are none" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-none");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, null, "{}");
+    defer helpers.freeEnvironment(allocator, environment);
 
     for ([_][]const u8{ "view", "edit", "remove" }) |subcommand| {
         const result = try helpers.runPsi(allocator, environment, &.{ "dbs", subcommand });
+        defer result.deinit(allocator);
         try std.testing.expectEqualStrings("No databases configured.\n", result.stdout);
         try std.testing.expectEqualStrings("", result.stderr);
         try std.testing.expectEqual(@as(u8, 0), result.exitCode);
@@ -321,22 +355,24 @@ test "dbs view, edit and remove with no databases say there are none" {
 }
 
 test "dbs view and remove say they were cancelled when the list they pick from is cancelled" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-pick-cancel");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const viewCancelled = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "view" }, &.{
         .{ .waitFor = "Select a database to view:", .keys = cancel },
     });
+    defer viewCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), viewCancelled.exitCode);
     try helpers.expectContains(viewCancelled.stdout, "Cancelled.");
 
     const removeCancelled = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "remove" }, &.{
         .{ .waitFor = "Select a database to remove:", .keys = cancel },
     });
+    defer removeCancelled.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), removeCancelled.exitCode);
     try helpers.expectContains(removeCancelled.stdout, "Cancelled.");
 
@@ -344,22 +380,26 @@ test "dbs view and remove say they were cancelled when the list they pick from i
     const removeDeclined = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "remove", "--name", "photos" }, &.{
         .{ .waitFor = "This does not delete the database files.", .keys = "n" },
     });
+    defer removeDeclined.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), removeDeclined.exitCode);
     try helpers.expectContains(removeDeclined.stdout, "Cancelled.");
-    try std.testing.expectEqualStrings(seed_config, try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    const seedAfterDecline = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(seedAfterDecline);
+    try std.testing.expectEqualStrings(seed_config, seedAfterDecline);
 }
 
 test "dbs clear lists the databases and asks twice before it removes them" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "dbs-clear-prompts");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
     const environment = try helpers.setupConfigAndVault(allocator, root, seed_config, seed_vault);
+    defer helpers.freeEnvironment(allocator, environment);
 
     const firstDeclined = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "clear" }, &.{
         .{ .waitFor = "Remove all 1 database(s) from the list?", .keys = "n" },
     });
+    defer firstDeclined.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), firstDeclined.exitCode);
     try helpers.expectContains(firstDeclined.stdout, "Databases to be removed:\n  photos (/data/photos)\n");
     try helpers.expectContains(firstDeclined.stdout, "Cancelled.");
@@ -368,14 +408,18 @@ test "dbs clear lists the databases and asks twice before it removes them" {
         .{ .waitFor = "Remove all 1 database(s) from the list?", .keys = "y" },
         .{ .waitFor = "Are you sure? All database entries will be permanently removed from the list.", .keys = "n" },
     });
+    defer secondDeclined.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), secondDeclined.exitCode);
     try helpers.expectContains(secondDeclined.stdout, "Cancelled.");
-    try std.testing.expectEqualStrings(seed_config, try helpers.readRootFile(allocator, root, "config/databases.toml"));
+    const seedAfterSecond = try helpers.readRootFile(allocator, root, "config/databases.toml");
+    defer allocator.free(seedAfterSecond);
+    try std.testing.expectEqualStrings(seed_config, seedAfterSecond);
 
     const cleared = try helpers.runPsiWithPrompts(allocator, environment, &.{ "dbs", "clear" }, &.{
         .{ .waitFor = "Remove all 1 database(s) from the list?", .keys = "y" },
         .{ .waitFor = "Are you sure? All database entries will be permanently removed from the list.", .keys = "y" },
     });
+    defer cleared.deinit(allocator);
     try std.testing.expectEqual(@as(u8, 0), cleared.exitCode);
     try helpers.expectContains(cleared.stdout, "\u{2713} Removed 1 database(s) from the list.");
 }

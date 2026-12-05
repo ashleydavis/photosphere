@@ -31,11 +31,25 @@ pub const ImageMagickStatus = struct {
     // True when ImageMagick can be run.
     available: bool,
 
-    // The ImageMagick version, when available.
+    // The ImageMagick version, when available, allocated by the status.
     version: ?[]const u8 = null,
 
-    // Why ImageMagick is not available.
+    // Why ImageMagick is not available, allocated by the status.
     @"error": ?[]const u8 = null,
+
+    //
+    // Frees the version or error the status owns.
+    //
+    pub fn deinit(self: *ImageMagickStatus, allocator: std.mem.Allocator) void {
+        if (self.version) |version| {
+            allocator.free(version);
+        }
+        if (self.@"error") |message| {
+            allocator.free(message);
+        }
+        self.version = null;
+        self.@"error" = null;
+    }
 };
 
 //
@@ -69,14 +83,17 @@ pub const Image = struct {
     //
     pub fn verifyImageMagick(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !ImageMagickStatus {
         const result = runTool(allocator, io, log, tools, "magick", &.{"-version"}) catch |err| {
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
             return .{
                 .available = false,
-                .@"error" = try std.fmt.allocPrint(allocator, "The ImageMagick built into the program did not run: {s}", .{try utils.errors.errorToString(allocator, err)}),
+                .@"error" = try std.fmt.allocPrint(allocator, "The ImageMagick built into the program did not run: {s}", .{reason}),
             };
         };
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
         return .{
             .available = true,
-            .version = imageMagickVersion(result.stdout),
+            .version = try allocator.dupe(u8, imageMagickVersion(result.stdout)),
         };
     }
 
@@ -99,11 +116,14 @@ pub const Image = struct {
         // An image with no EXIF is not an error: ImageMagick prints nothing for it and getExifData returns no tags, so
         // createdAt stays null. A failure to read the EXIF is an error, and its message names the command and the file.
         var createdAt: ?f64 = null;
-        const exifData = try self.getExifData(allocator, io, log, tools);
+        var exifData = try self.getExifData(allocator, io, log, tools);
+        defer freeExifData(allocator, &exifData);
         if (exifData.get("DateTimeOriginal")) |dateTimeOriginal| {
             if (dateTimeOriginal.len > 0) {
                 // Parse EXIF date format: "2023:12:25 14:30:00"
-                createdAt = js_date.parseDate(try exifDateToDashes(allocator, dateTimeOriginal));
+                const dashed = try exifDateToDashes(allocator, dateTimeOriginal);
+                defer allocator.free(dashed);
+                createdAt = js_date.parseDate(dashed);
             }
         }
 
@@ -135,6 +155,7 @@ pub const Image = struct {
 
         // Get format, dimensions
         const result = try runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-format", "%w %h\n", self.filePath }, null);
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         var lines = std.mem.splitScalar(u8, utils.js_string.trim(result.stdout), '\n');
         var parts = std.mem.splitScalar(u8, lines.first(), ' ');
@@ -174,8 +195,11 @@ pub const Image = struct {
         }
 
         const result = runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-format", "%[EXIF:*]", self.filePath }, null) catch |err| {
-            return errors.throwError("Failed to get EXIF data: {s}", .{try utils.errors.errorToString(allocator, err)});
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to get EXIF data: {s}", .{reason});
         };
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         return parseExifOutput(allocator, result.stdout);
     }
@@ -185,6 +209,7 @@ pub const Image = struct {
     //
     pub fn parseExifOutput(allocator: std.mem.Allocator, stdout: []const u8) !std.StringArrayHashMapUnmanaged([]const u8) {
         var exifData: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+        errdefer freeExifData(allocator, &exifData);
         var lines = std.mem.splitScalar(u8, utils.js_string.trim(stdout), '\n');
 
         while (lines.next()) |line| {
@@ -206,12 +231,36 @@ pub const Image = struct {
                         value = value[0..terminatorIndex];
                     }
                 }
-                try exifData.put(allocator, rest[0..equals], value);
+                const key = try allocator.dupe(u8, rest[0..equals]);
+                errdefer allocator.free(key);
+                const ownedValue = try allocator.dupe(u8, value);
+                errdefer allocator.free(ownedValue);
+                const entry = try exifData.getOrPut(allocator, key);
+                if (entry.found_existing) {
+                    allocator.free(key);
+                    allocator.free(ownedValue);
+                }
+                else {
+                    entry.key_ptr.* = key;
+                    entry.value_ptr.* = ownedValue;
+                }
                 break;
             }
         }
 
         return exifData;
+    }
+
+    //
+    // Frees the tags parseExifOutput made, each key and value with the map itself.
+    //
+    pub fn freeExifData(allocator: std.mem.Allocator, exifData: *std.StringArrayHashMapUnmanaged([]const u8)) void {
+        var entryIterator = exifData.iterator();
+        while (entryIterator.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.*);
+        }
+        exifData.deinit(allocator);
     }
 
     //
@@ -227,15 +276,19 @@ pub const Image = struct {
         // The path the output was found at.
         actualOutputPath: []const u8,
 
+        // The message a failed check returns, kept here so the check allocates nothing.
+        failureMessage: [8192]u8 = undefined,
+
         //
         // Validate output file exists
         //
         fn validate(context: *anyopaque, allocator: std.mem.Allocator, io: std.Io) anyerror!?[]const u8 {
+            _ = allocator;
             const state: *IResizeValidation = @ptrCast(@alignCast(context));
             if (!pathExists(io, state.actualOutputPath)) {
                 state.actualOutputPath = state.outputPath2;
                 if (!pathExists(io, state.actualOutputPath)) {
-                    return try std.fmt.allocPrint(allocator, "Resize failed, expect to create {s} or {s}", .{ state.outputPath1, state.outputPath2 });
+                    return std.fmt.bufPrint(&state.failureMessage, "Resize failed, expect to create {s} or {s}", .{ state.outputPath1, state.outputPath2 }) catch "Resize failed, the output file was not created";
                 }
             }
             return null;
@@ -253,9 +306,26 @@ pub const Image = struct {
         const width = options.width;
         const height = options.height;
         const maintainAspectRatio = options.maintainAspectRatio orelse true;
-        const baseOutputPath = try join(allocator, &.{ tempDir, try std.mem.concat(allocator, u8, &.{ "temp_resize_", try uuidGenerator.generate(allocator, io) }) });
+
+        // Every text built for the command or for the output paths, freed once the command has run. The output path that is
+        // returned is kept apart from these, because the caller owns it.
+        var temporaries: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (temporaries.items) |text| {
+                allocator.free(text);
+            }
+            temporaries.deinit(allocator);
+        }
+        const uuid = try uuidGenerator.generate(allocator, io);
+        try temporaries.append(allocator, uuid);
+        const tempName = try std.mem.concat(allocator, u8, &.{ "temp_resize_", uuid });
+        try temporaries.append(allocator, tempName);
+        const baseOutputPath = try join(allocator, &.{ tempDir, tempName });
+        try temporaries.append(allocator, baseOutputPath);
         const outputPath1 = try std.mem.concat(allocator, u8, &.{ baseOutputPath, ".", options.ext });
+        errdefer allocator.free(outputPath1);
         const outputPath2 = try std.mem.concat(allocator, u8, &.{ baseOutputPath, "-0.", options.ext });
+        errdefer allocator.free(outputPath2);
 
         if (pathExists(io, outputPath1)) {
             return errors.throwError("Output file already exists: {s}", .{outputPath1});
@@ -268,16 +338,27 @@ pub const Image = struct {
         // Build the resize geometry string
         var geometry: []const u8 = "";
         if (isTruthy(width) and isTruthy(height)) {
+            const widthText = try numberText(allocator, width);
+            try temporaries.append(allocator, widthText);
+            const heightText = try numberText(allocator, height);
+            try temporaries.append(allocator, heightText);
             geometry = if (maintainAspectRatio)
-                try std.fmt.allocPrint(allocator, "{s}x{s}", .{ try numberText(allocator, width), try numberText(allocator, height) })
+                try std.fmt.allocPrint(allocator, "{s}x{s}", .{ widthText, heightText })
             else
-                try std.fmt.allocPrint(allocator, "{s}x{s}!", .{ try numberText(allocator, width), try numberText(allocator, height) });
+                try std.fmt.allocPrint(allocator, "{s}x{s}!", .{ widthText, heightText });
+            try temporaries.append(allocator, geometry);
         }
         else if (isTruthy(width)) {
-            geometry = try std.fmt.allocPrint(allocator, "{s}x", .{try numberText(allocator, width)});
+            const widthText = try numberText(allocator, width);
+            try temporaries.append(allocator, widthText);
+            geometry = try std.fmt.allocPrint(allocator, "{s}x", .{widthText});
+            try temporaries.append(allocator, geometry);
         }
         else if (isTruthy(height)) {
-            geometry = try std.fmt.allocPrint(allocator, "x{s}", .{try numberText(allocator, height)});
+            const heightText = try numberText(allocator, height);
+            try temporaries.append(allocator, heightText);
+            geometry = try std.fmt.allocPrint(allocator, "x{s}", .{heightText});
+            try temporaries.append(allocator, geometry);
         }
 
         // Build the convert command.
@@ -300,7 +381,9 @@ pub const Image = struct {
         // whose EXIF says it is on its side is not first written out whole and turned and then read
         // back: that cost a full size decode, a full size encode and a generation of JPEG loss.
         const profilePath = try std.mem.concat(allocator, u8, &.{ baseOutputPath, ".icc" });
+        try temporaries.append(allocator, profilePath);
         var arguments: std.ArrayList([]const u8) = .empty;
+        defer arguments.deinit(allocator);
 
         // When asked for, a JPEG is decoded straight to a reduced size (libjpeg's DCT scaling, in
         // eighths) rather than decoded whole and then shrunk, which is most of the time and memory of
@@ -320,17 +403,31 @@ pub const Image = struct {
         // swapped back to the way the image is stored.
         if (options.reducedJpegDecode) {
             if (!isTruthy(width) or !isTruthy(height)) {
-                return errors.throwError("A reduced JPEG decode needs both a width and a height, given {s}x{s}", .{ try numberText(allocator, width), try numberText(allocator, height) });
+                const widthText = try numberText(allocator, width);
+                defer allocator.free(widthText);
+                const heightText = try numberText(allocator, height);
+                defer allocator.free(heightText);
+                return errors.throwError("A reduced JPEG decode needs both a width and a height, given {s}x{s}", .{ widthText, heightText });
             }
             const turned = if (options.transformation) |transformation| transformation.changeOrientation orelse false else false;
             const storedWidth = if (turned) height else width;
             const storedHeight = if (turned) width else height;
-            try arguments.appendSlice(allocator, &.{ "-define", try std.fmt.allocPrint(allocator, "jpeg:size={s}x{s}", .{ try numberText(allocator, @ceil(storedWidth * 1.5)), try numberText(allocator, @ceil(storedHeight * 1.5)) }) });
+            const storedWidthText = try numberText(allocator, @ceil(storedWidth * 1.5));
+            try temporaries.append(allocator, storedWidthText);
+            const storedHeightText = try numberText(allocator, @ceil(storedHeight * 1.5));
+            try temporaries.append(allocator, storedHeightText);
+            const define = try std.fmt.allocPrint(allocator, "jpeg:size={s}x{s}", .{ storedWidthText, storedHeightText });
+            try temporaries.append(allocator, define);
+            try arguments.appendSlice(allocator, &.{ "-define", define });
         }
 
         try arguments.append(allocator, self.filePath);
+        // The operators are read when the command runs, so they are freed at the end of this function, not at the end of the if.
+        var transformationArguments: TransformOperations = .{};
+        defer transformationArguments.deinit(allocator);
         if (options.transformation) |transformation| {
-            try arguments.appendSlice(allocator, try transformOperations(allocator, transformation));
+            transformationArguments = try transformOperations(allocator, transformation);
+            try arguments.appendSlice(allocator, transformationArguments.items.items);
         }
         try arguments.appendSlice(allocator, &.{ "-resize", geometry, "-profile", profilePath, "-strip" });
 
@@ -339,13 +436,17 @@ pub const Image = struct {
             if (quality < 0 or quality > 100) {
                 return errors.throwError("Quality must be between 0 and 100", .{});
             }
-            try arguments.appendSlice(allocator, &.{ "-quality", try numberText(allocator, quality) });
+            const qualityText = try numberText(allocator, quality);
+            try temporaries.append(allocator, qualityText);
+            try arguments.appendSlice(allocator, &.{ "-quality", qualityText });
         }
 
         // Add format specification and output file
         if (options.format != null and options.format.?.len > 0) {
             // For explicit format conversion, specify the format before the output path
-            try arguments.append(allocator, try std.mem.concat(allocator, u8, &.{ options.format.?, ":", outputPath1 }));
+            const formatOutput = try std.mem.concat(allocator, u8, &.{ options.format.?, ":", outputPath1 });
+            try temporaries.append(allocator, formatOutput);
+            try arguments.append(allocator, formatOutput);
         }
         else {
             try arguments.append(allocator, outputPath1);
@@ -365,9 +466,23 @@ pub const Image = struct {
             return errors.throwError("Failed to write the sRGB colour profile to {s}: {s}", .{ profilePath, @errorName(err) });
         };
         const result = runToolLogged(allocator, io, log, tools, "magick", arguments.items, .{ .context = &validation, .function = IResizeValidation.validate });
+        defer {
+            if (result) |toolResult| {
+                if (toolResult.stdout.len > 0) {
+                    allocator.free(toolResult.stdout);
+                }
+            } else |_| {}
+        }
         try std.Io.Dir.cwd().deleteFile(io, profilePath);
         _ = try result;
 
+        // The caller owns the path returned. The other output path the command may have written is let go.
+        if (validation.actualOutputPath.ptr == outputPath2.ptr) {
+            allocator.free(outputPath1);
+        }
+        else {
+            allocator.free(outputPath2);
+        }
         return validation.actualOutputPath;
     }
 
@@ -381,7 +496,9 @@ pub const Image = struct {
         }
 
         return self.getDominantColorInner(allocator, io, log, tools) catch |err| {
-            return errors.throwError("Failed to extract dominant color: {s}", .{try utils.errors.errorToString(allocator, err)});
+            const reason = try utils.errors.errorToString(allocator, err);
+            defer allocator.free(reason);
+            return errors.throwError("Failed to extract dominant color: {s}", .{reason});
         };
     }
 
@@ -391,9 +508,11 @@ pub const Image = struct {
     fn getDominantColorInner(self: *Image, allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) ![3]f64 {
         // Method 1: Simple resize to 1x1 pixel (fastest, good for average color)
         const result = try runToolLogged(allocator, io, log, tools, "magick", &.{ self.filePath, "-resize", "1x1!", "-format", "%[fx:int(mean.r*255)],%[fx:int(mean.g*255)],%[fx:int(mean.b*255)]", "info:" }, null);
+        defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         const rgbString = utils.js_string.trim(result.stdout);
         var rgbValues: std.ArrayList(f64) = .empty;
+        defer rgbValues.deinit(allocator);
         var values = std.mem.splitScalar(u8, rgbString, ',');
         while (values.next()) |value| {
             try rgbValues.append(allocator, parseInt(utils.js_string.trim(value), null));
@@ -412,23 +531,34 @@ pub const Image = struct {
     }
 
     //
-    // Transform an image with rotation and flip operations
+    // Transform an image with rotation and flip operations. Returns a path the caller owns when there is something
+    // to do, or self.filePath (borrowed) when there is not.
     //
     pub fn transform(self: *Image, allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner, options: IImageTransformation, tempDir: []const u8, uuidGenerator: IUuidGenerator) ![]const u8 {
         if (!pathExists(io, self.filePath)) {
             return errors.throwError("File not found: {s}", .{self.filePath});
         }
 
-        const operations = try transformOperations(allocator, options);
+        var operations = try transformOperations(allocator, options);
+        defer operations.deinit(allocator);
 
-        if (operations.len > 0) {
+        if (operations.items.items.len > 0) {
             // Transform to a temporary file and return the path.
-            const outputPath = try join(allocator, &.{ tempDir, try std.fmt.allocPrint(allocator, "temp_transform_output_{s}.jpg", .{try uuidGenerator.generate(allocator, io)}) });
+            const uuid = try uuidGenerator.generate(allocator, io);
+            defer allocator.free(uuid);
+            const fileName = try std.fmt.allocPrint(allocator, "temp_transform_output_{s}.jpg", .{uuid});
+            defer allocator.free(fileName);
+            const outputPath = try join(allocator, &.{ tempDir, fileName });
+            errdefer allocator.free(outputPath);
             var arguments: std.ArrayList([]const u8) = .empty;
+            defer arguments.deinit(allocator);
             try arguments.append(allocator, self.filePath);
-            try arguments.appendSlice(allocator, operations);
+            try arguments.appendSlice(allocator, operations.items.items);
             try arguments.append(allocator, outputPath);
-            _ = try runToolLogged(allocator, io, log, tools, "magick", arguments.items, null);
+            const result = try runToolLogged(allocator, io, log, tools, "magick", arguments.items, null);
+            if (result.stdout.len > 0) {
+                allocator.free(result.stdout);
+            }
 
             // Check if the output file was created successfully.
             if (!pathExists(io, outputPath)) {
@@ -444,23 +574,46 @@ pub const Image = struct {
 };
 
 //
+// The ImageMagick operators of a flip and a turn, and the text of a turn that transformOperations allocated with them.
+//
+const TransformOperations = struct {
+    // The operators, in the order they go on the command line.
+    items: std.ArrayList([]const u8) = .empty,
+
+    // The text of the turn, when there is one, which deinit frees.
+    rotateText: ?[]const u8 = null,
+
+    //
+    // Frees the operators and the turn's text.
+    //
+    fn deinit(self: *TransformOperations, allocator: std.mem.Allocator) void {
+        if (self.rotateText) |text| {
+            allocator.free(text);
+        }
+        self.items.deinit(allocator);
+    }
+};
+
+//
 // The ImageMagick operators of a flip and a turn: `-flop` for a horizontal flip, then `-rotate <degrees>`
 // for a turn that is not zero. None at all when there is nothing to do.
 //
-fn transformOperations(allocator: std.mem.Allocator, options: IImageTransformation) ![]const []const u8 {
-    var operations: std.ArrayList([]const u8) = .empty;
+fn transformOperations(allocator: std.mem.Allocator, options: IImageTransformation) !TransformOperations {
+    var operations: TransformOperations = .{};
+    errdefer operations.deinit(allocator);
 
     if (options.flipX orelse false) {
-        try operations.append(allocator, "-flop");
+        try operations.items.append(allocator, "-flop");
     }
 
     if (options.rotate) |rotate| {
         if (isTruthy(rotate)) {
-            try operations.appendSlice(allocator, &.{ "-rotate", try numberText(allocator, rotate) });
+            operations.rotateText = try numberText(allocator, rotate);
+            try operations.items.appendSlice(allocator, &.{ "-rotate", operations.rotateText.? });
         }
     }
 
-    return operations.items;
+    return operations;
 }
 
 //
@@ -474,13 +627,12 @@ fn isTruthy(value: f64) bool {
 // Turns the date of an EXIF date and time into dashes ("2023:12:25 14:30:00" becomes "2023-12-25 14:30:00").
 //
 pub fn exifDateToDashes(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const result = try allocator.dupe(u8, text);
     if (text.len >= 10 and std.ascii.isDigit(text[0]) and std.ascii.isDigit(text[1]) and std.ascii.isDigit(text[2]) and std.ascii.isDigit(text[3]) and text[4] == ':' and std.ascii.isDigit(text[5]) and std.ascii.isDigit(text[6]) and text[7] == ':' and std.ascii.isDigit(text[8]) and std.ascii.isDigit(text[9])) {
-        const result = try allocator.dupe(u8, text);
         result[4] = '-';
         result[7] = '-';
-        return result;
     }
-    return text;
+    return result;
 }
 
 //
@@ -488,6 +640,7 @@ pub fn exifDateToDashes(allocator: std.mem.Allocator, text: []const u8) ![]const
 //
 fn numberText(allocator: std.mem.Allocator, number: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     try utils.js_number.writeNumber(&output.writer, number);
-    return output.written();
+    return output.toOwnedSlice();
 }

@@ -80,9 +80,8 @@ test "waitForConsoleInput reports no input when there is no Windows console" {
 // The color depth tty.getColorDepth reports for an environment given as name/value pairs.
 //
 fn colorDepthFor(pairs: []const [2][]const u8) !u8 {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environment = std.process.Environ.Map.init(arena.allocator());
+    var environment = std.process.Environ.Map.init(std.testing.allocator);
+    defer environment.deinit();
     for (pairs) |pair| {
         try environment.put(pair[0], pair[1]);
     }
@@ -136,9 +135,8 @@ test "getColorDepth reads the environment like Node's getColorDepth" {
 }
 
 test "hasColors compares the count with the color depth" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environment = std.process.Environ.Map.init(arena.allocator());
+    var environment = std.process.Environ.Map.init(std.testing.allocator);
+    defer environment.deinit();
     try environment.put("FORCE_COLOR", "1");
     try std.testing.expect(cli.tty.hasColors(16, &environment));
     try std.testing.expect(!cli.tty.hasColors(256, &environment));

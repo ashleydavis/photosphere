@@ -19,11 +19,10 @@ fn createHashedItem(allocator: std.mem.Allocator, name: []const u8, content: []c
 }
 
 test "should update a file and recalculate hashes along the path to root" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     const file1 = try createHashedItem(allocator, "file1.txt", "original content 1");
     tree = try merkle_tree.addItem(allocator, &tree, file1);
     tree = try merkle_tree.addItem(allocator, &tree, try createHashedItem(allocator, "file2.txt", "original content 2"));
@@ -34,18 +33,20 @@ test "should update a file and recalculate hashes along the path to root" {
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
     // Get the root hash before update
-    const originalRootHash = tree.merkle.?.hash;
+    var originalRootHash: [32]u8 = undefined;
+    @memcpy(&originalRootHash, tree.merkle.?.hash);
 
     // Now update file3
     const updatedFile3 = try createHashedItem(allocator, "file3.txt", "UPDATED content 3");
-    const updated = try merkle_tree.updateItem(&tree, updatedFile3);
+    const updated = try merkle_tree.updateItem(allocator, &tree, updatedFile3);
+    merkle_verify.freeMerkleTree(allocator, tree.merkle);
     tree.dirty = false;
     tree.merkle = try merkle_tree.buildMerkleTree(allocator, tree.sort); // Force tree rebuild.
 
     try std.testing.expect(updated);
 
     // The root hash should have changed
-    try std.testing.expect(!std.mem.eql(u8, originalRootHash, tree.merkle.?.hash));
+    try std.testing.expect(!std.mem.eql(u8, &originalRootHash, tree.merkle.?.hash));
 
     // Verify the file was actually updated
     try std.testing.expectEqualSlices(u8, updatedFile3.hash, (merkle_tree.findItemInTree(tree.sort, "file3.txt")).?.contentHash.?);
@@ -54,7 +55,9 @@ test "should update a file and recalculate hashes along the path to root" {
     try std.testing.expectEqualSlices(u8, file1.hash, (merkle_tree.findItemInTree(tree.sort, "file1.txt")).?.contentHash.?);
 
     // Update a non-existent file should return false
-    try std.testing.expect(!try merkle_tree.updateItem(&tree, try createHashedItem(allocator, "not-exists.txt", "content")));
+    const missingFile = try createHashedItem(allocator, "not-exists.txt", "content");
+    defer allocator.free(missingFile.hash);
+    try std.testing.expect(!try merkle_tree.updateItem(allocator, &tree, missingFile));
 }
 
 //
@@ -77,16 +80,16 @@ fn verifyNodeHash(allHashesValid: *bool, _: utils.log.ILog, currentNode: *Merkle
 
 test "should preserve hash integrity through the entire tree after update" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = merkle_tree.createTree(merkle_verify.TEST_TREE_ID);
+    defer tree.deinit(allocator);
     const fileNames = [_][]const u8{ "A.txt", "B.txt", "C.txt", "D.txt", "E.txt", "F.txt", "G.txt" };
     var originalHashes: [fileNames.len][]const u8 = undefined;
 
     for (fileNames, 0..) |fileName, index| {
         const content = try std.fmt.allocPrint(allocator, "Original content of {s}", .{fileName});
+        defer allocator.free(content);
         const fileHash = try createHashedItem(allocator, fileName, content);
         originalHashes[index] = fileHash.hash;
         tree = try merkle_tree.addItem(allocator, &tree, fileHash);
@@ -95,7 +98,7 @@ test "should preserve hash integrity through the entire tree after update" {
     // Update one of the files
     const updateFileName = "D.txt";
     const updatedFile = try createHashedItem(allocator, updateFileName, "UPDATED CONTENT!");
-    try std.testing.expect(try merkle_tree.updateItem(&tree, updatedFile));
+    try std.testing.expect(try merkle_tree.updateItem(allocator, &tree, updatedFile));
 
     // Verify the entire tree starting from the root
     var treeIntegrity = true;

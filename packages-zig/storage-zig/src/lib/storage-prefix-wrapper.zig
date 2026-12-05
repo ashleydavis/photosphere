@@ -65,35 +65,45 @@ pub const StoragePrefixWrapper = struct {
     // Returns true if the specified directory is empty.
     //
     pub fn isEmpty(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
-        return self.wrappedStorage.isEmpty(allocator, io, try self.makeFullPath(allocator, path));
+        const fullPath = try self.makeFullPath(allocator, path);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.isEmpty(allocator, io, fullPath);
     }
 
     //
     // List files in storage.
     //
     pub fn listFiles(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
-        return self.wrappedStorage.listFiles(allocator, io, try self.makeFullPath(allocator, path), max, next);
+        const fullPath = try self.makeFullPath(allocator, path);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.listFiles(allocator, io, fullPath, max, next);
     }
 
     //
     // List directories in storage.
     //
     pub fn listDirs(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
-        return self.wrappedStorage.listDirs(allocator, io, try self.makeFullPath(allocator, path), max, next);
+        const fullPath = try self.makeFullPath(allocator, path);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.listDirs(allocator, io, fullPath, max, next);
     }
 
     //
     // Returns true if the specified file exists.
     //
     pub fn fileExists(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !bool {
-        return self.wrappedStorage.fileExists(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.fileExists(allocator, io, fullPath);
     }
 
     //
     // Returns true if the specified directory exists (contains at least one file or subdirectory).
     //
     pub fn dirExists(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !bool {
-        return self.wrappedStorage.dirExists(allocator, io, try self.makeFullPath(allocator, dirPath));
+        const fullPath = try self.makeFullPath(allocator, dirPath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.dirExists(allocator, io, fullPath);
     }
 
     //
@@ -107,21 +117,27 @@ pub const StoragePrefixWrapper = struct {
     // Writes a stream whose SHA-256 the caller already knows.
     //
     pub fn writeStreamHashed(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64, sha256: []const u8) !bool {
-        return self.wrappedStorage.writeStreamHashed(allocator, io, try self.makeFullPath(allocator, filePath), contentType, inputStream, contentLength, sha256);
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.writeStreamHashed(allocator, io, fullPath, contentType, inputStream, contentLength, sha256);
     }
 
     //
     // The SHA-256 the store kept of a file, when it can say without sending the bytes back.
     //
     pub fn storedHash(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !?[]const u8 {
-        return self.wrappedStorage.storedHash(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.storedHash(allocator, io, fullPath);
     }
 
     //
     // Gets info about a file.
     //
     pub fn info(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !?IFileInfo {
-        return self.wrappedStorage.info(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.info(allocator, io, fullPath);
     }
 
     //
@@ -129,49 +145,65 @@ pub const StoragePrefixWrapper = struct {
     // Returns undefined if the file doesn't exist.
     //
     pub fn read(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !?[]u8 {
-        return self.wrappedStorage.read(allocator, io, log, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.read(allocator, io, log, fullPath);
     }
 
     //
     // Writes a file to storage.
     //
     pub fn write(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, data: []const u8) !void {
-        return self.wrappedStorage.write(allocator, io, try self.makeFullPath(allocator, filePath), contentType, data);
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.write(allocator, io, fullPath, contentType, data);
     }
 
     //
     // Streams a file from stroage.
     //
     pub fn readStream(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !IReadStream {
-        return self.wrappedStorage.readStream(allocator, io, log, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.readStream(allocator, io, log, fullPath);
     }
 
     //
     // Writes an input stream to storage.
     //
     pub fn writeStream(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) !void {
-        return self.wrappedStorage.writeStream(allocator, io, try self.makeFullPath(allocator, filePath), contentType, inputStream, contentLength);
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.writeStream(allocator, io, fullPath, contentType, inputStream, contentLength);
     }
 
     //
     // Deletes the file from storage.
     //
     pub fn deleteFile(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !void {
-        return self.wrappedStorage.deleteFile(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.deleteFile(allocator, io, fullPath);
     }
 
     //
     // Deletes the directory from storage.
     //
     pub fn deleteDir(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !void {
-        return self.wrappedStorage.deleteDir(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.deleteDir(allocator, io, fullPath);
     }
 
     //
     // Copies a file from one location to another.
     //
     pub fn copyTo(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, srcPath: []const u8, destPath: []const u8) !void {
-        return self.wrappedStorage.copyTo(allocator, io, try self.makeFullPath(allocator, srcPath), try self.makeFullPath(allocator, destPath));
+        const fullSrcPath = try self.makeFullPath(allocator, srcPath);
+        defer allocator.free(fullSrcPath);
+        const fullDestPath = try self.makeFullPath(allocator, destPath);
+        defer allocator.free(fullDestPath);
+        return self.wrappedStorage.copyTo(allocator, io, fullSrcPath, fullDestPath);
     }
 
     //
@@ -179,7 +211,9 @@ pub const StoragePrefixWrapper = struct {
     // Returns the lock information if it exists, undefined otherwise.
     //
     pub fn checkWriteLock(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !?IWriteLockInfo {
-        return self.wrappedStorage.checkWriteLock(allocator, io, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.checkWriteLock(allocator, io, fullPath);
     }
 
     //
@@ -187,20 +221,26 @@ pub const StoragePrefixWrapper = struct {
     // Returns true if the lock was acquired, false if it already exists.
     //
     pub fn acquireWriteLock(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8, owner: []const u8) !bool {
-        return self.wrappedStorage.acquireWriteLock(allocator, io, log, try self.makeFullPath(allocator, filePath), owner);
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.acquireWriteLock(allocator, io, log, fullPath, owner);
     }
 
     //
     // Releases a write lock for the specified file.
     //
     pub fn releaseWriteLock(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8) !void {
-        return self.wrappedStorage.releaseWriteLock(allocator, io, log, try self.makeFullPath(allocator, filePath));
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.releaseWriteLock(allocator, io, log, fullPath);
     }
 
     //
     // Refreshes a write lock for the specified file, updating its timestamp.
     //
     pub fn refreshWriteLock(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath: []const u8, owner: []const u8) !void {
-        return self.wrappedStorage.refreshWriteLock(allocator, io, log, try self.makeFullPath(allocator, filePath), owner);
+        const fullPath = try self.makeFullPath(allocator, filePath);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.refreshWriteLock(allocator, io, log, fullPath, owner);
     }
 };

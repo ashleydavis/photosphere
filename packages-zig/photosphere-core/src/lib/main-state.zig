@@ -360,16 +360,15 @@ pub const MainState = struct {
     // Queues one pass as a task of its own, under its own source, with what the pass needs to know.
     //
     fn queueBackgroundPass(self: *MainState, services: HandlerServices, io: std.Io, allocator: std.mem.Allocator, pass: background_work.Pass) !void {
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
         const first = pass == .sync and self.first_sync_pass;
-        const data_json = try json.stringify(arena, background_work.IPassTaskData{
+        const data_json = try json.stringify(allocator, background_work.IPassTaskData{
             .first = first,
             .replicaState = self.prefetch_replica_state,
         });
-        const task_id = try self.uuid_generator.uuidGenerator().generate(arena, io);
-        try services.addTask(io, arena, task_id, pass.taskType(), pass.source(), data_json, .background);
+        defer allocator.free(data_json);
+        const task_id = try self.uuid_generator.uuidGenerator().generate(allocator, io);
+        defer allocator.free(task_id);
+        try services.addTask(io, allocator, task_id, pass.taskType(), pass.source(), data_json, .background);
         if (first) {
             self.first_sync_pass = false;
         }
@@ -513,25 +512,28 @@ pub const MainState = struct {
             log.info("Not queuing a sync task: the background sync pass is running.");
             return;
         }
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
-        const database_path = try arena.dupe(u8, self.current_database_path.?);
+        const database_path = try allocator.dupe(u8, self.current_database_path.?);
+        defer allocator.free(database_path);
         self.is_sync_running = true;
         errdefer self.syncStopped();
-        log.info(try std.fmt.allocPrint(arena, "Queuing sync task for \"{s}\"", .{database_path}));
+        const queuing = try std.fmt.allocPrint(allocator, "Queuing sync task for \"{s}\"", .{database_path});
+        defer allocator.free(queuing);
+        log.info(queuing);
         // No cancel source: the page lists this job but must not be able to stop it, because syncing is switched off from Settings and
         // a sync cancelled from a list would start again on the next timer anyway.
-        const job_id = try std.mem.concat(arena, u8, &.{ "sync:", database_path });
-        const sync_data = try json.stringify(arena, .{
+        const job_id = try std.mem.concat(allocator, u8, &.{ "sync:", database_path });
+        defer allocator.free(job_id);
+        const sync_data = try json.stringify(allocator, .{
             .databasePath = database_path,
             .job = .{
                 .id = job_id,
                 .name = "Syncing database",
             },
         });
-        const task_id = try self.uuid_generator.uuidGenerator().generate(arena, io);
-        try services.addTask(io, arena, task_id, "sync-database", database_path, sync_data, .background);
+        defer allocator.free(sync_data);
+        const task_id = try self.uuid_generator.uuidGenerator().generate(allocator, io);
+        defer allocator.free(task_id);
+        try services.addTask(io, allocator, task_id, "sync-database", database_path, sync_data, .background);
     }
 
     //
@@ -545,22 +547,24 @@ pub const MainState = struct {
         if (self.asset_server) |server| {
             return server.port;
         }
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
         const listener = node_utils.http_server.open(io, node_api.asset_server.HOST, 0) catch |err| {
             return utils.errors.throwError("REST API failed to start: {s}", .{utils.errors.errorMessage(err)});
         };
-        const session_id = try self.uuid_generator.uuidGenerator().generate(arena, io);
+        const session_id = try self.uuid_generator.uuidGenerator().generate(allocator, io);
+        defer allocator.free(session_id);
+        const base_dir = try node_api.database_base_dir.databaseBaseDir(allocator, services.dataDir());
+        defer allocator.free(base_dir);
         const server = node_api.asset_server.AssetServer.start(allocator, io, log, listener, .{
-            .baseDir = try node_api.database_base_dir.databaseBaseDir(arena, services.dataDir()),
+            .baseDir = base_dir,
             .sessionId = session_id,
             .nativeCallbacks = services.nativeCallbacks(),
         }) catch |err| {
             return utils.errors.throwError("REST API failed to start: {s}", .{utils.errors.errorMessage(err)});
         };
         self.asset_server = server;
-        log.info(try std.fmt.allocPrint(arena, "REST API initialized on port {d}", .{server.port}));
+        const initialized = try std.fmt.allocPrint(allocator, "REST API initialized on port {d}", .{server.port});
+        defer allocator.free(initialized);
+        log.info(initialized);
         return server.port;
     }
 
@@ -590,17 +594,17 @@ pub const MainState = struct {
                     }, SINGLE_INSTANCE_CHECK_MS);
                 },
                 .denied => {
-                    var arena_state = std.heap.ArenaAllocator.init(allocator);
-                    defer arena_state.deinit();
-                    log.event(try std.fmt.allocPrint(arena_state.allocator(), "Single instance lock denied (pid={d}, packaged={s}); quitting", .{ pid, packaged }));
-                    services.quit(io, arena_state.allocator());
+                    const denied = try std.fmt.allocPrint(allocator, "Single instance lock denied (pid={d}, packaged={s}); quitting", .{ pid, packaged });
+                    defer allocator.free(denied);
+                    log.event(denied);
+                    services.quit(io, allocator);
                     return;
                 },
             }
         }
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        log.event(try std.fmt.allocPrint(arena_state.allocator(), "Single instance lock acquired (pid={d}, packaged={s})", .{ pid, packaged }));
+        const acquired = try std.fmt.allocPrint(allocator, "Single instance lock acquired (pid={d}, packaged={s})", .{ pid, packaged });
+        defer allocator.free(acquired);
+        log.event(acquired);
     }
 
     //
@@ -615,10 +619,10 @@ pub const MainState = struct {
         if (!try instance.takeSignal(io)) {
             return;
         }
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        log.event(try std.fmt.allocPrint(arena_state.allocator(), "Second-instance signal received by pid={d}", .{storage.storage.processId()}));
-        services.menuAction(io, arena_state.allocator(), "focus-window");
+        const noticed = try std.fmt.allocPrint(allocator, "Second-instance signal received by pid={d}", .{storage.storage.processId()});
+        defer allocator.free(noticed);
+        log.event(noticed);
+        services.menuAction(io, allocator, "focus-window");
     }
 
     //
@@ -652,15 +656,14 @@ pub const MainState = struct {
             return;
         }
         self.startup_checks_queued = true;
-        var arena_state = std.heap.ArenaAllocator.init(allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
         if (builtin.os.tag != .ios and !builtin.abi.isAndroid()) {
-            const update_task_id = try self.uuid_generator.uuidGenerator().generate(arena, io);
-            try services.addTask(io, arena, update_task_id, "check-for-update", CHECK_FOR_UPDATE_TASK_SOURCE, "null", .background);
+            const update_task_id = try self.uuid_generator.uuidGenerator().generate(allocator, io);
+            defer allocator.free(update_task_id);
+            try services.addTask(io, allocator, update_task_id, "check-for-update", CHECK_FOR_UPDATE_TASK_SOURCE, "null", .background);
         }
-        const news_task_id = try self.uuid_generator.uuidGenerator().generate(arena, io);
-        try services.addTask(io, arena, news_task_id, "check-for-news", CHECK_FOR_NEWS_TASK_SOURCE, "null", .background);
+        const news_task_id = try self.uuid_generator.uuidGenerator().generate(allocator, io);
+        defer allocator.free(news_task_id);
+        try services.addTask(io, allocator, news_task_id, "check-for-news", CHECK_FOR_NEWS_TASK_SOURCE, "null", .background);
     }
 
     //
@@ -790,12 +793,13 @@ pub fn current() *MainState {
 }
 
 //
-// Registers, on a task's thread before the task runs, the builders of the media sources automatic import reads: a folder's everywhere,
-// and on a mobile, whose native app is the one that reaches the platform (the task's context can reach it), the photo library's too.
+// Registers, on a task's thread before the task runs, the builders of the media sources automatic import reads: a folder's
+// everywhere, and on a mobile, whose native app is the one that reaches the platform, the photo library's too.
 //
-pub fn registerMediaSources(context: ziggy.task_queue.types.ITaskContext) anyerror!void {
-    try node_api.task_handlers.registerMediaSourceBuilders();
-    if (context.nativeCaller != null) {
+pub fn registerMediaSources(services: ziggy.task_runner.TaskServices) anyerror!void {
+    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    if (services.nativeCaller(&native_caller_storage) != null) {
         try worker.device_media_source.registerDeviceMediaSourceBuilder();
     }
 }
@@ -871,9 +875,15 @@ fn logStarting(log: ILog, allocator: std.mem.Allocator) !void {
 // Logs the versions of the tools built into the program (ImageMagick, FFmpeg and FFprobe), each on a line of its own.
 //
 fn logToolVersions(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool_runner: node_utils.in_process_tools.InProcessRunner) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    for (try toolVersionLines(arena_state.allocator(), io, log, tool_runner)) |line| {
+    const lines = try toolVersionLines(allocator, io, log, tool_runner);
+    defer {
+        for (lines.items) |line| {
+            allocator.free(line);
+        }
+        var owned = lines;
+        owned.deinit(allocator);
+    }
+    for (lines.items) |line| {
         log.info(line);
     }
 }
@@ -882,30 +892,55 @@ fn logToolVersions(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool_run
 // The lines the log gives for the tools the app runs: ImageMagick, FFmpeg and FFprobe, each with its version, or "not
 // found". ImageMagick's check failing is written into its line rather than stopping the app. Allocated with the arena.
 //
-fn toolVersionLines(arena: std.mem.Allocator, io: std.Io, log: ILog, tool_runner: node_utils.in_process_tools.InProcessRunner) ![]const []const u8 {
-    const image_magick_line = blk: {
-        const status = tools.Image.verifyImageMagick(arena, io, log, tool_runner) catch {
-            break :blk "ImageMagick: error checking version";
-        };
-        if (!status.available) {
-            break :blk "ImageMagick: not found";
+fn toolVersionLines(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool_runner: node_utils.in_process_tools.InProcessRunner) !std.ArrayList([]const u8) {
+    var lines: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (lines.items) |line| {
+            allocator.free(line);
         }
-        break :blk try std.fmt.allocPrint(arena, "ImageMagick: {s}", .{status.version orelse "unknown"});
+        lines.deinit(allocator);
+    }
+    const heading = try allocator.dupe(u8, "--- Tool Versions ---");
+    lines.append(allocator, heading) catch |err| {
+        allocator.free(heading);
+        return err;
     };
-    const ffmpeg_status = try tools.Video.verifyFfmpeg(arena, io, log, tool_runner);
+
+    const image_magick_line = blk: {
+        var status = tools.Image.verifyImageMagick(allocator, io, log, tool_runner) catch {
+            break :blk try allocator.dupe(u8, "ImageMagick: error checking version");
+        };
+        defer status.deinit(allocator);
+        if (!status.available) {
+            break :blk try allocator.dupe(u8, "ImageMagick: not found");
+        }
+        break :blk try std.fmt.allocPrint(allocator, "ImageMagick: {s}", .{status.version orelse "unknown"});
+    };
+    lines.append(allocator, image_magick_line) catch |err| {
+        allocator.free(image_magick_line);
+        return err;
+    };
+
+    var ffmpeg_status = try tools.Video.verifyFfmpeg(allocator, io, log, tool_runner);
+    defer ffmpeg_status.deinit(allocator);
     const ffmpeg_line = if (ffmpeg_status.available)
-        try std.fmt.allocPrint(arena, "FFmpeg: {s}", .{ffmpeg_status.version orelse "unknown"})
+        try std.fmt.allocPrint(allocator, "FFmpeg: {s}", .{ffmpeg_status.version orelse "unknown"})
     else
-        "FFmpeg: not found";
-    const ffprobe_status = try tools.Video.verifyFfprobe(arena, io, log, tool_runner);
+        try allocator.dupe(u8, "FFmpeg: not found");
+    lines.append(allocator, ffmpeg_line) catch |err| {
+        allocator.free(ffmpeg_line);
+        return err;
+    };
+
+    var ffprobe_status = try tools.Video.verifyFfprobe(allocator, io, log, tool_runner);
+    defer ffprobe_status.deinit(allocator);
     const ffprobe_line = if (ffprobe_status.available)
-        try std.fmt.allocPrint(arena, "FFprobe: {s}", .{ffprobe_status.version orelse "unknown"})
+        try std.fmt.allocPrint(allocator, "FFprobe: {s}", .{ffprobe_status.version orelse "unknown"})
     else
-        "FFprobe: not found";
-    return try arena.dupe([]const u8, &.{
-        "--- Tool Versions ---",
-        image_magick_line,
-        ffmpeg_line,
-        ffprobe_line,
-    });
+        try allocator.dupe(u8, "FFprobe: not found");
+    lines.append(allocator, ffprobe_line) catch |err| {
+        allocator.free(ffprobe_line);
+        return err;
+    };
+    return lines;
 }

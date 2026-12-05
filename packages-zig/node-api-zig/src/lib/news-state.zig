@@ -25,11 +25,76 @@ pub const INewsState = state_format.INewsState;
 // one expression and the try block holds several statements.)
 //
 fn loadNewsStateUnsafe(allocator: std.mem.Allocator, io: std.Io, state_path: []const u8) !INewsState {
-    return .{
-        .shownNewsIds = (try config_state.state.get(?[]const []const u8, allocator, io, state_path, "news.shown_news_ids")) orelse &.{},
-        .lastShownUpdateVersion = try config_state.state.get(?[]const u8, allocator, io, state_path, "news.last_shown_update_version"),
-        .feed = try state_format.newsFeedFromStored(allocator, try config_state.state.get(?[]const state_format.IStoredNewsFeedItem, allocator, io, state_path, "news.feed")),
+    const shownNewsIds = (try config_state.state.get(?[]const []const u8, allocator, io, state_path, "news.shown_news_ids")) orelse &.{};
+    errdefer freeNewsIds(allocator, shownNewsIds);
+    const lastShownUpdateVersion = try config_state.state.get(?[]const u8, allocator, io, state_path, "news.last_shown_update_version");
+    errdefer if (lastShownUpdateVersion) |version| {
+        allocator.free(version);
     };
+    const storedFeed = try config_state.state.get(?[]const state_format.IStoredNewsFeedItem, allocator, io, state_path, "news.feed");
+    // Frees the stored feed's items' strings and the array that holds them.
+    defer if (storedFeed) |items| {
+        for (items) |item| {
+            if (item.id) |id| {
+                allocator.free(id);
+            }
+            if (item.message) |message| {
+                allocator.free(message);
+            }
+            if (item.color) |color| {
+                allocator.free(color);
+            }
+            if (item.link) |link| {
+                allocator.free(link);
+            }
+        }
+        allocator.free(items);
+    };
+    const feed = try state_format.newsFeedFromStored(allocator, storedFeed);
+    errdefer deinitNewsFeed(allocator, feed);
+    return .{
+        .shownNewsIds = shownNewsIds,
+        .lastShownUpdateVersion = lastShownUpdateVersion,
+        .feed = feed,
+    };
+}
+
+//
+// Frees the ids of the news items already shown and the array that holds them.
+//
+fn freeNewsIds(allocator: std.mem.Allocator, ids: []const []const u8) void {
+    for (ids) |id| {
+        allocator.free(id);
+    }
+    allocator.free(ids);
+}
+
+//
+// Frees a cached news feed and every string in it.
+//
+fn deinitNewsFeed(allocator: std.mem.Allocator, feed: []const state_format.INewsFeedItem) void {
+    for (feed) |item| {
+        allocator.free(item.id);
+        allocator.free(item.message);
+        if (item.color) |color| {
+            allocator.free(color);
+        }
+        if (item.link) |link| {
+            allocator.free(link);
+        }
+    }
+    allocator.free(feed);
+}
+
+//
+// Frees the news state a load or an empty state built: the shown ids, the version and the cached feed.
+//
+pub fn deinitNewsState(allocator: std.mem.Allocator, state: *const INewsState) void {
+    freeNewsIds(allocator, state.shownNewsIds);
+    if (state.lastShownUpdateVersion) |version| {
+        allocator.free(version);
+    }
+    deinitNewsFeed(allocator, state.feed);
 }
 
 //
@@ -41,10 +106,12 @@ fn loadNewsStateUnsafe(allocator: std.mem.Allocator, io: std.Io, state_path: []c
 //
 pub fn loadNewsState(allocator: std.mem.Allocator, io: std.Io, log: ILog, state_path: []const u8) !INewsState {
     return loadNewsStateUnsafe(allocator, io, state_path) catch |err| {
-        log.err(try std.fmt.allocPrint(allocator, "The news state could not be read, carrying on with an empty one: {s}: {s}", .{
+        const message = try std.fmt.allocPrint(allocator, "The news state could not be read, carrying on with an empty one: {s}: {s}", .{
             if (err == error.Thrown or err == error.FatalError) errors.lastErrorName() else "Error",
             errors.errorMessage(err),
-        }));
+        });
+        defer allocator.free(message);
+        log.err(message);
         return .{
             .shownNewsIds = &.{},
             .feed = &.{},
@@ -62,10 +129,12 @@ const SaveNewsStateChange = struct {
     //
     // Writes the three news keys.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
-        try values.set("news.shown_news_ids", self.state.shownNewsIds);
-        try values.set("news.last_shown_update_version", self.state.lastShownUpdateVersion);
-        try values.set("news.feed", try state_format.newsFeedToStored(arena, self.state.feed));
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
+        try values.set(allocator, "news.shown_news_ids", self.state.shownNewsIds);
+        try values.set(allocator, "news.last_shown_update_version", self.state.lastShownUpdateVersion);
+        const storedFeed = try state_format.newsFeedToStored(allocator, self.state.feed);
+        defer allocator.free(storedFeed);
+        try values.set(allocator, "news.feed", storedFeed);
     }
 };
 
@@ -81,6 +150,10 @@ pub fn saveNewsState(allocator: std.mem.Allocator, io: std.Io, state_path: []con
 //
 pub fn getShownNewsIds(allocator: std.mem.Allocator, io: std.Io, log: ILog, state_path: []const u8) ![]const []const u8 {
     const state = try loadNewsState(allocator, io, log, state_path);
+    if (state.lastShownUpdateVersion) |version| {
+        allocator.free(version);
+    }
+    deinitNewsFeed(allocator, state.feed);
     return state.shownNewsIds;
 }
 
@@ -94,21 +167,32 @@ const AddShownNewsIdsChange = struct {
     //
     // Appends the ids that are not already in the list.
     //
-    pub fn run(self: *const @This(), arena: std.mem.Allocator, values: config_state.state.Values) !void {
-        const existing = (try values.get(?[]const []const u8, "news.shown_news_ids")) orelse &.{};
-        var seen: std.StringHashMapUnmanaged(void) = .empty;
-        for (existing) |id| {
-            try seen.put(arena, id, {});
-        }
-        var merged: std.ArrayList([]const u8) = .empty;
-        try merged.appendSlice(arena, existing);
-        for (self.ids) |id| {
-            if (!seen.contains(id)) {
-                try seen.put(arena, id, {});
-                try merged.append(arena, id);
+    pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.state.Values) !void {
+        const maybe_existing: ?[]const []const u8 = try values.get(allocator, ?[]const []const u8, "news.shown_news_ids");
+        defer {
+            if (maybe_existing) |found| {
+                for (found) |id| {
+                    allocator.free(id);
+                }
+                allocator.free(found);
             }
         }
-        try values.set("news.shown_news_ids", merged.items);
+        const existing = maybe_existing orelse &.{};
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        defer seen.deinit(allocator);
+        for (existing) |id| {
+            try seen.put(allocator, id, {});
+        }
+        var merged: std.ArrayList([]const u8) = .empty;
+        defer merged.deinit(allocator);
+        try merged.appendSlice(allocator, existing);
+        for (self.ids) |id| {
+            if (!seen.contains(id)) {
+                try seen.put(allocator, id, {});
+                try merged.append(allocator, id);
+            }
+        }
+        try values.set(allocator, "news.shown_news_ids", merged.items);
     }
 };
 
@@ -129,6 +213,8 @@ pub fn addShownNewsIds(allocator: std.mem.Allocator, io: std.Io, state_path: []c
 //
 pub fn getLastShownUpdateVersion(allocator: std.mem.Allocator, io: std.Io, log: ILog, state_path: []const u8) !?[]const u8 {
     const state = try loadNewsState(allocator, io, log, state_path);
+    freeNewsIds(allocator, state.shownNewsIds);
+    deinitNewsFeed(allocator, state.feed);
     return state.lastShownUpdateVersion;
 }
 

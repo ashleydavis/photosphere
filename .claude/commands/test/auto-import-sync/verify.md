@@ -1,5 +1,5 @@
 ---
-description: Verify a finished Android auto import and sync test. Lists every asset imported on the mobile in a CSV, confirms each one in the remote database, runs a full verify of the local and remote databases and compares them.
+description: Verify a finished Android auto import and sync test. Lists every asset imported on the mobile in a CSV, confirms each one in the remote database, runs a full verify of the local and remote databases, compares them, checks the remote database for duplicate assets and verifies encryption on a sample of new assets.
 ---
 
 # Verify the auto import and sync test
@@ -20,7 +20,7 @@ Checks the result of a run started with `/test:auto-import-sync:start`, once imp
 - Report times in local time, never UTC.
 - Use `zig-out/bin/psi` from the repository root. If it is missing, build it with `bun run build:cli`.
 - Start every long command (the copy, the record reads, both verifies and the compare) as a background command and read its result when it finishes. A foreground command is killed after ten minutes.
-- Run the steps in parallel, never one after another. Once the run is found finished, start the remote verify (step 6) and the remote record reads (step 4, over the asset IDs step 1 read) at the same time as the copy. Once the copy is checked, start the CSV rows (step 3), the local verify (step 5) and the compare (step 7) together. Write the CSV with `remote_check` and `remote_hash` empty as soon as its rows are built, without waiting for step 4, and fill those columns in when step 4 finishes.
+- Run the steps in parallel, never one after another. Once the run is found finished, create `tmp/auto-import-sync-verify/<run>-<time>` and start the copy (step 2), the remote record reads (step 4, over the asset IDs step 1 read), the remote verify (step 6), the remote duplicate-asset check (step 8) and the remote encryption sample check (step 9) together. Once the copy is checked, start the CSV rows (step 3), the local verify (step 5) and the compare (step 7) together. Write the CSV with `remote_check` and `remote_hash` empty as soon as its rows are built, without waiting for step 4, and fill those columns in when step 4 finishes.
 
 ## Check the run has finished
 
@@ -92,11 +92,37 @@ The local database is a partial replica: its metadata is complete but originals 
 
 Leave out `--full`: it lists every difference, which can be thousands of lines. Without it compare prints the totals first, such as `Found differences: 2046 files only in source`, and lists only the first ten of each kind.
 
+## 8. Check the remote database for duplicate assets
+
+```bash
+psi debug find-collisions --db s3:photosphere-test-bucket-1/<run> --output "$PWD/tmp/auto-import-sync-verify/<run>-<time>/remote-collisions.json" --yes
+```
+
+This walks every `asset/` entry in the remote database's files merkle tree (`.db/files.dat`) and groups asset IDs by content hash, writing any hash shared by multiple asset IDs to the JSON file. Pass an absolute path to `--output` so the command writes the JSON file locally rather than resolving a relative path against the S3 `--db` path.
+
+When collisions are found, read `tmp/auto-import-sync-verify/<run>-<time>/remote-collisions.json` and include the duplicate hashes and their asset IDs in the report.
+
+## 9. Check encryption on a random sample of ten new assets
+
+Check whether the remote database has `.db/encryption.pub` in the bucket with `aws s3 ls` and the vault credentials. When `.db/encryption.pub` is present, the remote database is encrypted.
+
+1. Pick ten random new asset IDs (`shuf -n 10`) from the assets imported during this run. When an earlier baseline CSV such as `docs/testing/auto-import-sync/existing-assets.csv` exists for the same bucket, exclude every asset ID already in that baseline so the sample is drawn from newly uploaded assets.
+2. For each sampled asset ID, fetch the first 44 bytes of its raw S3 object `asset/<asset id>` (plus `thumb/<asset id>` and, when present, `display/<asset id>`) directly from S3 with `aws s3api get-object --range bytes=0-43` into `tmp/auto-import-sync-verify/<run>-<time>/encryption-check/`. Inspect the header with `od` and confirm:
+    - Bytes 0 to 3 are ASCII `PSEN` (`50 53 45 4e`).
+    - Bytes 4 to 7 are little-endian uint32 `1` (`01 00 00 00`).
+    - Bytes 8 to 11 are ASCII `A2CB` (`41 32 43 42`).
+    - Bytes 12 to 43 are a 32-byte key hash matching the other encrypted objects in the database.
+3. Export each sampled asset from the remote database with `psi export <asset id> tmp/auto-import-sync-verify/<run>-<time>/encryption-check/<asset id> --db s3:photosphere-test-bucket-1/<run> --yes`, hash the exported file with `psi hash` and confirm it matches the asset's `hash` in the CSV.
+
+An unencrypted upload still reads back through `psi verify` because decryption returns files without the `PSEN` header unchanged, so both the raw S3 header check and the decrypted hash check are required.
+
 ## Report
 
-A short summary, nothing more:
+A short summary, with only these items:
 
 - The CSV's path.
-- How many assets are confirmed in the remote and how many are not.
+- How many assets are confirmed in the remote and how many are missing or differ.
 - Whether the verify of the local database passed or failed, and the same for the remote, with the failure when there is one.
-- Whether the compare says the two databases are the same or different, and what differs when they are different.
+- Whether the compare found the two databases identical or different, and what differs when they are different.
+- How many duplicate hashes and duplicate asset IDs `find-collisions` found in the remote database, listing the hashes and asset IDs when any are found.
+- When the remote database is encrypted, how many of the ten sampled new assets passed both the raw `PSEN`/`A2CB` S3 header check and decrypted hash verification, naming any that failed.

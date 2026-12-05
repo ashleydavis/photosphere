@@ -51,9 +51,7 @@ fn writeFourBytes(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: 
 
 test "writeAssetStream writes the stream to the correct asset path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -66,6 +64,7 @@ test "writeAssetStream writes the stream to the correct asset path" {
         .allocator = allocator,
         .inner = fixture.database.assetStorage,
     };
+    defer spy.deinit(allocator);
     var stream = std.Io.Reader.fixed("abcd");
     try media_file_database.writeAssetStream(allocator, io, log, spy.storage(), fixture.rawStorage, "session-1", "t1", "thumb", "image/jpeg", &stream, 4);
 
@@ -74,15 +73,16 @@ test "writeAssetStream writes the stream to the correct asset path" {
     try std.testing.expectEqualStrings("image/jpeg", spy.writeStreamCalls.items[0].contentType.?);
     try std.testing.expectEqual(@as(?u64, 4), spy.writeStreamCalls.items[0].contentLength);
 
-    const written = try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" }));
+    const writtenPath = try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" });
+    defer allocator.free(writtenPath);
+    const written = try test_files.readFile(allocator, io, writtenPath);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings("abcd", written);
 }
 
 test "writeAssetStream adds the written file to the merkle tree" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -94,7 +94,8 @@ test "writeAssetStream adds the written file to the merkle tree" {
     try writeFourBytes(allocator, io, log, &fixture, "t1", "thumb");
 
     // The README and the new file, with the hash and the length of what was written.
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expectEqual(@as(u32, 2), filesTree.sort.?.leafCount);
     const item = (try merkle_tree_zig.merkle_tree.getItemInfo(&filesTree, "thumb/t1")).?;
     var expectedHash: [32]u8 = undefined;
@@ -107,15 +108,14 @@ test "writeAssetStream adds the written file to the merkle tree" {
 // The number of files the database says it has imported.
 //
 fn filesImported(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: *DatabaseFixture) !u64 {
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    defer filesTree.deinit(allocator);
     return media_file_database.getFilesImported(filesTree.databaseMetadata);
 }
 
 test "writeAssetStream increments filesImported when assetType is asset" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -131,9 +131,7 @@ test "writeAssetStream increments filesImported when assetType is asset" {
 
 test "writeAssetStream does not increment filesImported when assetType is thumb" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -149,9 +147,7 @@ test "writeAssetStream does not increment filesImported when assetType is thumb"
 
 test "writeAssetStream does not increment filesImported when assetType is display" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -167,9 +163,7 @@ test "writeAssetStream does not increment filesImported when assetType is displa
 
 test "writeAssetStream stamps the database as modified after writing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -181,14 +175,13 @@ test "writeAssetStream stamps the database as modified after writing" {
     try writeFourBytes(allocator, io, log, &fixture, "t1", "thumb");
 
     const state = (try @import("api-zig").database_state.loadDatabaseState(allocator, io, log, fixture.rawStorage)).?;
+    defer @import("api-zig").database_state.deinitDatabaseState(allocator, &state);
     try std.testing.expect(state.lastModifiedAt != null);
 }
 
 test "writeAssetStream throws when the write lock cannot be acquired" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -198,19 +191,20 @@ test "writeAssetStream throws when the write lock cannot be acquired" {
     defer fixture.deinit(io, log);
     try std.testing.expect(try fixture.rawStorage.acquireWriteLock(allocator, io, log, ".db/write.lock", "another-session"));
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
     try std.testing.expectError(error.Thrown, writeFourBytes(allocator, io, log, &fixture, "t1", "thumb"));
     try std.testing.expectEqualStrings("Failed to acquire write lock.", utils.errors.errorMessage(error.Thrown));
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" })));
+    const missingPath = try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" });
+    defer allocator.free(missingPath);
+    try std.testing.expect(!test_files.fileExists(io, missingPath));
 }
 
 test "writeAssetStream releases the write lock after writing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -235,9 +229,7 @@ fn writeEmptyStream(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture
 
 test "writeAssetStream releases the write lock even when the write fails" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -246,6 +238,7 @@ test "writeAssetStream releases the write lock even when the write fails" {
     try fixture.init(allocator, io, log, "write-asset-stream-fail-release");
     defer fixture.deinit(io, log);
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
@@ -257,9 +250,7 @@ test "writeAssetStream releases the write lock even when the write fails" {
 
 test "writeAssetStream deletes the partially-written file when the write fails" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -268,19 +259,20 @@ test "writeAssetStream deletes the partially-written file when the write fails" 
     try fixture.init(allocator, io, log, "write-asset-stream-fail-delete");
     defer fixture.deinit(io, log);
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
     try std.testing.expectError(error.Thrown, writeEmptyStream(allocator, io, log, &fixture, 1));
 
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" })));
+    const missingPath = try std.fs.path.join(allocator, &.{ fixture.dir, "thumb", "t1" });
+    defer allocator.free(missingPath);
+    try std.testing.expect(!test_files.fileExists(io, missingPath));
 }
 
 test "writeAssetStream rejects when announced content length is zero" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -289,6 +281,7 @@ test "writeAssetStream rejects when announced content length is zero" {
     try fixture.init(allocator, io, log, "write-asset-stream-zero-announced");
     defer fixture.deinit(io, log);
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
@@ -298,9 +291,7 @@ test "writeAssetStream rejects when announced content length is zero" {
 
 test "writeAssetStream rejects when written file has zero length and no length was announced" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -309,6 +300,7 @@ test "writeAssetStream rejects when written file has zero length and no length w
     try fixture.init(allocator, io, log, "write-asset-stream-zero-unannounced");
     defer fixture.deinit(io, log);
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
@@ -320,9 +312,7 @@ test "writeAssetStream rejects when written file has zero length and no length w
 
 test "writeAsset writes the buffer, adds it to the merkle tree and counts an asset as imported" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -333,9 +323,13 @@ test "writeAsset writes the buffer, adds it to the merkle tree and counts an ass
 
     try media_file_database.writeAsset(allocator, io, log, fixture.database.assetStorage, fixture.rawStorage, "session-1", "a1", "asset", "image/jpeg", "abcd");
 
-    const written = try test_files.readFile(allocator, io, try std.fs.path.join(allocator, &.{ fixture.dir, "asset", "a1" }));
+    const writtenPath = try std.fs.path.join(allocator, &.{ fixture.dir, "asset", "a1" });
+    defer allocator.free(writtenPath);
+    const written = try test_files.readFile(allocator, io, writtenPath);
+    defer allocator.free(written);
     try std.testing.expectEqualStrings("abcd", written);
-    const filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, fixture.database.assetStorage)).?;
+    defer filesTree.deinit(allocator);
     try std.testing.expect((try merkle_tree_zig.merkle_tree.getItemInfo(&filesTree, "asset/a1")) != null);
     try std.testing.expectEqual(@as(u64, 1), media_file_database.getFilesImported(filesTree.databaseMetadata));
     try std.testing.expect((try fixture.rawStorage.checkWriteLock(allocator, io, ".db/write.lock")) == null);
@@ -343,9 +337,7 @@ test "writeAsset writes the buffer, adds it to the merkle tree and counts an ass
 
 test "writeAsset throws and releases the lock when the lock is held by another session" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -355,6 +347,7 @@ test "writeAsset throws and releases the lock when the lock is held by another s
     defer fixture.deinit(io, log);
     try std.testing.expect(try fixture.rawStorage.acquireWriteLock(allocator, io, log, ".db/write.lock", "another-session"));
     var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
     utils.console.setCapture(null, &stderr_capture.writer);
     defer utils.console.setCapture(null, null);
 
@@ -369,30 +362,31 @@ test "writeAsset fails for a directory that holds no database, and leaves no fil
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
     const io = retrying.virtual_time.io();
     const emptyDir = try temp_dirs.makeTempDir(allocator, io, "write-asset-no-database");
+    defer allocator.free(emptyDir);
     defer temp_dirs.removeTempDir(io, emptyDir);
-    const storage = try test_files.directoryStorage(allocator, io, emptyDir);
+    var created = try test_files.directoryStorage(allocator, io, emptyDir);
+    defer created.deinit(allocator);
+    const storage = created.storage;
 
     try std.testing.expectError(error.Thrown, media_file_database.writeAsset(allocator, io, memory.log, storage, storage, "session-1", "a1", "asset", null, "abcd"));
 
     try std.testing.expectEqualStrings("Failed to load media file database.", utils.errors.errorMessage(error.Thrown));
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(),"Failed to add asset \"asset/a1\" from buffer") != null);
-    try std.testing.expect(!test_files.fileExists(io, try std.fs.path.join(allocator, &.{ emptyDir, "asset", "a1" })));
+    const missingPath = try std.fs.path.join(allocator, &.{ emptyDir, "asset", "a1" });
+    defer allocator.free(missingPath);
+    try std.testing.expect(!test_files.fileExists(io, missingPath));
     try std.testing.expect((try storage.checkWriteLock(allocator, io, ".db/write.lock")) == null);
 }
 
 test "streamAsset reads back the bytes of an asset by type and id" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();
@@ -403,17 +397,16 @@ test "streamAsset reads back the bytes of an asset by type and id" {
     try writeFourBytes(allocator, io, log, &fixture, "t1", "thumb");
 
     const stream = try media_file_database.streamAsset(allocator, io, log, fixture.database.assetStorage, "t1", "thumb");
-    defer stream.destroy(io);
+    defer stream.destroy(allocator, io);
 
     const bytes = try stream.reader().allocRemaining(allocator, .unlimited);
+    defer allocator.free(bytes);
     try std.testing.expectEqualStrings("abcd", bytes);
 }
 
 test "streamAsset fails for an asset that is not there" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var retrying: Retrying = undefined;
     retrying.init();
     defer retrying.deinit();

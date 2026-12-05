@@ -65,7 +65,6 @@ fn stopCapture() void {
 //
 const ILogEnvironment = struct {
     // Owns the test's memory.
-    arena: std.heap.ArenaAllocator,
 
     // The environment map the logger resolves its log directory from.
     environ_map: std.process.Environ.Map,
@@ -90,8 +89,7 @@ const ILogEnvironment = struct {
     // Creates the environment and its logger.
     //
     fn init(self: *ILogEnvironment, log: ILog, name: []const u8) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         self.tmp_dir = try helpers.makeTempDir(allocator, name);
         self.environ_map = std.process.Environ.Map.init(allocator);
         // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
@@ -114,20 +112,26 @@ const ILogEnvironment = struct {
     // Puts the process state back and deletes the temporary directory.
     //
     fn deinit(self: *ILogEnvironment) void {
+        const allocator = std.testing.allocator;
         node_utils.termination.clearTerminationCallbacks();
         stopCapture();
         node_utils.process_env.setEnvironMap(null);
         std.Io.Dir.cwd().deleteTree(io, self.tmp_dir) catch {};
+        allocator.free(self.tmp_dir);
+        self.capture.stdout.deinit();
+        self.capture.stderr.deinit();
+        self.logger.close();
+        self.logger.destroy();
+        self.environ_map.deinit();
         self.mediaTools.deinit();
         self.memory_log.deinit();
-        self.arena.deinit();
     }
 
     //
     // Reads one of the logger's files.
     //
-    fn readFile(self: *ILogEnvironment, file_path: []const u8) ![]const u8 {
-        return std.Io.Dir.cwd().readFileAlloc(io, file_path, self.arena.allocator(), .unlimited);
+    fn readFile(_: *ILogEnvironment, file_path: []const u8) ![]const u8 {
+        return std.Io.Dir.cwd().readFileAlloc(io, file_path, std.testing.allocator, .unlimited);
     }
 };
 
@@ -156,11 +160,11 @@ fn makePlainDir(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
 }
 
 test "writeOutputLine writes to stdout and writeErrorLine to stderr, each as one whole line" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var capture: ICapture = undefined;
-    startCapture(&capture, arena.allocator());
+    startCapture(&capture, std.testing.allocator);
     defer stopCapture();
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
 
     console_output.writeOutputLine("first line");
     console_output.writeErrorLine("a problem");
@@ -171,11 +175,11 @@ test "writeOutputLine writes to stdout and writeErrorLine to stderr, each as one
 }
 
 test "writeOutputLine writes a message with newlines and characters of several bytes whole" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var capture: ICapture = undefined;
-    startCapture(&capture, arena.allocator());
+    startCapture(&capture, std.testing.allocator);
     defer stopCapture();
+    defer capture.stdout.deinit();
+    defer capture.stderr.deinit();
 
     // A message far longer than the console's own buffer is written in pieces; every byte of it must still
     // arrive, in order, with exactly one newline of its own at the end.
@@ -195,10 +199,11 @@ test "the log header is everything up to the marker, and without a marker the fi
     var environment: ILogEnvironment = undefined;
     try environment.init(log, "file-logger-header");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     // With the marker: everything up to and including the marker line, and no entry.
     const details = try environment.logger.getLogDetails(allocator, io);
+    defer allocator.free(details.logHeader);
     try std.testing.expectEqualStrings(environment.logger.getLogFilePath(), details.logFilePath.?);
     try std.testing.expect(std.mem.endsWith(u8, details.logHeader, "--- Log Start ---"));
     try std.testing.expect(std.mem.indexOf(u8, details.logHeader, "] [INFO]") == null);
@@ -206,12 +211,14 @@ test "the log header is everything up to the marker, and without a marker the fi
     // The marker is gone: split('\n').slice(0, 50).join('\n') keeps the first fifty lines and drops the newline
     // that ends the fiftieth, because the join puts the separator back between lines but not after the last one.
     var sixty_lines: std.Io.Writer.Allocating = .init(allocator);
+    defer sixty_lines.deinit();
     for (1..61) |line_number| {
         try sixty_lines.writer.print("line {d}\n", .{line_number});
     }
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = environment.logger.getLogFilePath(), .data = sixty_lines.written() });
 
     var expected: std.Io.Writer.Allocating = .init(allocator);
+    defer expected.deinit();
     for (1..51) |line_number| {
         if (line_number > 1) {
             try expected.writer.writeAll("\n");
@@ -219,6 +226,7 @@ test "the log header is everything up to the marker, and without a marker the fi
         try expected.writer.print("line {d}", .{line_number});
     }
     const truncated = try environment.logger.getLogDetails(allocator, io);
+    defer allocator.free(truncated.logHeader);
     try std.testing.expectEqualStrings(expected.written(), truncated.logHeader);
     try std.testing.expect(std.mem.indexOf(u8, truncated.logHeader, "line 51") == null);
 }
@@ -228,10 +236,11 @@ test "a log shorter than fifty lines is returned whole when it has no marker" {
     var environment: ILogEnvironment = undefined;
     try environment.init(log, "file-logger-header-short");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = environment.logger.getLogFilePath(), .data = "a\nb\nc\n" });
     const details = try environment.logger.getLogDetails(allocator, io);
+    defer allocator.free(details.logHeader);
     try std.testing.expectEqualStrings("a\nb\nc\n", details.logHeader);
 }
 
@@ -240,7 +249,7 @@ test "getLogDetails reports the error when the log file is not there" {
     var environment: ILogEnvironment = undefined;
     try environment.init(log, "file-logger-details-missing");
     defer environment.deinit();
-    const allocator = environment.arena.allocator();
+    const allocator = std.testing.allocator;
 
     try std.Io.Dir.cwd().deleteFile(io, environment.logger.getLogFilePath());
     // fs.readFile reports the failure as Node does, naming the file it could not open.
@@ -280,6 +289,7 @@ test "close writes the footer once however many times it is called" {
     environment.logger.close();
 
     const content = try environment.readFile(environment.logger.getLogFilePath());
+    defer std.testing.allocator.free(content);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, "--- Log End ---"));
     try std.testing.expect(std.mem.endsWith(u8, content, "s)\n" ++ "=" ** 80 ++ "\n"));
 }
@@ -291,16 +301,20 @@ test "nothing after close reaches the log files, and an error after close is not
     defer environment.deinit();
 
     environment.logger.close();
-    const afterCloseLength = (try environment.readFile(environment.logger.getLogFilePath())).len;
+    const afterCloseContent = try environment.readFile(environment.logger.getLogFilePath());
+    defer std.testing.allocator.free(afterCloseContent);
+    const afterCloseLength = afterCloseContent.len;
     environment.logger.info("late info");
     environment.logger.warn("late warning");
     environment.logger.err("late error");
     try std.testing.expect(!environment.logger.hasLoggedErrors());
 
     const content = try environment.readFile(environment.logger.getLogFilePath());
+    defer std.testing.allocator.free(content);
     try std.testing.expectEqual(afterCloseLength, content.len);
     try std.testing.expect(std.mem.indexOf(u8, content, "late") == null);
     const errorContent = try environment.readFile(environment.logger.getErrorLogFilePath());
+    defer std.testing.allocator.free(errorContent);
     try std.testing.expect(std.mem.indexOf(u8, errorContent, "late") == null);
     try std.testing.expect(std.mem.indexOf(u8, errorContent, "--- Error Log End ---") == null);
 }
@@ -322,6 +336,7 @@ test "tool output is written under the tool's name, and empty output is left out
     environment.logger.close();
 
     const content = try environment.readFile(environment.logger.getLogFilePath());
+    defer std.testing.allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "] [TOOL] == identify stdout ==\nImage: photo.jpg\n") != null);
     // An empty stderr is not written at all.
     try std.testing.expect(std.mem.indexOf(u8, content, "== identify stderr ==") == null);
@@ -333,59 +348,71 @@ test "tool output is written under the tool's name, and empty output is left out
 }
 
 test "a full path that does not exist yet is created by pickDirectory" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-create-full");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const new_dir = try std.fs.path.join(allocator, &.{ parent, "made", "up" });
+    defer allocator.free(new_dir);
 
     // `psi init` only shows the picker when its directory is not empty.
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(allocator, &.{ parent, "occupied" }), .data = "x" });
+    const occupied = try std.fs.path.join(allocator, &.{ parent, "occupied" });
+    defer allocator.free(occupied);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = occupied, .data = "x" });
 
     // Answer with the full path option (subdirectory, full path, cancel), then decline encryption.
+    const full_path_keys = try std.mem.concat(allocator, u8, &.{ new_dir, "\r" });
+    defer allocator.free(full_path_keys);
     const result = try runPickerOnInit(allocator, parent, &.{
         .{ .waitFor = "Select an empty directory for new media database:", .keys = "\x1b[B\r" },
-        .{ .waitFor = "Enter full directory path:", .keys = try std.mem.concat(allocator, u8, &.{ new_dir, "\r" }) },
+        .{ .waitFor = "Enter full directory path:", .keys = full_path_keys },
         .{ .waitFor = "Would you like to encrypt your database?", .keys = "n" },
     });
+    defer result.deinit(allocator);
 
     // The directory was created and the database is in it, at the path that was typed.
     try std.testing.expectEqual(@as(u8, 0), result.exitCode);
-    try std.testing.expect(node_utils.fs.pathExists(io, try std.fs.path.join(allocator, &.{ new_dir, ".db", "files.dat" })));
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, try std.fmt.allocPrint(allocator, "Created new media file database in {s}", .{new_dir})) != null);
+    const filesDat = try std.fs.path.join(allocator, &.{ new_dir, ".db", "files.dat" });
+    defer allocator.free(filesDat);
+    try std.testing.expect(node_utils.fs.pathExists(io, filesDat));
+    const created = try std.fmt.allocPrint(allocator, "Created new media file database in {s}", .{new_dir});
+    defer allocator.free(created);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, created) != null);
 }
 
 test "pickDirectory returns nothing when the Cancel option is chosen" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-cancel-option");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
 
     // Subdirectory, full path, cancel: two downs is Cancel.
     const result = try runPickerOnSummary(allocator, parent, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\x1b[B\x1b[B\r" },
     });
+    defer result.deinit(allocator);
     // Cancel picks no directory, which ends the command.
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "No directory selected") != null);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
 }
 
 test "pickDirectory says why the validator refused a full path, and a subdirectory it created" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-validator-refuses");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const not_a_database = try std.fs.path.join(allocator, &.{ parent, "not-a-database" });
+    defer allocator.free(not_a_database);
 
     // validateExistingDatabase: a directory with no .db in it is not a database. The current directory is not one
     // either, so the options are subdirectory, full path, cancel.
+    const full_path_keys = try std.mem.concat(allocator, u8, &.{ not_a_database, "\r" });
+    defer allocator.free(full_path_keys);
     const full_path = try runPickerOnSummary(allocator, parent, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\x1b[B\r" },
-        .{ .waitFor = "Enter full directory path:", .keys = try std.mem.concat(allocator, u8, &.{ not_a_database, "\r" }) },
+        .{ .waitFor = "Enter full directory path:", .keys = full_path_keys },
     });
+    defer full_path.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, full_path.stdout, "Directory is not a valid Photosphere media database") != null);
 
     // The subdirectory is the first of the three options and is created before the validator is asked about it.
@@ -393,23 +420,29 @@ test "pickDirectory says why the validator refused a full path, and a subdirecto
         .{ .waitFor = "Select an existing media database directory:", .keys = "\r" },
         .{ .waitFor = "Enter name for subdirectory:", .keys = "fresh\r" },
     });
+    defer subdirectory.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, subdirectory.stdout, "Directory is not a valid Photosphere media database") != null);
-    try std.testing.expect(node_utils.fs.pathExists(io, try std.fs.path.join(allocator, &.{ parent, "fresh" })));
+    const fresh = try std.fs.path.join(allocator, &.{ parent, "fresh" });
+    defer allocator.free(fresh);
+    try std.testing.expect(node_utils.fs.pathExists(io, fresh));
 }
 
 test "a path that is a file is not empty, so the init validator refuses it" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-file-not-empty");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const existing_file = try std.fs.path.join(allocator, &.{ parent, "a-file" });
+    defer allocator.free(existing_file);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = existing_file, .data = "x" });
 
+    const full_path_keys = try std.mem.concat(allocator, u8, &.{ existing_file, "\r" });
+    defer allocator.free(full_path_keys);
     const result = try runPickerOnInit(allocator, parent, &.{
         .{ .waitFor = "Select an empty directory for new media database:", .keys = "\x1b[B\r" },
-        .{ .waitFor = "Enter full directory path:", .keys = try std.mem.concat(allocator, u8, &.{ existing_file, "\r" }) },
+        .{ .waitFor = "Enter full directory path:", .keys = full_path_keys },
     });
+    defer result.deinit(allocator);
 
     // Reading a file as a directory fails, so isEmptyOrNonExistent says it is not empty and the validator refuses.
     // A refused pick exits 1; had the file been taken for an empty directory, it would have been returned.
@@ -419,29 +452,33 @@ test "a path that is a file is not empty, so the init validator refuses it" {
 }
 
 test "a directory with a child in it is not empty either" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-not-empty");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const full_dir = try std.fs.path.join(allocator, &.{ parent, "full" });
+    defer allocator.free(full_dir);
     try std.Io.Dir.cwd().createDirPath(io, full_dir);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(allocator, &.{ full_dir, "child" }), .data = "x" });
+    const child = try std.fs.path.join(allocator, &.{ full_dir, "child" });
+    defer allocator.free(child);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = child, .data = "x" });
 
+    const full_path_keys = try std.mem.concat(allocator, u8, &.{ full_dir, "\r" });
+    defer allocator.free(full_path_keys);
     const result = try runPickerOnInit(allocator, parent, &.{
         .{ .waitFor = "Select an empty directory for new media database:", .keys = "\x1b[B\r" },
-        .{ .waitFor = "Enter full directory path:", .keys = try std.mem.concat(allocator, u8, &.{ full_dir, "\r" }) },
+        .{ .waitFor = "Enter full directory path:", .keys = full_path_keys },
     });
+    defer result.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "can't use this directory because it's not empty") != null);
     try std.testing.expect(result.exitCode != 0);
 }
 
 test "a subdirectory name that is blank or has a forbidden character is refused, then a valid one is taken" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-blank-name");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
 
     // \x15 is readline's kill-line, which clears the refused value so a valid one can be typed after it. The subdirectory
@@ -450,46 +487,59 @@ test "a subdirectory name that is blank or has a forbidden character is refused,
         .{ .waitFor = "Select an existing media database directory:", .keys = "\r" },
         .{ .waitFor = "Enter name for subdirectory:", .keys = "   \r\x15photos\r" },
     });
+    defer blank.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, blank.stdout, "Directory name is required") != null);
-    try std.testing.expect(node_utils.fs.pathExists(io, try std.fs.path.join(allocator, &.{ parent, "photos" })));
+    const photos = try std.fs.path.join(allocator, &.{ parent, "photos" });
+    defer allocator.free(photos);
+    try std.testing.expect(node_utils.fs.pathExists(io, photos));
 
     const forbidden = try runPickerOnSummary(allocator, parent, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\r" },
         .{ .waitFor = "Enter name for subdirectory:", .keys = "a|b\r\x15pictures\r" },
     });
+    defer forbidden.deinit(allocator);
     try std.testing.expect(std.mem.indexOf(u8, forbidden.stdout, "Directory name contains invalid characters") != null);
-    try std.testing.expect(node_utils.fs.pathExists(io, try std.fs.path.join(allocator, &.{ parent, "pictures" })));
+    const pictures = try std.fs.path.join(allocator, &.{ parent, "pictures" });
+    defer allocator.free(pictures);
+    try std.testing.expect(node_utils.fs.pathExists(io, pictures));
 }
 
 test "a subdirectory name that is already a directory is refused" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-taken-name");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
-    try std.Io.Dir.cwd().createDirPath(io, try std.fs.path.join(allocator, &.{ parent, "taken" }));
+    const taken = try std.fs.path.join(allocator, &.{ parent, "taken" });
+    defer allocator.free(taken);
+    try std.Io.Dir.cwd().createDirPath(io, taken);
 
     const result = try runPickerOnSummary(allocator, parent, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\r" },
         .{ .waitFor = "Enter name for subdirectory:", .keys = "taken\r\x15free\r" },
     });
+    defer result.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Directory already exists") != null);
-    try std.testing.expect(node_utils.fs.pathExists(io, try std.fs.path.join(allocator, &.{ parent, "free" })));
+    const free_dir = try std.fs.path.join(allocator, &.{ parent, "free" });
+    defer allocator.free(free_dir);
+    try std.testing.expect(node_utils.fs.pathExists(io, free_dir));
 }
 
 test "a full path of only whitespace is refused as a path that was not given" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-blank-path");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const wanted = try std.fs.path.join(allocator, &.{ parent, "wanted" });
+    defer allocator.free(wanted);
 
+    const full_path_keys = try std.mem.concat(allocator, u8, &.{ "  \r\x15", wanted, "\r" });
+    defer allocator.free(full_path_keys);
     const result = try runPickerOnSummary(allocator, parent, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\x1b[B\r" },
-        .{ .waitFor = "Enter full directory path:", .keys = try std.mem.concat(allocator, u8, &.{ "  \r\x15", wanted, "\r" }) },
+        .{ .waitFor = "Enter full directory path:", .keys = full_path_keys },
     });
+    defer result.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Path is required") != null);
     try std.testing.expect(node_utils.fs.pathExists(io, wanted));
@@ -500,21 +550,26 @@ test "a full path of only whitespace is refused as a path that was not given" {
 // which is the same failure as a directory that cannot be written to but does not depend on permissions.
 //
 test "a subdirectory under a path that is a file fails to be created" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const parent = try makePlainDir(allocator, "picker-under-a-file");
+    defer allocator.free(parent);
     defer std.Io.Dir.cwd().deleteTree(io, parent) catch {};
     const file_path = try std.fs.path.join(allocator, &.{ parent, "afile" });
+    defer allocator.free(file_path);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = "x" });
     const under_the_file = try std.fs.path.join(allocator, &.{ file_path, "photos" });
+    defer allocator.free(under_the_file);
 
     const result = try runPickerOnSummary(allocator, under_the_file, &.{
         .{ .waitFor = "Select an existing media database directory:", .keys = "\r" },
         .{ .waitFor = "Enter name for subdirectory:", .keys = "photos\r" },
     });
+    defer result.deinit(allocator);
 
-    const expected = try std.fmt.allocPrint(allocator, "Failed to create directory: ENOTDIR: not a directory, mkdir '{s}'", .{try std.fs.path.join(allocator, &.{ under_the_file, "photos" })});
+    const created = try std.fs.path.join(allocator, &.{ under_the_file, "photos" });
+    defer allocator.free(created);
+    const expected = try std.fmt.allocPrint(allocator, "Failed to create directory: ENOTDIR: not a directory, mkdir '{s}'", .{created});
+    defer allocator.free(expected);
     if (std.mem.indexOf(u8, result.stdout, expected) == null) {
         std.debug.print("expected {s} in:\n{s}\n", .{ expected, result.stdout });
         return error.TestUnexpectedResult;
@@ -553,22 +608,28 @@ const every_kind_of_field = [_]input_schema.IField{
 };
 
 test "parseArguments fills in every default and leaves out the optional fields that were not given" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const arguments = (try jsonParse(allocator, "{\"name\":\"given\"}")).document;
-    const parsed = try input_schema.parseArguments(allocator, &every_kind_of_field, arguments);
+    var arguments_value = try jsonParse(allocator, "{\"name\":\"given\"}");
+    defer arguments_value.deinit(allocator);
+    const arguments = arguments_value.document;
+    var parsed = try input_schema.parseArguments(allocator, &every_kind_of_field, arguments);
+    defer parsed.deinit(allocator);
     try std.testing.expect(parsed == .success);
     const with_defaults =
         \\{"name":"given","count":2,"names":[],"kind":"one"}
     ;
-    try std.testing.expectEqualStrings(with_defaults, try mcp_protocol.stringifyCompact(allocator, .{ .document = parsed.success }));
+    const defaults_json = try mcp_protocol.stringifyCompact(allocator, .{ .document = parsed.success });
+    defer allocator.free(defaults_json);
+    try std.testing.expectEqualStrings(with_defaults, defaults_json);
 
     // An unknown field is dropped, and an optional field given as null is still checked: .optional() means it may be
     // left out, not that null is allowed for it.
-    const with_extra = (try jsonParse(allocator, "{\"name\":\"a\",\"flag\":null,\"extra\":1}")).document;
-    const dropped = try input_schema.parseArguments(allocator, &every_kind_of_field, with_extra);
+    var extra_value = try jsonParse(allocator, "{\"name\":\"a\",\"flag\":null,\"extra\":1}");
+    defer extra_value.deinit(allocator);
+    const with_extra = extra_value.document;
+    var dropped = try input_schema.parseArguments(allocator, &every_kind_of_field, with_extra);
+    defer dropped.deinit(allocator);
     try std.testing.expect(dropped == .failure);
     const expected =
         \\[
@@ -583,16 +644,17 @@ test "parseArguments fills in every default and leaves out the optional fields t
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(expected, try input_schema.formatIssues(allocator, dropped.failure));
+    const issues = try input_schema.formatIssues(allocator, dropped.failure);
+    defer allocator.free(issues);
+    try std.testing.expectEqualStrings(expected, issues);
 }
 
 test "parseArguments with no arguments at all reports the input itself missing" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A shape with fields is a zod 3 object: the issue says Required at the root.
-    const with_fields = try input_schema.parseArguments(allocator, &every_kind_of_field, null);
+    var with_fields = try input_schema.parseArguments(allocator, &every_kind_of_field, null);
+    defer with_fields.deinit(allocator);
     try std.testing.expect(with_fields == .failure);
     const required_object =
         \\[
@@ -605,10 +667,13 @@ test "parseArguments with no arguments at all reports the input itself missing" 
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(required_object, try input_schema.formatIssues(allocator, with_fields.failure));
+    const required_issues = try input_schema.formatIssues(allocator, with_fields.failure);
+    defer allocator.free(required_issues);
+    try std.testing.expectEqualStrings(required_object, required_issues);
 
     // A shape without fields is the SDK's zod 4 object schema, whose issue is worded the zod 4 way.
-    const without_fields = try input_schema.parseArguments(allocator, &.{}, null);
+    var without_fields = try input_schema.parseArguments(allocator, &.{}, null);
+    defer without_fields.deinit(allocator);
     try std.testing.expect(without_fields == .failure);
     const invalid_object =
         \\[
@@ -620,16 +685,19 @@ test "parseArguments with no arguments at all reports the input itself missing" 
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(invalid_object, try input_schema.formatIssues(allocator, without_fields.failure));
+    const invalid_issues = try input_schema.formatIssues(allocator, without_fields.failure);
+    defer allocator.free(invalid_issues);
+    try std.testing.expectEqualStrings(invalid_object, invalid_issues);
 }
 
 test "parseArguments reports a missing required field as Required and one out of range by its bound" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const missing = (try jsonParse(allocator, "{}")).document;
-    const result = try input_schema.parseArguments(allocator, &every_kind_of_field, missing);
+    var missing_value = try jsonParse(allocator, "{}");
+    defer missing_value.deinit(allocator);
+    const missing = missing_value.document;
+    var result = try input_schema.parseArguments(allocator, &every_kind_of_field, missing);
+    defer result.deinit(allocator);
     try std.testing.expect(result == .failure);
     const required_name =
         \\[
@@ -644,11 +712,16 @@ test "parseArguments reports a missing required field as Required and one out of
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(required_name, try input_schema.formatIssues(allocator, result.failure));
+    const required_issues = try input_schema.formatIssues(allocator, result.failure);
+    defer allocator.free(required_issues);
+    try std.testing.expectEqualStrings(required_name, required_issues);
 
     // An integer past the maximum gets that one check; the minimum is not reported as well.
-    const out_of_range = (try jsonParse(allocator, "{\"name\":\"a\",\"count\":9}")).document;
-    const ranged = try input_schema.parseArguments(allocator, &every_kind_of_field, out_of_range);
+    var out_of_range_value = try jsonParse(allocator, "{\"name\":\"a\",\"count\":9}");
+    defer out_of_range_value.deinit(allocator);
+    const out_of_range = out_of_range_value.document;
+    var ranged = try input_schema.parseArguments(allocator, &every_kind_of_field, out_of_range);
+    defer ranged.deinit(allocator);
     try std.testing.expect(ranged == .failure);
     const too_big =
         \\[
@@ -665,11 +738,16 @@ test "parseArguments reports a missing required field as Required and one out of
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(too_big, try input_schema.formatIssues(allocator, ranged.failure));
+    const too_big_issues = try input_schema.formatIssues(allocator, ranged.failure);
+    defer allocator.free(too_big_issues);
+    try std.testing.expectEqualStrings(too_big, too_big_issues);
 
     // A boolean and an array of the wrong type are both named by what they received.
-    const wrong_types = (try jsonParse(allocator, "{\"name\":\"a\",\"flag\":\"no\",\"names\":\"x\"}")).document;
-    const named = try input_schema.parseArguments(allocator, &every_kind_of_field, wrong_types);
+    var wrong_types_value = try jsonParse(allocator, "{\"name\":\"a\",\"flag\":\"no\",\"names\":\"x\"}");
+    defer wrong_types_value.deinit(allocator);
+    const wrong_types = wrong_types_value.document;
+    var named = try input_schema.parseArguments(allocator, &every_kind_of_field, wrong_types);
+    defer named.deinit(allocator);
     try std.testing.expect(named == .failure);
     const wrong_types_expected =
         \\[
@@ -693,55 +771,62 @@ test "parseArguments reports a missing required field as Required and one out of
         \\  }
         \\]
     ;
-    try std.testing.expectEqualStrings(wrong_types_expected, try input_schema.formatIssues(allocator, named.failure));
+    const named_issues = try input_schema.formatIssues(allocator, named.failure);
+    defer allocator.free(named_issues);
+    try std.testing.expectEqualStrings(wrong_types_expected, named_issues);
 }
 
 test "toJsonSchema writes a schema for every kind of field a tool declares" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const expected =
         \\{"type":"object","properties":{"name":{"type":"string"},"flag":{"type":"boolean"},"count":{"type":"integer","minimum":1,"maximum":3,"default":2},"names":{"type":"array","items":{"type":"string"},"default":[]},"kind":{"type":"string","enum":["one","two"],"default":"one"}},"required":["name"],"additionalProperties":false,"$schema":"http://json-schema.org/draft-07/schema#"}
     ;
-    try std.testing.expectEqualStrings(expected, try mcp_protocol.stringifyCompact(allocator, try input_schema.toJsonSchema(allocator, &every_kind_of_field)));
+    var schema = try input_schema.toJsonSchema(allocator, &every_kind_of_field);
+    defer schema.deinit(allocator);
+    const schema_json = try mcp_protocol.stringifyCompact(allocator, schema);
+    defer allocator.free(schema_json);
+    try std.testing.expectEqualStrings(expected, schema_json);
 }
 
 test "stringifyCompact writes a number JSON cannot write as null, and leaves an undefined field out" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var not_numbers: [2]BsonValue = .{
         .{ .number = std.math.nan(f64) },
         .{ .number = std.math.inf(f64) },
     };
+    const not_numbers_json = try mcp_protocol.stringifyCompact(allocator, .{ .array = &not_numbers });
+    defer allocator.free(not_numbers_json);
     try std.testing.expectEqualStrings(
         "[null,null]"
-    , try mcp_protocol.stringifyCompact(allocator, .{ .array = &not_numbers }));
+    , not_numbers_json);
 
     // A value JSON has no form for at all (a date) is null.
     var a_date: [1]BsonValue = .{.{ .date = 0 }};
+    const a_date_json = try mcp_protocol.stringifyCompact(allocator, .{ .array = &a_date });
+    defer allocator.free(a_date_json);
     try std.testing.expectEqualStrings(
         "[null]"
-    , try mcp_protocol.stringifyCompact(allocator, .{ .array = &a_date }));
+    , a_date_json);
 
     // An undefined field of an object is left out entirely, as JSON.stringify leaves it out.
     var document: BsonDocument = .empty;
+    defer document.deinitFields(allocator);
     try document.put(allocator, "kept", .{ .string = "yes" });
     try document.put(allocator, "gone", .undefined);
     try document.put(allocator, "alsoGone", .undefined);
     const kept_only =
         \\{"kept":"yes"}
     ;
-    try std.testing.expectEqualStrings(kept_only, try mcp_protocol.stringifyCompact(allocator, .{ .document = document }));
+    const kept_only_json = try mcp_protocol.stringifyCompact(allocator, .{ .document = document });
+    defer allocator.free(kept_only_json);
+    try std.testing.expectEqualStrings(kept_only, kept_only_json);
 }
 
 test "requireDatabase answers with the no-database result when nothing is open" {
     const console_log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tool_context: mcp_types.IMcpToolContext = .{
         .uuidGenerator = undefined,
@@ -754,6 +839,10 @@ test "requireDatabase answers with the no-database result when nothing is open" 
     try std.testing.expect(tool_context.getDatabase() == null);
 
     const guard = try mcp_result.requireDatabase(allocator, &tool_context);
+    defer {
+        allocator.free(guard.result.content[0].text);
+        allocator.free(@constCast(guard.result.content));
+    }
     try std.testing.expect(guard == .result);
     try std.testing.expectEqual(@as(usize, 1), guard.result.content.len);
     try std.testing.expectEqualStrings("text", guard.result.content[0].type);
@@ -762,10 +851,31 @@ test "requireDatabase answers with the no-database result when nothing is open" 
     try std.testing.expect(guard.result.isError == null);
 }
 
+//
+// Frees the arrays and documents toJsValue allocated. Its strings are the caller's, so they are not freed.
+//
+fn freeJsValue(allocator: std.mem.Allocator, value: BsonValue) void {
+    switch (value) {
+        .document => |document| {
+            for (document.fields.items) |field| {
+                freeJsValue(allocator, field.value);
+            }
+            var fields = document;
+            fields.deinitFields(allocator);
+        },
+        .array => |elements| {
+            const mutable: []BsonValue = @constCast(elements);
+            for (mutable) |element| {
+                freeJsValue(allocator, element);
+            }
+            allocator.free(mutable);
+        },
+        else => {},
+    }
+}
+
 test "toJsValue converts the shapes a tool hands it, and leaves an absent optional out" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A struct becomes an object with its fields in order, an enum its name, a slice an array, and an optional that
     // is absent becomes undefined, which JSON.stringify leaves out.
@@ -792,23 +902,28 @@ test "toJsValue converts the shapes a tool hands it, and leaves an absent option
     const as_an_object =
         \\{"text":"hi","count":3,"ratio":0.5,"flag":false,"present":7,"kind":"display","items":["a","b"]}
     ;
-    try std.testing.expectEqualStrings(as_an_object, try mcp_protocol.stringifyCompact(allocator, try mcp_result.toJsValue(allocator, sample)));
+    const sample_value = try mcp_result.toJsValue(allocator, sample);
+    defer freeJsValue(allocator, sample_value);
+    const sample_json = try mcp_protocol.stringifyCompact(allocator, sample_value);
+    defer allocator.free(sample_json);
+    try std.testing.expectEqualStrings(as_an_object, sample_json);
 
     // A whole optional that is absent becomes undefined, which an array writes as null.
     const absent: ?u32 = null;
     var one_element: [1]BsonValue = .{try mcp_result.toJsValue(allocator, absent)};
+    const one_element_json = try mcp_protocol.stringifyCompact(allocator, .{ .array = &one_element });
+    defer allocator.free(one_element_json);
     try std.testing.expectEqualStrings(
         "[null]"
-    , try mcp_protocol.stringifyCompact(allocator, .{ .array = &one_element }));
+    , one_element_json);
 }
 
 test "intro, cancel and outro write the line clack writes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var output = std.Io.Writer.Allocating.init(allocator);
+    defer output.deinit();
     const options: prompts.CommonOptions = .{ .output = &output.writer };
 
     try prompts.intro(io, "Photosphere", options);
@@ -821,9 +936,7 @@ test "intro, cancel and outro write the line clack writes" {
 }
 
 test "limitOptions clamps a maxItems below five and hides nothing when everything fits" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     const Style = struct {
@@ -844,6 +957,7 @@ test "limitOptions clamps a maxItems below five and hides nothing when everythin
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, clamped);
     try std.testing.expectEqual(@as(usize, 5), clamped.len);
     try std.testing.expectEqualStrings(">0", clamped[0]);
     try std.testing.expectEqualStrings("...", clamped[4]);
@@ -858,6 +972,7 @@ test "limitOptions clamps a maxItems below five and hides nothing when everythin
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, all);
     try std.testing.expectEqual(@as(usize, 3), all.len);
     try std.testing.expectEqualStrings(" a", all[0]);
     try std.testing.expectEqualStrings(">c", all[2]);
@@ -871,6 +986,7 @@ test "limitOptions clamps a maxItems below five and hides nothing when everythin
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, at_the_bottom);
     try std.testing.expectEqual(@as(usize, 6), at_the_bottom.len);
     try std.testing.expectEqualStrings("...", at_the_bottom[0]);
     try std.testing.expectEqualStrings(" 5", at_the_bottom[1]);
@@ -885,13 +1001,12 @@ test "limitOptions clamps a maxItems below five and hides nothing when everythin
         .style = Style.style,
         .styleContext = &context,
     });
+    defer prompts.limit_options.deinitLimitOptions(allocator, no_room);
     try std.testing.expectEqual(@as(usize, 0), no_room.len);
 }
 
 test "symbol gives each prompt state its own colour and symbol" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     cli.picocolors.setColorSupportOverride(true);
     defer cli.picocolors.setColorSupportOverride(null);
 
@@ -902,11 +1017,35 @@ test "symbol gives each prompt state its own colour and symbol" {
     const stepError = common.unicodeOr("\u{25B2}", "x");
     const stepSubmit = common.unicodeOr("\u{25C7}", "o");
 
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "\x1b[36m{s}\x1b[39m", .{stepActive}), try common.symbol(allocator, .initial));
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "\x1b[36m{s}\x1b[39m", .{stepActive}), try common.symbol(allocator, .active));
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "\x1b[31m{s}\x1b[39m", .{stepCancel}), try common.symbol(allocator, .cancel));
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "\x1b[33m{s}\x1b[39m", .{stepError}), try common.symbol(allocator, .@"error"));
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(allocator, "\x1b[32m{s}\x1b[39m", .{stepSubmit}), try common.symbol(allocator, .submit));
+    const initial_expected = try std.fmt.allocPrint(allocator, "\x1b[36m{s}\x1b[39m", .{stepActive});
+    defer allocator.free(initial_expected);
+    const initial_actual = try common.symbol(allocator, .initial);
+    defer allocator.free(initial_actual);
+    try std.testing.expectEqualStrings(initial_expected, initial_actual);
+
+    const active_expected = try std.fmt.allocPrint(allocator, "\x1b[36m{s}\x1b[39m", .{stepActive});
+    defer allocator.free(active_expected);
+    const active_actual = try common.symbol(allocator, .active);
+    defer allocator.free(active_actual);
+    try std.testing.expectEqualStrings(active_expected, active_actual);
+
+    const cancel_expected = try std.fmt.allocPrint(allocator, "\x1b[31m{s}\x1b[39m", .{stepCancel});
+    defer allocator.free(cancel_expected);
+    const cancel_actual = try common.symbol(allocator, .cancel);
+    defer allocator.free(cancel_actual);
+    try std.testing.expectEqualStrings(cancel_expected, cancel_actual);
+
+    const error_expected = try std.fmt.allocPrint(allocator, "\x1b[33m{s}\x1b[39m", .{stepError});
+    defer allocator.free(error_expected);
+    const error_actual = try common.symbol(allocator, .@"error");
+    defer allocator.free(error_actual);
+    try std.testing.expectEqualStrings(error_expected, error_actual);
+
+    const submit_expected = try std.fmt.allocPrint(allocator, "\x1b[32m{s}\x1b[39m", .{stepSubmit});
+    defer allocator.free(submit_expected);
+    const submit_actual = try common.symbol(allocator, .submit);
+    defer allocator.free(submit_actual);
+    try std.testing.expectEqualStrings(submit_expected, submit_actual);
 }
 
 test "getColumns is 80 when stdout is not a terminal, and stdoutColumns is then null" {
@@ -918,9 +1057,8 @@ test "getColumns is 80 when stdout is not a terminal, and stdoutColumns is then 
 }
 
 test "isCI is true only for CI=true" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var environ_map = std.process.Environ.Map.init(arena.allocator());
+    var environ_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer environ_map.deinit();
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
@@ -948,12 +1086,16 @@ test "parseWatchInterval refuses an interval that is empty, infinite or not a nu
 //
 fn useNewsFeed(allocator: std.mem.Allocator, environ_map: *std.process.Environ.Map, root: []const u8, feed: []const u8) !void {
     const config_dir = try std.fs.path.join(allocator, &.{ root, "config" });
+    defer allocator.free(config_dir);
     try std.Io.Dir.cwd().createDirPath(io, config_dir);
     try environ_map.put("PHOTOSPHERE_CONFIG_DIR", config_dir);
     try environ_map.put("PHOTOSPHERE_STATE_DIR", config_dir);
     const feed_path = try std.fs.path.join(allocator, &.{ root, "news.yaml" });
+    defer allocator.free(feed_path);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = feed_path, .data = feed });
-    try environ_map.put("PHOTOSPHERE_NEWS_URL", try helpers.fileUrl(allocator, feed_path));
+    const feed_url = try helpers.fileUrl(allocator, feed_path);
+    defer allocator.free(feed_url);
+    try environ_map.put("PHOTOSPHERE_NEWS_URL", feed_url);
 }
 
 //
@@ -972,46 +1114,55 @@ const three_plain_items =
 
 test "checkForNews returns the oldest unseen item, marks it shown, then the next one" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "check-for-news-order");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
 
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try useNewsFeed(allocator, &environ_map, root, three_plain_items);
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     // The oldest unseen item first, one per call, and nothing once they have all been shown.
-    try std.testing.expectEqualStrings("one", (cli.check_for_news.checkForNews(allocator, io, log).?).id);
-    try std.testing.expectEqualStrings("two", (cli.check_for_news.checkForNews(allocator, io, log).?).id);
-    try std.testing.expectEqualStrings("three", (cli.check_for_news.checkForNews(allocator, io, log).?).id);
+    const first = cli.check_for_news.checkForNews(allocator, io, log).?;
+    defer cli.check_for_news.deinitNewsItem(allocator, first);
+    try std.testing.expectEqualStrings("one", first.id);
+    const second = cli.check_for_news.checkForNews(allocator, io, log).?;
+    defer cli.check_for_news.deinitNewsItem(allocator, second);
+    try std.testing.expectEqualStrings("two", second.id);
+    const third = cli.check_for_news.checkForNews(allocator, io, log).?;
+    defer cli.check_for_news.deinitNewsItem(allocator, third);
+    try std.testing.expectEqualStrings("three", third.id);
     try std.testing.expect(cli.check_for_news.checkForNews(allocator, io, log) == null);
 }
 
 test "getAllNews marks only the items already shown, and is empty when the feed cannot be read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "all-news-seen");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(io, root) catch {};
 
     var environ_map = std.process.Environ.Map.init(allocator);
+    defer environ_map.deinit();
     try useNewsFeed(allocator, &environ_map, root, three_plain_items);
     node_utils.process_env.setEnvironMap(&environ_map);
     defer node_utils.process_env.setEnvironMap(null);
 
     // Nothing shown yet.
     const all = cli.check_for_news.getAllNews(allocator, io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, all);
     try std.testing.expectEqual(@as(usize, 3), all.len);
     try std.testing.expect(!all[0].seen);
     try std.testing.expect(!all[1].seen);
 
     // After one item has been shown, only that one is marked.
-    _ = cli.check_for_news.checkForNews(allocator, io, log);
+    const shown = cli.check_for_news.checkForNews(allocator, io, log).?;
+    defer cli.check_for_news.deinitNewsItem(allocator, shown);
     const partly = cli.check_for_news.getAllNews(allocator, io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, partly);
     try std.testing.expectEqual(@as(usize, 3), partly.len);
     try std.testing.expect(partly[0].seen);
     try std.testing.expect(!partly[1].seen);
@@ -1020,18 +1171,23 @@ test "getAllNews marks only the items already shown, and is empty when the feed 
     // markNewsAsShown with no ids records nothing, so the marks do not change.
     cli.check_for_news.markNewsAsShown(allocator, io, &.{});
     const unchanged = cli.check_for_news.getAllNews(allocator, io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, unchanged);
     try std.testing.expect(unchanged[0].seen);
     try std.testing.expect(!unchanged[1].seen);
 
     // A feed that cannot be read gives an empty feed and no item, rather than an error.
-    try environ_map.put("PHOTOSPHERE_NEWS_URL", try helpers.fileUrl(allocator, try std.fs.path.join(allocator, &.{ root, "no-such-feed.yaml" })));
-    try std.testing.expectEqual(@as(usize, 0), (cli.check_for_news.getAllNews(allocator, io, log)).len);
+    const missing_feed_path = try std.fs.path.join(allocator, &.{ root, "no-such-feed.yaml" });
+    defer allocator.free(missing_feed_path);
+    const missing_feed_url = try helpers.fileUrl(allocator, missing_feed_path);
+    defer allocator.free(missing_feed_url);
+    try environ_map.put("PHOTOSPHERE_NEWS_URL", missing_feed_url);
+    const empty = cli.check_for_news.getAllNews(allocator, io, log);
+    defer cli.check_for_news.deinitAllNews(allocator, empty);
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
     try std.testing.expect(cli.check_for_news.checkForNews(allocator, io, log) == null);
 }
 
 test "process_argv hands back the user arguments, and nothing when only the executable is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const previous = cli.process_argv.getArgv();
     defer cli.process_argv.setArgv(previous);
 

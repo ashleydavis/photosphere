@@ -2,43 +2,47 @@ const std = @import("std");
 const utils = @import("utils-zig");
 
 test "formatFileSize formats zero bytes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("0 B", try utils.format.formatFileSize(arena.allocator(), 0));
+    const allocator = std.testing.allocator;
+    const text = try utils.format.formatFileSize(allocator, 0);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings("0 B", text);
 }
 
 test "formatFileSize formats bytes, kilobytes and megabytes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("1 B", try utils.format.formatFileSize(allocator, 1));
-    try std.testing.expectEqualStrings("1023 B", try utils.format.formatFileSize(allocator, 1023));
-    try std.testing.expectEqualStrings("1 KB", try utils.format.formatFileSize(allocator, 1024));
-    try std.testing.expectEqualStrings("1.5 KB", try utils.format.formatFileSize(allocator, 1536));
-    try std.testing.expectEqualStrings("1.21 KB", try utils.format.formatFileSize(allocator, 1234));
-    try std.testing.expectEqualStrings("1 MB", try utils.format.formatFileSize(allocator, 1024 * 1024));
-    try std.testing.expectEqualStrings("2.5 GB", try utils.format.formatFileSize(allocator, 1024 * 1024 * 1024 * 5 / 2));
+    const allocator = std.testing.allocator;
+    try expectFileSize(allocator, 1, "1 B");
+    try expectFileSize(allocator, 1023, "1023 B");
+    try expectFileSize(allocator, 1024, "1 KB");
+    try expectFileSize(allocator, 1536, "1.5 KB");
+    try expectFileSize(allocator, 1234, "1.21 KB");
+    try expectFileSize(allocator, 1024 * 1024, "1 MB");
+    try expectFileSize(allocator, 1024 * 1024 * 1024 * 5 / 2, "2.5 GB");
+}
+
+//
+// Formats a size and checks the text it gives.
+//
+fn expectFileSize(allocator: std.mem.Allocator, bytes: u64, expected: []const u8) !void {
+    const text = try utils.format.formatFileSize(allocator, bytes);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
 }
 
 //
 // The sizes list stops at TB, so a petabyte or more reads `sizes[5]`, which is undefined.
 //
 test "formatFileSize names the unit undefined from a petabyte up" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("1 undefined", try utils.format.formatFileSize(allocator, 1024 * 1024 * 1024 * 1024 * 1024));
-    try std.testing.expectEqualStrings("3 undefined", try utils.format.formatFileSize(allocator, 3 * 1024 * 1024 * 1024 * 1024 * 1024));
+    const allocator = std.testing.allocator;
+    try expectFileSize(allocator, 1024 * 1024 * 1024 * 1024 * 1024, "1 undefined");
+    try expectFileSize(allocator, 3 * 1024 * 1024 * 1024 * 1024 * 1024, "3 undefined");
 }
 
 test "formatFileSize keeps the unit of the size it divided, when rounding reaches the next one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // A byte short of a terabyte divides to 1023.999..., which rounds to 1024, so the answer reads
     // "1024 GB" rather than the "1 TB" it is one byte short of.
-    try std.testing.expectEqualStrings("1024 GB", try utils.format.formatFileSize(allocator, 1024 * 1024 * 1024 * 1024 - 1));
+    try expectFileSize(allocator, 1024 * 1024 * 1024 * 1024 - 1, "1024 GB");
 }
 
 test "numberToString writes integers as decimal text" {
@@ -75,11 +79,17 @@ test "padStart pads on the left and leaves text that is already wide enough" {
 }
 
 test "toFixed2 writes two decimals like JavaScript's toFixed(2)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expectEqualStrings("1.50", try utils.format.toFixed2(allocator, 1.5));
-    try std.testing.expectEqualStrings("0.00", try utils.format.toFixed2(allocator, 0));
-    try std.testing.expectEqualStrings("-2.35", try utils.format.toFixed2(allocator, -2.345));
-    try std.testing.expectEqualStrings("12.00", try utils.format.toFixed2(allocator, 11.999));
+    const allocator = std.testing.allocator;
+    const onePointFive = try utils.format.toFixed2(allocator, 1.5);
+    defer allocator.free(onePointFive);
+    try std.testing.expectEqualStrings("1.50", onePointFive);
+    const zero = try utils.format.toFixed2(allocator, 0);
+    defer allocator.free(zero);
+    try std.testing.expectEqualStrings("0.00", zero);
+    const negative = try utils.format.toFixed2(allocator, -2.345);
+    defer allocator.free(negative);
+    try std.testing.expectEqualStrings("-2.35", negative);
+    const twelve = try utils.format.toFixed2(allocator, 11.999);
+    defer allocator.free(twelve);
+    try std.testing.expectEqualStrings("12.00", twelve);
 }

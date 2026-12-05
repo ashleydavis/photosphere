@@ -46,6 +46,16 @@ const RecordingQueueBackend = struct {
     addedTasks: std.ArrayList(IRecordedTask) = .empty,
 
     //
+    // Frees the tasks recorded and the copies of their input data.
+    //
+    fn deinit(self: *RecordingQueueBackend) void {
+        for (self.addedTasks.items) |task| {
+            self.allocator.free(task.dataJson);
+        }
+        self.addedTasks.deinit(self.allocator);
+    }
+
+    //
     // Gets the IQueueBackend interface of this backend.
     //
     fn queueBackend(self: *RecordingQueueBackend) IQueueBackend {
@@ -178,12 +188,11 @@ const RecordingQueueBackend = struct {
 
 test "loadAssets queues the load as interactive, because the user is waiting on an empty gallery" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var backend: RecordingQueueBackend = .{
         .allocator = allocator,
     };
+    defer backend.deinit();
     setQueueBackend(backend.queueBackend());
     defer setQueueBackend(null);
     var uuidGenerator: utils.test_uuid_generator.TestUuidGenerator = .{};
@@ -198,12 +207,11 @@ test "loadAssets queues the load as interactive, because the user is waiting on 
 
 test "loadAssets queues a load-assets task naming the database" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var backend: RecordingQueueBackend = .{
         .allocator = allocator,
     };
+    defer backend.deinit();
     setQueueBackend(backend.queueBackend());
     defer setQueueBackend(null);
     var uuidGenerator: utils.test_uuid_generator.TestUuidGenerator = .{};
@@ -225,12 +233,11 @@ test "loadAssets queues a load-assets task naming the database" {
 // replaced and the load that replaced it both reported 0 assets and the gallery stayed empty (smoke test 26).
 test "loadAssets cancels by the id of the one load, which is the source its caller's queue is tagged with" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var backend: RecordingQueueBackend = .{
         .allocator = allocator,
     };
+    defer backend.deinit();
     setQueueBackend(backend.queueBackend());
     defer setQueueBackend(null);
     var uuidGenerator: utils.test_uuid_generator.TestUuidGenerator = .{};
@@ -239,19 +246,20 @@ test "loadAssets cancels by the id of the one load, which is the source its call
 
     try loadAssets(allocator, io, log, queue, "/photos/db", "load-1");
 
-    const data = try std.json.parseFromSliceLeaky(std.json.Value, allocator, backend.addedTasks.items[0].dataJson, .{});
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, backend.addedTasks.items[0].dataJson, .{});
+    defer parsed.deinit();
+    const data = parsed.value;
     try std.testing.expectEqualStrings("load-1", data.object.get("job").?.object.get("cancelSource").?.string);
     try std.testing.expectEqualStrings(queue.source, data.object.get("job").?.object.get("cancelSource").?.string);
 }
 
 test "loadAssets cancels a second load of the same database under its own id" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var backend: RecordingQueueBackend = .{
         .allocator = allocator,
     };
+    defer backend.deinit();
     setQueueBackend(backend.queueBackend());
     defer setQueueBackend(null);
     var uuidGenerator: utils.test_uuid_generator.TestUuidGenerator = .{};
@@ -264,8 +272,12 @@ test "loadAssets cancels a second load of the same database under its own id" {
     try loadAssets(allocator, io, log, secondQueue, "/photos/db", "load-2");
 
     try std.testing.expectEqual(@as(usize, 2), backend.addedTasks.items.len);
-    const firstData = try std.json.parseFromSliceLeaky(std.json.Value, allocator, backend.addedTasks.items[0].dataJson, .{});
-    const secondData = try std.json.parseFromSliceLeaky(std.json.Value, allocator, backend.addedTasks.items[1].dataJson, .{});
+    var firstParsed = try std.json.parseFromSlice(std.json.Value, allocator, backend.addedTasks.items[0].dataJson, .{});
+    defer firstParsed.deinit();
+    const firstData = firstParsed.value;
+    var secondParsed = try std.json.parseFromSlice(std.json.Value, allocator, backend.addedTasks.items[1].dataJson, .{});
+    defer secondParsed.deinit();
+    const secondData = secondParsed.value;
     try std.testing.expectEqualStrings("load-1", firstData.object.get("job").?.object.get("cancelSource").?.string);
     try std.testing.expectEqualStrings("load-2", secondData.object.get("job").?.object.get("cancelSource").?.string);
 }

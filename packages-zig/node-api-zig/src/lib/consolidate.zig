@@ -27,6 +27,7 @@ const acquireWriteLock = api.write_lock.acquireWriteLock;
 const releaseWriteLock = api.write_lock.releaseWriteLock;
 const updateDatabaseConfig = api.database_config.updateDatabaseConfig;
 const replicate = @import("replicate.zig").replicate;
+const deinitReplicationResult = @import("replicate.zig").deinitReplicationResult;
 const releaseWriteLockAfter = sync.releaseWriteLockAfter;
 
 //
@@ -70,6 +71,7 @@ fn originalHashes(allocator: std.mem.Allocator, merkleTree: ?*const IMerkleTree)
     };
 
     var leaves = iterateLeaves(SortNode, allocator, hashedTree.sort);
+    defer leaves.deinit();
     while (try leaves.next()) |leaf| {
         if (leaf.name == null or leaf.name.?.len == 0 or leaf.contentHash == null) {
             continue;
@@ -77,7 +79,13 @@ fn originalHashes(allocator: std.mem.Allocator, merkleTree: ?*const IMerkleTree)
         if (!std.mem.startsWith(u8, leaf.name.?, "asset/")) {
             continue;
         }
-        try hashes.put(try std.ascii.allocLowerString(allocator, try hexOf(allocator, leaf.contentHash.?)), {});
+        // The map owns the key it is given, and this stores a freshly allocated lower-case string, so the hex text
+        // made to build it is freed here and the keys are freed by the caller that deinits the map.
+        const hex = try hexOf(allocator, leaf.contentHash.?);
+        defer allocator.free(hex);
+        const lower = try std.ascii.allocLowerString(allocator, hex);
+        errdefer allocator.free(lower);
+        try hashes.put(lower, {});
     }
 
     return hashes;
@@ -98,19 +106,31 @@ pub fn planConsolidation(
     localTree: ?*const IMerkleTree,
     remoteTree: ?*const IMerkleTree,
 ) !IConsolidationPlan {
-    const remoteHashes = try originalHashes(allocator, remoteTree);
+    var remoteHashes = try originalHashes(allocator, remoteTree);
+    // The map and every key it holds are this function's own; nothing it returns borrows them.
+    defer {
+        var keyIterator = remoteHashes.keyIterator();
+        while (keyIterator.next()) |key| {
+            allocator.free(key.*);
+        }
+        remoteHashes.deinit();
+    }
 
     var absentAssetIds: std.ArrayList([]const u8) = .empty;
     var presentAssetIds: std.ArrayList([]const u8) = .empty;
+    errdefer absentAssetIds.deinit(allocator);
+    errdefer presentAssetIds.deinit(allocator);
 
     const local = localTree orelse {
+        // The caller frees what it is handed, so both lists are exact-size slices.
         return .{
-            .absentAssetIds = absentAssetIds.items,
-            .presentAssetIds = presentAssetIds.items,
+            .absentAssetIds = try absentAssetIds.toOwnedSlice(allocator),
+            .presentAssetIds = try presentAssetIds.toOwnedSlice(allocator),
         };
     };
 
     var leaves = iterateLeaves(SortNode, allocator, local.sort);
+    defer leaves.deinit();
     while (try leaves.next()) |leaf| {
         if (leaf.name == null or leaf.name.?.len == 0 or leaf.contentHash == null) {
             continue;
@@ -120,7 +140,11 @@ pub fn planConsolidation(
         }
 
         const assetId = leaf.name.?["asset/".len..];
-        if (remoteHashes.contains(try std.ascii.allocLowerString(allocator, try hexOf(allocator, leaf.contentHash.?)))) {
+        const hex = try hexOf(allocator, leaf.contentHash.?);
+        defer allocator.free(hex);
+        const lower = try std.ascii.allocLowerString(allocator, hex);
+        defer allocator.free(lower);
+        if (remoteHashes.contains(lower)) {
             try presentAssetIds.append(allocator, assetId);
         }
         else {
@@ -128,9 +152,13 @@ pub fn planConsolidation(
         }
     }
 
+    // The caller frees both lists, so they are exact-size slices. The first is freed here if the second cannot be made.
+    const absent = try absentAssetIds.toOwnedSlice(allocator);
+    errdefer allocator.free(absent);
+    const present = try presentAssetIds.toOwnedSlice(allocator);
     return .{
-        .absentAssetIds = absentAssetIds.items,
-        .presentAssetIds = presentAssetIds.items,
+        .absentAssetIds = absent,
+        .presentAssetIds = present,
     };
 }
 
@@ -145,7 +173,8 @@ pub const IConsolidationResult = struct {
     // remote's copy.
     alreadyPresentCount: u64,
 
-    // The database id the local database now shares with the remote.
+    // The database id the local database now shares with the remote. Allocated with the caller's allocator, so the
+    // caller owns it and frees it.
     databaseId: []const u8,
 };
 
@@ -178,22 +207,20 @@ fn copyAssetFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileName: 
     }
 
     var infoOperation: retry_operations.InfoOperation("() => sourceStorage.info(fileName)") = .{
-        .allocator = allocator,
         .storage = sourceStorage,
         .fileName = fileName,
     };
-    const info = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
+    const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return false;
     };
 
     var copyOperation: retry_operations.CopyStreamOperation("async () => {\n    const readStream = await sourceStorage.readStream(fileName);\n    await destStorage.writeStream(fileName, info.contentType, readStream);\n  }") = .{
-        .allocator = allocator,
         .sourceStorage = sourceStorage,
         .destStorage = destStorage,
         .fileName = fileName,
         .contentType = info.contentType,
     };
-    try retry(io, log, &copyOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &copyOperation, 3, 1_000, 2, 30_000, null);
 
     return true;
 }
@@ -220,35 +247,38 @@ pub fn consolidateDatabases(
     onProgress: ?IConsolidationProgressCallback,
 ) !IConsolidationResult {
     var loadLocalOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(localStorage)") = .{
-        .allocator = allocator,
         .storage = localStorage,
     };
-    const localTree = try retry(io, log, &loadLocalOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var localTree = try retry(allocator, io, log, &loadLocalOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load the merkle tree of the local database at {s}.", .{localPath});
     };
+    defer localTree.deinit(allocator);
 
     var loadRemoteOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(remoteStorage)") = .{
-        .allocator = allocator,
         .storage = remoteStorage,
     };
-    var remoteTree = try retry(io, log, &loadRemoteOperation, 3, 1_000, 2, 30_000, null) orelse {
+    var remoteTree = try retry(allocator, io, log, &loadRemoteOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load the merkle tree of the remote database at {s}.", .{remotePath});
     };
+    defer remoteTree.deinit(allocator);
 
     if (std.mem.eql(u8, localTree.id, remoteTree.id)) {
         // Already related, so there is nothing to consolidate: ordinary sync covers this case.
         return .{
             .pushedCount = 0,
             .alreadyPresentCount = 0,
-            .databaseId = remoteTree.id,
+            .databaseId = try allocator.dupe(u8, remoteTree.id),
         };
     }
 
     const plan = try planConsolidation(allocator, &localTree, &remoteTree);
+    // The plan's lists are this function's own; the names in them borrow the trees, which outlive this use.
+    defer {
+        allocator.free(plan.absentAssetIds);
+        allocator.free(plan.presentAssetIds);
+    }
 
     // --- Push what the remote does not have. ---
-
-    try localBsonDatabase.flush();
 
     if (!try acquireWriteLock(allocator, io, log, remoteRawStorage, sessionId, 3)) {
         return errors.throwError("Failed to acquire the write lock on the remote database at {s}.", .{remotePath});
@@ -270,7 +300,7 @@ pub fn consolidateDatabases(
     return .{
         .pushedCount = pushedCount,
         .alreadyPresentCount = plan.presentAssetIds.len,
-        .databaseId = remoteTree.id,
+        .databaseId = try allocator.dupe(u8, remoteTree.id),
     };
 }
 
@@ -301,22 +331,28 @@ fn pushAbsentAssets(
             // The tree names a file the metadata knows nothing about. Pushing the bytes with no
             // record would put an asset in the remote that nothing can show, so it is reported
             // and skipped rather than half-pushed.
-            log.err(try std.fmt.allocPrint(allocator, "Consolidation skipped asset {s}: the local database has the file but no metadata record for it.", .{assetId}));
+            const skippedMessage = try std.fmt.allocPrint(allocator, "Consolidation skipped asset {s}: the local database has the file but no metadata record for it.", .{assetId});
+            defer allocator.free(skippedMessage);
+            log.err(skippedMessage);
             continue;
         };
+        // The record's field list is this call's; its keys and values borrow the collection's cached record, which insertOne
+        // copies the values out of, so only the list is freed.
+        defer assetRecord.deinitFields(allocator);
 
         for (ASSET_FILE_PREFIXES) |prefix| {
             const fileName = try std.mem.concat(allocator, u8, &.{ prefix, assetId });
+            // The leaf `addItem` creates below takes ownership of the name and frees it when the tree is deinited.
             if (!try copyAssetFile(allocator, io, log, fileName, localStorage, remoteStorage)) {
+                allocator.free(fileName);
                 continue;
             }
 
             var infoOperation: retry_operations.InfoOperation("() => remoteStorage.info(fileName)") = .{
-                .allocator = allocator,
                 .storage = remoteStorage,
                 .fileName = fileName,
             };
-            const info = try retry(io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
+            const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
             const localItem = if (localTree.sort != null) try findLeaf(allocator, localTree, fileName) else null;
             if (info == null or localItem == null or localItem.?.contentHash == null) {
                 return errors.throwError("Consolidation copied {s} to the remote but could not record it in the remote's merkle tree.", .{fileName});
@@ -327,6 +363,7 @@ fn pushAbsentAssets(
                 .hash = localItem.?.contentHash.?,
                 .length = localItem.?.size,
                 .lastModified = localItem.?.lastModified orelse std.Io.Clock.real.now(io).toMilliseconds(),
+                .ownsName = true,
             });
         }
 
@@ -344,11 +381,10 @@ fn pushAbsentAssets(
     remoteTree.databaseMetadata = databaseMetadata;
 
     var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(remoteTree, remoteStorage)") = .{
-        .allocator = allocator,
         .merkleTree = remoteTree,
         .storage = remoteStorage,
     };
-    try retry(io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+    try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     try remoteBsonDatabase.commit(io, log);
     try tree.stampDatabaseModified(allocator, io, log, remoteStorage, remoteRawStorage);
 }
@@ -375,13 +411,13 @@ fn joinAsPartialReplica(
     for (plan.presentAssetIds) |assetId| {
         for (ASSET_FILE_PREFIXES) |prefix| {
             const fileName = try std.mem.concat(allocator, u8, &.{ prefix, assetId });
+            defer allocator.free(fileName);
             if (try localStorage.fileExists(allocator, io, fileName)) {
                 var deleteOperation: retry_operations.DeleteFileOperation("() => localStorage.deleteFile(fileName)") = .{
-                    .allocator = allocator,
                     .storage = localStorage,
                     .filePath = fileName,
                 };
-                try retry(io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
+                try retry(allocator, io, log, &deleteOperation, 3, 1_000, 2, 30_000, null);
             }
         }
     }
@@ -397,7 +433,7 @@ fn joinAsPartialReplica(
     // its merkle trees and its record set in one step, and marks the local database partial so
     // the originals it does not hold are fetched from the origin when they are wanted. `force`
     // is needed precisely because the two ids differ: making them the same is the point.
-    _ = try replicate(
+    const result = try replicate(
         allocator,
         io,
         log,
@@ -414,6 +450,8 @@ fn joinAsPartialReplica(
         },
         null,
     );
+    // The result owns its name lists and every name in them; nothing here reads them.
+    deinitReplicationResult(allocator, &result);
 
     try updateDatabaseConfig(allocator, io, log, localRawStorage, .{
         .origin = remotePath,
@@ -425,6 +463,8 @@ fn joinAsPartialReplica(
 //
 fn findLeaf(allocator: std.mem.Allocator, merkleTree: *const IMerkleTree, fileName: []const u8) !?*SortNode {
     var leaves = iterateLeaves(SortNode, allocator, merkleTree.sort);
+    // The iterator allocates the stack of leaves still to visit, whether or not the leaf is found.
+    defer leaves.deinit();
     while (try leaves.next()) |leaf| {
         if (leaf.name != null and std.mem.eql(u8, leaf.name.?, fileName)) {
             return leaf;

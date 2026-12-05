@@ -33,12 +33,15 @@ fn collectLeaves(allocator: std.mem.Allocator, leaves: *std.ArrayList([]const u8
 // Builds the merkle tree of a sort tree built from the names and returns its leaf hashes in order.
 //
 fn merkleLeafHashes(allocator: std.mem.Allocator, fileNames: []const []const u8) ![]const []const u8 {
-    const tree = try buildTree(allocator, fileNames);
+    var tree = try buildTree(allocator, fileNames);
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expect(merkleTree != null);
     var leaves: std.ArrayList([]const u8) = .empty;
+    errdefer leaves.deinit(allocator);
     try collectLeaves(allocator, &leaves, merkleTree);
-    return leaves.items;
+    return leaves.toOwnedSlice(allocator);
 }
 
 //
@@ -46,23 +49,29 @@ fn merkleLeafHashes(allocator: std.mem.Allocator, fileNames: []const []const u8)
 //
 fn iterateLeafNames(comptime NodeT: type, allocator: std.mem.Allocator, root: ?*NodeT) ![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
+    errdefer names.deinit(allocator);
     var leaves = merkle_tree.iterateLeaves(NodeT, allocator, root);
+    defer leaves.deinit();
     while (try leaves.next()) |leafNode| {
         if (leafNode.name) |name| {
             try names.append(allocator, name);
         }
     }
-    return names.items;
+    return names.toOwnedSlice(allocator);
 }
 
 //
 // Checks the merkle tree of the names has leaf names in the same order as the sort tree.
 //
 fn expectSameLeafOrder(allocator: std.mem.Allocator, fileNames: []const []const u8) !void {
-    const tree = try buildTree(allocator, fileNames);
+    var tree = try buildTree(allocator, fileNames);
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     const sortLeafNames = try iterateLeafNames(SortNode, allocator, tree.sort);
+    defer allocator.free(sortLeafNames);
     const merkleLeafNames = try iterateLeafNames(MerkleNode, allocator, merkleTree);
+    defer allocator.free(merkleLeafNames);
     try std.testing.expectEqual(sortLeafNames.len, merkleLeafNames.len);
     for (sortLeafNames, merkleLeafNames) |sortName, merkleName| {
         try std.testing.expectEqualStrings(sortName, merkleName);
@@ -89,51 +98,61 @@ fn paddedFileNames(allocator: std.mem.Allocator, count: usize, width: usize) ![]
     const names = try allocator.alloc([]const u8, count);
     for (names, 0..) |*name, index| {
         const digits = try std.fmt.allocPrint(allocator, "{d}", .{index});
+        defer allocator.free(digits);
         const padding = try allocator.alloc(u8, width -| digits.len);
+        defer allocator.free(padding);
         @memset(padding, '0');
         name.* = try std.mem.concat(allocator, u8, &.{ "file_", padding, digits });
     }
     return names;
 }
 
+//
+// Frees the names paddedFileNames allocated.
+//
+fn freePaddedFileNames(allocator: std.mem.Allocator, names: []const []const u8) void {
+    for (names) |name| {
+        allocator.free(name);
+    }
+    allocator.free(names);
+}
+
 test "returns undefined for undefined sort tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const result = try merkle_tree.buildMerkleTree(arena.allocator(), null);
+    const result = try merkle_tree.buildMerkleTree(std.testing.allocator, null);
     try std.testing.expect(result == null);
 }
 
 test "builds merkle tree from single leaf node" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const sortTree = try leaf(allocator, "A", 100);
+    defer merkle_verify.freeSortTree(allocator, sortTree);
     const merkleTree = (try merkle_tree.buildMerkleTree(allocator, sortTree)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqualStrings("A", merkleTree.hash);
     try std.testing.expect(merkleTree.left == null);
     try std.testing.expect(merkleTree.right == null);
 }
 
 test "builds merkle tree from two leaf nodes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const sortTree = try node(allocator, try leaf(allocator, "A", 100), try leaf(allocator, "B", 100));
+    defer merkle_verify.freeSortTree(allocator, sortTree);
     const merkleTree = (try merkle_tree.buildMerkleTree(allocator, sortTree)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqualStrings("A", merkleTree.left.?.hash);
     try std.testing.expectEqualStrings("B", merkleTree.right.?.hash);
     try std.testing.expectEqualSlices(u8, &merkle_tree.combineHashes("A", "B"), merkleTree.hash);
 }
 
 test "builds perfectly balanced tree with 2 leaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const sortTree = try node(allocator, try leaf(allocator, "A", 100), try leaf(allocator, "B", 100));
+    defer merkle_verify.freeSortTree(allocator, sortTree);
     const merkleTree = (try merkle_tree.buildMerkleTree(allocator, sortTree)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqualStrings("A", merkleTree.left.?.hash);
     try std.testing.expectEqualStrings("B", merkleTree.right.?.hash);
 
@@ -142,12 +161,12 @@ test "builds perfectly balanced tree with 2 leaves" {
 }
 
 test "builds perfectly balanced tree with 4 leaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    defer tree.deinit(allocator);
     const merkleTree = (try merkle_tree.buildMerkleTree(allocator, tree.sort)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
 
     // Should have structure: ((A,B),(C,D))
     try std.testing.expectEqualStrings("A", merkleTree.left.?.left.?.hash);
@@ -157,12 +176,12 @@ test "builds perfectly balanced tree with 4 leaves" {
 }
 
 test "builds perfectly balanced tree with 8 leaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G", "H" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G", "H" });
+    defer tree.deinit(allocator);
     const merkleTree = (try merkle_tree.buildMerkleTree(allocator, tree.sort)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
 
     // Should have 3 levels: (((A,B),(C,D)),((E,F),(G,H)))
     try std.testing.expectEqualStrings("A", merkleTree.left.?.left.?.left.?.hash);
@@ -179,12 +198,11 @@ test "builds perfectly balanced tree with 8 leaves" {
 // Checks the merkle tree of the first `count` letters has exactly those leaves in order (no duplicated last node).
 //
 fn expectLettersWithoutDuplication(count: usize) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const letters = [_][]const u8{ "A", "B", "C", "D", "E", "F", "G", "H", "I" };
     const leaves = try merkleLeafHashes(allocator, letters[0..count]);
+    defer allocator.free(leaves);
     try std.testing.expectEqual(count, leaves.len);
     for (letters[0..count], leaves) |expected, actual| {
         try std.testing.expectEqualStrings(expected, actual);
@@ -237,51 +255,57 @@ fn verifyHashes(merkleNode: ?*const MerkleNode) bool {
 }
 
 test "all parent hashes are combinations of child hashes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F" });
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expect(verifyHashes(merkleTree));
 }
 
 test "root hash changes when any leaf changes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree1 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    var tree1 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    defer tree1.deinit(allocator);
     const merkle1 = (try merkle_tree.buildMerkleTree(allocator, tree1.sort)).?;
-    const tree2 = try buildTree(allocator, &.{ "A", "B", "X", "D" }); // Changed C to X
+    defer merkle_verify.freeMerkleTree(allocator, merkle1);
+    var tree2 = try buildTree(allocator, &.{ "A", "B", "X", "D" }); // Changed C to X
+    defer tree2.deinit(allocator);
     const merkle2 = (try merkle_tree.buildMerkleTree(allocator, tree2.sort)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkle2);
     try std.testing.expect(!std.mem.eql(u8, merkle1.hash, merkle2.hash));
 }
 
 test "root hash is same for same leaves regardless of sort tree structure" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree1 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    var tree1 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    defer tree1.deinit(allocator);
     const merkle1 = (try merkle_tree.buildMerkleTree(allocator, tree1.sort)).?;
-    const tree2 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    defer merkle_verify.freeMerkleTree(allocator, merkle1);
+    var tree2 = try buildTree(allocator, &.{ "A", "B", "C", "D" });
+    defer tree2.deinit(allocator);
     const merkle2 = (try merkle_tree.buildMerkleTree(allocator, tree2.sort)).?;
+    defer merkle_verify.freeMerkleTree(allocator, merkle2);
 
     // Root hash should be identical
     try std.testing.expectEqualSlices(u8, merkle1.hash, merkle2.hash);
 }
 
 test "preserves leaf order from sort tree traversal" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "E", "B", "A", "D", "C" }); // Unsorted input
+    var tree = try buildTree(allocator, &.{ "E", "B", "A", "D", "C" }); // Unsorted input
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
 
     const sortLeaves = try iterateLeafNames(SortNode, allocator, tree.sort);
+    defer allocator.free(sortLeaves);
     var merkleLeaves: std.ArrayList([]const u8) = .empty;
+    defer merkleLeaves.deinit(allocator);
     try collectLeaves(allocator, &merkleLeaves, merkleTree);
 
     // Leaves should appear in the same order
@@ -292,27 +316,19 @@ test "preserves leaf order from sort tree traversal" {
 }
 
 test "merkle tree leaf names appear in same order as sort tree when using iterateLeaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try expectSameLeafOrder(arena.allocator(), &.{ "E", "B", "A", "D", "C" });
+    try expectSameLeafOrder(std.testing.allocator, &.{ "E", "B", "A", "D", "C" });
 }
 
 test "merkle tree leaf order matches sort tree leaf order - FAILS: buildMerkleTree does not preserve order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try expectSameLeafOrder(arena.allocator(), &.{ "A", "B", "C" });
+    try expectSameLeafOrder(std.testing.allocator, &.{ "A", "B", "C" });
 }
 
 test "merkle tree leaf order matches sort tree for 5 leaves - FAILS: demonstrates ordering bug" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try expectSameLeafOrder(arena.allocator(), &.{ "E", "B", "A", "D", "C" });
+    try expectSameLeafOrder(std.testing.allocator, &.{ "E", "B", "A", "D", "C" });
 }
 
 test "merkle tree preserves leaf order for various tree sizes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const letters = [_][]const u8{ "A", "B", "C", "D", "E", "F", "G" };
     var count: usize = 1;
@@ -323,22 +339,26 @@ test "merkle tree preserves leaf order for various tree sizes" {
 }
 
 test "builds tree with 100 leaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, try paddedFileNames(allocator, 100, 3));
+    const names = try paddedFileNames(allocator, 100, 3);
+    defer freePaddedFileNames(allocator, names);
+    var tree = try buildTree(allocator, names);
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqual(@as(usize, 100), countLeaves(merkleTree));
 }
 
 test "builds tree with 1000 leaves" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, try paddedFileNames(allocator, 1000, 4));
+    const names = try paddedFileNames(allocator, 1000, 4);
+    defer freePaddedFileNames(allocator, names);
+    var tree = try buildTree(allocator, names);
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqual(@as(usize, 1000), countLeaves(merkleTree));
 }
 
@@ -356,13 +376,13 @@ fn getDepth(merkleNode: ?*const MerkleNode) usize {
 }
 
 test "merkle tree depth is logarithmic for powers of 2" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // 8 leaves should have depth 4 (log2(8) + 1)
-    const tree8 = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G", "H" });
+    var tree8 = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G", "H" });
+    defer tree8.deinit(allocator);
     const merkle8 = try merkle_tree.buildMerkleTree(allocator, tree8.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkle8);
     try std.testing.expectEqual(@as(usize, 4), getDepth(merkle8));
 
     // 16 leaves should have depth 5 (log2(16) + 1)
@@ -370,8 +390,15 @@ test "merkle tree depth is logarithmic for powers of 2" {
     for (&names16, 0..) |*name, index| {
         name.* = try std.fmt.allocPrint(allocator, "file_{d}", .{index});
     }
-    const tree16 = try buildTree(allocator, &names16);
+    defer {
+        for (names16) |name| {
+            allocator.free(name);
+        }
+    }
+    var tree16 = try buildTree(allocator, &names16);
+    defer tree16.deinit(allocator);
     const merkle16 = try merkle_tree.buildMerkleTree(allocator, tree16.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkle16);
     try std.testing.expectEqual(@as(usize, 5), getDepth(merkle16));
 }
 
@@ -390,12 +417,12 @@ fn verifyStructure(merkleNode: ?*const MerkleNode) bool {
 }
 
 test "every non-leaf node has at least one child" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G" });
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expect(verifyStructure(merkleTree));
 }
 
@@ -410,12 +437,12 @@ fn countNodes(merkleNode: ?*const MerkleNode) usize {
 }
 
 test "merkle tree has fewer nodes than sort tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expect(countNodes(merkleTree) <= tree.sort.?.nodeCount);
 }
 
@@ -436,66 +463,68 @@ fn compareNodes(node1: ?*const MerkleNode, node2: ?*const MerkleNode) bool {
 }
 
 test "building merkle tree twice produces identical results" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E" });
+    defer tree.deinit(allocator);
     const merkle1 = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkle1);
     const merkle2 = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkle2);
     try std.testing.expect(compareNodes(merkle1, merkle2));
 }
 
 test "merkle tree is deterministic for same input" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    var firstHash: ?[]const u8 = null;
+    var firstHash: [32]u8 = undefined;
+    var haveFirstHash = false;
     var iteration: usize = 0;
     while (iteration < 5) {
-        const tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G" });
+        var tree = try buildTree(allocator, &.{ "A", "B", "C", "D", "E", "F", "G" });
+        defer tree.deinit(allocator);
         const merkleTree = (try merkle_tree.buildMerkleTree(allocator, tree.sort)).?;
-        if (firstHash) |hash| {
-            try std.testing.expectEqualSlices(u8, hash, merkleTree.hash);
+        defer merkle_verify.freeMerkleTree(allocator, merkleTree);
+        if (haveFirstHash) {
+            try std.testing.expectEqualSlices(u8, &firstHash, merkleTree.hash);
         }
         else {
-            firstHash = merkleTree.hash;
+            @memcpy(&firstHash, merkleTree.hash[0..32]);
+            haveFirstHash = true;
         }
         iteration += 1;
     }
 }
 
 test "builds tree with UUID filenames" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{
+    var tree = try buildTree(allocator, &.{
         "asset/3e4f1677-dfc1-4efe-be57-6969e0b1c9b6",
         "asset/7b4f6865-26a5-4316-98ba-41e528594ec0",
         "asset/7c86cb29-c6ee-40dc-9d08-a8dc5c5a0dc7",
     });
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expectEqual(@as(usize, 3), countLeaves(merkleTree));
 }
 
 test "builds tree with paths containing slashes" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const tree = try buildTree(allocator, &.{ "a/b/c/file1.txt", "a/b/file2.txt", "a/file3.txt", "file4.txt" });
+    var tree = try buildTree(allocator, &.{ "a/b/c/file1.txt", "a/b/file2.txt", "a/file3.txt", "file4.txt" });
+    defer tree.deinit(allocator);
     const merkleTree = try merkle_tree.buildMerkleTree(allocator, tree.sort);
+    defer merkle_verify.freeMerkleTree(allocator, merkleTree);
     try std.testing.expect(merkleTree != null);
 }
 
 test "buildMerkleTree throws for a leaf without a content hash" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     const sortTree = try leaf(allocator, "A", 100);
+    defer merkle_verify.freeSortTree(allocator, sortTree);
     sortTree.contentHash = null;
     try std.testing.expectError(error.Thrown, merkle_tree.buildMerkleTree(allocator, sortTree));
     try std.testing.expectEqualStrings("Leaf node has no content hash", utils.errors.lastErrorMessage());

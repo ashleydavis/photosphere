@@ -11,13 +11,12 @@ const ReplicaState = background_work.ReplicaState;
 
 //
 // Pass services that play back what a test scripts: the outputs of each planning task and the result of each step. They record
-// everything the pass did, in order, and own an arena the pass allocates from.
+// everything the pass did, in order, and own an allocator the pass allocates from.
 //
 const ScriptedPassServices = struct {
     // Allocates the records.
     allocator: std.mem.Allocator,
     // What the pass allocates from, freed with the pass services.
-    arena: std.heap.ArenaAllocator,
     // The outputs each planning task gives, as JSON text, in the order they are asked for. A plan past the end is a test mistake.
     plans: []const []const u8,
     // How many plans have been given.
@@ -64,15 +63,14 @@ const ScriptedPassServices = struct {
         if (self.last_plan_request) |text| {
             self.allocator.free(text);
         }
-        self.arena.deinit();
     }
 
     // What the pass allocates from.
-    fn passAllocator(self: *ScriptedPassServices) std.mem.Allocator {
-        return self.arena.allocator();
+    fn passAllocator(_: *ScriptedPassServices) std.mem.Allocator {
+        return std.testing.allocator;
     }
 
-    fn readPlan(ptr: *anyopaque, _: std.Io, allocator: std.mem.Allocator, _: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Value {
+    fn readPlan(ptr: *anyopaque, _: std.Io, allocator: std.mem.Allocator, _: Timers, plan_task: []const u8, data: std.json.Value) anyerror!std.json.Parsed(std.json.Value) {
         const self: *ScriptedPassServices = @ptrCast(@alignCast(ptr));
         self.note("plan {s}", .{plan_task});
         if (self.last_plan_request) |text| {
@@ -84,7 +82,7 @@ const ScriptedPassServices = struct {
         }
         const text = self.plans[self.plans_given];
         self.plans_given += 1;
-        return try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+        return try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
     }
 
     fn runStep(ptr: *anyopaque, _: std.Io, allocator: std.mem.Allocator, _: Timers, _: background_work.Pass, step: IStep) anyerror!IStepResult {
@@ -123,7 +121,6 @@ const ScriptedPassServices = struct {
 fn newPassServices(plans: []const []const u8, step_results: []const IStepResult) ScriptedPassServices {
     return .{
         .allocator = std.testing.allocator,
-        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
         .plans = plans,
         .plans_given = 0,
         .step_results = step_results,
@@ -155,6 +152,8 @@ const failed: IStepResult = .{
 };
 
 fn expectResult(expected_gap_ms: u64, expected_finished: bool, result: IPassResult) !void {
+    // The import pass owns the path in its result; the other passes give an empty one, whose free is a no-op.
+    defer std.testing.allocator.free(result.database_path);
     try std.testing.expectEqual(expected_gap_ms, result.gap_ms);
     try std.testing.expectEqual(expected_finished, result.finished);
 }
@@ -162,7 +161,7 @@ fn expectResult(expected_gap_ms: u64, expected_finished: bool, result: IPassResu
 test "an import pass finishes the work when the plan says automatic import is switched off" {
     var pass_services = newPassServices(&.{"{\"shouldRun\":false,\"pauseBetweenRunsMs\":1000,\"steps\":[]}"}, &.{});
     defer pass_services.deinit();
-    const result = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
         "plan plan-auto-import",
         "report Automatic import is switched off.",
@@ -174,7 +173,7 @@ test "an import pass runs the steps in order with the mobile held awake, and ask
     const plan = "{\"shouldRun\":true,\"databasePath\":\"photos\",\"pauseBetweenRunsMs\":7000,\"steps\":[{\"type\":\"create-default-database\",\"data\":{}},{\"type\":\"import-assets\",\"data\":{\"a\":1}}]}";
     var pass_services = newPassServices(&.{plan}, &.{ ok, ok });
     defer pass_services.deinit();
-    const result = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
         "plan plan-auto-import",
         "awake true",
@@ -190,7 +189,7 @@ test "an import pass whose plan could not be read does not finish the work, and 
     var pass_services = newPassServices(&.{}, &.{});
     pass_services.plan_fails = true;
     defer pass_services.deinit();
-    const result = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
         "plan plan-auto-import",
         "error Could not work out what automatic import should do: PlanTaskFailed",
@@ -202,7 +201,7 @@ test "an import pass abandons the rest of its steps when one does not succeed, a
     const plan = "{\"shouldRun\":true,\"databasePath\":\"photos\",\"pauseBetweenRunsMs\":10,\"steps\":[{\"type\":\"first\",\"data\":{}},{\"type\":\"second\",\"data\":{}}]}";
     var pass_services = newPassServices(&.{plan}, &.{failed});
     defer pass_services.deinit();
-    const result = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
         "plan plan-auto-import",
         "awake true",
@@ -218,7 +217,7 @@ test "a gap of zero or less in a plan is replaced by the fallback" {
     const plan = "{\"shouldRun\":true,\"databasePath\":\"photos\",\"pauseBetweenRunsMs\":0,\"steps\":[]}";
     var pass_services = newPassServices(&.{plan}, &.{});
     defer pass_services.deinit();
-    const result = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectResult(background_work.FALLBACK_PAUSE_MS, false, result);
 }
 
@@ -321,7 +320,8 @@ test "an import pass reports a step that did not succeed while it was being stop
     var pass_services = newPassServices(&.{plan}, &.{failed});
     pass_services.stop_after_steps = 1;
     defer pass_services.deinit();
-    _ = background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    std.testing.allocator.free(result.database_path);
     try expectEvents(&pass_services, &.{
         "plan plan-auto-import",
         "awake true",
@@ -365,23 +365,20 @@ test "a prefetch pass says why it is not running and does not finish the work" {
 
 test "a plan whose step has no type is an error, and a plan that is not an object is too" {
     const allocator = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const no_type = try std.json.parseFromSliceLeaky(std.json.Value, arena, "{\"steps\":[{\"data\":{}}]}", .{});
-    try std.testing.expectError(error.Thrown, background_work.parsePlan(arena, no_type, 5));
-    const no_data = try std.json.parseFromSliceLeaky(std.json.Value, arena, "{\"steps\":[{\"type\":\"x\"}]}", .{});
-    try std.testing.expectError(error.Thrown, background_work.parsePlan(arena, no_data, 5));
-    try std.testing.expectError(error.Thrown, background_work.parsePlan(arena, .null, 5));
+    var no_type_parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"steps\":[{\"data\":{}}]}", .{});
+    defer no_type_parsed.deinit();
+    try std.testing.expectError(error.Thrown, background_work.parsePlan(allocator, no_type_parsed.value, 5));
+    var no_data_parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"steps\":[{\"type\":\"x\"}]}", .{});
+    defer no_data_parsed.deinit();
+    try std.testing.expectError(error.Thrown, background_work.parsePlan(allocator, no_data_parsed.value, 5));
+    try std.testing.expectError(error.Thrown, background_work.parsePlan(allocator, .null, 5));
 }
 
 test "a plan that says nothing refuses the pass and takes the fallback gap" {
     const allocator = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const empty = try std.json.parseFromSliceLeaky(std.json.Value, arena, "{}", .{});
-    const plan = try background_work.parsePlan(arena, empty, 42);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{}", .{});
+    defer parsed.deinit();
+    const plan = try background_work.parsePlan(allocator, parsed.value, 42);
     try std.testing.expect(!plan.should_run);
     try std.testing.expectEqual(@as(u64, 42), plan.pause_ms);
     try std.testing.expectEqual(@as(usize, 0), plan.steps.len);
@@ -389,10 +386,9 @@ test "a plan that says nothing refuses the pass and takes the fallback gap" {
 
 test "the counts of a prefetch step are read from its outputs, and a step with none fetched nothing" {
     const allocator = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const counts = background_work.readPrefetchStepCounts(try std.json.parseFromSliceLeaky(std.json.Value, arena, "{\"filesFetched\":4,\"filesStillMissing\":1}", .{}));
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"filesFetched\":4,\"filesStillMissing\":1}", .{});
+    defer parsed.deinit();
+    const counts = background_work.readPrefetchStepCounts(parsed.value);
     try std.testing.expectEqual(@as(u64, 4), counts.files_fetched);
     try std.testing.expectEqual(@as(u64, 1), counts.files_still_missing);
     const nothing = background_work.readPrefetchStepCounts(null);

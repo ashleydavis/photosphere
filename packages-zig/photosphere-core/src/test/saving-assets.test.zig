@@ -58,12 +58,12 @@ test "save-assets with one asset shows a Save As dialog and writes the asset whe
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/photo.jpg\"]");
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"saved\",\"savedCount\":1,\"failedCount\":0,\"savedFolder\":\"/downloads\"}");
-    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(picks.allocator()));
-    try std.testing.expectEqualStrings("photo.jpg", (try app.lastPick(picks.allocator())).?.initialName.?);
+    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(std.testing.allocator));
+    const pick = (try app.lastPick(std.testing.allocator)).?;
+    defer pick.deinit();
+    try std.testing.expectEqualStrings("photo.jpg", pick.value.initialName.?);
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"savedAsset\":{\"assetId\":\"a1\",\"assetType\":\"asset\",\"destPath\":\"/downloads/photo.jpg\",\"databasePath\":\"/db\"}");
 }
 
@@ -71,8 +71,6 @@ test "save-assets with one asset says it was cancelled when the user cancelled t
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"cancelled\",\"savedCount\":0,\"failedCount\":0}");
     try std.testing.expectEqual(@as(usize, 0), app.native_app.countContaining(std.testing.io, std.testing.allocator, "savedAsset"));
 }
@@ -81,8 +79,6 @@ test "save-assets with one asset says why when the write failed" {
     var app: TestApp = undefined;
     try app.startWithTasks(&failing_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/photo.jpg\"]");
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"failed\",\"savedCount\":0,\"failedCount\":1,\"errorMessage\":\"There is no room left on the disk.\"}");
 }
@@ -91,17 +87,18 @@ test "save-assets with several assets shows a folder dialog and says how many we
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/many\"]");
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"a.jpg\"},{\"assetId\":\"a2\",\"assetType\":\"asset\",\"filename\":\"b.jpg\"},{\"assetId\":\"a3\",\"assetType\":\"asset\",\"filename\":\"c.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"saved\",\"savedCount\":2,\"failedCount\":1,\"savedFolder\":\"/downloads/many\"}");
-    try std.testing.expectEqual(@as(i32, 2), try app.lastPickKind(picks.allocator()));
-    try std.testing.expectEqualStrings("Choose folder to save assets", (try app.lastPick(picks.allocator())).?.title.?);
+    try std.testing.expectEqual(@as(i32, 2), try app.lastPickKind(std.testing.allocator));
+    const pick = (try app.lastPick(std.testing.allocator)).?;
+    defer pick.deinit();
+    try std.testing.expectEqualStrings("Choose folder to save assets", pick.value.title.?);
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"savedBatch\":{\"assets\":[{\"assetId\":\"a1\"");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"folderPath\":\"/downloads/many\",\"databasePath\":\"/db\"}");
-    var remembered_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer remembered_arena.deinit();
-    const remembered = try ziggy.config_state.state.get(?[]const u8, remembered_arena.allocator(), std.testing.io, try app.statePath(remembered_arena.allocator()), "desktop.last_download_folder");
+    const state_path = try app.statePath(std.testing.allocator);
+    defer std.testing.allocator.free(state_path);
+    const remembered = try ziggy.config_state.state.get(?[]const u8, std.testing.allocator, std.testing.io, state_path, "desktop.last_download_folder");
+    defer std.testing.allocator.free(remembered.?);
     try std.testing.expectEqualStrings("/downloads/many", remembered.?);
 }
 
@@ -109,8 +106,6 @@ test "save-assets with several assets says it was cancelled when the user cancel
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"a.jpg\"},{\"assetId\":\"a2\",\"assetType\":\"asset\",\"filename\":\"b.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"cancelled\",\"savedCount\":0,\"failedCount\":0}");
     try std.testing.expectEqual(@as(usize, 0), app.native_app.countContaining(std.testing.io, std.testing.allocator, "savedBatch"));
 }
@@ -119,8 +114,6 @@ test "save-assets with several assets counts every asset as failed when the batc
     var app: TestApp = undefined;
     try app.startWithTasks(&failing_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/many\"]");
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"a.jpg\"},{\"assetId\":\"a2\",\"assetType\":\"asset\",\"filename\":\"b.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"failed\",\"savedCount\":0,\"failedCount\":2,\"errorMessage\":\"There is no room left on the disk.\"}");
 }
@@ -129,8 +122,6 @@ test "save-assets without the assets is an error reply" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     const reply = try app.requestError("save-assets", "{\"databasePath\":\"/db\"}");
     defer std.testing.allocator.free(reply);
     try std.testing.expect(reply.len > 0);
@@ -140,22 +131,20 @@ test "save-asset with a destination writes the asset there without showing a dia
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\",\"databasePath\":\"/db\",\"destPath\":\"/chosen/by/the/model.jpg\"}", "null");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"savedAsset\":{\"assetId\":\"a1\",\"assetType\":\"asset\",\"destPath\":\"/chosen/by/the/model.jpg\",\"databasePath\":\"/db\"}");
-    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(picks.allocator()));
+    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(std.testing.allocator));
 }
 
 test "save-asset without a destination asks the user where, and writes nothing when they cancel" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\",\"databasePath\":\"/db\"}", "null");
-    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(picks.allocator()));
-    try std.testing.expectEqualStrings("photo.jpg", (try app.lastPick(picks.allocator())).?.initialName.?);
+    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(std.testing.allocator));
+    const pick = (try app.lastPick(std.testing.allocator)).?;
+    defer pick.deinit();
+    try std.testing.expectEqualStrings("photo.jpg", pick.value.initialName.?);
     try std.testing.expectEqual(@as(usize, 0), app.native_app.countContaining(std.testing.io, std.testing.allocator, "savedAsset"));
 }
 
@@ -163,8 +152,6 @@ test "save-asset without a destination writes where the user chose" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/chosen.jpg\"]");
     try expectReply(&app, "save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\",\"databasePath\":\"/db\"}", "null");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"destPath\":\"/downloads/chosen.jpg\"");
@@ -174,8 +161,6 @@ test "save-asset without the path of its database is an error reply" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     const reply = try app.requestError("save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\"}");
     defer std.testing.allocator.free(reply);
     try std.testing.expectEqualStrings("InvalidMessageData: the field \"databasePath\" is missing", reply);
@@ -185,8 +170,6 @@ test "open-path without a path is an error reply" {
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     const reply = try app.requestError("open-path", "null");
     defer std.testing.allocator.free(reply);
     try std.testing.expectEqualStrings("InvalidMessageData: UnexpectedToken", reply);
@@ -196,8 +179,6 @@ test "a failing save task logs the error with the message of its handler" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.native_app.sendMessage(std.testing.allocator, "{\"kind\":\"system\",\"name\":\"add-task\",\"data\":{\"taskId\":\"save-asset-1\",\"taskType\":\"save-asset-request\",\"source\":\"test\",\"data\":null,\"priority\":\"interactive\"}}");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"taskId\":\"save-asset-1\",\"status\":\"failed\"");
     try std.testing.expect(std.mem.indexOf(u8, (try app.consoleErr()), "Error saving asset") != null);
@@ -213,8 +194,6 @@ test "save-asset with a destination does not need a file name" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"databasePath\":\"/db\",\"destPath\":\"/chosen/by/the/model.jpg\"}", "null");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"destPath\":\"/chosen/by/the/model.jpg\"");
 }
@@ -223,8 +202,6 @@ test "save-asset without a destination or a file name is an error reply" {
     var app: TestApp = undefined;
     try app.startWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     const reply = try app.requestError("save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"databasePath\":\"/db\"}");
     defer std.testing.allocator.free(reply);
     try std.testing.expectEqualStrings("The asset to save needs a file name to suggest in the save dialog.", reply);
@@ -237,11 +214,9 @@ test "save-asset ignores the test mode answer for the save dialog" {
     try app.environ_map.put("PHOTOSPHERE_TEST_PICK_FILE_PATH", "/from/the/environment.jpg");
     try app.launchWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     app.setPickResult("[\"/downloads/chosen.jpg\"]");
     try expectReply(&app, "save-asset", "{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\",\"databasePath\":\"/db\"}", "null");
-    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(picks.allocator()));
+    try std.testing.expectEqual(@as(i32, 1), try app.lastPickKind(std.testing.allocator));
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"destPath\":\"/downloads/chosen.jpg\"");
 }
 
@@ -252,10 +227,8 @@ test "save-assets with one asset takes its path from PHOTOSPHERE_TEST_PICK_FILE_
     try app.environ_map.put("PHOTOSPHERE_TEST_PICK_FILE_PATH", "/from/the/environment.jpg");
     try app.launchWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"photo.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"saved\",\"savedCount\":1,\"failedCount\":0,\"savedFolder\":\"/from/the\"}");
-    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(picks.allocator()));
+    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(std.testing.allocator));
 }
 
 test "save-assets with several assets takes its folder from PHOTOSPHERE_TEST_DOWNLOAD_FOLDER in test mode" {
@@ -265,8 +238,6 @@ test "save-assets with several assets takes its folder from PHOTOSPHERE_TEST_DOW
     try app.environ_map.put("PHOTOSPHERE_TEST_DOWNLOAD_FOLDER", "/from/the/download-folder");
     try app.launchWithTasks(&saving_tasks);
     defer app.stop();
-    var picks = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer picks.deinit();
     try expectReply(&app, "save-assets", "{\"items\":[{\"assetId\":\"a1\",\"assetType\":\"asset\",\"filename\":\"a.jpg\"},{\"assetId\":\"a2\",\"assetType\":\"asset\",\"filename\":\"b.jpg\"}],\"databasePath\":\"/db\"}", "{\"outcome\":\"saved\",\"savedCount\":2,\"failedCount\":1,\"savedFolder\":\"/from/the/download-folder\"}");
-    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(picks.allocator()));
+    try std.testing.expectEqual(@as(i32, -1), try app.lastPickKind(std.testing.allocator));
 }

@@ -46,9 +46,11 @@ fn announceUpdate(sink: anytype, allocator: std.mem.Allocator, io: std.Io, log: 
     if (!response.ok) {
         return;
     }
-    const data = std.json.parseFromSliceLeaky(std.json.Value, allocator, response.body, .{}) catch |err| {
+    var data_parsed = std.json.parseFromSlice(std.json.Value, allocator, response.body, .{}) catch |err| {
         return utils.errors.throwError("The latest release could not be read ({s}).", .{@errorName(err)});
     };
+    defer data_parsed.deinit();
+    const data = data_parsed.value;
     if (data == .null) {
         return utils.errors.throwError("Cannot read properties of null (reading 'tag_name')", .{});
     }
@@ -69,7 +71,9 @@ fn announceUpdate(sink: anytype, allocator: std.mem.Allocator, io: std.Io, log: 
         }
     }
     try events.sendUpdateAvailable(sink, io, allocator, latest_version);
-    log.info(try std.fmt.allocPrint(allocator, "Showed update notification: v{s}", .{latest_version}));
+    const shown_message = try std.fmt.allocPrint(allocator, "Showed update notification: v{s}", .{latest_version});
+    defer allocator.free(shown_message);
+    log.info(shown_message);
 }
 
 //
@@ -93,7 +97,9 @@ pub fn checkForUpdate(sink: anytype, allocator: std.mem.Allocator, io: std.Io, l
         return;
     }
     announceUpdate(sink, allocator, io, log, state_path, running_version) catch |err| {
-        log.info(try std.fmt.allocPrint(allocator, "Update check skipped: {s}", .{utils.errors.errorMessage(err)}));
+        const skipped_message = try std.fmt.allocPrint(allocator, "Update check skipped: {s}", .{utils.errors.errorMessage(err)});
+        defer allocator.free(skipped_message);
+        log.info(skipped_message);
     };
 }
 
@@ -102,7 +108,14 @@ pub fn checkForUpdate(sink: anytype, allocator: std.mem.Allocator, io: std.Io, l
 //
 fn announceNews(sink: anytype, allocator: std.mem.Allocator, io: std.Io, log: ILog, state_path: []const u8, news_url: []const u8) !void {
     const items = try node_api.news_fetcher.fetchNews(allocator, io, news_url);
+    defer node_api.news_fetcher.deinitNewsItems(allocator, items);
     const shown_ids = try node_api.news_state.getShownNewsIds(allocator, io, log, state_path);
+    defer {
+        for (shown_ids) |shown_id| {
+            allocator.free(shown_id);
+        }
+        allocator.free(shown_ids);
+    }
     var next_item: ?node_api.news_fetcher.INewsItem = null;
     for (items) |item| {
         var already_shown = false;
@@ -134,7 +147,9 @@ fn announceNews(sink: anytype, allocator: std.mem.Allocator, io: std.Io, log: IL
         } else null,
         .newsId = item.id,
     });
-    log.info(try std.fmt.allocPrint(allocator, "Showed news notification: {s}", .{item.id}));
+    const shown_message = try std.fmt.allocPrint(allocator, "Showed news notification: {s}", .{item.id});
+    defer allocator.free(shown_message);
+    log.info(shown_message);
 }
 
 //
@@ -153,7 +168,9 @@ pub fn checkForNews(sink: anytype, allocator: std.mem.Allocator, io: std.Io, log
     }
     const news_url = test_mode.envValue("PHOTOSPHERE_NEWS_URL") orelse DEFAULT_NEWS_URL;
     announceNews(sink, allocator, io, log, state_path, news_url) catch |err| {
-        log.info(try std.fmt.allocPrint(allocator, "News check skipped: {s}", .{utils.errors.errorMessage(err)}));
+        const skipped_message = try std.fmt.allocPrint(allocator, "News check skipped: {s}", .{utils.errors.errorMessage(err)});
+        defer allocator.free(skipped_message);
+        log.info(skipped_message);
     };
 }
 
@@ -191,7 +208,9 @@ fn markUpdateShown(services: TaskServices, timers: Timers, io: std.Io, allocator
         return utils.errors.throwError("The request needs the version of the update that was shown.", .{});
     }
     try node_api.news_state.setLastShownUpdateVersion(allocator, io, context.state_path, data.string);
-    log.info(try std.fmt.allocPrint(allocator, "Marked update notification as shown: v{s}", .{data.string}));
+    const marked_message = try std.fmt.allocPrint(allocator, "Marked update notification as shown: v{s}", .{data.string});
+    defer allocator.free(marked_message);
+    log.info(marked_message);
     return try allocator.dupe(u8, "null");
 }
 
@@ -205,7 +224,9 @@ fn markNewsShown(services: TaskServices, timers: Timers, io: std.Io, allocator: 
         return utils.errors.throwError("The request needs the id of the news item that was shown.", .{});
     }
     try node_api.news_state.addShownNewsIds(allocator, io, context.state_path, &[_][]const u8{data.string});
-    log.info(try std.fmt.allocPrint(allocator, "Marked news notification as shown: {s}", .{data.string}));
+    const marked_message = try std.fmt.allocPrint(allocator, "Marked news notification as shown: {s}", .{data.string});
+    defer allocator.free(marked_message);
+    log.info(marked_message);
     return try allocator.dupe(u8, "null");
 }
 
@@ -223,14 +244,28 @@ pub const markNewsShownHandler = logExceptions(markNewsShown, "Error marking new
 // mark-update-shown: the data is the version of the update that was shown, answered by the mark-update-shown task. The response
 // is null.
 //
-pub fn markUpdateShownMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, version: []const u8) !ziggy.core.Response(void) {
+pub fn markUpdateShownMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const version = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "mark-update-shown",
-            .data = try json.stringify(allocator, version),
+        .result = .{
+            .task = .{
+                .task_type = "mark-update-shown",
+                .data = try std.json.Stringify.valueAlloc(allocator, version, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }
@@ -238,14 +273,28 @@ pub fn markUpdateShownMessageHandler(services: HandlerServices, timers: Timers, 
 //
 // mark-news-shown: the data is the id of the news item that was shown, answered by the mark-news-shown task. The response is null.
 //
-pub fn markNewsShownMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, news_id: []const u8) !ziggy.core.Response(void) {
+pub fn markNewsShownMessageHandler(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, message: ziggy.core.Message, reply: ?ziggy.core.ReplyTarget) anyerror!ziggy.core.HandlerOutcome {
     _ = services;
     _ = timers;
     _ = io;
+    _ = reply;
+    const parsed = try ziggy.core.parsePayload([]const u8, allocator, message.data);
+    defer parsed.deinit();
+    const news_id = switch (parsed) {
+        .parsed => |parsedPayload| parsedPayload.value,
+        .invalid => |text| {
+            defer allocator.free(text);
+            return .{
+                .invalid_data = try allocator.dupe(u8, text),
+            };
+        },
+    };
     return .{
-        .task = .{
-            .task_type = "mark-news-shown",
-            .data = try json.stringify(allocator, news_id),
+        .result = .{
+            .task = .{
+                .task_type = "mark-news-shown",
+                .data = try std.json.Stringify.valueAlloc(allocator, news_id, .{ .emit_null_optional_fields = false }),
+            },
         },
     };
 }

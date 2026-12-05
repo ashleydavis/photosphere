@@ -44,16 +44,17 @@ fn toOrientation(allocator: std.mem.Allocator, value: anytype) std.mem.Allocator
         .number => |number| .{ .number = number },
         .int32 => |number| .{ .number = @floatFromInt(number) },
         .double => |number| .{ .number = number },
-        .string => |text| .{ .other = text },
-        .undefined => .{ .other = "undefined" },
-        .null => .{ .other = "null" },
-        .boolean => |boolean| .{ .other = if (boolean) "true" else "false" },
+        .string => |text| .{ .other = try allocator.dupe(u8, text) },
+        .undefined => .{ .other = try allocator.dupe(u8, "undefined") },
+        .null => .{ .other = try allocator.dupe(u8, "null") },
+        .boolean => |boolean| .{ .other = try allocator.dupe(u8, if (boolean) "true" else "false") },
         .array => |items| .{ .other = try arrayToString(allocator, items) },
-        .document => .{ .other = "[object Object]" },
+        .document => .{ .other = try allocator.dupe(u8, "[object Object]") },
         .date => |time| blk: {
             var output: std.Io.Writer.Allocating = .init(allocator);
+            errdefer output.deinit();
             js_date.writeDateString(&output.writer, time) catch return error.OutOfMemory;
-            break :blk .{ .other = output.written() };
+            break :blk .{ .other = try output.toOwnedSlice() };
         },
         // A Long, a Binary and an ObjectId are objects whose toString gives the decimal number, the bytes read as UTF-8 and
         // the hexadecimal id.
@@ -69,19 +70,27 @@ fn toOrientation(allocator: std.mem.Allocator, value: anytype) std.mem.Allocator
 //
 fn arrayToString(allocator: std.mem.Allocator, items: anytype) std.mem.Allocator.Error![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
     for (items, 0..) |item, index| {
         if (index > 0) {
             output.writer.writeByte(',') catch return error.OutOfMemory;
         }
         switch (item) {
             .undefined, .null => {},
-            else => switch (try toOrientation(allocator, item)) {
-                .number => |number| js_number.writeNumber(&output.writer, number) catch return error.OutOfMemory,
-                .other => |text| output.writer.writeAll(text) catch return error.OutOfMemory,
+            else => {
+                const itemOrientation = try toOrientation(allocator, item);
+                defer switch (itemOrientation) {
+                    .other => |text| allocator.free(text),
+                    .number => {},
+                };
+                switch (itemOrientation) {
+                    .number => |number| js_number.writeNumber(&output.writer, number) catch return error.OutOfMemory,
+                    .other => |text| output.writer.writeAll(text) catch return error.OutOfMemory,
+                }
             },
         }
     }
-    return output.written();
+    return try output.toOwnedSlice();
 }
 
 //
@@ -113,7 +122,7 @@ pub fn getImageTransformation(allocator: std.mem.Allocator, exif: anytype) !?IIm
         if (isTruthy(orientationValue)) {
             switch (orientationValue) {
                 .array => |items| {
-                    orientation = if (items.len > 0) try toOrientation(allocator, items[0]) else .{ .other = "undefined" };
+                    orientation = if (items.len > 0) try toOrientation(allocator, items[0]) else .{ .other = try allocator.dupe(u8, "undefined") };
                 },
                 else => {
                     orientation = try toOrientation(allocator, orientationValue);
@@ -121,6 +130,10 @@ pub fn getImageTransformation(allocator: std.mem.Allocator, exif: anytype) !?IIm
             }
         }
     }
+    defer switch (orientation) {
+        .other => |text| allocator.free(text),
+        .number => {},
+    };
 
     const number = switch (orientation) {
         .number => |value| value,
@@ -223,8 +236,9 @@ pub fn getVideoTransformation(allocator: std.mem.Allocator, metadata: anytype) !
                 rotation = switch (try toOrientation(allocator, value)) {
                     .number => |number| blk: {
                         var output: std.Io.Writer.Allocating = .init(allocator);
+                        errdefer output.deinit();
                         try js_number.writeNumber(&output.writer, number);
-                        break :blk output.written();
+                        break :blk try output.toOwnedSlice();
                     },
                     .other => |text| text,
                 };
@@ -236,6 +250,7 @@ pub fn getVideoTransformation(allocator: std.mem.Allocator, metadata: anytype) !
     const rotationText = rotation orelse {
         return null;
     };
+    defer allocator.free(rotationText);
     if (rotationText.len == 0) {
         return null;
     }

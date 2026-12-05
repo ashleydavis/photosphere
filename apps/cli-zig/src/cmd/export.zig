@@ -81,7 +81,7 @@ fn getOutputFileName(allocator: std.mem.Allocator, originalName: []const u8, ass
 //
 fn streamToFile(io: std.Io, log: ILog, storage: IStorage, allocator: std.mem.Allocator, storagePath: []const u8, outputFilePath: []const u8) !void {
     const assetStream = try storage.readStream(allocator, io, log, storagePath);
-    defer assetStream.destroy(io);
+    defer assetStream.destroy(allocator, io);
     const outputFile = try std.Io.Dir.cwd().createFile(io, outputFilePath, .{});
     defer outputFile.close(io);
     var writeBuffer: [64 * 1024]u8 = undefined;
@@ -112,8 +112,10 @@ pub fn exportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const assetStorage = try openLazyOriginStorage(allocator, io, log, "", localStorage, rawAssetStorage, null);
 
     const asset = try metadataCollection.getOne(io, log, assetId) orelse {
-        log.err(try std.fmt.allocPrint(allocator, "Asset {s} not found in database.", .{assetId}));
-        exit(io, log, 1);
+        const message_115_1 = try std.fmt.allocPrint(allocator, "Asset {s} not found in database.", .{assetId});
+        defer allocator.free(message_115_1);
+        log.err(message_115_1);
+        exit(io, allocator, log, 1);
     };
 
     const assetStoragePath = try getAssetStoragePath(allocator, assetId, assetType);
@@ -144,7 +146,11 @@ pub fn exportCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     // Stream the asset from storage to the output file
     try streamToFile(io, log, assetStorage, allocator, assetStoragePath, outputFilePath);
 
-    log.info(try pc.green(allocator, try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported {s} version of asset {s} to {s}", .{ assetType, assetId, outputFilePath })));
+    const message_147_1 = try std.fmt.allocPrint(allocator, "\u{2713} Successfully exported {s} version of asset {s} to {s}", .{ assetType, assetId, outputFilePath });
+    defer allocator.free(message_147_1);
+    const message_147_2 = try pc.green(allocator, message_147_1);
+    defer allocator.free(message_147_2);
+    log.info(message_147_2);
 
-    exit(io, log, 0);
+    exit(io, allocator, log, 0);
 }

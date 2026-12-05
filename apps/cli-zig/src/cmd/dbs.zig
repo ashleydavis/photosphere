@@ -34,6 +34,8 @@ const updateDatabaseEntry = node_api.databases_config.updateDatabaseEntry;
 const removeDatabaseEntry = node_api.databases_config.removeDatabaseEntry;
 const findDatabase = node_api.databases_config.findDatabase;
 const IDatabaseEntry = node_api.databases_config.IDatabaseEntry;
+const IDatabasesConfig = node_api.databases_config.IDatabasesConfig;
+const deinitDatabasesConfig = node_api.databases_config.deinitDatabasesConfig;
 const confirm = prompts.confirm;
 const intro = prompts.intro;
 const outro = prompts.outro;
@@ -55,6 +57,7 @@ const IConflictResolution = api.lan_share.IConflictResolution;
 const findSimilarDatabaseNames = init_cmd.findSimilarDatabaseNames;
 const findSimilarKeyNames = init_cmd.findSimilarKeyNames;
 const findSimilarSecretNames = init_cmd.findSimilarSecretNames;
+const deinitDatabaseEntry = init_cmd.deinitDatabaseEntry;
 
 //
 // Options for the `dbs add` command.
@@ -249,9 +252,42 @@ fn isLocalPath(dbPath: []const u8) bool {
 //
 fn findDatabaseByPath(allocator: std.mem.Allocator, io: std.Io, dbPath: []const u8) !?IDatabaseEntry {
     const databases = try getDatabases(allocator, io);
+    var databasesConfig: IDatabasesConfig = .{ .databases = databases };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
     for (databases) |dbEntry| {
         if (std.mem.eql(u8, dbEntry.path, dbPath)) {
-            return dbEntry;
+            var owned: IDatabaseEntry = undefined;
+            owned.name = try allocator.dupe(u8, dbEntry.name);
+            errdefer allocator.free(owned.name);
+            owned.description = try allocator.dupe(u8, dbEntry.description);
+            errdefer allocator.free(owned.description);
+            owned.path = try allocator.dupe(u8, dbEntry.path);
+            errdefer allocator.free(owned.path);
+            owned.origin = if (dbEntry.origin) |origin| try allocator.dupe(u8, origin) else null;
+            errdefer {
+                if (owned.origin) |origin| {
+                    allocator.free(origin);
+                }
+            }
+            owned.s3Key = if (dbEntry.s3Key) |s3Key| try allocator.dupe(u8, s3Key) else null;
+            errdefer {
+                if (owned.s3Key) |s3Key| {
+                    allocator.free(s3Key);
+                }
+            }
+            owned.encryptionKey = if (dbEntry.encryptionKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.encryptionKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            owned.geocodingKey = if (dbEntry.geocodingKey) |key| try allocator.dupe(u8, key) else null;
+            errdefer {
+                if (owned.geocodingKey) |key| {
+                    allocator.free(key);
+                }
+            }
+            return owned;
         }
     }
     return null;
@@ -276,10 +312,22 @@ fn findDatabaseByIdentifier(allocator: std.mem.Allocator, io: std.Io, name: ?[]c
 fn logDidYouMean(allocator: std.mem.Allocator, log: ILog, similarNames: []const []const u8) !void {
     if (similarNames.len > 0) {
         var lines: std.ArrayList([]const u8) = .empty;
-        for (similarNames) |similarName| {
-            try lines.append(allocator, try format(allocator, "  \u{2022} {s}", .{try pc.cyan(allocator, similarName)}));
+        defer {
+            for (lines.items) |line| {
+                allocator.free(line);
+            }
+            lines.deinit(allocator);
         }
-        log.info(try format(allocator, "Did you mean:\n{s}", .{try std.mem.join(allocator, "\n", lines.items)}));
+        for (similarNames) |similarName| {
+            const cyanName = try pc.cyan(allocator, similarName);
+            defer allocator.free(cyanName);
+            try lines.append(allocator, try format(allocator, "  \u{2022} {s}", .{cyanName}));
+        }
+        const joined = try std.mem.join(allocator, "\n", lines.items);
+        defer allocator.free(joined);
+        const message = try format(allocator, "Did you mean:\n{s}", .{joined});
+        defer allocator.free(message);
+        log.info(message);
     }
 }
 
@@ -290,9 +338,14 @@ fn logDidYouMean(allocator: std.mem.Allocator, log: ILog, similarNames: []const 
 fn exitNoMatchingDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, name: ?[]const u8) !noreturn {
     log.err(try pc.red(allocator, "\u{2717} No database matching the given name or path was found."));
     if (isGiven(name)) {
-        try logDidYouMean(allocator, log, try findSimilarDatabaseNames(allocator, io, name.?));
+        const similarNames = try findSimilarDatabaseNames(allocator, io, name.?);
+        try logDidYouMean(allocator, log, similarNames);
+        for (similarNames) |similarName| {
+            allocator.free(similarName);
+        }
+        allocator.free(similarNames);
     }
-    exit(io, log, 1);
+    exit(io, allocator, log, 1);
 }
 
 //
@@ -306,8 +359,13 @@ fn checkSecretsExist(allocator: std.mem.Allocator, io: std.Io, log: ILog, encryp
         const encryptionKeySecret = try vault.get(allocator, io, encryptionKey.?);
         if (encryptionKeySecret == null) {
             log.err(try pc.red(allocator, try format(allocator, "\u{2717} Encryption key \"{s}\" not found in vault.", .{encryptionKey.?})));
-            try logDidYouMean(allocator, log, try findSimilarKeyNames(allocator, io, encryptionKey.?));
-            exit(io, log, 1);
+            const similarKeyNames = try findSimilarKeyNames(allocator, io, encryptionKey.?);
+            try logDidYouMean(allocator, log, similarKeyNames);
+            for (similarKeyNames) |similarKeyName| {
+                allocator.free(similarKeyName);
+            }
+            allocator.free(similarKeyNames);
+            exit(io, allocator, log, 1);
         }
     }
 
@@ -316,8 +374,13 @@ fn checkSecretsExist(allocator: std.mem.Allocator, io: std.Io, log: ILog, encryp
         const s3CredSecret = try vault.get(allocator, io, s3Cred.?);
         if (s3CredSecret == null) {
             log.err(try pc.red(allocator, try format(allocator, "\u{2717} S3 credential \"{s}\" not found in vault.", .{s3Cred.?})));
-            try logDidYouMean(allocator, log, try findSimilarSecretNames(allocator, io, s3Cred.?, "s3-credentials"));
-            exit(io, log, 1);
+            const similarSecretNames = try findSimilarSecretNames(allocator, io, s3Cred.?, "s3-credentials");
+            try logDidYouMean(allocator, log, similarSecretNames);
+            for (similarSecretNames) |similarSecretName| {
+                allocator.free(similarSecretName);
+            }
+            allocator.free(similarSecretNames);
+            exit(io, allocator, log, 1);
         }
     }
 
@@ -326,8 +389,13 @@ fn checkSecretsExist(allocator: std.mem.Allocator, io: std.Io, log: ILog, encryp
         const geocodingKeySecret = try vault.get(allocator, io, geocodingKey.?);
         if (geocodingKeySecret == null) {
             log.err(try pc.red(allocator, try format(allocator, "\u{2717} Geocoding API key \"{s}\" not found in vault.", .{geocodingKey.?})));
-            try logDidYouMean(allocator, log, try findSimilarSecretNames(allocator, io, geocodingKey.?, "api-key"));
-            exit(io, log, 1);
+            const similarSecretNames = try findSimilarSecretNames(allocator, io, geocodingKey.?, "api-key");
+            try logDidYouMean(allocator, log, similarSecretNames);
+            for (similarSecretNames) |similarSecretName| {
+                allocator.free(similarSecretName);
+            }
+            allocator.free(similarSecretNames);
+            exit(io, allocator, log, 1);
         }
     }
 }
@@ -388,7 +456,7 @@ fn pickOrCreateSecret(allocator: std.mem.Allocator, io: std.Io, log: ILog, secre
 
     if (isCancel(selected)) {
         try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const selectedValue = selected.value;
@@ -477,7 +545,7 @@ fn createSharedSecret(allocator: std.mem.Allocator, io: std.Io, log: ILog, secre
 
         if (isCancel(keyChoice)) {
             try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-            exit(io, log, 0);
+            exit(io, allocator, log, 0);
         }
 
         var privateKeyPem: []const u8 = undefined;
@@ -621,7 +689,7 @@ fn promptRequired(allocator: std.mem.Allocator, io: std.Io, log: ILog, message: 
 
     if (isCancel(value)) {
         try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     return trim(value.value);
@@ -637,7 +705,7 @@ fn promptOptional(allocator: std.mem.Allocator, io: std.Io, log: ILog, message: 
 
     if (isCancel(value)) {
         try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     const trimmed = trim(value.value);
@@ -648,7 +716,9 @@ fn promptOptional(allocator: std.mem.Allocator, io: std.Io, log: ILog, message: 
 // psi dbs list: table of all configured databases.
 //
 pub fn dbsList(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
-    const databases = try getDatabases(allocator, io);
+    const databasesConfig: IDatabasesConfig = .{ .databases = try getDatabases(allocator, io) };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
+    const databases = databasesConfig.databases;
 
     if (databases.len == 0) {
         log.info(try pc.yellow(allocator, "No databases configured."));
@@ -673,7 +743,7 @@ pub fn dbsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *
     if (cmdOptions.yes orelse false) {
         if (!isGiven(cmdOptions.name) or !isGiven(cmdOptions.path)) {
             log.err(try pc.red(allocator, "\u{2717} --name and --path are required with --yes"));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
 
         cmdOptions.name = trim(cmdOptions.name.?);
@@ -693,7 +763,8 @@ pub fn dbsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *
 
         if (try findDatabase(allocator, io, entry.name)) |existing| {
             log.err(try pc.red(allocator, try format(allocator, "\u{2717} A database named \"{s}\" already exists ({s}). Use a different name or remove the existing entry first.", .{ entry.name, existing.path })));
-            exit(io, log, 1);
+            deinitDatabaseEntry(allocator, existing);
+            exit(io, allocator, log, 1);
         }
 
         try checkSecretsExist(allocator, io, log, cmdOptions.encryptionKey, cmdOptions.s3Cred, cmdOptions.geocodingKey);
@@ -711,7 +782,8 @@ pub fn dbsAdd(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *
 
     if (try findDatabase(allocator, io, name)) |existing| {
         try outro(io, try pc.red(allocator, try format(allocator, "\u{2717} A database named \"{s}\" already exists ({s}). Use a different name or remove the existing entry first.", .{ name, existing.path })), .{});
-        exit(io, log, 1);
+        deinitDatabaseEntry(allocator, existing);
+        exit(io, allocator, log, 1);
     }
 
     // Secret linking
@@ -785,14 +857,28 @@ fn selectDatabase(allocator: std.mem.Allocator, io: std.Io, databases: []const I
 //
 pub fn dbsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsViewOptions) !void {
     var entry: ?IDatabaseEntry = null;
+    var entryOwned = false;
+    var databasesConfig: ?IDatabasesConfig = null;
+    defer {
+        if (databasesConfig) |*config| {
+            deinitDatabasesConfig(allocator, config);
+        }
+        if (entryOwned) {
+            if (entry) |ownedEntry| {
+                deinitDatabaseEntry(allocator, ownedEntry);
+            }
+        }
+    }
 
     if (!isGiven(cmdOptions.name) and !isGiven(cmdOptions.path)) {
         if (cmdOptions.yes orelse false) {
             log.err(try pc.red(allocator, "\u{2717} --name or --path is required with --yes"));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
 
-        const databases = try getDatabases(allocator, io);
+        const loadedDatabases = try getDatabases(allocator, io);
+        databasesConfig = .{ .databases = loadedDatabases };
+        const databases = loadedDatabases;
         if (databases.len == 0) {
             log.info(try pc.yellow(allocator, "No databases configured."));
             return;
@@ -809,6 +895,7 @@ pub fn dbsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
     }
     else {
         entry = try findDatabaseByIdentifier(allocator, io, cmdOptions.name, cmdOptions.path);
+        entryOwned = true;
     }
 
     const found = entry orelse {
@@ -837,14 +924,28 @@ pub fn dbsView(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
 //
 pub fn dbsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsEditOptions) !void {
     var entry: ?IDatabaseEntry = null;
+    var entryOwned = false;
+    var databasesConfig: ?IDatabasesConfig = null;
+    defer {
+        if (databasesConfig) |*config| {
+            deinitDatabasesConfig(allocator, config);
+        }
+        if (entryOwned) {
+            if (entry) |ownedEntry| {
+                deinitDatabaseEntry(allocator, ownedEntry);
+            }
+        }
+    }
 
     if (!isGiven(cmdOptions.name)) {
         if (cmdOptions.yes orelse false) {
             log.err(try pc.red(allocator, "\u{2717} --name is required with --yes"));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
 
-        const databases = try getDatabases(allocator, io);
+        const loadedDatabases = try getDatabases(allocator, io);
+        databasesConfig = .{ .databases = loadedDatabases };
+        const databases = loadedDatabases;
         if (databases.len == 0) {
             log.info(try pc.yellow(allocator, "No databases configured."));
             return;
@@ -861,12 +962,18 @@ pub fn dbsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
     }
     else {
         entry = try findDatabase(allocator, io, cmdOptions.name.?);
+        entryOwned = true;
     }
 
     const found = entry orelse {
         log.err(try pc.red(allocator, try format(allocator, "\u{2717} No database named \"{s}\" found.", .{cmdOptions.name orelse "undefined"})));
-        try logDidYouMean(allocator, log, try findSimilarDatabaseNames(allocator, io, cmdOptions.name orelse "undefined"));
-        exit(io, log, 1);
+        const similarNames = try findSimilarDatabaseNames(allocator, io, cmdOptions.name orelse "undefined");
+        try logDidYouMean(allocator, log, similarNames);
+        for (similarNames) |similarName| {
+            allocator.free(similarName);
+        }
+        allocator.free(similarNames);
+        exit(io, allocator, log, 1);
     };
 
     if (cmdOptions.yes orelse false) {
@@ -963,14 +1070,28 @@ pub fn dbsEdit(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
 //
 pub fn dbsRemove(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsRemoveOptions) !void {
     var entry: ?IDatabaseEntry = null;
+    var entryOwned = false;
+    var databasesConfig: ?IDatabasesConfig = null;
+    defer {
+        if (databasesConfig) |*config| {
+            deinitDatabasesConfig(allocator, config);
+        }
+        if (entryOwned) {
+            if (entry) |ownedEntry| {
+                deinitDatabaseEntry(allocator, ownedEntry);
+            }
+        }
+    }
 
     if (!isGiven(cmdOptions.name) and !isGiven(cmdOptions.path)) {
         if (cmdOptions.yes orelse false) {
             log.err(try pc.red(allocator, "\u{2717} --name or --path is required with --yes"));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
 
-        const databases = try getDatabases(allocator, io);
+        const loadedDatabases = try getDatabases(allocator, io);
+        databasesConfig = .{ .databases = loadedDatabases };
+        const databases = loadedDatabases;
         if (databases.len == 0) {
             log.info(try pc.yellow(allocator, "No databases configured."));
             return;
@@ -987,6 +1108,7 @@ pub fn dbsRemove(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions
     }
     else {
         entry = try findDatabaseByIdentifier(allocator, io, cmdOptions.name, cmdOptions.path);
+        entryOwned = true;
     }
 
     const found = entry orelse {
@@ -1013,7 +1135,9 @@ pub fn dbsRemove(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions
 // psi dbs clear: remove all database entries after confirmation.
 //
 pub fn dbsClear(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsClearOptions) !void {
-    const databases = try getDatabases(allocator, io);
+    const databasesConfig: IDatabasesConfig = .{ .databases = try getDatabases(allocator, io) };
+    defer deinitDatabasesConfig(allocator, &databasesConfig);
+    const databases = databasesConfig.databases;
 
     if (databases.len == 0) {
         log.info(try pc.yellow(allocator, "No databases configured."));
@@ -1216,9 +1340,21 @@ fn cancelReceiver(context: *anyopaque) void {
 // psi dbs send [name]: share a database config with secrets over the LAN.
 //
 pub fn dbsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsSendOptions) !void {
+    var entry: IDatabaseEntry = undefined;
+    var entryOwned = false;
+    var databasesConfig: ?IDatabasesConfig = null;
+    defer {
+        if (databasesConfig) |*config| {
+            deinitDatabasesConfig(allocator, config);
+        }
+        if (entryOwned) {
+            deinitDatabaseEntry(allocator, entry);
+        }
+    }
+
     const timeoutSeconds = init_cmd.parseShareTimeoutSeconds(cmdOptions.timeout) catch |err| {
         log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)})));
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 
     try intro(io, try pc.cyan(allocator, "Send Database"), .{});
@@ -1227,16 +1363,17 @@ pub fn dbsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
 
     try networkRequirementNote(allocator, io);
 
-    var entry: IDatabaseEntry = undefined;
-
     if (isGiven(cmdOptions.name) or isGiven(cmdOptions.path)) {
         entry = try findDatabaseByIdentifier(allocator, io, cmdOptions.name, cmdOptions.path) orelse {
             try exitNoMatchingDatabase(allocator, io, log, cmdOptions.name);
         };
+        entryOwned = true;
     }
     else {
         // Pick from configured databases
-        const databases = try getDatabases(allocator, io);
+        const loadedDatabases = try getDatabases(allocator, io);
+        databasesConfig = .{ .databases = loadedDatabases };
+        const databases = loadedDatabases;
         if (databases.len == 0) {
             log.info(try pc.yellow(allocator, "No databases configured."));
             log.info(try pc.dim(allocator, "Use \"psi dbs add\" to add a database first."));
@@ -1270,7 +1407,7 @@ pub fn dbsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
         }
         entry = selectedEntry orelse {
             log.err(try pc.red(allocator, "\u{2717} Database not found."));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         };
     }
 
@@ -1369,7 +1506,7 @@ pub fn dbsSend(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: 
     }
     else {
         log.err(try pc.red(allocator, "\u{2717} Pairing code rejected by other device."));
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 }
 
@@ -1425,7 +1562,7 @@ fn resolveSecretConflict(context: ?*anyopaque, allocator: std.mem.Allocator, sec
 
     if (isCancel(choice)) {
         try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-        exit(io, log, 0);
+        exit(io, allocator, log, 0);
     }
 
     if (std.mem.eql(u8, choice.value, "rename")) {
@@ -1440,7 +1577,7 @@ fn resolveSecretConflict(context: ?*anyopaque, allocator: std.mem.Allocator, sec
 
         if (isCancel(newName)) {
             try outro(io, try pc.yellow(allocator, "Cancelled."), .{});
-            exit(io, log, 0);
+            exit(io, allocator, log, 0);
         }
 
         return .{
@@ -1497,7 +1634,7 @@ fn toDatabaseSharePayload(allocator: std.mem.Allocator, rawPayload: std.json.Val
 pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOptions: *IDbsReceiveOptions) !void {
     const timeoutSeconds = init_cmd.parseShareTimeoutSeconds(cmdOptions.timeout) catch |err| {
         log.err(try pc.red(allocator, try std.fmt.allocPrint(allocator, "\u{2717} {s}", .{utils.errors.errorMessage(err)})));
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     };
 
     try intro(io, try pc.cyan(allocator, "Receive Database"), .{});
@@ -1513,7 +1650,7 @@ pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
     if (skipPrompts) {
         if (!isGiven(cmdOptions.code)) {
             log.err(try pc.red(allocator, "\u{2717} --code is required with --yes"));
-            exit(io, log, 1);
+            exit(io, allocator, log, 1);
         }
         code = cmdOptions.code.?;
     }
@@ -1535,8 +1672,8 @@ pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
     }
 
     var receiver = LanShareReceiver.init(try lan_share.lan_share_types.discoveryPort(), io, timeoutSeconds * 1000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(allocator);
+    try receiver.start(allocator, code);
 
     const spin = try spinner(allocator, io, !skipPrompts);
     try spin.start(log, "Waiting for sender on the local network... (Ctrl+C to cancel)");
@@ -1549,7 +1686,7 @@ pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
     };
     try process_signals.on(.SIGINT, sigintHandler);
 
-    const rawPayload = try receiver.receive(log);
+    const rawPayload = try receiver.receive(allocator, log);
     try process_signals.removeListener(.SIGINT, sigintHandler);
 
     if (rawPayload == null) {
@@ -1559,7 +1696,9 @@ pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
 
     try spin.stop(log, try pc.green(allocator, "Payload received!"));
 
-    var payload = try toDatabaseSharePayload(allocator, rawPayload.?);
+    var payload_arena = std.heap.ArenaAllocator.init(allocator);
+    defer payload_arena.deinit();
+    var payload = try toDatabaseSharePayload(payload_arena.allocator(), rawPayload.?);
 
     // Display received fields
     try logPayloadFields(log, allocator, "\nReceived database:", payload);
@@ -1591,6 +1730,9 @@ pub fn dbsReceive(allocator: std.mem.Allocator, io: std.Io, log: ILog, cmdOption
         return;
     };
     payload.name = resolution.finalName;
+    defer if (resolution.replaceExisting) |replaceExisting| {
+        allocator.free(replaceExisting);
+    };
     if (resolution.replaceExisting) |replaceExisting| {
         try removeDatabaseEntry(allocator, io, try statePath(allocator), replaceExisting);
     }
@@ -1637,8 +1779,10 @@ fn resolveDatabaseNameConflict(allocator: std.mem.Allocator, io: std.Io, log: IL
 
     if (skipPrompts) {
         log.err(try pc.red(allocator, try format(allocator, "\u{2717} A database named \"{s}\" already exists ({s}). Use a different name or remove the existing entry first.", .{ proposedName, collision.path })));
-        exit(io, log, 1);
+        deinitDatabaseEntry(allocator, collision);
+        exit(io, allocator, log, 1);
     }
+    defer deinitDatabaseEntry(allocator, collision);
 
     log.info("");
     const choice = try select(allocator, io, .{
@@ -1667,7 +1811,7 @@ fn resolveDatabaseNameConflict(allocator: std.mem.Allocator, io: std.Io, log: IL
     if (std.mem.eql(u8, choice.value, "replace")) {
         return .{
             .finalName = proposedName,
-            .replaceExisting = collision.name,
+            .replaceExisting = try allocator.dupe(u8, collision.name),
         };
     }
 
@@ -1686,8 +1830,10 @@ fn resolveDatabaseNameConflict(allocator: std.mem.Allocator, io: std.Io, log: IL
             return null;
         }
         const trimmed = trim(renamed.value);
-        const stillCollides = try findDatabase(allocator, io, trimmed);
-        if (stillCollides == null) {
+        if (try findDatabase(allocator, io, trimmed)) |stillCollides| {
+            deinitDatabaseEntry(allocator, stillCollides);
+        }
+        else {
             return .{
                 .finalName = trimmed,
                 .replaceExisting = null,

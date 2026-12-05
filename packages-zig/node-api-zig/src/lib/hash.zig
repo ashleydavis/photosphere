@@ -139,11 +139,21 @@ pub fn getHashFromCache(allocator: std.mem.Allocator, filePath: []const u8, file
     const cacheEntry = try hashCache.getHash(allocator, key);
     if (cacheEntry) |entry| {
         if (entry.length == expectedLength and entry.lastModified == expectedLastModified) {
+            // The hash is handed to the caller, which owns it. The asset id is not part of the
+            // result, so it is freed here.
+            if (entry.assetId) |assetId| {
+                allocator.free(assetId);
+            }
             return .{
                 .hash = entry.hash,
                 .lastModified = fileStat.lastModified,
                 .length = fileStat.length,
             };
+        }
+        // The entry is not the file that was asked about, so nothing of it is handed on.
+        allocator.free(entry.hash);
+        if (entry.assetId) |assetId| {
+            allocator.free(assetId);
         }
     }
     return null;
@@ -167,7 +177,9 @@ pub fn validateAndHash(
     // Validate the file
     const isValid = validateFile(allocator, io, log, toolRunner, filePath, contentType, fileStat) catch |err| {
         // Use logicalPath for display (always set)
-        log.exception(try std.fmt.allocPrint(allocator, "File \"{s}\" has failed its validation with error: {s}", .{ logicalPath, errors.errorMessage(err) }), err);
+        const message = try std.fmt.allocPrint(allocator, "File \"{s}\" has failed its validation with error: {s}", .{ logicalPath, errors.errorMessage(err) });
+        defer allocator.free(message);
+        log.exception(message, err);
         return null;
     };
     if (!isValid) {

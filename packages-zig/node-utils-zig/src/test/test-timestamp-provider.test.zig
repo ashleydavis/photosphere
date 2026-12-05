@@ -11,11 +11,11 @@ test "now() starts at 2022-01-01 and advances by one millisecond per call" {
 }
 
 test "dateNow() returns the next timestamp as a Date" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var provider: TestTimestampProvider = .{};
     const date = provider.timestampProvider().dateNow(std.testing.io);
-    try std.testing.expectEqualStrings("2022-01-01T00:00:00.000Z", try date.toISOString(arena.allocator()));
+    const iso = try date.toISOString(std.testing.allocator);
+    defer std.testing.allocator.free(iso);
+    try std.testing.expectEqualStrings("2022-01-01T00:00:00.000Z", iso);
     try std.testing.expectEqual(@as(i64, 1640995200001), provider.dateNow().epochMilliseconds);
 }
 

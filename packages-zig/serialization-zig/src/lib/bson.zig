@@ -181,6 +181,58 @@ pub const BsonValue = union(enum) {
             },
         }
     }
+
+    //
+    // Copies the value and everything it owns, so the copy can be freed without touching the original.
+    //
+    pub fn dupe(self: BsonValue, allocator: std.mem.Allocator) std.mem.Allocator.Error!BsonValue {
+        return switch (self) {
+            .string => |text| .{ .string = try allocator.dupe(u8, text) },
+            .document => |document| .{ .document = try document.dupe(allocator) },
+            .array => |elements| blk: {
+                const copied = try allocator.alloc(BsonValue, elements.len);
+                var copied_count: usize = 0;
+                errdefer {
+                    for (copied[0..copied_count]) |*element| {
+                        element.deinit(allocator);
+                    }
+                    allocator.free(copied);
+                }
+                while (copied_count < elements.len) : (copied_count += 1) {
+                    copied[copied_count] = try elements[copied_count].dupe(allocator);
+                }
+                break :blk .{ .array = copied };
+            },
+            .binary => |binary| .{ .binary = .{ .subType = binary.subType, .data = try allocator.dupe(u8, binary.data) } },
+            else => self,
+        };
+    }
+
+    //
+    // Frees the strings, documents, arrays and binary data a decoded or parsed value allocated. Call it only on a value
+    // from BSON decoding or JSON parsing: a value built from string literals must not be freed, because its strings
+    // belong to the code that wrote them.
+    //
+    pub fn deinit(self: *BsonValue, allocator: std.mem.Allocator) void {
+        switch (self.*) {
+            .string => |text| {
+                allocator.free(text);
+            },
+            .document => |*document| {
+                document.deinit(allocator);
+            },
+            .array => |elements| {
+                for (elements) |*element| {
+                    element.deinit(allocator);
+                }
+                allocator.free(elements);
+            },
+            .binary => |binary| {
+                allocator.free(binary.data);
+            },
+            else => {},
+        }
+    }
 };
 
 //
@@ -192,6 +244,10 @@ pub const BsonField = struct {
 
     // The field value.
     value: BsonValue,
+
+    // True when the document allocated the key and frees it in deinit, as decoded and parsed documents do;
+    // false when the key is a string literal or borrowed from somewhere else.
+    key_owned: bool = false,
 };
 
 //
@@ -211,6 +267,7 @@ pub const BsonDocument = struct {
     //
     pub fn fromFields(allocator: std.mem.Allocator, fields: []const BsonField) std.mem.Allocator.Error!BsonDocument {
         var document: BsonDocument = .empty;
+        errdefer document.deinitFields(allocator);
         for (fields) |field| {
             try document.put(allocator, field.key, field.value);
         }
@@ -241,17 +298,42 @@ pub const BsonDocument = struct {
         return null;
     }
 
-    //
     // Sets a field like a JS property assignment (`object[key] = value`): an existing key keeps its position,
     // a new array index key is placed among the other index keys in ascending order, any other new key is appended.
     // The key is not copied.
     //
     pub fn put(self: *BsonDocument, allocator: std.mem.Allocator, key: []const u8, value: BsonValue) std.mem.Allocator.Error!void {
+        return self.putField(allocator, key, value, false);
+    }
+
+    //
+    // Sets a field as put does, taking ownership of the key: deinit frees it.
+    //
+    pub fn putOwnedKey(self: *BsonDocument, allocator: std.mem.Allocator, key: []const u8, value: BsonValue) std.mem.Allocator.Error!void {
+        return self.putField(allocator, key, value, true);
+    }
+
+    //
+    // Sets a field, freeing the key it was given if it turns out the key already exists and the key is owned.
+    //
+    fn putField(self: *BsonDocument, allocator: std.mem.Allocator, key: []const u8, value: BsonValue, key_owned: bool) std.mem.Allocator.Error!void {
         if (self.getPtr(key)) |existing| {
+            if (key_owned) {
+                allocator.free(key);
+                // A document that owns its keys was decoded or parsed, so the value it replaces is owned too.
+                existing.deinit(allocator);
+            }
             existing.* = value;
             return;
         }
-        const new_field: BsonField = .{ .key = key, .value = value };
+        errdefer if (key_owned) {
+            allocator.free(key);
+        };
+        const new_field: BsonField = .{
+            .key = key,
+            .value = value,
+            .key_owned = key_owned,
+        };
         const new_index = parseArrayIndex(key) orelse {
             try self.fields.append(allocator, new_field);
             return;
@@ -266,6 +348,51 @@ pub const BsonDocument = struct {
             }
         }
         try self.fields.insert(allocator, position, new_field);
+    }
+
+    //
+    // Frees the document and every value and owned key in it, as readDocument and jsonParse allocate them. Call it
+    // only on a document that came from BSON decoding or JSON parsing; a document built from string literals must not
+    // be freed, because its strings belong to the code that wrote them.
+    //
+    pub fn deinit(self: *BsonDocument, allocator: std.mem.Allocator) void {
+        for (self.fields.items) |*field| {
+            if (field.key_owned) {
+                allocator.free(field.key);
+            }
+            field.value.deinit(allocator);
+        }
+        self.fields.deinit(allocator);
+    }
+
+    //
+    // Copies the document, its keys and every value it holds, so the copy can be freed without touching the original.
+    //
+    pub fn dupe(self: BsonDocument, allocator: std.mem.Allocator) std.mem.Allocator.Error!BsonDocument {
+        var copy: BsonDocument = .empty;
+        errdefer copy.deinit(allocator);
+        for (self.fields.items) |field| {
+            const value = try field.value.dupe(allocator);
+            const key = allocator.dupe(u8, field.key) catch |err| {
+                var owned_value = value;
+                owned_value.deinit(allocator);
+                return err;
+            };
+            copy.putOwnedKey(allocator, key, value) catch |err| {
+                var owned_value = value;
+                owned_value.deinit(allocator);
+                return err;
+            };
+        }
+        return copy;
+    }
+
+    //
+    // Frees only the field list, not the keys or values, for a document built from string literals and values the
+    // caller built itself.
+    //
+    pub fn deinitFields(self: *BsonDocument, allocator: std.mem.Allocator) void {
+        self.fields.deinit(allocator);
     }
 
     //
@@ -336,6 +463,7 @@ pub fn parseArrayIndex(key: []const u8) ?u32 {
 //
 pub fn serialize(allocator: std.mem.Allocator, document: BsonDocument) BsonError![]u8 {
     var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     try serializeDocument(allocator, &output, document);
     return output.toOwnedSlice(allocator);
 }
@@ -594,14 +722,22 @@ const Reader = struct {
         const start = self.index;
         const size = try self.readObjectSize();
         var document: BsonDocument = .empty;
+        errdefer document.deinit(allocator);
         while (true) {
             var element_type: u8 = 0;
             const key = try self.readElementHeader(&element_type) orelse {
                 break;
             };
             const owned_key = try allocator.dupe(u8, key);
-            const value = try self.readValue(allocator, element_type, key);
-            try document.put(allocator, owned_key, value);
+            const value = self.readValue(allocator, element_type, key) catch |err| {
+                allocator.free(owned_key);
+                return err;
+            };
+            document.putOwnedKey(allocator, owned_key, value) catch |err| {
+                var owned_value = value;
+                owned_value.deinit(allocator);
+                return err;
+            };
         }
         if (size != self.index - start) {
             return errors.throwError("corrupt object bson", .{});
@@ -616,12 +752,23 @@ const Reader = struct {
         const start = self.index;
         const size = try self.readObjectSize();
         var elements: std.ArrayList(BsonValue) = .empty;
+        errdefer {
+            for (elements.items) |*element| {
+                element.deinit(allocator);
+            }
+            elements.deinit(allocator);
+        }
         while (true) {
             var element_type: u8 = 0;
             const key = try self.readElementHeader(&element_type) orelse {
                 break;
             };
-            try elements.append(allocator, try self.readValue(allocator, element_type, key));
+            const element = try self.readValue(allocator, element_type, key);
+            elements.append(allocator, element) catch |err| {
+                var owned_element = element;
+                owned_element.deinit(allocator);
+                return err;
+            };
         }
         if (size != self.index - start) {
             return errors.throwError("corrupt array bson", .{});
@@ -642,12 +789,14 @@ const Reader = struct {
                 const string = try self.readCopy(allocator, @as(usize, @intCast(string_size)) - 1);
                 self.index += 1;
                 if (!std.unicode.utf8ValidateSlice(string)) {
+                    allocator.free(string);
                     return errors.throwError("Invalid UTF-8 string in BSON document", .{});
                 }
                 return .{ .string = string };
             },
             bson_type_object_id => {
                 const bytes = try self.readCopy(allocator, 12);
+                defer allocator.free(bytes);
                 return .{ .objectId = bytes[0..12].* };
             },
             bson_type_int32 => {

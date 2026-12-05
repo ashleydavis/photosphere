@@ -44,19 +44,17 @@ fn isUuidFormat(text: []const u8) bool {
 }
 
 test "should initialize metadata when creating a new tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const originalTree = try buildTree(arena.allocator(), &.{ "A", "B" });
+    var originalTree = try buildTree(std.testing.allocator, &.{ "A", "B" });
+    defer originalTree.deinit(std.testing.allocator);
     try std.testing.expect(isUuidFormat(originalTree.id));
     try std.testing.expect(originalTree.sort.?.leafCount > 0);
 }
 
 test "should update metadata when modifying the tree" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTree(allocator, &.{ "A", "B" });
+    defer tree.deinit(allocator);
     const originalId = tree.id;
     tree = try merkle_tree.addItem(allocator, &tree, try merkle_verify.createSha256HashedItem(allocator, "C", "C", 1));
     try std.testing.expectEqualStrings(originalId, tree.id);
@@ -64,26 +62,24 @@ test "should update metadata when modifying the tree" {
 }
 
 test "should update metadata when updating a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTree(allocator, &.{ "A", "B" });
+    defer tree.deinit(allocator);
     const originalId = tree.id;
     const originalNodeCount = tree.sort.?.nodeCount;
     const originalLeafCount = tree.sort.?.leafCount;
-    _ = try merkle_tree.updateItem(&tree, try merkle_verify.createSha256HashedItem(allocator, "A", "modified content", 16));
+    _ = try merkle_tree.updateItem(allocator, &tree, try merkle_verify.createSha256HashedItem(allocator, "A", "modified content", 16));
     try std.testing.expectEqualStrings(originalId, tree.id);
     try std.testing.expectEqual(originalNodeCount, tree.sort.?.nodeCount);
     try std.testing.expectEqual(originalLeafCount, tree.sort.?.leafCount);
 }
 
 test "should update metadata when deleting a file" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     var tree = try buildTree(allocator, &.{ "A", "B", "C" });
+    defer tree.deinit(allocator);
     const originalId = tree.id;
     const originalNodeCount = tree.sort.?.nodeCount;
     const originalLeafCount = tree.sort.?.leafCount;
@@ -95,14 +91,15 @@ test "should update metadata when deleting a file" {
 
 test "should save and load metadata with V2 format" {
     const log = MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    const originalTree = try buildTree(allocator, &.{ "A", "B", "C" });
+    var originalTree = try buildTree(allocator, &.{ "A", "B", "C" });
+    defer originalTree.deinit(allocator);
     var storage = memory_storage.MemoryStorage.init(allocator);
+    defer storage.deinit();
     try merkle_tree.saveTree(allocator, std.testing.io, log, "test-tree-metadata.bin", &originalTree, storage.asStorage(), "FTRE");
-    const loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "test-tree-metadata.bin", storage.asStorage(), "FTRE")).?;
+    var loadedTree = (try merkle_tree.loadTree(allocator, std.testing.io, log, "test-tree-metadata.bin", storage.asStorage(), "FTRE")).?;
+    defer loadedTree.deinit(allocator);
     try std.testing.expectEqualStrings(originalTree.id, loadedTree.id);
     try std.testing.expectEqual(originalTree.sort.?.nodeCount, loadedTree.sort.?.nodeCount);
     try std.testing.expectEqual(originalTree.sort.?.leafCount, loadedTree.sort.?.leafCount);

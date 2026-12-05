@@ -181,7 +181,9 @@ pub const ZipEntry = struct {
         }
 
         const compression = findCompression(self.compressionMethod) orelse { // no compression found
-            return errors.throwError("Corrupted zip : compression {s} unknown (inner file : {s})", .{ try utils.pretty(self.allocator, self.compressionMethod), self.fileName });
+            const prettyCompression = try utils.pretty(self.allocator, self.compressionMethod);
+            defer self.allocator.free(prettyCompression);
+            return errors.throwError("Corrupted zip : compression {s} unknown (inner file : {s})", .{ prettyCompression, self.fileName });
         };
         self.decompressed = .{
             .compressedSize = self.compressedSize,
@@ -374,5 +376,19 @@ pub const ZipEntry = struct {
             return try utf8.utf8decode(self.allocator, try extraReader.readData(ucommentField.length - 5));
         }
         return null;
+    }
+
+    //
+    // Frees the names and extra fields this entry decoded.
+    //
+    pub fn deinit(self: *ZipEntry) void {
+        if (self.extraFields) |*fields| {
+            fields.deinit(self.allocator);
+        }
+        self.allocator.free(self.fileNameStr);
+        self.allocator.free(self.fileCommentStr);
+        self.fileNameStr = "";
+        self.fileCommentStr = "";
+        self.extraFields = null;
     }
 };

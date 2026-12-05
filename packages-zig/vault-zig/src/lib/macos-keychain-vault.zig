@@ -9,6 +9,7 @@ const IKeychainPayload = keychain_types.IKeychainPayload;
 const toKeychainName = keychain_types.toKeychainName;
 const fromKeychainName = keychain_types.fromKeychainName;
 const runCommand = keychain_types.runCommand;
+const spawn = keychain_types.spawn;
 const errors = utils.errors;
 
 //
@@ -51,9 +52,11 @@ fn matchBlobAttribute(text: []const u8, comptime tag: []const u8) ?[]const u8 {
 //
 pub fn parseKeychainDump(allocator: std.mem.Allocator, output: []const u8) ![][]const u8 {
     var keychainNames: std.ArrayList([]const u8) = .empty;
+    errdefer keychainNames.deinit(allocator);
 
     // output.split(/^keychain:/m): the blocks between occurrences of "keychain:" at the start of a line.
     var blocks: std.ArrayList([]const u8) = .empty;
+    defer blocks.deinit(allocator);
     const separator = "keychain:";
     var block_start: usize = 0;
     var search_start: usize = 0;
@@ -127,15 +130,23 @@ pub const MacOSKeychainVault = struct {
     //
     pub fn checkPrereqs(self: *MacOSKeychainVault, allocator: std.mem.Allocator, io: std.Io) IPrereqCheckResult {
         _ = self;
-        if (runCommand(allocator, io, &.{ SECURITY_TOOL, "version" })) |_| {
-            return .{ .ok = true, .message = null };
-        }
-        else |_| {
+        const result = spawn(allocator, io, &.{ SECURITY_TOOL, "version" }, null) catch {
             return .{
                 .ok = false,
                 .message = "macOS Keychain tool not found at " ++ SECURITY_TOOL ++ ". This tool is bundled with macOS and should always be present.",
             };
+        };
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        if (result.code) |code| {
+            if (code == 0) {
+                return .{ .ok = true, .message = null };
+            }
         }
+        return .{
+            .ok = false,
+            .message = "macOS Keychain tool not found at " ++ SECURITY_TOOL ++ ". This tool is bundled with macOS and should always be present.",
+        };
     }
 
     //
@@ -151,20 +162,24 @@ pub const MacOSKeychainVault = struct {
         if (!result.ok) {
             return errors.throwError("{s}", .{result.message.?});
         }
-        _ = try runCommand(allocator, io, &.{ SECURITY_TOOL, "version" });
+        const versionOutput = try runCommand(allocator, io, &.{ SECURITY_TOOL, "version" });
+        allocator.free(versionOutput);
     }
 
     //
     // Retrieves a secret by name from the macOS Keychain.
     // Returns null if no secret with that name exists.
+    // The returned secret's strings are allocated with the allocator and owned by the caller.
     //
     pub fn get(self: *MacOSKeychainVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !?ISecret {
         try self.checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
+        defer allocator.free(keychainName);
         const raw = runCommand(allocator, io, &.{ SECURITY_TOOL, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", keychainName, "-w" }) catch {
             return null;
         };
-        const payload = std.json.parseFromSliceLeaky(IKeychainPayload, allocator, raw, .{
+        defer allocator.free(raw);
+        var parsed = std.json.parseFromSlice(IKeychainPayload, allocator, raw, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
 
@@ -173,7 +188,13 @@ pub const MacOSKeychainVault = struct {
         }) catch |err| {
             return errors.throwError("JSON Parse error: {s}", .{@errorName(err)});
         };
-        return .{ .name = name, .type = payload.type, .value = payload.value };
+        defer parsed.deinit();
+        const ownedName = try allocator.dupe(u8, name);
+        errdefer allocator.free(ownedName);
+        const ownedType = try allocator.dupe(u8, parsed.value.type);
+        errdefer allocator.free(ownedType);
+        const ownedValue = try allocator.dupe(u8, parsed.value.value);
+        return .{ .name = ownedName, .type = ownedType, .value = ownedValue };
     }
 
     //
@@ -182,28 +203,47 @@ pub const MacOSKeychainVault = struct {
     pub fn set(self: *MacOSKeychainVault, allocator: std.mem.Allocator, io: std.Io, secret: ISecret) !void {
         try self.checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, secret.name);
+        defer allocator.free(keychainName);
         const payload: IKeychainPayload = .{ .type = secret.type, .value = secret.value };
         const json = try std.json.Stringify.valueAlloc(allocator, payload, .{});
-        _ = try runCommand(allocator, io, &.{ SECURITY_TOOL, "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", keychainName, "-w", json });
+        defer allocator.free(json);
+        const output = try runCommand(allocator, io, &.{ SECURITY_TOOL, "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", keychainName, "-w", json });
+        allocator.free(output);
     }
 
     //
     // Returns all photosphere secrets in the macOS Keychain by parsing
     // `security dump-keychain` output for entries matching our service name
     // and psi- account prefix, then fetching each secret individually.
+    // The returned slice and the strings of every secret in it are allocated with the allocator and owned by the caller.
     //
     pub fn list(self: *MacOSKeychainVault, allocator: std.mem.Allocator, io: std.Io) ![]ISecret {
         try self.checkTool(allocator, io);
         const output = runCommand(allocator, io, &.{ SECURITY_TOOL, "dump-keychain" }) catch {
             return &.{};
         };
+        defer allocator.free(output);
         const keychainNames = try parseKeychainDump(allocator, output);
+        defer allocator.free(keychainNames);
         var secrets: std.ArrayList(ISecret) = .empty;
+        errdefer {
+            for (secrets.items) |secret| {
+                allocator.free(secret.name);
+                allocator.free(secret.type);
+                allocator.free(secret.value);
+            }
+            secrets.deinit(allocator);
+        }
         for (keychainNames) |keychainName| {
             const name = fromKeychainName(keychainName);
             const secret = try self.get(allocator, io, name);
             if (secret) |found_secret| {
-                try secrets.append(allocator, found_secret);
+                secrets.append(allocator, found_secret) catch |err| {
+                    allocator.free(found_secret.name);
+                    allocator.free(found_secret.type);
+                    allocator.free(found_secret.value);
+                    return err;
+                };
             }
         }
         return secrets.toOwnedSlice(allocator);
@@ -216,10 +256,12 @@ pub const MacOSKeychainVault = struct {
     pub fn delete(self: *MacOSKeychainVault, allocator: std.mem.Allocator, io: std.Io, name: []const u8) !void {
         try self.checkTool(allocator, io);
         const keychainName = try toKeychainName(allocator, name);
-        _ = runCommand(allocator, io, &.{ SECURITY_TOOL, "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", keychainName }) catch {
+        defer allocator.free(keychainName);
+        const output = runCommand(allocator, io, &.{ SECURITY_TOOL, "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", keychainName }) catch {
             // Secret did not exist; ignore.
             return;
         };
+        allocator.free(output);
     }
 
     //

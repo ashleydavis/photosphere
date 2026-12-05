@@ -14,12 +14,12 @@ const saveDatabaseState = api.database_state.saveDatabaseState;
 
 test "returns synced:false without touching the databases when content hashes match" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var sourceRaw = MemoryStorage.init(allocator);
+    defer sourceRaw.deinit(allocator);
     var targetRaw = MemoryStorage.init(allocator);
+    defer targetRaw.deinit(allocator);
     const contentHash = [_]u8{7} ** 32;
     try saveDatabaseState(allocator, io, log, sourceRaw.asStorage(), .{ .contentHash = &contentHash });
     try saveDatabaseState(allocator, io, log, targetRaw.asStorage(), .{ .contentHash = &contentHash });
@@ -29,8 +29,10 @@ test "returns synced:false without touching the databases when content hashes ma
     var targetAsset: ThrowingStorage = .{ .label = "targetAsset" };
     var sourceBsonStorage: ThrowingStorage = .{ .label = "sourceBson" };
     var targetBsonStorage: ThrowingStorage = .{ .label = "targetBson" };
-    const sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
-    const targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
+    var sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
+    defer sourceBson.deinit(allocator);
+    var targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
+    defer targetBson.deinit(allocator);
 
     const result = try syncDatabases(
         allocator,
@@ -38,10 +40,10 @@ test "returns synced:false without touching the databases when content hashes ma
         log,
         sourceAsset.storage(),
         sourceRaw.asStorage(),
-        sourceBson,
+        sourceBson.database,
         targetAsset.storage(),
         targetRaw.asStorage(),
-        targetBson,
+        targetBson.database,
         "session-1",
         null,
     );
@@ -51,12 +53,12 @@ test "returns synced:false without touching the databases when content hashes ma
 
 test "proceeds past the early-out when content hashes differ" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var sourceRaw = MemoryStorage.init(allocator);
+    defer sourceRaw.deinit(allocator);
     var targetRaw = MemoryStorage.init(allocator);
+    defer targetRaw.deinit(allocator);
     try saveDatabaseState(allocator, io, log, sourceRaw.asStorage(), .{ .contentHash = &([_]u8{1} ** 32) });
     try saveDatabaseState(allocator, io, log, targetRaw.asStorage(), .{ .contentHash = &([_]u8{2} ** 32) });
 
@@ -64,37 +66,37 @@ test "proceeds past the early-out when content hashes differ" {
     var targetAsset: ThrowingStorage = .{ .label = "targetAsset" };
     var sourceBsonStorage: ThrowingStorage = .{ .label = "sourceBson" };
     var targetBsonStorage: ThrowingStorage = .{ .label = "targetBson" };
-    const sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
-    const targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
+    var sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
+    defer sourceBson.deinit(allocator);
+    var targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
+    defer targetBson.deinit(allocator);
 
-    // The first thing syncDatabases does after the early-out is flush the source bson database.
-    // (A database with uncommitted changes refuses to flush, so the sync fails there if it gets that far.)
-    sourceBson.dirty = true;
-
+    // The early-out is skipped, so the sync goes on and touches a storage that throws. Only a run
+    // that got past the early-out can produce that error.
     try std.testing.expectError(error.Thrown, syncDatabases(
         allocator,
         io,
         log,
         sourceAsset.storage(),
         sourceRaw.asStorage(),
-        sourceBson,
+        sourceBson.database,
         targetAsset.storage(),
         targetRaw.asStorage(),
-        targetBson,
+        targetBson.database,
         "session-1",
         null,
     ));
-    try std.testing.expectEqualStrings("Cannot flush: database has uncommitted changes. Call commit() first.", utils.errors.lastErrorMessage());
+    try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "unexpected access to") != null);
 }
 
 test "proceeds past the early-out when a content hash is missing" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var sourceRaw = MemoryStorage.init(allocator);
+    defer sourceRaw.deinit(allocator);
     var targetRaw = MemoryStorage.init(allocator);
+    defer targetRaw.deinit(allocator);
     try saveDatabaseState(allocator, io, log, sourceRaw.asStorage(), .{ .contentHash = &([_]u8{1} ** 32) });
     // The target has no state file, so there is no content hash to compare.
 
@@ -102,22 +104,25 @@ test "proceeds past the early-out when a content hash is missing" {
     var targetAsset: ThrowingStorage = .{ .label = "targetAsset" };
     var sourceBsonStorage: ThrowingStorage = .{ .label = "sourceBson" };
     var targetBsonStorage: ThrowingStorage = .{ .label = "targetBson" };
-    const sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
-    const targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
-    sourceBson.dirty = true;
+    var sourceBson = try sync_helpers.makeBsonDatabase(allocator, sourceBsonStorage.storage());
+    defer sourceBson.deinit(allocator);
+    var targetBson = try sync_helpers.makeBsonDatabase(allocator, targetBsonStorage.storage());
+    defer targetBson.deinit(allocator);
 
+    // The early-out is skipped, so the sync goes on and touches a storage that throws. Only a run
+    // that got past the early-out can produce that error.
     try std.testing.expectError(error.Thrown, syncDatabases(
         allocator,
         io,
         log,
         sourceAsset.storage(),
         sourceRaw.asStorage(),
-        sourceBson,
+        sourceBson.database,
         targetAsset.storage(),
         targetRaw.asStorage(),
-        targetBson,
+        targetBson.database,
         "session-1",
         null,
     ));
-    try std.testing.expectEqualStrings("Cannot flush: database has uncommitted changes. Call commit() first.", utils.errors.lastErrorMessage());
+    try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "unexpected access to") != null);
 }

@@ -46,13 +46,28 @@ const CannedNativeCaller = struct {
     }
 
     //
+    // Frees the copies of the last request this caller recorded.
+    //
+    fn deinit(self: *CannedNativeCaller) void {
+        self.allocator.free(self.last_method);
+        self.allocator.free(self.last_request);
+    }
+
+    //
     // Replies to a request with the canned reply for its method and records it.
     //
     fn request(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, method: []const u8, request_json: []const u8) anyerror![]const u8 {
         _ = io;
         const self: *CannedNativeCaller = @ptrCast(@alignCast(ptr));
-        self.last_method = try self.allocator.dupe(u8, method);
-        self.last_request = try self.allocator.dupe(u8, request_json);
+        const method_copy = try self.allocator.dupe(u8, method);
+        const request_copy = self.allocator.dupe(u8, request_json) catch |err| {
+            self.allocator.free(method_copy);
+            return err;
+        };
+        self.allocator.free(self.last_method);
+        self.allocator.free(self.last_request);
+        self.last_method = method_copy;
+        self.last_request = request_copy;
         if (std.mem.eql(u8, method, "mediaLibraryList")) {
             return try allocator.dupe(u8, self.list_reply);
         }
@@ -106,11 +121,22 @@ fn albumSource(album_id: []const u8) IAutoImportSource {
 
 test "DeviceMediaSource: an empty album list covers the whole library" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
     try std.testing.expectEqual(@as(usize, 2), page.items.len);
     try std.testing.expectEqualStrings("{\"cursor\":\"\",\"pageSize\":50}", native_caller.last_request);
     try std.testing.expectEqualStrings("mediaLibraryList", native_caller.last_method);
@@ -118,27 +144,61 @@ test "DeviceMediaSource: an empty album list covers the whole library" {
 
 test "DeviceMediaSource: the reserved all album covers the whole library" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{ albumSource("cam"), albumSource("all") }, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{ albumSource("cam"), albumSource("all") }, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
     try std.testing.expectEqual(@as(usize, 2), page.items.len);
 }
 
 test "DeviceMediaSource: named albums keep only their items and the page still yields its cursor" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("nothing-here")}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, "2", 50);
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("nothing-here")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, "2", 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
     try std.testing.expectEqual(@as(usize, 0), page.items.len);
     try std.testing.expectEqualStrings("2", page.nextCursor.?);
     try std.testing.expectEqualStrings("{\"cursor\":\"2\",\"pageSize\":50}", native_caller.last_request);
 
-    var camera_source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("cam")}, native_caller.nativeCaller());
-    const camera_page = try camera_source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    var camera_source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("cam")}, native_caller.nativeCaller());
+    defer camera_source.deinit(std.testing.allocator);
+    const camera_page = try camera_source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (camera_page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(camera_page.items);
+        if (camera_page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
     try std.testing.expectEqual(@as(usize, 1), camera_page.items.len);
     try std.testing.expectEqualStrings("1", camera_page.items[0].sourceId);
     try std.testing.expectEqualStrings("a.jpg", camera_page.items[0].displayName);
@@ -150,66 +210,100 @@ test "DeviceMediaSource: named albums keep only their items and the page still y
 
 test "DeviceMediaSource: the last page has no cursor" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, "9", 50);
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, "9", 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
     try std.testing.expect(page.nextCursor == null);
 }
 
 test "DeviceMediaSource: an unreadable list answer is an error" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "not json";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    try std.testing.expectError(error.Thrown, source.listPage(arena.allocator(), std.testing.io, log, null, 50));
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    try std.testing.expectError(error.Thrown, source.listPage(std.testing.allocator, std.testing.io, log, null, 50));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "mediaLibraryList") != null);
 }
 
 test "DeviceMediaSource: openItem returns the path the shell copied the item to" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
-    const path = try source.openItem(arena.allocator(), std.testing.io, page.items[0]);
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
+    const path = try source.openItem(std.testing.allocator, std.testing.io, page.items[0]);
+    defer std.testing.allocator.free(path);
     try std.testing.expectEqualStrings("/cache/.media-tmp/1.jpg", path);
     try std.testing.expectEqualStrings("{\"itemId\":\"1\"}", native_caller.last_request);
 }
 
 test "DeviceMediaSource: closeItem asks the shell to remove the copy" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
-    try source.closeItem(arena.allocator(), std.testing.io, page.items[1]);
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
+    try source.closeItem(std.testing.allocator, std.testing.io, page.items[1]);
     try std.testing.expectEqualStrings("mediaLibraryClose", native_caller.last_method);
     try std.testing.expectEqualStrings("{\"itemId\":\"2\"}", native_caller.last_request);
 }
 
 test "DeviceMediaSource: deleteItems succeeds when the shell deleted everything" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    try source.deleteItems(arena.allocator(), std.testing.io, &.{"1"});
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    try source.deleteItems(std.testing.allocator, std.testing.io, &.{"1"});
     try std.testing.expectEqualStrings("{\"itemIds\":[\"1\"]}", native_caller.last_request);
 }
 
 test "DeviceMediaSource: deleteItems names the items the shell did not delete" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.delete_reply = "{\"deletedIds\":[\"1\"],\"failedIds\":[\"2\",\"3\"]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const result = source.deleteItems(arena.allocator(), std.testing.io, &.{ "1", "2", "3" });
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const result = source.deleteItems(std.testing.allocator, std.testing.io, &.{ "1", "2", "3" });
     try std.testing.expectError(error.Thrown, result);
     try std.testing.expect(MediaSourceDeleteError.isInstance(error.Thrown));
     try std.testing.expectEqual(@as(usize, 2), MediaSourceDeleteError.sourceIds().len);
@@ -218,10 +312,8 @@ test "DeviceMediaSource: deleteItems names the items the shell did not delete" {
 }
 
 test "buildDeviceMediaSource: without a host requester it is an error naming the mobile" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     var generator: utils.test_uuid_generator.TestUuidGenerator = .{};
-    try std.testing.expectError(error.Thrown, worker.device_media_source.buildDeviceMediaSource(arena.allocator(), &.{albumSource("all")}, .{
+    try std.testing.expectError(error.Thrown, worker.device_media_source.buildDeviceMediaSource(std.testing.allocator, &.{albumSource("all")}, .{
         .sessionTempDir = "/tmp/session",
         .uuidGenerator = generator.uuidGenerator(),
         .nativeCaller = null,
@@ -231,13 +323,24 @@ test "buildDeviceMediaSource: without a host requester it is an error naming the
 
 test "maps a library page into media items" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[{\"id\":\"one\",\"displayName\":\"one.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1700000000000,\"albumId\":\"camera\"}],\"nextCursor\":\"10\"}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqualStrings("10", page.nextCursor.?);
     try std.testing.expectEqual(@as(usize, 1), page.items.len);
@@ -253,13 +356,24 @@ test "maps a library page into media items" {
 
 test "the reserved everything album takes the whole library rather than filtering by it" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[{\"id\":\"one\",\"displayName\":\"one.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"camera\"},{\"id\":\"two\",\"displayName\":\"two.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"screenshots\"}]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqual(@as(usize, 2), page.items.len);
     try std.testing.expectEqualStrings("one", page.items[0].sourceId);
@@ -268,13 +382,24 @@ test "the reserved everything album takes the whole library rather than filterin
 
 test "keeps only the items in the named albums" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[{\"id\":\"one\",\"displayName\":\"one.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"camera\"},{\"id\":\"two\",\"displayName\":\"two.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"screenshots\"},{\"id\":\"three\",\"displayName\":\"three.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"camera\"}]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("camera")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("camera")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqual(@as(usize, 2), page.items.len);
     try std.testing.expectEqualStrings("one", page.items[0].sourceId);
@@ -283,13 +408,24 @@ test "keeps only the items in the named albums" {
 
 test "a page the album filter empties still yields its cursor so the walk carries on" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[{\"id\":\"one\",\"displayName\":\"one.jpg\",\"mimeType\":\"image/jpeg\",\"size\":1024,\"createdAtMs\":1,\"albumId\":\"screenshots\"}],\"nextCursor\":\"10\"}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("camera")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("camera")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqual(@as(usize, 0), page.items.len);
     try std.testing.expectEqualStrings("10", page.nextCursor.?);
@@ -297,36 +433,58 @@ test "a page the album filter empties still yields its cursor so the walk carrie
 
 test "a missing cursor crosses the bridge as an empty string, which starts at the beginning" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    _ = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqualStrings("{\"cursor\":\"\",\"pageSize\":50}", native_caller.last_request);
 }
 
 test "a cursor is passed through unchanged" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.list_reply = "{\"items\":[]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    _ = try source.listPage(arena.allocator(), std.testing.io, log, "42", 50);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, "42", 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
 
     try std.testing.expectEqualStrings("{\"cursor\":\"42\",\"pageSize\":50}", native_caller.last_request);
 }
 
 test "opens and closes through the library" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.open_reply = "\".media-tmp/one.jpg\"";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
     const item: api.media_source.IMediaItem = .{
         .sourceId = "one",
         .filePath = "",
@@ -336,39 +494,40 @@ test "opens and closes through the library" {
         .createdAt = 1700000000000,
     };
 
-    const openedPath = try source.openItem(arena.allocator(), std.testing.io, item);
+    const openedPath = try source.openItem(std.testing.allocator, std.testing.io, item);
+    defer std.testing.allocator.free(openedPath);
 
     try std.testing.expectEqualStrings(".media-tmp/one.jpg", openedPath);
     try std.testing.expectEqualStrings("mediaLibraryOpen", native_caller.last_method);
     try std.testing.expectEqualStrings("{\"itemId\":\"one\"}", native_caller.last_request);
 
-    try source.closeItem(arena.allocator(), std.testing.io, item);
+    try source.closeItem(std.testing.allocator, std.testing.io, item);
 
     try std.testing.expectEqualStrings("mediaLibraryClose", native_caller.last_method);
     try std.testing.expectEqualStrings("{\"itemId\":\"one\"}", native_caller.last_request);
 }
 
 test "a delete the library completed reports no failure" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.delete_reply = "{\"deletedIds\":[\"one\",\"two\"],\"failedIds\":[]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    try source.deleteItems(arena.allocator(), std.testing.io, &.{ "one", "two" });
+    try source.deleteItems(std.testing.allocator, std.testing.io, &.{ "one", "two" });
 
     try std.testing.expectEqualStrings("mediaLibraryDelete", native_caller.last_method);
     try std.testing.expectEqualStrings("{\"itemIds\":[\"one\",\"two\"]}", native_caller.last_request);
 }
 
 test "a delete the library refused names the items that are still on the device" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.delete_reply = "{\"deletedIds\":[\"one\"],\"failedIds\":[\"two\"]}";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{albumSource("all")}, native_caller.nativeCaller());
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{albumSource("all")}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
 
-    try std.testing.expectError(error.Thrown, source.deleteItems(arena.allocator(), std.testing.io, &.{ "one", "two" }));
+    try std.testing.expectError(error.Thrown, source.deleteItems(std.testing.allocator, std.testing.io, &.{ "one", "two" }));
 
     try std.testing.expect(MediaSourceDeleteError.isInstance(error.Thrown));
     try std.testing.expectEqual(@as(usize, 1), MediaSourceDeleteError.sourceIds().len);
@@ -378,23 +537,40 @@ test "a delete the library refused names the items that are still on the device"
 // The import task reaches the library only through IMediaSource, so the source the builder makes is driven through it here.
 test "buildDeviceMediaSource: the source it builds lists, opens, closes and deletes through the media source interface" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var native_caller = newNativeCaller(allocator);
+    defer native_caller.deinit();
     var generator: utils.test_uuid_generator.TestUuidGenerator = .{};
     const source = try worker.device_media_source.buildDeviceMediaSource(allocator, &.{albumSource("cam")}, .{
         .sessionTempDir = "/tmp/session",
         .uuidGenerator = generator.uuidGenerator(),
         .nativeCaller = native_caller.nativeCaller(),
     });
+    const built: *DeviceMediaSource = @ptrCast(@alignCast(source.ptr));
+    defer {
+        built.deinit(allocator);
+        allocator.destroy(built);
+    }
 
     const page = try source.listPage(allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            allocator.free(item.sourceId);
+            allocator.free(item.displayName);
+            allocator.free(item.contentType);
+        }
+        allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            allocator.free(next);
+        }
+    }
     try std.testing.expectEqual(@as(usize, 1), page.items.len);
     try std.testing.expectEqualStrings("1", page.items[0].sourceId);
     try std.testing.expectEqualStrings("mediaLibraryList", native_caller.last_method);
 
-    try std.testing.expectEqualStrings("/cache/.media-tmp/1.jpg", try source.openItem(allocator, std.testing.io, page.items[0]));
+    const openedPath = try source.openItem(allocator, std.testing.io, page.items[0]);
+    defer allocator.free(openedPath);
+    try std.testing.expectEqualStrings("/cache/.media-tmp/1.jpg", openedPath);
     try std.testing.expectEqualStrings("mediaLibraryOpen", native_caller.last_method);
 
     try source.closeItem(allocator, std.testing.io, page.items[0]);
@@ -407,22 +583,33 @@ test "buildDeviceMediaSource: the source it builds lists, opens, closes and dele
 
 test "DeviceMediaSource: an unreadable open answer is an error naming the request" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.open_reply = "not json";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    const page = try source.listPage(arena.allocator(), std.testing.io, log, null, 50);
-    try std.testing.expectError(error.Thrown, source.openItem(arena.allocator(), std.testing.io, page.items[0]));
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    const page = try source.listPage(std.testing.allocator, std.testing.io, log, null, 50);
+    defer {
+        for (page.items) |item| {
+            std.testing.allocator.free(item.sourceId);
+            std.testing.allocator.free(item.displayName);
+            std.testing.allocator.free(item.contentType);
+        }
+        std.testing.allocator.free(page.items);
+        if (page.nextCursor) |next| {
+            std.testing.allocator.free(next);
+        }
+    }
+    try std.testing.expectError(error.Thrown, source.openItem(std.testing.allocator, std.testing.io, page.items[0]));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "mediaLibraryOpen") != null);
 }
 
 test "DeviceMediaSource: an unreadable delete answer is an error naming the request" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var native_caller = newNativeCaller(arena.allocator());
+    var native_caller = newNativeCaller(std.testing.allocator);
+    defer native_caller.deinit();
     native_caller.delete_reply = "not json";
-    var source = try DeviceMediaSource.init(arena.allocator(), &.{}, native_caller.nativeCaller());
-    try std.testing.expectError(error.Thrown, source.deleteItems(arena.allocator(), std.testing.io, &.{"1"}));
+    var source = try DeviceMediaSource.init(std.testing.allocator, &.{}, native_caller.nativeCaller());
+    defer source.deinit(std.testing.allocator);
+    try std.testing.expectError(error.Thrown, source.deleteItems(std.testing.allocator, std.testing.io, &.{"1"}));
     try std.testing.expect(std.mem.indexOf(u8, errors.lastErrorMessage(), "mediaLibraryDelete") != null);
 }

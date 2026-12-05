@@ -12,35 +12,36 @@ const MockLog = @import("mock-log.zig").MockLog;
 fn setup(allocator: std.mem.Allocator, root: []const u8, feed: []const u8) !*std.process.Environ.Map {
     const map = try allocator.create(std.process.Environ.Map);
     map.* = std.process.Environ.Map.init(allocator);
-    try map.put("PHOTOSPHERE_CONFIG_DIR", try std.fs.path.join(allocator, &.{ root, "config" }));
-    try map.put("PHOTOSPHERE_STATE_DIR", try std.fs.path.join(allocator, &.{ root, "config" }));
+    const configDir = try std.fs.path.join(allocator, &.{ root, "config" });
+    defer allocator.free(configDir);
+    try map.put("PHOTOSPHERE_CONFIG_DIR", configDir);
+    try map.put("PHOTOSPHERE_STATE_DIR", configDir);
     const feedPath = try std.fs.path.join(allocator, &.{ root, "news.yaml" });
+    defer allocator.free(feedPath);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = feedPath, .data = feed });
-    try map.put("PHOTOSPHERE_NEWS_URL", try helpers.fileUrl(allocator, feedPath));
+    const feedUrl = try helpers.fileUrl(allocator, feedPath);
+    defer allocator.free(feedUrl);
+    try map.put("PHOTOSPHERE_NEWS_URL", feedUrl);
     node_utils.process_env.setEnvironMap(map);
     return map;
 }
 
 test "checkForUpdates returns nothing for the dev version" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(cli.check_for_updates.checkForUpdates(arena.allocator(), std.testing.io, log) == null);
+    try std.testing.expect(cli.check_for_updates.checkForUpdates(std.testing.allocator, std.testing.io, log) == null);
 }
 
 test "getLatestVersion returns nothing for the dev version" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(cli.check_for_updates.getLatestVersion(arena.allocator(), std.testing.io) == null);
+    try std.testing.expect(cli.check_for_updates.getLatestVersion(std.testing.allocator, std.testing.io) == null);
 }
 
 test "tagName reads the tag_name of a release response, and nothing from a response without one" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const tagName = cli.check_for_updates.tagName;
 
-    try std.testing.expectEqualStrings("v1.2.3", tagName(allocator, "{\"tag_name\":\"v1.2.3\"}").?);
+    const firstTag = tagName(allocator, "{\"tag_name\":\"v1.2.3\"}").?;
+    defer allocator.free(firstTag);
+    try std.testing.expectEqualStrings("v1.2.3", firstTag);
     try std.testing.expect(tagName(allocator, "{\"tag_name\":\"\"}") == null);
     try std.testing.expect(tagName(allocator, "{\"tag_name\":3}") == null);
     try std.testing.expect(tagName(allocator, "{\"name\":\"v1.2.3\"}") == null);
@@ -49,9 +50,7 @@ test "tagName reads the tag_name of a release response, and nothing from a respo
 }
 
 test "printNotifications prints the next unseen news item once" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const memory = try utils.memory_log.MemoryLog.init(allocator, .{
         .verbose = false,
         .debug = false,
@@ -59,8 +58,9 @@ test "printNotifications prints the next unseen news item once" {
     });
     defer memory.deinit();
     const root = try helpers.makeTempDir(allocator, "notifications");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: first
         \\    message: "Hello there"
@@ -74,6 +74,7 @@ test "printNotifications prints the next unseen news item once" {
         \\      url: https://example.com/go
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
@@ -86,9 +87,13 @@ test "printNotifications prints the next unseen news item once" {
     const thirdStart = memory.stdout().len;
     try cli.print_notifications.printNotifications(allocator, std.testing.io, memory.log, false);
     try std.testing.expectEqualStrings("", memory.stdout()[thirdStart..]);
-    const state = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" }), allocator, .unlimited);
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, allocator, state, .{});
-    const ids = parsed.object.get("news").?.object.get("shown_news_ids").?.array.items;
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    const state = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, statePath, allocator, .unlimited);
+    defer allocator.free(state);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, state, .{});
+    defer parsed.deinit();
+    const ids = parsed.value.object.get("news").?.object.get("shown_news_ids").?.array.items;
     try std.testing.expectEqual(@as(usize, 2), ids.len);
     try std.testing.expectEqualStrings("first", ids[0].string);
     try std.testing.expectEqualStrings("second", ids[1].string);
@@ -96,33 +101,35 @@ test "printNotifications prints the next unseen news item once" {
 
 test "checkForNews returns nothing when the feed cannot be read" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-bad");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root, "items: [unclosed");
+    const environment = try setup(allocator, root, "items: [unclosed");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     try std.testing.expect(cli.check_for_news.checkForNews(allocator, std.testing.io, log) == null);
 }
 
 test "prints nothing when quiet is set, and does not even check" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-quiet");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: first
         \\    message: Some news
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var capture = std.Io.Writer.Allocating.init(allocator);
+    defer capture.deinit();
     utils.console.setCapture(&capture.writer, &capture.writer);
     defer utils.console.setCapture(null, null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, true);
@@ -131,34 +138,40 @@ test "prints nothing when quiet is set, and does not even check" {
     try std.testing.expectEqual(@as(usize, 0), mock.callCount(.info));
 
     // The news was not even checked, so it is not recorded as shown.
-    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, try std.fs.path.join(allocator, &.{ root, "config", "state.json" })));
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, statePath));
 }
 
 test "does not record any update when no update is available" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-no-update");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, false);
 
-    try std.testing.expect(try node_api.news_state.getLastShownUpdateVersion(allocator, std.testing.io, log, try std.fs.path.join(allocator, &.{ root, "config", "state.json" })) == null);
+    const statePath = try std.fs.path.join(allocator, &.{ root, "config", "state.json" });
+    defer allocator.free(statePath);
+    try std.testing.expect(try node_api.news_state.getLastShownUpdateVersion(allocator, std.testing.io, log, statePath) == null);
 }
 
 test "omits update line when checkForUpdates returns undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-omit-update");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, false);
@@ -167,19 +180,20 @@ test "omits update line when checkForUpdates returns undefined" {
 }
 
 test "prints news heading and message when a news item is available" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-heading");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: Hello users
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, false);
@@ -189,12 +203,11 @@ test "prints news heading and message when a news item is available" {
 }
 
 test "renders link and action when present on the news item" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-link-action");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root,
+    const environment = try setup(allocator, root,
         \\items:
         \\  - id: a
         \\    message: Hello
@@ -206,10 +219,12 @@ test "renders link and action when present on the news item" {
         \\      url: https://example.com/try
         \\
     );
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     cli.picocolors.setColorSupportOverride(false);
     defer cli.picocolors.setColorSupportOverride(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, false);
@@ -219,14 +234,15 @@ test "renders link and action when present on the news item" {
 }
 
 test "prints nothing extra when both checks return undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const root = try helpers.makeTempDir(allocator, "notifications-nothing");
+    defer allocator.free(root);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
-    _ = try setup(allocator, root, "items: []\n");
+    const environment = try setup(allocator, root, "items: []\n");
+    defer helpers.freeEnvironment(allocator, environment);
     defer node_utils.process_env.setEnvironMap(null);
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNotifications(allocator, std.testing.io, log, false);
@@ -235,10 +251,9 @@ test "prints nothing extra when both checks return undefined" {
 }
 
 test "printNewsItem prints message body without link or action sections when neither is set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var mock = MockLog.init(allocator);
+    defer mock.deinit();
     const log = mock.ilog();
 
     try cli.print_notifications.printNewsItem(log, allocator, .{

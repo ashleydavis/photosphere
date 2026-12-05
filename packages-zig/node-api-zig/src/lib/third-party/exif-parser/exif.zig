@@ -117,7 +117,10 @@ fn readExifTag(allocator: std.mem.Allocator, tiffMarker: IMarker, stream: *Buffe
         var text = try valueStream.nextString(allocator, components);
         //cut off \0 characters
         if (std.mem.indexOfScalar(u8, text, 0)) |lastNull| {
-            text = text[0..lastNull];
+            // The document frees the string by its exact size, so the cut text is its own allocation.
+            const cut = try allocator.dupe(u8, text[0..lastNull]);
+            allocator.free(text);
+            text = cut;
         }
         values = .{ .value = .{ .string = text } };
     }
@@ -126,11 +129,13 @@ fn readExifTag(allocator: std.mem.Allocator, tiffMarker: IMarker, stream: *Buffe
     }
     else if (format != 0) {
         var items: std.ArrayList(BsonValue) = .empty;
+        errdefer items.deinit(allocator);
         var component: i64 = 0;
         while (component < components) : (component += 1) {
             try items.append(allocator, try readExifValue(allocator, format, valueStream));
         }
-        values = .{ .value = .{ .array = items.items } };
+        // The document frees the array it holds by its exact size, so it is handed over as an owned slice.
+        values = .{ .value = .{ .array = try items.toOwnedSlice(allocator) } };
     }
     //since our stream is a stateful object, we need to skip remaining bytes
     //so our offset stays correct
@@ -158,6 +163,7 @@ fn readIFDSection(allocator: std.mem.Allocator, tiffMarker: IMarker, stream: *Bu
 //
 fn readHeader(allocator: std.mem.Allocator, stream: *BufferStream) !IMarker {
     const exifHeader = try stream.nextString(allocator, 6);
+    defer allocator.free(exifHeader);
     if (!std.mem.eql(u8, exifHeader, "Exif\x00\x00")) {
         return error.InvalidExifHeader;
     }
@@ -183,9 +189,14 @@ fn readHeader(allocator: std.mem.Allocator, stream: *BufferStream) !IMarker {
 // The first number of a tag's value (TypeScript: `value[0]`), or null when there is none (an empty array, or a
 // character of a string, which is not a usable offset). `value[0]` of an undefined value throws a TypeError.
 //
-pub fn firstNumber(values: ITagValue) !?f64 {
+pub fn firstNumber(allocator: std.mem.Allocator, values: ITagValue) !?f64 {
     switch (values) {
         .value => |value| {
+            // The offset this reads is kept, not the value it was in: the value is this call's to free.
+            defer {
+                var ownedValue = value;
+                ownedValue.deinit(allocator);
+            }
             switch (value) {
                 .undefined => return error.TypeError,
                 .array => |items| {
@@ -217,6 +228,9 @@ fn IParseContext(comptime Context: type) type {
         // The caller's context.
         context: Context,
 
+        // Allocates the tag values this reader frees after reading an offset out of them.
+        allocator: std.mem.Allocator,
+
         // The offset of the GPS IFD, when IFD0 has one.
         gpsOffset: ?f64 = null,
 
@@ -240,7 +254,7 @@ pub fn parseTags(allocator: std.mem.Allocator, stream: *BufferStream, context: a
         return false; //ignore APP1 sections with invalid headers
     };
     const Context = IParseContext(@TypeOf(context));
-    var state: Context = .{ .context = context };
+    var state: Context = .{ .context = context, .allocator = allocator };
 
     const Iterators = struct {
         //
@@ -248,8 +262,8 @@ pub fn parseTags(allocator: std.mem.Allocator, stream: *BufferStream, context: a
         //
         fn ifd0(parseState: *Context, tagType: u16, value: ITagValue, format: u16) anyerror!void {
             switch (tagType) {
-                0x8825 => parseState.gpsOffset = try firstNumber(value),
-                0x8769 => parseState.subIfdOffset = try firstNumber(value),
+                0x8825 => parseState.gpsOffset = try firstNumber(parseState.allocator, value),
+                0x8769 => parseState.subIfdOffset = try firstNumber(parseState.allocator, value),
                 else => try iterator(parseState.context, IFD0, tagType, value, format),
             }
         }
@@ -266,7 +280,7 @@ pub fn parseTags(allocator: std.mem.Allocator, stream: *BufferStream, context: a
         //
         fn subIfd(parseState: *Context, tagType: u16, value: ITagValue, format: u16) anyerror!void {
             if (tagType == 0xA005) {
-                parseState.interopOffset = try firstNumber(value);
+                parseState.interopOffset = try firstNumber(parseState.allocator, value);
             }
             else {
                 try iterator(parseState.context, InteropIFD, tagType, value, format);

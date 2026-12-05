@@ -26,25 +26,58 @@ fn text(allocator: std.mem.Allocator, comptime fmt: []const u8, args: anytype) !
 //
 pub fn newsCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
     log.info("");
-    log.info(try pc.bold(allocator, "\u{1F4CB} Photosphere News\n"));
+    const heading = try pc.bold(allocator, "\u{1F4CB} Photosphere News\n");
+    defer allocator.free(heading);
+    log.info(heading);
 
-    log.info(try text(allocator, "{s}: {s}", .{ try pc.bold(allocator, "Running version"), try pc.green(allocator, try text(allocator, "v{s}", .{version})) }));
+    const boldRunningVersion = try pc.bold(allocator, "Running version");
+    defer allocator.free(boldRunningVersion);
+    const versionText = try text(allocator, "v{s}", .{version});
+    defer allocator.free(versionText);
+    const greenVersion = try pc.green(allocator, versionText);
+    defer allocator.free(greenVersion);
+    const runningLine = try text(allocator, "{s}: {s}", .{ boldRunningVersion, greenVersion });
+    defer allocator.free(runningLine);
+    log.info(runningLine);
+
     const latestVersion = getLatestVersion(allocator, io);
     if (latestVersion) |latest| {
+        defer allocator.free(latest);
+        const boldLatestRelease = try pc.bold(allocator, "Latest release");
+        defer allocator.free(boldLatestRelease);
+        const latestText = try text(allocator, "v{s}", .{latest});
+        defer allocator.free(latestText);
+        const greenLatest = try pc.green(allocator, latestText);
+        defer allocator.free(greenLatest);
         if (std.mem.eql(u8, latest, version)) {
-            log.info(try text(allocator, "{s}:  {s} {s}", .{ try pc.bold(allocator, "Latest release"), try pc.green(allocator, try text(allocator, "v{s}", .{latest})), try pc.dim(allocator, "(up to date)") }));
+            const upToDate = try pc.dim(allocator, "(up to date)");
+            defer allocator.free(upToDate);
+            const latestLine = try text(allocator, "{s}:  {s} {s}", .{ boldLatestRelease, greenLatest, upToDate });
+            defer allocator.free(latestLine);
+            log.info(latestLine);
         }
         else {
-            log.info(try text(allocator, "{s}:  {s} {s}", .{ try pc.bold(allocator, "Latest release"), try pc.green(allocator, try text(allocator, "v{s}", .{latest})), try pc.bold(allocator, try pc.green(allocator, "(update available)")) }));
-            log.info(try pc.dim(allocator, "   https://github.com/ashleydavis/photosphere/releases/latest"));
+            const updateAvailable = try pc.green(allocator, "(update available)");
+            defer allocator.free(updateAvailable);
+            const boldUpdateAvailable = try pc.bold(allocator, updateAvailable);
+            defer allocator.free(boldUpdateAvailable);
+            const latestLine = try text(allocator, "{s}:  {s} {s}", .{ boldLatestRelease, greenLatest, boldUpdateAvailable });
+            defer allocator.free(latestLine);
+            log.info(latestLine);
+            const releasesUrl = try pc.dim(allocator, "   https://github.com/ashleydavis/photosphere/releases/latest");
+            defer allocator.free(releasesUrl);
+            log.info(releasesUrl);
             markUpdateAsShown(allocator, io, latest);
         }
     }
     log.info("");
 
     const allNews = getAllNews(allocator, io, log);
+    defer check_for_news.deinitAllNews(allocator, allNews);
     if (allNews.len == 0) {
-        log.info(try pc.dim(allocator, "No news items available."));
+        const noNews = try pc.dim(allocator, "No news items available.");
+        defer allocator.free(noNews);
+        log.info(noNews);
         return;
     }
 
@@ -55,17 +88,35 @@ pub fn newsCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
         index -= 1;
         const entry = allNews[index];
         const marker = if (entry.seen) try pc.dim(allocator, "\u{2022}") else try pc.green(allocator, "\u{2605}");
-        const tag = if (entry.seen) "" else try pc.green(allocator, " (new)");
-        log.info(try text(allocator, "{s} {s}{s}", .{ marker, entry.item.message, tag }));
+        defer allocator.free(marker);
+        const tagOwned: ?[]const u8 = if (entry.seen) null else try pc.green(allocator, " (new)");
+        defer {
+            if (tagOwned) |tag| {
+                allocator.free(tag);
+            }
+        }
+        const tag = tagOwned orelse "";
+        const itemLine = try text(allocator, "{s} {s}{s}", .{ marker, entry.item.message, tag });
+        defer allocator.free(itemLine);
+        log.info(itemLine);
         if (entry.item.link) |link| {
-            log.info(try pc.dim(allocator, try text(allocator, "     {s}: {s}", .{ link.label, link.url })));
+            const linkText = try text(allocator, "     {s}: {s}", .{ link.label, link.url });
+            defer allocator.free(linkText);
+            const dimLink = try pc.dim(allocator, linkText);
+            defer allocator.free(dimLink);
+            log.info(dimLink);
         }
         if (entry.item.action) |action| {
-            log.info(try pc.dim(allocator, try text(allocator, "     {s}: {s}", .{ action.label, action.url })));
+            const actionText = try text(allocator, "     {s}: {s}", .{ action.label, action.url });
+            defer allocator.free(actionText);
+            const dimAction = try pc.dim(allocator, actionText);
+            defer allocator.free(dimAction);
+            log.info(dimAction);
         }
     }
 
     var unseenIds: std.ArrayList([]const u8) = .empty;
+    defer unseenIds.deinit(allocator);
     for (allNews) |entry| {
         if (!entry.seen) {
             try unseenIds.append(allocator, entry.item.id);

@@ -3,11 +3,10 @@ const ILog = @import("utils-zig").log.ILog;
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const recording_task_context = @import("recording-task-context.zig");
 const serialization_zig = @import("serialization-zig");
 const storage_zig = @import("storage-zig");
 const node_api = @import("node-api-zig");
-const media_tools = @import("media-tools-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
@@ -16,9 +15,7 @@ const checkFileHandler = check_worker.checkFileHandler;
 const ICheckFileData = check_worker.ICheckFileData;
 const ICheckFileResult = check_worker.ICheckFileResult;
 const HashCache = node_api.hash_cache.HashCache;
-const TaskContext = task_queue_zig.task_context.TaskContext;
-const MediaTools = media_tools.MediaTools;
-const InProcessRunner = node_utils.in_process_tools.InProcessRunner;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
@@ -29,14 +26,6 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 // These tests give the handler a real file, a real hash cache and a real database holding the records a test says
 // it holds.
 //
-
-//
-// A task context whose events go nowhere.
-//
-fn ignoreMessage(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-    _ = context;
-    _ = message;
-}
 
 //
 // 2023-01-01T00:00:00.000Z, the modified time of the file checked.
@@ -51,7 +40,6 @@ const CheckTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -71,28 +59,23 @@ const CheckTest = struct {
     // The database.
     database: node_api.media_file_database.IMediaFileDatabase,
 
+    // The storage of the database, freed by deinit.
+    created: storage_zig.storage_factory.ICreateStorageResult,
+
     // Generates ids.
     uuidGenerator: TestUuidGenerator,
 
     // Provides the time.
     timestampProvider: TestTimestampProvider,
 
-    // The task context.
-    context: TaskContext,
-
-    // The tools built into the program, whose runner the handler is given.
-    mediaTools: MediaTools,
-
-    // The runner the handler is given: the runner of mediaTools, or null for a test of a task run with
-    // none.
-    toolRunner: ?InProcessRunner,
+    // The task the handler runs as.
+    context: RecordingTaskContext,
 
     //
     // Copies the test photo into a directory of the test's own and creates the database.
     //
     fn init(self: *CheckTest, log: ILog) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "check-worker");
@@ -103,24 +86,27 @@ const CheckTest = struct {
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
         self.timestampProvider = .{};
         self.databaseDir = try path.join(allocator, &.{ self.tempDir, "db" });
-        const created = try storage_zig.storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
-        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
-        try node_api.media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
-        self.context = TaskContext.init(self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider(), "session-1", "check-task-id", .{
-            .context = null,
-            .function = ignoreMessage,
-        }, 10, "", "");
-        self.mediaTools = try MediaTools.init();
-        self.toolRunner = self.mediaTools.runner();
+        self.created = try storage_zig.storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
+        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, self.created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
+        try node_api.media_file_database.createDatabase(allocator, io, log, self.created.storage, self.created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
+        try self.context.init(allocator, null, null);
+        self.context.useUuidGenerator(self.uuidGenerator.uuidGenerator());
     }
 
     //
     // Removes the directory.
     //
     fn deinit(self: *CheckTest, log: ILog) void {
+        self.database.deinit();
+        self.created.deinit(std.testing.allocator);
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.mediaTools.deinit();
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.contents);
+        std.testing.allocator.free(self.filePath);
+        std.testing.allocator.free(self.hashCacheDir);
+        std.testing.allocator.free(self.databaseDir);
+        self.context.deinit();
+        self.uuidGenerator.deinit(std.testing.allocator);
         self.test_env.deinit(log);
     }
 
@@ -147,22 +133,22 @@ const CheckTest = struct {
     // Puts a hash in the cache on disk under the photo's path, matching the photo's stat.
     //
     fn cacheHash(self: *CheckTest, log: ILog, hash: []const u8) !void {
-        var cache = try HashCache.init(self.hashCacheDir, false);
-        defer cache.deinit();
-        _ = try cache.load(std.testing.io, log);
-        try cache.addHash(self.filePath, .{
+        var cache = try HashCache.init(std.testing.allocator, self.hashCacheDir, false);
+        defer cache.deinit(std.testing.allocator);
+        _ = try cache.load(std.testing.allocator, std.testing.io, log);
+        try cache.addHash(std.testing.allocator, self.filePath, .{
             .hash = hash,
             .length = self.contents.len,
             .lastModified = LAST_MODIFIED,
         });
-        try cache.save(std.testing.io, log);
+        try cache.save(std.testing.allocator, std.testing.io, log);
     }
 
     //
     // Puts an asset holding the hash in the database.
     //
     fn holdInDatabase(self: *CheckTest, log: ILog, assetId: []const u8, hashHex: []const u8) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         var record = try BsonDocument.fromFields(allocator, &.{
             .{
                 .key = "_id",
@@ -177,6 +163,7 @@ const CheckTest = struct {
                 },
             },
         });
+        defer record.deinitFields(allocator);
         try self.database.metadataCollection.insertOne(std.testing.io, log, &record, null);
         try self.database.bsonDatabase.commit(std.testing.io, log);
     }
@@ -184,15 +171,20 @@ const CheckTest = struct {
     //
     // Runs the handler and reads its result.
     //
-    fn run(self: *CheckTest, log: ILog, data: ICheckFileData) !ICheckFileResult {
-        const allocator = self.arena.allocator();
+    fn run(self: *CheckTest, log: ILog, data: ICheckFileData) !std.json.Parsed(ICheckFileResult) {
+        const allocator = std.testing.allocator;
         const text = try std.json.Stringify.valueAlloc(allocator, data, .{
             .emit_null_optional_fields = false,
         });
-        const taskData = try std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
-        const taskContext = self.context.taskContext();
-        const output = try checkFileHandler(allocator, std.testing.io, test_timers.timers(), log, taskData, taskContext, self.toolRunner);
-        return std.json.parseFromValueLeaky(ICheckFileResult, allocator, output, .{});
+        defer allocator.free(text);
+        const taskData_parsed = try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
+        defer taskData_parsed.deinit();
+        const taskData = taskData_parsed.value;
+        const resultJson = try checkFileHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), taskData);
+        defer if (resultJson) |json| allocator.free(json);
+        const output = try test_environment.parseResult(allocator, resultJson);
+        defer output.deinit();
+        return std.json.parseFromValue(ICheckFileResult, allocator, output.value, .{});
     }
 
     //
@@ -217,7 +209,9 @@ test "uses the cached hash and counts matching database records" {
     try context.holdInDatabase(log, "a1b2c3d4-e5f6-4890-abcd-ef1234567891", &cachedHashHex);
     try context.holdInDatabase(log, "a1b2c3d4-e5f6-4890-abcd-ef1234567892", &cachedHashHex);
 
-    const result = try context.run(log, context.makeData());
+    const result_parsed = try context.run(log, context.makeData());
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(true, result.hashFromCache);
     try std.testing.expectEqual(@as(u64, 2), result.matchingRecordsCount);
@@ -232,7 +226,9 @@ test "computes the hash on a cache miss and reports hashFromCache false" {
     try context.init(log);
     defer context.deinit(log);
 
-    const result = try context.run(log, context.makeData());
+    const result_parsed = try context.run(log, context.makeData());
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(false, result.hashFromCache);
     try std.testing.expectEqual(@as(u64, 0), result.matchingRecordsCount);
@@ -251,21 +247,11 @@ test "returns an empty result without opening storage when the file cannot be ha
     // A database that cannot be opened: opening it would fail the handler.
     data.storageDescriptor.databasePath = "s3:";
 
-    const result = try context.run(log, data);
+    const result_parsed = try context.run(log, data);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expect(result.hashedFile == null);
     try std.testing.expectEqual(@as(u64, 0), result.matchingRecordsCount);
     try std.testing.expectEqual(false, result.hashFromCache);
-}
-
-test "fails when the task was run with no runner" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: CheckTest = undefined;
-    try context.init(log);
-    defer context.deinit(log);
-    context.toolRunner = null;
-
-    try std.testing.expectError(error.Thrown, context.run(log, context.makeData()));
-
-    try std.testing.expectEqualStrings("ImageMagick and FFmpeg are built into the program, and this task was run with no runner for them", utils.errors.lastErrorMessage());
 }

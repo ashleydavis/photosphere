@@ -16,7 +16,7 @@ var send_count: usize = 0;
 // The URL the mock sender last received.
 var last_url: []const u8 = "";
 
-// A copy of the last payload, because the batch's arena is reset after sending.
+// A copy of the last payload, because the batch's allocator is reset after sending.
 var payload_buffer: [4096]u8 = undefined;
 
 // How many bytes of the last payload were copied.
@@ -319,9 +319,7 @@ test "sendOverHttp reports an error for an unparsable URL" {
     const io = std.testing.io;
     reset_test_state();
     telemetry.initTelemetry(io, std.heap.page_allocator, test_error_handler);
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    telemetry.sendOverHttp(io, arena_state.allocator(), "not a url", "payload");
+    telemetry.sendOverHttp(io, std.testing.allocator, "not a url", "payload");
     telemetry.deinitTelemetry(io);
     try std.testing.expect(test_error != null);
 }
@@ -674,11 +672,9 @@ test "sendOverHttp posts the payload with the token" {
     var server = try address.listen(io, .{});
     defer server.deinit(io);
     const thread = try std.Thread.spawn(.{}, serve_one_request, .{ io, &server });
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
     var url_buffer: [64]u8 = undefined;
     const url = try std.fmt.bufPrintZ(&url_buffer, "http://127.0.0.1:{d}/v1/metrics", .{server.socket.address.getPort()});
-    telemetry.sendOverHttp(io, arena_state.allocator(), url, "payload");
+    telemetry.sendOverHttp(io, std.testing.allocator, url, "payload");
     thread.join();
     telemetry.deinitTelemetry(io);
     try std.testing.expectEqual(std.http.Method.POST, served_method);
@@ -689,7 +685,7 @@ test "sendOverHttp posts the payload with the token" {
 
 // Direct tests of each function below this line.
 
-// An arena over the testing allocator, so a function that leaks fails its test.
+// An allocator over the testing allocator, so a function that leaks fails its test.
 fn test_arena() std.heap.ArenaAllocator {
     return std.heap.ArenaAllocator.init(std.testing.allocator);
 }
@@ -699,9 +695,9 @@ fn json_field(value: std.json.Value, name: []const u8) !std.json.Value {
     return value.object.get(name) orelse error.MissingJsonMember;
 }
 
-// Parses payload text into JSON values owned by the arena.
-fn parse_json(arena: std.mem.Allocator, text: []const u8) !std.json.Value {
-    return std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{});
+// Parses payload text into JSON values owned by the allocator.
+fn parse_json(allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(std.json.Value) {
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 // Returns the metric entries of an OTLP metric payload.
@@ -768,9 +764,14 @@ test "newId returns different lowercase hex ids" {
 
 test "allocateAttributes copies the keys and the values" {
     // Method: copy one attribute and check the copy holds equal text at other addresses.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const copied = try telemetry.allocateAttributes(arena_state.allocator(), &test_attributes);
+    const copied = try telemetry.allocateAttributes(std.testing.allocator, &test_attributes);
+    defer {
+        for (copied) |attribute| {
+            std.testing.allocator.free(attribute.key);
+            std.testing.allocator.free(attribute.value.stringValue);
+        }
+        std.testing.allocator.free(copied);
+    }
     try std.testing.expectEqual(@as(usize, 1), copied.len);
     try std.testing.expectEqualStrings("environment", copied[0].key);
     try std.testing.expectEqualStrings("test", copied[0].value.stringValue);
@@ -780,17 +781,21 @@ test "allocateAttributes copies the keys and the values" {
 
 test "allocateAttributes of no attributes is empty" {
     // Method: copy an empty list and check the result is empty.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const copied = try telemetry.allocateAttributes(arena_state.allocator(), &.{});
+    const copied = try telemetry.allocateAttributes(std.testing.allocator, &.{});
+    defer std.testing.allocator.free(copied);
     try std.testing.expectEqual(@as(usize, 0), copied.len);
 }
 
-// Copies the test attributes into an arena over the given allocator.
+// Copies the test attributes into an allocator over the given allocator.
 fn allocate_attributes_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    _ = try telemetry.allocateAttributes(arena_state.allocator(), &test_attributes);
+    const copied = try telemetry.allocateAttributes(allocator, &test_attributes);
+    defer {
+        for (copied) |attribute| {
+            allocator.free(attribute.key);
+            allocator.free(attribute.value.stringValue);
+        }
+        allocator.free(copied);
+    }
 }
 
 test "allocateAttributes returns the allocation failure" {
@@ -800,14 +805,13 @@ test "allocateAttributes returns the allocation failure" {
 
 test "mergeAttributes puts global first, then thread, then item" {
     // Method: merge one attribute from each layer and check the order.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
     var thread_state: telemetry.AttributeState = .{};
     thread_state.attributes[0] = make_attribute("thread-key", "thread-value");
     thread_state.count = 1;
     const global = [_]telemetry.KeyValue{make_attribute("global-key", "global-value")};
     const item = [_]telemetry.KeyValue{make_attribute("item-key", "item-value")};
-    const merged = try telemetry.mergeAttributes(arena_state.allocator(), &global, &thread_state, &item);
+    const merged = try telemetry.mergeAttributes(std.testing.allocator, &global, &thread_state, &item);
+    defer std.testing.allocator.free(merged);
     try std.testing.expectEqual(@as(usize, 3), merged.len);
     try std.testing.expectEqualStrings("global-key", merged[0].key);
     try std.testing.expectEqualStrings("thread-key", merged[1].key);
@@ -816,10 +820,9 @@ test "mergeAttributes puts global first, then thread, then item" {
 
 test "mergeAttributes without a thread set merges global and item" {
     // Method: merge with a null thread set and check only global and item attributes remain.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
     const global = [_]telemetry.KeyValue{make_attribute("global-key", "global-value")};
-    const merged = try telemetry.mergeAttributes(arena_state.allocator(), &global, null, &test_attributes);
+    const merged = try telemetry.mergeAttributes(std.testing.allocator, &global, null, &test_attributes);
+    defer std.testing.allocator.free(merged);
     try std.testing.expectEqual(@as(usize, 2), merged.len);
     try std.testing.expectEqualStrings("global-key", merged[0].key);
     try std.testing.expectEqualStrings("environment", merged[1].key);
@@ -827,17 +830,15 @@ test "mergeAttributes without a thread set merges global and item" {
 
 test "mergeAttributes of nothing is empty" {
     // Method: merge three empty layers and check the result is empty.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const merged = try telemetry.mergeAttributes(arena_state.allocator(), &.{}, null, &.{});
+    const merged = try telemetry.mergeAttributes(std.testing.allocator, &.{}, null, &.{});
+    defer std.testing.allocator.free(merged);
     try std.testing.expectEqual(@as(usize, 0), merged.len);
 }
 
-// Merges one attribute from each layer into an arena over the given allocator.
+// Merges one attribute from each layer into an allocator over the given allocator.
 fn merge_attributes_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    _ = try telemetry.mergeAttributes(arena_state.allocator(), &test_attributes, null, &test_attributes);
+    const merged = try telemetry.mergeAttributes(allocator, &test_attributes, null, &test_attributes);
+    allocator.free(merged);
 }
 
 test "mergeAttributes returns the allocation failure" {
@@ -891,9 +892,7 @@ test "setAttribute reports a full set and keeps the set unchanged" {
 
 test "buildLogPayload writes each log with its fields and attribute layers" {
     // Method: build two logs and check the fields, the layer order and an item overriding a global.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    const allocator = std.testing.allocator;
     var thread_state: telemetry.AttributeState = .{};
     thread_state.attributes[0] = make_attribute("thread-key", "thread-value");
     thread_state.count = 1;
@@ -920,8 +919,11 @@ test "buildLogPayload writes each log with its fields and attribute layers" {
         make_attribute("global-key", "global-value"),
         make_attribute("shared", "from-global"),
     };
-    const payload = try telemetry.buildLogPayload(arena, &logs, &global);
-    const root = try parse_json(arena, payload);
+    const payload = try telemetry.buildLogPayload(allocator, &logs, &global);
+    defer allocator.free(payload);
+    var parsed = try parse_json(allocator, payload);
+    defer parsed.deinit();
+    const root = parsed.value;
     try std.testing.expectEqual(@as(usize, 2), root.array.items.len);
     const first = root.array.items[0];
     try std.testing.expectEqual(@as(i64, 1_700_000_000_000_000_000), (try json_field(first, "dt")).integer);
@@ -939,16 +941,13 @@ test "buildLogPayload writes each log with its fields and attribute layers" {
 
 test "buildLogPayload of no logs is an empty array" {
     // Method: build no logs and check the payload is an empty JSON array.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const payload = try telemetry.buildLogPayload(arena_state.allocator(), &.{}, &.{});
+    const payload = try telemetry.buildLogPayload(std.testing.allocator, &.{}, &.{});
+    defer std.testing.allocator.free(payload);
     try std.testing.expectEqualStrings("[]", payload);
 }
 
-// Builds a log payload into an arena over the given allocator.
+// Builds a log payload into an allocator over the given allocator.
 fn build_log_payload_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
     const logs = [_]telemetry.Log{
         .{
             .dt = 1,
@@ -959,7 +958,8 @@ fn build_log_payload_with(allocator: std.mem.Allocator) !void {
             .thread_attributes = null,
         },
     };
-    _ = try telemetry.buildLogPayload(arena_state.allocator(), &logs, &test_attributes);
+    const payload = try telemetry.buildLogPayload(allocator, &logs, &test_attributes);
+    allocator.free(payload);
 }
 
 test "buildLogPayload returns the allocation failure" {
@@ -969,9 +969,8 @@ test "buildLogPayload returns the allocation failure" {
 
 test "buildMetric builds a gauge with its single data point" {
     // Method: build one gauge point and check the metadata, the kind and the data point.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const metric = try telemetry.buildMetric(arena_state.allocator(), test_metric_point(.gauge, null), &.{});
+    const metric = try telemetry.buildMetric(std.testing.allocator, test_metric_point(.gauge, null), &.{});
+    defer telemetry.freeMetric(std.testing.allocator, metric);
     try std.testing.expectEqualStrings("direct.metric", metric.name);
     try std.testing.expectEqualStrings("A direct test metric", metric.description);
     try std.testing.expectEqualStrings("By", metric.unit);
@@ -986,9 +985,8 @@ test "buildMetric builds a gauge with its single data point" {
 
 test "buildMetric builds a cumulative monotonic sum" {
     // Method: build one sum point and check the sum's fields and that no gauge is set.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const metric = try telemetry.buildMetric(arena_state.allocator(), test_metric_point(.sum, null), &.{});
+    const metric = try telemetry.buildMetric(std.testing.allocator, test_metric_point(.sum, null), &.{});
+    defer telemetry.freeMetric(std.testing.allocator, metric);
     try std.testing.expect(metric.gauge == null);
     const sum = metric.sum.?;
     try std.testing.expectEqual(@as(u8, 2), sum.aggregationTemporality);
@@ -999,13 +997,12 @@ test "buildMetric builds a cumulative monotonic sum" {
 
 test "buildMetric merges global, thread and point attributes in that order" {
     // Method: build a point with an attribute from each layer and check the order.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
     var thread_state: telemetry.AttributeState = .{};
     thread_state.attributes[0] = make_attribute("thread-key", "thread-value");
     thread_state.count = 1;
     const global = [_]telemetry.KeyValue{make_attribute("global-key", "global-value")};
-    const metric = try telemetry.buildMetric(arena_state.allocator(), test_metric_point(.gauge, &thread_state), &global);
+    const metric = try telemetry.buildMetric(std.testing.allocator, test_metric_point(.gauge, &thread_state), &global);
+    defer telemetry.freeMetric(std.testing.allocator, metric);
     const attributes = metric.gauge.?.dataPoints[0].attributes;
     try std.testing.expectEqual(@as(usize, 3), attributes.len);
     try std.testing.expectEqualStrings("global-key", attributes[0].key);
@@ -1013,11 +1010,10 @@ test "buildMetric merges global, thread and point attributes in that order" {
     try std.testing.expectEqualStrings("environment", attributes[2].key);
 }
 
-// Builds one metric into an arena over the given allocator.
+// Builds one metric into an allocator over the given allocator.
 fn build_metric_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
-    _ = try telemetry.buildMetric(arena_state.allocator(), test_metric_point(.sum, null), &test_attributes);
+    const metric = try telemetry.buildMetric(allocator, test_metric_point(.sum, null), &test_attributes);
+    telemetry.freeMetric(allocator, metric);
 }
 
 test "buildMetric returns the allocation failure" {
@@ -1027,9 +1023,7 @@ test "buildMetric returns the allocation failure" {
 
 test "buildMetricPayload lists one metric entry per point in emit order" {
     // Method: build three points and check the entries, their order and the resource.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    const allocator = std.testing.allocator;
     var first = test_metric_point(.gauge, null);
     first.name = "first.metric";
     var second = test_metric_point(.sum, null);
@@ -1037,8 +1031,11 @@ test "buildMetricPayload lists one metric entry per point in emit order" {
     var third = test_metric_point(.gauge, null);
     third.name = "first.metric";
     const points = [_]telemetry.MetricPoint{ first, second, third };
-    const payload = try telemetry.buildMetricPayload(arena, &points, &.{});
-    const root = try parse_json(arena, payload);
+    const payload = try telemetry.buildMetricPayload(allocator, &points, &.{});
+    defer allocator.free(payload);
+    var parsed = try parse_json(allocator, payload);
+    defer parsed.deinit();
+    const root = parsed.value;
     const entries = try metric_entries(root);
     try std.testing.expectEqual(@as(usize, 3), entries.len);
     try std.testing.expectEqualStrings("first.metric", (try json_field(entries[0], "name")).string);
@@ -1055,20 +1052,20 @@ test "buildMetricPayload lists one metric entry per point in emit order" {
 
 test "buildMetricPayload of no points has no metric entries" {
     // Method: build no points and check the metric list is empty.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const payload = try telemetry.buildMetricPayload(arena, &.{}, &.{});
-    const entries = try metric_entries(try parse_json(arena, payload));
+    const allocator = std.testing.allocator;
+    const payload = try telemetry.buildMetricPayload(allocator, &.{}, &.{});
+    defer allocator.free(payload);
+    var parsed = try parse_json(allocator, payload);
+    defer parsed.deinit();
+    const entries = try metric_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 0), entries.len);
 }
 
-// Builds a metric payload into an arena over the given allocator.
+// Builds a metric payload into an allocator over the given allocator.
 fn build_metric_payload_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
     const points = [_]telemetry.MetricPoint{test_metric_point(.gauge, null)};
-    _ = try telemetry.buildMetricPayload(arena_state.allocator(), &points, &test_attributes);
+    const payload = try telemetry.buildMetricPayload(allocator, &points, &test_attributes);
+    allocator.free(payload);
 }
 
 test "buildMetricPayload returns the allocation failure" {
@@ -1094,9 +1091,7 @@ fn test_span_item(span_id: [16]u8, parent_span_id: ?[16]u8) telemetry.SpanItem {
 
 test "buildTracePayload writes spans with ids, times, status and attributes" {
     // Method: build a root and a child and check the ids, the parent, the times and the status.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    const allocator = std.testing.allocator;
     const root_id = "aaaaaaaaaaaaaaaa".*;
     const child_id = "bbbbbbbbbbbbbbbb".*;
     const items = [_]telemetry.SpanItem{
@@ -1104,8 +1099,11 @@ test "buildTracePayload writes spans with ids, times, status and attributes" {
         test_span_item(child_id, root_id),
     };
     const global = [_]telemetry.KeyValue{make_attribute("global-key", "global-value")};
-    const payload = try telemetry.buildTracePayload(arena, &items, &global);
-    const entries = try span_entries(try parse_json(arena, payload));
+    const payload = try telemetry.buildTracePayload(allocator, &items, &global);
+    defer allocator.free(payload);
+    var parsed = try parse_json(allocator, payload);
+    defer parsed.deinit();
+    const entries = try span_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", (try json_field(entries[0], "traceId")).string);
     try std.testing.expectEqualStrings("aaaaaaaaaaaaaaaa", (try json_field(entries[0], "spanId")).string);
@@ -1123,20 +1121,20 @@ test "buildTracePayload writes spans with ids, times, status and attributes" {
 
 test "buildTracePayload of no spans has no span entries" {
     // Method: build no spans and check the span list is empty.
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const payload = try telemetry.buildTracePayload(arena, &.{}, &.{});
-    const entries = try span_entries(try parse_json(arena, payload));
+    const allocator = std.testing.allocator;
+    const payload = try telemetry.buildTracePayload(allocator, &.{}, &.{});
+    defer allocator.free(payload);
+    var parsed = try parse_json(allocator, payload);
+    defer parsed.deinit();
+    const entries = try span_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 0), entries.len);
 }
 
-// Builds a trace payload into an arena over the given allocator.
+// Builds a trace payload into an allocator over the given allocator.
 fn build_trace_payload_with(allocator: std.mem.Allocator) !void {
-    var arena_state = std.heap.ArenaAllocator.init(allocator);
-    defer arena_state.deinit();
     const items = [_]telemetry.SpanItem{test_span_item("aaaaaaaaaaaaaaaa".*, null)};
-    _ = try telemetry.buildTracePayload(arena_state.allocator(), &items, &test_attributes);
+    const payload = try telemetry.buildTracePayload(allocator, &items, &test_attributes);
+    allocator.free(payload);
 }
 
 test "buildTracePayload returns the allocation failure" {
@@ -1145,7 +1143,7 @@ test "buildTracePayload returns the allocation failure" {
 }
 
 test "initBatch, appendItem and resetBatch manage a batch" {
-    // Method: start a batch, append a log, reset it and check the count and the arena.
+    // Method: start a batch, append a log, reset it and check the count and the allocator.
     var batch = telemetry.initBatch(telemetry.Log, std.testing.allocator);
     defer batch.arena.deinit();
     try std.testing.expectEqual(@as(usize, 0), batch.count);
@@ -1164,7 +1162,7 @@ test "initBatch, appendItem and resetBatch manage a batch" {
     try std.testing.expectEqual(@as(usize, 0), batch.count);
 }
 
-test "destroyBatch frees the batch and its arena" {
+test "destroyBatch frees the batch and its allocator" {
     // Method: create a batch with the testing allocator and destroy it; a leak fails the test.
     const io = std.testing.io;
     reset_test_state();
@@ -1377,9 +1375,9 @@ test "emitLog sends the level, the message, the service and a time" {
     });
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const root = try parse_json(arena_state.allocator(), copied_payload());
+    var parsed = try parse_json(std.testing.allocator, copied_payload());
+    defer parsed.deinit();
+    const root = parsed.value;
     const log = root.array.items[0];
     try std.testing.expectEqualStrings("warn", (try json_field(log, "level")).string);
     try std.testing.expectEqualStrings("careful", (try json_field(log, "message")).string);
@@ -1395,10 +1393,10 @@ test "emitMetric sends the point in emit order with a time" {
     emit_mixed_metrics(io);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const entries = try metric_entries(try parse_json(arena, copied_payload()));
+    const allocator = std.testing.allocator;
+    var parsed = try parse_json(allocator, copied_payload());
+    defer parsed.deinit();
+    const entries = try metric_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 3), entries.len);
     try std.testing.expectEqualStrings("test.depth", (try json_field(entries[0], "name")).string);
     try std.testing.expectEqualStrings("test.requests", (try json_field(entries[1], "name")).string);
@@ -1420,9 +1418,9 @@ test "startSpan and endSpan nest spans in one trace under their own ids" {
     telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
+    var parsed = try parse_json(std.testing.allocator, copied_payload());
+    defer parsed.deinit();
+    const entries = try span_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     try std.testing.expectEqualStrings(&child_id, (try json_field(entries[0], "spanId")).string);
     try std.testing.expectEqualStrings(&root_id, (try json_field(entries[1], "spanId")).string);
@@ -1448,9 +1446,9 @@ test "startSpan reads the start time and endSpan reads the end time" {
     const after_end = std.Io.Clock.real.now(io).nanoseconds;
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
+    var parsed = try parse_json(std.testing.allocator, copied_payload());
+    defer parsed.deinit();
+    const entries = try span_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     const start = try std.fmt.parseInt(i96, (try json_field(entries[0], "startTimeUnixNano")).string, 10);
     const end = try std.fmt.parseInt(i96, (try json_field(entries[0], "endTimeUnixNano")).string, 10);
@@ -1472,9 +1470,9 @@ test "endSpan sends the status it is given" {
     telemetry.endSpan(io, .success);
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const entries = try span_entries(try parse_json(arena_state.allocator(), copied_payload()));
+    var parsed = try parse_json(std.testing.allocator, copied_payload());
+    defer parsed.deinit();
+    const entries = try span_entries(parsed.value);
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     const child_status = try json_field(entries[0], "status");
     const root_status = try json_field(entries[1], "status");
@@ -1496,9 +1494,9 @@ test "setThreadAttribute and setGlobalAttribute keep their layers apart" {
     });
     telemetry.flushThread(io);
     telemetry.deinitTelemetry(io);
-    var arena_state = test_arena();
-    defer arena_state.deinit();
-    const log = (try parse_json(arena_state.allocator(), copied_payload())).array.items[0];
+    var parsed = try parse_json(std.testing.allocator, copied_payload());
+    defer parsed.deinit();
+    const log = parsed.value.array.items[0];
     try std.testing.expectEqualStrings("g", (try json_field(log, "layer-global")).string);
     try std.testing.expectEqualStrings("t", (try json_field(log, "layer-thread")).string);
 }

@@ -7,32 +7,31 @@ const RecordingStorage = @import("recording-storage.zig").RecordingStorage;
 const StoragePrefixWrapper = storage_zig.storage_prefix_wrapper.StoragePrefixWrapper;
 
 test "throws when the prefix is empty" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     try std.testing.expectError(error.Thrown, StoragePrefixWrapper.init(allocator, recording.storage(), ""));
     try std.testing.expectEqualStrings("Prefix must not be empty.", utils.errors.lastErrorMessage());
 }
 
 test "location joins the wrapped location and the prefix" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     var wrapper = try StoragePrefixWrapper.init(allocator, recording.storage(), "/db/path/");
+    defer allocator.free(wrapper.location);
     try std.testing.expectEqualStrings("rec:/db/path", wrapper.location);
     try std.testing.expectEqualStrings("rec:/db/path", wrapper.storage().location);
 }
 
 test "every method joins the prefix and the path" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     var wrapper = try StoragePrefixWrapper.init(allocator, recording.storage(), "/db");
+    defer allocator.free(wrapper.location);
     const storage = wrapper.storage();
     _ = try storage.isEmpty(allocator, io, "/");
     _ = try storage.isEmpty(allocator, io, "./");
@@ -41,7 +40,9 @@ test "every method joins the prefix and the path" {
     _ = try storage.fileExists(allocator, io, "asset/1");
     _ = try storage.dirExists(allocator, io, "asset");
     try std.testing.expectEqual(@as(u64, 42), (try storage.info(allocator, io, "asset/1")).?.length);
-    try std.testing.expectEqualStrings("data", (try storage.read(allocator, io, log, "asset/1")).?);
+    const contents = (try storage.read(allocator, io, log, "asset/1")).?;
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("data", contents);
     try storage.write(allocator, io, "asset/1", null, "x");
     try std.testing.expectError(error.NotImplemented, storage.readStream(allocator, io, log, "asset/2"));
     var input = std.Io.Reader.fixed("x");
@@ -81,11 +82,11 @@ test "every method joins the prefix and the path" {
 }
 
 test "a prefix that ends with a colon is concatenated with the path" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     var wrapper = try StoragePrefixWrapper.init(allocator, recording.storage(), "fs:");
+    defer allocator.free(wrapper.location);
     _ = try wrapper.fileExists(allocator, std.testing.io, "/some//path");
     try std.testing.expectEqualStrings("fileExists fs:/some//path", recording.calls.items[0]);
 }
@@ -96,10 +97,9 @@ test "a prefix that ends with a colon is concatenated with the path" {
 // from the length in the info.
 //
 test "readableLength asks the storage underneath" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     const fileInfo: storage_zig.storage.IFileInfo = .{
         .contentType = null,
         .length = 1234,
@@ -107,28 +107,33 @@ test "readableLength asks the storage underneath" {
     };
 
     var plainWrapper = try StoragePrefixWrapper.init(allocator, recording.storage(), "/db");
+    defer allocator.free(plainWrapper.location);
     try std.testing.expectEqual(@as(?u64, 1234), plainWrapper.storage().readableLength(fileInfo));
 
     const io = std.testing.io;
     const cwd = std.Io.Dir.cwd();
     const privateKeyPem = try cwd.readFileAlloc(io, "encryption-zig/src/test/fixtures/ts-private.pem", allocator, .unlimited);
+    defer allocator.free(privateKeyPem);
     const publicKeyPem = try cwd.readFileAlloc(io, "encryption-zig/src/test/fixtures/ts-public.pem", allocator, .unlimited);
-    const loaded = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, &.{.{
+    defer allocator.free(publicKeyPem);
+    var loaded = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, &.{.{
         .privateKeyPem = privateKeyPem,
         .publicKeyPem = publicKeyPem,
     }});
+    defer loaded.deinit(allocator);
     var encryptedStorage = storage_zig.encrypted_storage.EncryptedStorage.init(recording.storage().location, recording.storage(), loaded.options.decryptionKeyMap.?, loaded.options.encryptionPublicKey.?);
     var encryptedWrapper = try StoragePrefixWrapper.init(allocator, encryptedStorage.storage(), "/db");
+    defer allocator.free(encryptedWrapper.location);
     try std.testing.expectEqual(@as(?u64, null), encryptedWrapper.storage().readableLength(fileInfo));
 }
 
 test "writeStreamHashed and storedHash join the prefix and the path" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     var recording = RecordingStorage.init(allocator);
+    defer recording.deinit();
     var wrapper = try StoragePrefixWrapper.init(allocator, recording.storage(), "/db");
+    defer allocator.free(wrapper.location);
     const storage = wrapper.storage();
     var input = std.Io.Reader.fixed("x");
     _ = try storage.writeStreamHashed(allocator, io, "asset/1", null, &input, 1, &([_]u8{7} ** 32));

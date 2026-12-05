@@ -32,9 +32,8 @@ fn parseText(allocator: std.mem.Allocator, text: []const u8) !?[]const u8 {
 // Expects a string to parse to the ISO timestamp.
 //
 fn expectParsed(expected: []const u8, text: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try parseText(arena.allocator(), text);
+    const parsed = try parseText(std.testing.allocator, text);
+    defer if (parsed) |timestamp| std.testing.allocator.free(timestamp);
     try std.testing.expect(parsed != null);
     try std.testing.expectEqualStrings(expected, parsed.?);
 }
@@ -43,9 +42,9 @@ fn expectParsed(expected: []const u8, text: []const u8) !void {
 // Expects a string to parse to nothing.
 //
 fn expectRefused(text: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(try parseText(arena.allocator(), text) == null);
+    const parsed = try parseText(std.testing.allocator, text);
+    defer if (parsed) |timestamp| std.testing.allocator.free(timestamp);
+    try std.testing.expect(parsed == null);
 }
 
 //
@@ -53,6 +52,7 @@ fn expectRefused(text: []const u8) !void {
 //
 fn pick(allocator: std.mem.Allocator, tags: []const ITag) !?[]const u8 {
     var document: BsonDocument = .{};
+    defer document.deinitFields(allocator);
     for (tags) |tag| {
         try document.put(allocator, tag.name, .{ .string = tag.value });
     }
@@ -63,9 +63,8 @@ fn pick(allocator: std.mem.Allocator, tags: []const ITag) !?[]const u8 {
 // Expects tags to give the ISO timestamp.
 //
 fn expectPicked(expected: []const u8, tags: []const ITag) !void {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const picked = try pick(arena.allocator(), tags);
+    const picked = try pick(std.testing.allocator, tags);
+    defer if (picked) |timestamp| std.testing.allocator.free(timestamp);
     try std.testing.expect(picked != null);
     try std.testing.expectEqualStrings(expected, picked.?);
 }
@@ -140,9 +139,7 @@ test "parseExifDate refuses an out of range month or time" {
 }
 
 test "parseExifDate refuses a value that is not a string" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     try std.testing.expect(try parseExifDate(allocator, null) == null);
     try std.testing.expect(try parseExifDate(allocator, .{ .number = 1743107777 }) == null);
     var items = [_]BsonValue{
@@ -209,10 +206,9 @@ test "pickExifDate skips a preferred field that holds no usable date" {
 }
 
 test "pickExifDate: metadata with no date fields gives no date" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var document: BsonDocument = .{};
+    defer document.deinitFields(allocator);
     try document.put(allocator, "Make", .{ .string = "Google" });
     try document.put(allocator, "Model", .{ .string = "Pixel 6" });
     try document.put(allocator, "Orientation", .{ .number = 1 });
@@ -220,9 +216,7 @@ test "pickExifDate: metadata with no date fields gives no date" {
 }
 
 test "pickExifDate: empty metadata gives no date" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(try pick(arena.allocator(), &.{}) == null);
+    try std.testing.expect(try pick(std.testing.allocator, &.{}) == null);
 }
 
 test "pickExifDate: absent metadata gives no date" {
@@ -230,9 +224,7 @@ test "pickExifDate: absent metadata gives no date" {
 }
 
 test "pickExifDate: date fields that are all unusable give no date" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expect(try pick(arena.allocator(), &.{
+    try std.testing.expect(try pick(std.testing.allocator, &.{
         .{ .name = "DateTimeOriginal", .value = "0000:00:00 00:00:00" },
         .{ .name = "DateTime", .value = "not a date" },
         .{ .name = "ModifyDate", .value = "" },

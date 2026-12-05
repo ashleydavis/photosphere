@@ -43,6 +43,22 @@ pub const PublicKey = struct {
     pub fn modulusLength(self: *const PublicKey) usize {
         return self.modulus_length;
     }
+
+    //
+    // Frees the DER this key holds. A key whose public half is borrowed from a PrivateKey (see
+    // createPublicKeyFromPrivateKey) is freed with that private key instead.
+    //
+    pub fn deinit(self: *const PublicKey, allocator: std.mem.Allocator) void {
+        allocator.free(self.spki);
+    }
+
+    //
+    // Frees a key made by createPublicKey, the struct included.
+    //
+    pub fn destroy(self: *const PublicKey, allocator: std.mem.Allocator) void {
+        self.deinit(allocator);
+        allocator.destroy(@constCast(self));
+    }
 };
 
 //
@@ -54,6 +70,22 @@ pub const PrivateKey = struct {
 
     // The public half of the key.
     public_key: PublicKey,
+
+    //
+    // Frees the private DER and the public half this key holds.
+    //
+    pub fn deinit(self: *const PrivateKey, allocator: std.mem.Allocator) void {
+        allocator.free(self.pkcs8);
+        self.public_key.deinit(allocator);
+    }
+
+    //
+    // Frees a key made by createPrivateKey, the struct included.
+    //
+    pub fn destroy(self: *const PrivateKey, allocator: std.mem.Allocator) void {
+        self.deinit(allocator);
+        allocator.destroy(@constCast(self));
+    }
 };
 
 //
@@ -76,6 +108,14 @@ pub const GeneratedKeyPairPem = struct {
 
     // The PEM-encoded PKCS#8 private key.
     privateKey: []const u8,
+
+    //
+    // Frees both PEM strings.
+    //
+    pub fn deinit(self: GeneratedKeyPairPem, allocator: std.mem.Allocator) void {
+        allocator.free(self.publicKey);
+        allocator.free(self.privateKey);
+    }
 };
 
 //
@@ -313,9 +353,12 @@ pub fn generateKeyPairSync(allocator: std.mem.Allocator, io: std.Io, modulusLeng
         return throwLibraryError("EVP_PKEY_keygen");
     }
     defer c.EVP_PKEY_free(key);
+    const publicKeyPem = try writePublicKeyPem(allocator, key.?);
+    errdefer allocator.free(publicKeyPem);
+    const privateKeyPem = try writePrivateKeyPem(allocator, key.?);
     return GeneratedKeyPairPem{
-        .publicKey = try writePublicKeyPem(allocator, key.?),
-        .privateKey = try writePrivateKeyPem(allocator, key.?),
+        .publicKey = publicKeyPem,
+        .privateKey = privateKeyPem,
     };
 }
 
@@ -325,8 +368,11 @@ pub fn generateKeyPairSync(allocator: std.mem.Allocator, io: std.Io, modulusLeng
 //
 fn makePrivateKey(allocator: std.mem.Allocator, key: *c.EVP_PKEY) !*const PrivateKey {
     const privateKey = try allocator.create(PrivateKey);
+    errdefer allocator.destroy(privateKey);
+    const pkcs8 = try encodePkcs8(allocator, key);
+    errdefer allocator.free(pkcs8);
     privateKey.* = PrivateKey{
-        .pkcs8 = try encodePkcs8(allocator, key),
+        .pkcs8 = pkcs8,
         .public_key = try makePublicKey(allocator, key),
     };
     return privateKey;
@@ -335,6 +381,7 @@ fn makePrivateKey(allocator: std.mem.Allocator, key: *c.EVP_PKEY) !*const Privat
 //
 // Creates a private key from PEM text (node:crypto createPrivateKey), with PEM_read_bio_PrivateKey. Accepts
 // unencrypted PKCS#8 ("PRIVATE KEY") keys of any type and PKCS#1 ("RSA PRIVATE KEY") RSA keys.
+// The caller owns the key and frees it with PrivateKey.destroy.
 //
 pub fn createPrivateKey(allocator: std.mem.Allocator, keyPem: []const u8) !*const PrivateKey {
     c.ERR_clear_error();
@@ -381,16 +428,28 @@ fn readPublicKeyPem(keyPem: []const u8) !?*c.EVP_PKEY {
 //
 // Creates a public key from PEM text (node:crypto createPublicKey). Accepts SPKI ("PUBLIC KEY") and
 // PKCS#1 ("RSA PUBLIC KEY") RSA keys, SPKI keys of any type, and private key PEMs (the public half is returned, like Node).
+// The caller owns the key and frees it with PublicKey.destroy.
 //
 pub fn createPublicKey(allocator: std.mem.Allocator, keyPem: []const u8) !*const PublicKey {
     c.ERR_clear_error();
-    const key = try readPublicKeyPem(keyPem) orelse {
-        const privateKey = try createPrivateKey(allocator, keyPem);
-        return createPublicKeyFromPrivateKey(privateKey);
-    };
-    defer c.EVP_PKEY_free(key);
+    if (try readPublicKeyPem(keyPem)) |key| {
+        defer c.EVP_PKEY_free(key);
+        const publicKey = try allocator.create(PublicKey);
+        errdefer allocator.destroy(publicKey);
+        publicKey.* = try makePublicKey(allocator, key);
+        return publicKey;
+    }
+
+    // A private key PEM: the public half becomes a key of its own, as Node's createPublicKey returns.
+    const privateKey = try createPrivateKey(allocator, keyPem);
+    defer privateKey.destroy(allocator);
     const publicKey = try allocator.create(PublicKey);
-    publicKey.* = try makePublicKey(allocator, key);
+    errdefer allocator.destroy(publicKey);
+    publicKey.* = PublicKey{
+        .spki = try allocator.dupe(u8, privateKey.public_key.spki),
+        .is_rsa = privateKey.public_key.is_rsa,
+        .modulus_length = privateKey.public_key.modulus_length,
+    };
     return publicKey;
 }
 
@@ -402,7 +461,7 @@ pub fn createPublicKeyFromPrivateKey(privateKey: *const PrivateKey) *const Publi
 }
 
 //
-// Exports a public key as SPKI (KeyObject.export({ type: 'spki', format })).
+// Exports a public key as SPKI (KeyObject.export({ type: 'spki', format })). The caller frees the returned bytes.
 //
 pub fn exportPublicKey(allocator: std.mem.Allocator, publicKey: *const PublicKey, format: KeyFormat) ![]u8 {
     if (format == .der) {
@@ -414,7 +473,7 @@ pub fn exportPublicKey(allocator: std.mem.Allocator, publicKey: *const PublicKey
 }
 
 //
-// Exports a private key as PKCS#8 (KeyObject.export({ type: 'pkcs8', format })).
+// Exports a private key as PKCS#8 (KeyObject.export({ type: 'pkcs8', format })). The caller frees the returned bytes.
 //
 pub fn exportPrivateKey(allocator: std.mem.Allocator, privateKey: *const PrivateKey, format: KeyFormat) ![]u8 {
     if (format == .der) {
@@ -465,6 +524,7 @@ pub fn publicEncrypt(allocator: std.mem.Allocator, io: std.Io, publicKey: *const
         return throwLibraryError("EVP_PKEY_encrypt");
     }
     const output = try allocator.alloc(u8, outputLength);
+    errdefer allocator.free(output);
     if (c.EVP_PKEY_encrypt(context, output.ptr, &outputLength, data.ptr, data.len) != 1) {
         const packedError = takeLibraryError();
         if (isLibraryError(packedError, c.ERR_LIB_RSA, c.RSA_R_DATA_TOO_LARGE_FOR_KEY_SIZE)) {
@@ -491,6 +551,7 @@ pub fn privateDecrypt(allocator: std.mem.Allocator, privateKey: *const PrivateKe
         return errors.throwError("error:0200006C:rsa routines::data greater than mod len", .{});
     }
     const ciphertext = try allocator.alloc(u8, modulusLength);
+    defer allocator.free(ciphertext);
     @memset(ciphertext[0 .. modulusLength - data.len], 0);
     @memcpy(ciphertext[modulusLength - data.len ..], data);
 
@@ -507,6 +568,7 @@ pub fn privateDecrypt(allocator: std.mem.Allocator, privateKey: *const PrivateKe
     try setOaepPadding(context);
     var outputLength: usize = modulusLength;
     const output = try allocator.alloc(u8, outputLength);
+    errdefer allocator.free(output);
     if (c.EVP_PKEY_decrypt(context, output.ptr, &outputLength, ciphertext.ptr, ciphertext.len) != 1) {
         const packedError = takeLibraryError();
         if (isLibraryError(packedError, c.ERR_LIB_RSA, c.RSA_R_DATA_TOO_LARGE_FOR_MODULUS)) {
@@ -517,7 +579,12 @@ pub fn privateDecrypt(allocator: std.mem.Allocator, privateKey: *const PrivateKe
         }
         return throwPackedError(packedError, "EVP_PKEY_decrypt");
     }
-    return output[0..outputLength];
+    if (outputLength == output.len) {
+        return output;
+    }
+    const exact = try allocator.dupe(u8, output[0..outputLength]);
+    allocator.free(output);
+    return exact;
 }
 
 //
@@ -635,6 +702,7 @@ pub const Cipher = struct {
     //
     pub fn update(self: *Cipher, allocator: std.mem.Allocator, data: []const u8) ![]u8 {
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(allocator);
         try self.updateInto(allocator, &output, data);
         return output.toOwnedSlice(allocator);
     }
@@ -644,6 +712,7 @@ pub const Cipher = struct {
     //
     pub fn final(self: *Cipher, allocator: std.mem.Allocator) ![]u8 {
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(allocator);
         try self.finalInto(allocator, &output);
         return output.toOwnedSlice(allocator);
     }
@@ -703,6 +772,7 @@ pub const Decipher = struct {
     //
     pub fn update(self: *Decipher, allocator: std.mem.Allocator, data: []const u8) ![]u8 {
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(allocator);
         try self.updateInto(allocator, &output, data);
         return output.toOwnedSlice(allocator);
     }
@@ -712,6 +782,7 @@ pub const Decipher = struct {
     //
     pub fn final(self: *Decipher, allocator: std.mem.Allocator) ![]u8 {
         var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(allocator);
         try self.finalInto(allocator, &output);
         return output.toOwnedSlice(allocator);
     }
@@ -762,6 +833,13 @@ pub const Sign = struct {
     }
 
     //
+    // Frees the data collected by update.
+    //
+    pub fn deinit(self: *Sign) void {
+        self.data.deinit(self.allocator);
+    }
+
+    //
     // Signs the data with a private key given as PEM text and returns the signature (Sign.sign(privateKeyPem)).
     //
     pub fn sign(self: *Sign, allocator: std.mem.Allocator, privateKeyPem: []const u8) ![]u8 {
@@ -790,6 +868,7 @@ pub const Sign = struct {
             return throwLibraryError("EVP_DigestSign");
         }
         const signature = try allocator.alloc(u8, signatureLength);
+        errdefer allocator.free(signature);
         if (c.EVP_DigestSign(context, signature.ptr, &signatureLength, self.data.items.ptr, self.data.items.len) != 1) {
             const packedError = takeLibraryError();
             if (isLibraryError(packedError, c.ERR_LIB_RSA, c.RSA_R_DIGEST_TOO_BIG_FOR_RSA_KEY)) {
@@ -797,7 +876,12 @@ pub const Sign = struct {
             }
             return throwPackedError(packedError, "EVP_DigestSign");
         }
-        return signature[0..signatureLength];
+        if (signatureLength == signature.len) {
+            return signature;
+        }
+        const exact = try allocator.dupe(u8, signature[0..signatureLength]);
+        allocator.free(signature);
+        return exact;
     }
 };
 

@@ -104,6 +104,16 @@ pub const MerkleRef = struct {
     }
 
     //
+    // Frees the tree the ref loaded or built. Call it when the ref is no longer used.
+    //
+    pub fn deinit(self: *MerkleRef) void {
+        if (self._tree) |*tree| {
+            tree.deinit(self.allocator);
+        }
+        self._tree = null;
+    }
+
+    //
     // Returns the tree, invoking the loader on first access.
     //
     pub fn get(self: *MerkleRef, io: std.Io, log: ILog) !?*IMerkleTree {
@@ -114,6 +124,13 @@ pub const MerkleRef = struct {
 
         if (self._tree) |*tree| {
             if (tree.dirty) {
+                // The rebuild replaces the old merkle nodes. A holder tree with no sort tree frees exactly the nodes
+                // and hashes the old merkle tree owns, leaving the sort tree alone.
+                const oldMerkle = tree.merkle;
+                tree.merkle = null;
+                var holder = merkle_tree.createTree("");
+                holder.merkle = oldMerkle;
+                holder.deinit(self.allocator);
                 tree.merkle = try merkle_tree.buildMerkleTree(self.allocator, tree.sort);
                 tree.dirty = false;
             }
@@ -154,6 +171,8 @@ pub const MerkleRef = struct {
         try merkle_tree.deleteItem(self.allocator, tree, name);
 
         if (tree.sort == null) {
+            // The tree is empty, so free it before dropping the reference to it.
+            tree.deinit(self.allocator);
             self._tree = null;
         }
 
@@ -176,18 +195,5 @@ pub const MerkleRef = struct {
         }
 
         self._dirty = false;
-    }
-
-    //
-    // Drops the cached tree. Throws if dirty, call commit() first.
-    // (The message's dash is written as an escape so the source holds no em dash.)
-    //
-    pub fn flush(self: *MerkleRef) !void {
-        if (self._dirty) {
-            return errors.throwError("Cannot flush a dirty MerkleRef \u{2014} call commit() first.", .{});
-        }
-
-        self._tree = null;
-        self._loaded = false;
     }
 };

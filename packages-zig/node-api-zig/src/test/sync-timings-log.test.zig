@@ -75,7 +75,7 @@ fn linesStartingWith(allocator: std.mem.Allocator, text: []const u8, prefix: []c
             try lines.append(allocator, line);
         }
     }
-    return lines.items;
+    return lines.toOwnedSlice(allocator);
 }
 
 //
@@ -89,22 +89,35 @@ test "the leaves a push walks without copying say nothing, and the end says it o
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     const fileNames = try namesFrom(allocator, 40, "asset/same-", ".jpg", false);
+    defer {
+        for (fileNames) |name| {
+            allocator.free(name);
+        }
+        allocator.free(fileNames);
+    }
+    const sourceFiles = try sync_helpers.filesNamed(allocator, fileNames);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, fileNames), &.{});
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, sourceFiles, &.{});
 
     // Every file but the last, so most leaves are walked and matched before anything is copied.
+    const targetFiles = try sync_helpers.filesNamed(allocator, fileNames[0 .. fileNames.len - 1]);
+    defer allocator.free(targetFiles);
     var target = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, memory.log, target.asStorage(), dbId, try sync_helpers.filesNamed(allocator, fileNames[0 .. fileNames.len - 1]), &.{});
+    defer target.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, memory.log, target.asStorage(), dbId, targetFiles, &.{});
 
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), try sync_helpers.makeBsonDatabase(allocator, target.asStorage()), throughTheDatabases(source.asStorage(), target.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
+    defer allocator.free(timingLines);
     try std.testing.expectEqual(@as(usize, 1), timingLines.len);
     try std.testing.expect(std.mem.indexOf(u8, timingLines[0], "\"filesCopied\":1") != null);
 }
@@ -121,9 +134,7 @@ test "a run of leaves that copy nothing after the twentieth file says nothing mo
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     // Twenty files to copy, named so they sort first, and then a long run of leaves the push
@@ -131,17 +142,46 @@ test "a run of leaves that copy nothing after the twentieth file says nothing mo
     // twenty while leaf after leaf goes by, which is what a real library does: a Pixel 6 pushing
     // to an origin it shares most of its photos with walked 479 leaves and copied 98.
     const toCopy = try namesFrom(allocator, 20, "asset/a-", ".jpg", true);
+    defer {
+        for (toCopy) |name| {
+            allocator.free(name);
+        }
+        allocator.free(toCopy);
+    }
     const deleted = try deletedAssetIds(allocator, 50);
+    defer {
+        for (deleted) |name| {
+            allocator.free(name);
+        }
+        allocator.free(deleted);
+    }
+    const deletedPaths = try assetPaths(allocator, deleted);
+    defer {
+        for (deletedPaths) |path| {
+            allocator.free(path);
+        }
+        allocator.free(deletedPaths);
+    }
+    const sourceNames = try concat(allocator, toCopy, deletedPaths);
+    defer allocator.free(sourceNames);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, sourceNames);
+    defer allocator.free(sourceFiles);
 
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, try concat(allocator, toCopy, try assetPaths(allocator, deleted))), deleted);
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, sourceFiles, deleted);
     var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, memory.log, target.asStorage(), dbId, &.{}, &.{});
 
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), try sync_helpers.makeBsonDatabase(allocator, target.asStorage()), throughTheDatabases(source.asStorage(), target.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
     // The twentieth file's line, and the one at the end of the push.
-    try std.testing.expectEqual(@as(usize, 2), (try linesStartingWith(allocator, memory.stdout(), "Sync timings:")).len);
+    const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
+    defer allocator.free(timingLines);
+    try std.testing.expectEqual(@as(usize, 2), timingLines.len);
 }
 
 test "a push that copies files says it while it works and again at the end" {
@@ -151,21 +191,32 @@ test "a push that copies files says it while it works and again at the end" {
         .tools = false,
     });
     defer memory.deinit();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
 
     const fileNames = try namesFrom(allocator, 45, "asset/new-", ".jpg", false);
+    defer {
+        for (fileNames) |name| {
+            allocator.free(name);
+        }
+        allocator.free(fileNames);
+    }
+    const sourceFiles = try sync_helpers.filesNamed(allocator, fileNames);
+    defer allocator.free(sourceFiles);
     var source = MemoryStorage.init(allocator);
-    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, try sync_helpers.filesNamed(allocator, fileNames), &.{});
+    defer source.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, memory.log, source.asStorage(), dbId, sourceFiles, &.{});
     var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
     try sync_helpers.fillDatabase(allocator, io, memory.log, target.asStorage(), dbId, &.{}, &.{});
 
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), try sync_helpers.makeBsonDatabase(allocator, target.asStorage()), throughTheDatabases(source.asStorage(), target.asStorage()));
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
     // Twenty and forty files in, then the one at the end.
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
+    defer allocator.free(timingLines);
     try std.testing.expectEqual(@as(usize, 3), timingLines.len);
     try std.testing.expect(std.mem.indexOf(u8, timingLines[timingLines.len - 1], "\"filesCopied\":45") != null);
 }

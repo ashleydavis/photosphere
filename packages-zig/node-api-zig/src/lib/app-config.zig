@@ -45,6 +45,18 @@ pub fn loadAppConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config
         const path = @field(APP_CONFIG_PATHS, field.name);
         if (comptime std.mem.eql(u8, field.name, "autoImportSources")) {
             const stored = try config_file.readSetting(?[]const config_format.IStoredAutoImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = path });
+            // The returned sources keep the stored paths and album ids, but not their type strings or the array holding
+            // the stored structs.
+            defer {
+                if (stored) |stored_sources| {
+                    for (stored_sources) |source| {
+                        if (source.@"type") |sourceType| {
+                            allocator.free(sourceType);
+                        }
+                    }
+                    allocator.free(stored_sources);
+                }
+            }
             @field(config, field.name) = try config_format.autoImportSourcesFromStored(allocator, stored);
         }
         else {
@@ -57,13 +69,18 @@ pub fn loadAppConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config
 //
 // Writes one field of IAppConfig inside an update another change is making, so several settings land in one rename.
 //
-pub fn setAppConfigIn(comptime field_name: []const u8, values: config_state.config.Values, value: @FieldType(IAppConfig, field_name)) !void {
+pub fn setAppConfigIn(comptime field_name: []const u8, allocator: std.mem.Allocator, values: config_state.config.Values, value: @FieldType(IAppConfig, field_name)) !void {
     const path = @field(APP_CONFIG_PATHS, field_name);
     if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
-        const stored = try config_format.autoImportSourcesToStored(values.arena(), value);
-        try values.set(path, stored);
+        if (try config_format.autoImportSourcesToStored(allocator, value)) |stored| {
+            defer allocator.free(stored);
+            try values.set(allocator, path, stored);
+        }
+        else {
+            try values.set(allocator, path, @as(?[]const config_format.IStoredAutoImportSource, null));
+        }
         return;
     }
-    try values.set(path, value);
+    try values.set(allocator, path, value);
 }
 

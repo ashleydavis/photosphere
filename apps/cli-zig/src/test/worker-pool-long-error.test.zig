@@ -4,7 +4,6 @@ const utils = @import("utils-zig");
 const ziggy = @import("ziggy");
 const worker_pool_test = @import("worker-pool.test.zig");
 const Collector = worker_pool_test.Collector;
-const types = ziggy.task_queue.types;
 const Timers = ziggy.timers.Timers;
 
 //
@@ -21,8 +20,8 @@ const long_error_task_type = "long-error";
 //
 // Fails with an error message several times as long as long_text.
 //
-fn longErrorHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: utils.log.ILog, data: std.json.Value, context: types.ITaskContext) anyerror!std.json.Value {
-    _ = log;
+fn longErrorHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: ziggy.task_runner.TaskContext, data: std.json.Value) anyerror!?[]const u8 {
+    _ = services;
     _ = timers;
     _ = allocator;
     _ = io;
@@ -35,18 +34,17 @@ fn longErrorHandler(allocator: std.mem.Allocator, io: std.Io, timers: Timers, lo
 // The task types the worker of the test runs.
 //
 const test_tasks = [_]ziggy.task_runner.TaskHandlerEntry{
-    .{ .name = long_error_task_type, .handler = ziggy.task_runner.fromQueueHandler(longErrorHandler) },
+    .{ .name = long_error_task_type, .handler = longErrorHandler },
 };
 
 test "an error message longer than the collector's buffer is recorded whole" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
     const allocator = std.testing.allocator;
     var timer_list = ziggy.timers.TimerList.init();
     const pool = try worker_pool_test.createPool(allocator, 1, 10000, "", &test_tasks);
     defer pool.destroy(std.testing.io, allocator, timer_list.interface(), log);
-    var collector = Collector.init(arena.allocator());
+    var collector = Collector.init(std.testing.allocator);
+    defer collector.deinit();
     _ = try pool.queueBackend().onTaskComplete(allocator, .{ .context = &collector, .function = Collector.onComplete });
     const taskId = try pool.queueBackend().addTask(allocator, std.testing.io, log, long_error_task_type, .null, "source", null, null);
     allocator.free(taskId);

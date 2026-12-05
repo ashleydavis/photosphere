@@ -3,8 +3,9 @@ const ILog = @import("utils-zig").log.ILog;
 const test_timers = @import("test-timers.zig");
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
+const recording_task_context = @import("recording-task-context.zig");
 const serialization_zig = @import("serialization-zig");
+const storage_zig = @import("storage-zig");
 const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
@@ -12,13 +13,12 @@ const test_environment = @import("test-environment.zig");
 const cleanup_sources_worker = node_api.cleanup_sources_worker;
 const cleanupSourcesHandler = cleanup_sources_worker.cleanupSourcesHandler;
 const ICleanupSourcesResult = cleanup_sources_worker.ICleanupSourcesResult;
-const registerFolderMediaSourceBuilder = cleanup_sources_worker.registerFolderMediaSourceBuilder;
 const HashCache = node_api.hash_cache.HashCache;
 const getHashCacheDir = node_api.hash_cache.getHashCacheDir;
-const TaskContext = task_queue_zig.task_context.TaskContext;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
+const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const path = node_utils.path;
 const errors = utils.errors;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -28,13 +28,6 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 //
 
 //
-// A task context that never cancels, and whose events go nowhere.
-//
-fn ignoreMessage(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, message: std.json.Value) void {
-    _ = context;
-    _ = message;
-}
-
 //
 // The state each test starts from.
 //
@@ -43,7 +36,6 @@ const CleanupTest = struct {
     test_env: *test_environment.TestEnvironment,
 
     // Holds the test's allocations.
-    arena: std.heap.ArenaAllocator,
 
     // The directory of the test.
     tempDir: []const u8,
@@ -60,6 +52,9 @@ const CleanupTest = struct {
     // The database.
     database: node_api.media_file_database.IMediaFileDatabase,
 
+    // The storage of the database, freed by deinit.
+    created: storage_zig.storage_factory.ICreateStorageResult,
+
     // Generates ids.
     uuidGenerator: TestUuidGenerator,
 
@@ -67,19 +62,21 @@ const CleanupTest = struct {
     timestampProvider: TestTimestampProvider,
 
     // The task context.
-    context: TaskContext,
+    context: RecordingTaskContext,
+
+    // The strings the database's records borrow, freed by deinit.
+    recordStrings: std.ArrayList([]const u8),
 
     //
     // Makes the folder, points the temp and cache directories at the test's own and creates the database.
     //
     fn init(self: *CleanupTest, log: ILog) !void {
-        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
-        try registerFolderMediaSourceBuilder();
         self.tempDir = try temp_dirs.makeTempDir(allocator, io, "cleanup-sources-worker");
         self.photosDir = try path.join(allocator, &.{ self.tempDir, "photos" });
+        self.recordStrings = .empty;
         try std.Io.Dir.cwd().createDirPath(io, self.photosDir);
         try test_environment.setEnv("PHOTOSPHERE_TMP_DIR", self.tempDir);
 
@@ -93,24 +90,26 @@ const CleanupTest = struct {
         // The hash cache this test writes to and reads back lives in the platform's cache location,
         // so pointing that at the test's own directory is what keeps the test off the developer's
         // real cache and out of the way of any other run on the machine.
-        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", try path.join(allocator, &.{ self.tempDir, "cache" }));
+        const cacheDir = try path.join(allocator, &.{ self.tempDir, "cache" });
+        defer allocator.free(cacheDir);
+        try test_environment.setEnv("PHOTOSPHERE_CACHE_DIR", cacheDir);
 
         self.uuidGenerator = try TestUuidGenerator.init(allocator);
         self.timestampProvider = .{};
         self.databaseDir = try path.join(allocator, &.{ self.tempDir, "db" });
-        const created = try @import("storage-zig").storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
-        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
-        try node_api.media_file_database.createDatabase(allocator, io, log, created.storage, created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
-        self.context = TaskContext.init(self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider(), "session-1", "cleanup-task", .{
-            .context = null,
-            .function = ignoreMessage,
-        }, 10, "", "");
+        self.created = try @import("storage-zig").storage_factory.createStorage(allocator, io, "", self.databaseDir, null, null);
+        self.database = try node_api.media_file_database.createMediaFileDatabase(allocator, self.created.storage, self.uuidGenerator.uuidGenerator(), self.timestampProvider.timestampProvider());
+        try node_api.media_file_database.createDatabase(allocator, io, log, self.created.storage, self.created.rawStorage, self.uuidGenerator.uuidGenerator(), self.database.metadataCollection, null);
+        try self.context.init(allocator, null, null);
+        self.context.useUuidGenerator(self.uuidGenerator.uuidGenerator());
     }
 
     //
     // Puts the environment back and removes the directory.
     //
     fn deinit(self: *CleanupTest, log: ILog) void {
+        self.database.deinit();
+        self.created.deinit(std.testing.allocator);
         test_environment.restoreTmpDir() catch |err| {
             std.debug.panic("PHOTOSPHERE_TMP_DIR could not be put back: {s}", .{@errorName(err)});
         };
@@ -118,7 +117,16 @@ const CleanupTest = struct {
             std.debug.panic("PHOTOSPHERE_CACHE_DIR could not be put back: {s}", .{@errorName(err)});
         };
         temp_dirs.removeTempDir(std.testing.io, self.tempDir);
-        self.arena.deinit();
+        std.testing.allocator.free(self.tempDir);
+        std.testing.allocator.free(self.photosDir);
+        std.testing.allocator.free(self.homeDir);
+        std.testing.allocator.free(self.databaseDir);
+        for (self.recordStrings.items) |text| {
+            std.testing.allocator.free(text);
+        }
+        self.recordStrings.deinit(std.testing.allocator);
+        self.context.deinit();
+        self.uuidGenerator.deinit(std.testing.allocator);
         self.test_env.deinit(log);
     }
 
@@ -126,7 +134,7 @@ const CleanupTest = struct {
     // Writes a photo into the watched folder.
     //
     fn writePhoto(self: *CleanupTest, fileName: []const u8, contents: []const u8) ![]const u8 {
-        const filePath = try path.join(self.arena.allocator(), &.{ self.photosDir, fileName });
+        const filePath = try path.join(std.testing.allocator, &.{ self.photosDir, fileName });
         try test_files.writeFile(std.testing.io, filePath, contents);
         return filePath;
     }
@@ -141,27 +149,31 @@ const CleanupTest = struct {
         Sha256.hash(contents, &hash, .{});
         const fileStat = try std.Io.Dir.cwd().statFile(io, filePath, .{});
 
-        var hashCache = try HashCache.init(try getHashCacheDir(self.arena.allocator(), self.databaseDir), false);
-        defer hashCache.deinit();
-        _ = try hashCache.load(io, log);
-        try hashCache.addSourceHash(filePath, .{
+        const hashCacheDir = try getHashCacheDir(std.testing.allocator, self.databaseDir);
+        defer std.testing.allocator.free(hashCacheDir);
+        var hashCache = try HashCache.init(std.testing.allocator, hashCacheDir, false);
+        defer hashCache.deinit(std.testing.allocator);
+        _ = try hashCache.load(std.testing.allocator, io, log);
+        try hashCache.addSourceHash(std.testing.allocator, filePath, .{
             .hash = &hash,
             .length = fileStat.size,
             .lastModified = @intCast(@divFloor(fileStat.mtime.nanoseconds, std.time.ns_per_ms)),
         });
         if (assetId) |id| {
-            _ = try hashCache.setAssetId(filePath, id);
+            _ = try hashCache.setAssetId(std.testing.allocator, filePath, id);
         }
-        try hashCache.save(io, log);
+        try hashCache.save(std.testing.allocator, io, log);
     }
 
     //
     // Puts an asset holding the hash of the contents in the database.
     //
     fn holdInDatabase(self: *CleanupTest, log: ILog, contents: []const u8) !void {
-        const allocator = self.arena.allocator();
+        const allocator = std.testing.allocator;
         var hash: [32]u8 = undefined;
         Sha256.hash(contents, &hash, .{});
+        const hashText = try allocator.dupe(u8, &std.fmt.bytesToHex(hash, .lower));
+        try self.recordStrings.append(allocator, hashText);
         var record = try BsonDocument.fromFields(allocator, &.{
             .{
                 .key = "_id",
@@ -169,9 +181,10 @@ const CleanupTest = struct {
             },
             .{
                 .key = "hash",
-                .value = .{ .string = try allocator.dupe(u8, &std.fmt.bytesToHex(hash, .lower)) },
+                .value = .{ .string = hashText },
             },
         });
+        defer record.deinitFields(allocator);
         try self.database.metadataCollection.insertOne(std.testing.io, log, &record, null);
         try self.database.bsonDatabase.commit(std.testing.io, log);
     }
@@ -179,8 +192,8 @@ const CleanupTest = struct {
     //
     // Runs the handler over the watched folder.
     //
-    fn run(self: *CleanupTest, log: ILog, dryRun: bool, withSources: bool) !ICleanupSourcesResult {
-        const allocator = self.arena.allocator();
+    fn run(self: *CleanupTest, log: ILog, dryRun: bool, withSources: bool) !std.json.Parsed(ICleanupSourcesResult) {
+        const allocator = std.testing.allocator;
         var descriptor: std.json.ObjectMap = .empty;
         try descriptor.put(allocator, "databasePath", .{ .string = self.databaseDir });
         var sources: std.json.Array = .init(allocator);
@@ -198,8 +211,13 @@ const CleanupTest = struct {
         try data.put(allocator, "storageDescriptor", .{ .object = descriptor });
         try data.put(allocator, "settings", .{ .object = settings });
         try data.put(allocator, "dryRun", .{ .bool = dryRun });
-        const output = try cleanupSourcesHandler(allocator, std.testing.io, test_timers.timers(), log, .{ .object = data }, self.context.taskContext());
-        return std.json.parseFromValueLeaky(ICleanupSourcesResult, allocator, output, .{});
+        var dataValue: std.json.Value = .{ .object = data };
+        defer test_environment.freeBuiltContainers(allocator, &dataValue);
+        const resultJson = try cleanupSourcesHandler(self.context.services(log), test_timers.timers(), std.testing.io, allocator, self.context.context(), dataValue) orelse return error.MissingResult;
+        defer allocator.free(resultJson);
+        const output = try test_environment.parseResult(allocator, resultJson);
+        defer output.deinit();
+        return std.json.parseFromValue(ICleanupSourcesResult, allocator, output.value, .{});
     }
 };
 
@@ -219,10 +237,13 @@ test "offers a photo the database holds" {
     try context.init(log);
     defer context.deinit(log);
     const filePath = try context.writePhoto("in-the-database.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "a1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(u64, 1), result.considered);
     try expectStrings(&.{filePath}, result.deletableSourceIds);
@@ -236,9 +257,12 @@ test "leaves a photo the database does not hold, whatever the cache says" {
     // The cache says this device hashed it and recorded an asset id, but the database is the only
     // thing that counts here: this deletes the user's only copy.
     const filePath = try context.writePhoto("not-in-the-database.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "b1b2c3d4-e5f6-4890-abcd-ef1234567890");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(usize, 0), result.deletableSourceIds.len);
 }
@@ -251,10 +275,13 @@ test "asks the database even when an asset id is recorded" {
     // (The database holds the photo under an asset id other than the one recorded, and the photo is offered, which
     // only asking the database can find out.)
     const filePath = try context.writePhoto("in-the-database.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "b1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectStrings(&.{filePath}, result.deletableSourceIds);
 }
@@ -267,10 +294,13 @@ test "leaves a photo this device has never hashed" {
     // A photo imported on another device and synced in. This device has no entry for it, and
     // finding out would mean hashing the whole library, which is the cost this all exists to
     // avoid. So it stays. (The database holds it, so only the missing cache entry keeps it.)
-    _ = try context.writePhoto("from-another-device.jpg", "one");
+    const writtenPath = try context.writePhoto("from-another-device.jpg", "one");
+    defer std.testing.allocator.free(writtenPath);
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(u64, 1), result.considered);
     try std.testing.expectEqual(@as(usize, 0), result.deletableSourceIds.len);
@@ -284,11 +314,14 @@ test "leaves a photo whose cache entry no longer describes it" {
     // A photo library may hand a deleted item's id to a new one, and deleting the wrong photo is
     // not recoverable.
     const filePath = try context.writePhoto("changed.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "a1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try test_files.writeFile(std.testing.io, filePath, "a completely different photo");
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(usize, 0), result.deletableSourceIds.len);
 }
@@ -299,10 +332,13 @@ test "a counting pass deletes nothing" {
     try context.init(log);
     defer context.deinit(log);
     const filePath = try context.writePhoto("in-the-database.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "a1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, true);
+    const result_parsed = try context.run(log, true, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(usize, 0), result.deletedSourceIds.len);
     try std.testing.expect(test_files.fileExists(std.testing.io, filePath));
@@ -314,10 +350,13 @@ test "a deleting pass deletes what it offered" {
     try context.init(log);
     defer context.deinit(log);
     const filePath = try context.writePhoto("in-the-database.jpg", "one");
+    defer std.testing.allocator.free(filePath);
     try context.seedCacheEntry(log, filePath, "one", "a1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, false, true);
+    const result_parsed = try context.run(log, false, true);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try expectStrings(&.{filePath}, result.deletedSourceIds);
     try std.testing.expect(!test_files.fileExists(std.testing.io, filePath));
@@ -329,11 +368,14 @@ test "a deleting pass leaves the photos it did not offer" {
     try context.init(log);
     defer context.deinit(log);
     const keptPath = try context.writePhoto("not-in-the-database.jpg", "two");
+    defer std.testing.allocator.free(keptPath);
     const deletedPath = try context.writePhoto("in-the-database.jpg", "one");
+    defer std.testing.allocator.free(deletedPath);
     try context.seedCacheEntry(log, deletedPath, "one", "a1b2c3d4-e5f6-4890-abcd-ef1234567890");
     try context.holdInDatabase(log, "one");
 
-    _ = try context.run(log, false, true);
+    const result_parsed = try context.run(log, false, true);
+    result_parsed.deinit();
 
     try std.testing.expect(test_files.fileExists(std.testing.io, keptPath));
     try std.testing.expect(!test_files.fileExists(std.testing.io, deletedPath));
@@ -346,14 +388,18 @@ test "with no sources configured, looks in the photo folders automatic import wa
     var context: CleanupTest = undefined;
     try context.init(log);
     defer context.deinit(log);
-    const picturesDir = try path.join(context.arena.allocator(), &.{ context.homeDir, "Pictures" });
+    const picturesDir = try path.join(std.testing.allocator, &.{ context.homeDir, "Pictures" });
+    defer std.testing.allocator.free(picturesDir);
     try std.Io.Dir.cwd().createDirPath(std.testing.io, picturesDir);
-    const filePath = try path.join(context.arena.allocator(), &.{ picturesDir, "in-the-database.jpg" });
+    const filePath = try path.join(std.testing.allocator, &.{ picturesDir, "in-the-database.jpg" });
+    defer std.testing.allocator.free(filePath);
     try test_files.writeFile(std.testing.io, filePath, "one");
     try context.seedCacheEntry(log, filePath, "one", null);
     try context.holdInDatabase(log, "one");
 
-    const result = try context.run(log, true, false);
+    const result_parsed = try context.run(log, true, false);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(u64, 1), result.considered);
     try expectStrings(&.{filePath}, result.deletableSourceIds);

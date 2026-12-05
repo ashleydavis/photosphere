@@ -54,35 +54,35 @@ pub const IAssetServerCore = struct {
     //
     pub const VTable = struct {
         // Loads one asset variant (thumb | display | asset) from a database directory and returns it as a byte stream.
-        serveAsset: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream,
+        serveAsset: *const fn (ptr: *anyopaque, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream,
 
         // Writes raw bytes for one asset variant into a database directory from a byte stream.
-        writeAsset: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void,
+        writeAsset: *const fn (ptr: *anyopaque, request_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void,
 
         // Applies metadata operations to one or more on-disk databases.
-        applyDatabaseOps: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void,
+        applyDatabaseOps: *const fn (ptr: *anyopaque, request_arena: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void,
     };
 
     //
     // Loads one asset variant (thumb | display | asset) from a database directory and returns it as a byte stream (to be destroyed
     // with IReadStream.destroy).
     //
-    pub fn serveAsset(self: IAssetServerCore, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
-        return self.vtable.serveAsset(self.ptr, allocator, thread_arena, io, log, assetId, assetType, databasePath);
+    pub fn serveAsset(self: IAssetServerCore, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
+        return self.vtable.serveAsset(self.ptr, request_arena, thread_arena, io, log, assetId, assetType, databasePath);
     }
 
     //
     // Writes raw bytes for one asset variant into a database directory from a byte stream.
     //
-    pub fn writeAsset(self: IAssetServerCore, allocator: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
-        return self.vtable.writeAsset(self.ptr, allocator, io, log, assetId, assetType, databasePath, contentType, inputStream, contentLength);
+    pub fn writeAsset(self: IAssetServerCore, request_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
+        return self.vtable.writeAsset(self.ptr, request_arena, io, log, assetId, assetType, databasePath, contentType, inputStream, contentLength);
     }
 
     //
     // Applies metadata operations to one or more on-disk databases.
     //
-    pub fn applyDatabaseOps(self: IAssetServerCore, allocator: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void {
-        return self.vtable.applyDatabaseOps(self.ptr, allocator, io, log, ops);
+    pub fn applyDatabaseOps(self: IAssetServerCore, request_arena: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void {
+        return self.vtable.applyDatabaseOps(self.ptr, request_arena, io, log, ops);
     }
 };
 
@@ -111,7 +111,7 @@ pub const AssetServerCore = struct {
     nativeCaller: ?utils.native_caller.INativeCaller,
 
     // Cache of lazy database storage instances keyed by database path.
-    storageCache: std.StringHashMapUnmanaged(IStorage),
+    storageCache: std.StringHashMapUnmanaged(media_file_database.ILazyDatabaseStorage),
 
     // The generators of a core made with createOwnAssetServerCore, which its uuidGenerator and timestampProvider point at, or null.
     ownGenerators: ?*OwnGenerators,
@@ -171,60 +171,61 @@ pub const AssetServerCore = struct {
     //
     fn getAssetStorage(self: *AssetServerCore, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, databasePath: []const u8) !IStorage {
         if (self.storageCache.get(databasePath)) |cached| {
-            return cached;
+            return cached.storage;
         }
         const credentials = try resolve_storage_credentials.resolveStorageCredentials(thread_arena, io, log, databasePath, null, null, self.nativeCaller);
         const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(thread_arena, credentials.encryptionKeyPems);
-        const storage = try media_file_database.createLazyDatabaseStorage(thread_arena, io, log, self.baseDir, databasePath, credentials.s3Config, loadedKeys.options, self.nativeCaller);
-        try self.storageCache.put(thread_arena, try thread_arena.dupe(u8, databasePath), storage);
-        return storage;
+        const ownedStorage = try media_file_database.createLazyDatabaseStorageOwned(thread_arena, io, log, self.baseDir, databasePath, credentials.s3Config, loadedKeys.options, self.nativeCaller);
+        try self.storageCache.put(thread_arena, try thread_arena.dupe(u8, databasePath), ownedStorage);
+        return ownedStorage.storage;
     }
 
     //
     // Loads one asset variant (thumb | display | asset) from a database directory and returns it as a byte stream.
     //
-    pub fn serveAsset(self: *AssetServerCore, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) !IReadStream {
+    pub fn serveAsset(self: *AssetServerCore, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) !IReadStream {
         const assetStorage = try self.getAssetStorage(thread_arena, io, log, databasePath);
-        return try media_file_database.streamAsset(allocator, io, log, assetStorage, assetId, assetType);
+        return try media_file_database.streamAsset(request_arena, io, log, assetStorage, assetId, assetType);
     }
 
     //
     // Writes raw bytes for one asset variant into a database directory from a byte stream.
     //
-    pub fn writeAsset(self: *AssetServerCore, allocator: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) !void {
-        const created = try storage_zig.storage_factory.createStorage(allocator, io, self.baseDir, databasePath, null, null);
-        try media_file_database.writeAssetStream(allocator, io, log, created.storage, created.rawStorage, self.sessionId, assetId, assetType, contentType, inputStream, contentLength);
+    pub fn writeAsset(self: *AssetServerCore, request_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) !void {
+        var created = try storage_zig.storage_factory.createStorage(request_arena, io, self.baseDir, databasePath, null, null);
+        defer created.deinit(request_arena);
+        try media_file_database.writeAssetStream(request_arena, io, log, created.storage, created.rawStorage, self.sessionId, assetId, assetType, contentType, inputStream, contentLength);
     }
 
     //
     // Applies metadata operations to one or more on-disk databases.
     //
-    pub fn applyDatabaseOps(self: *AssetServerCore, allocator: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) !void {
-        try apply_database_ops.applyDatabaseOps(allocator, io, log, self.baseDir, self.uuidGenerator, self.timestampProvider, self.sessionId, ops, self.nativeCaller);
+    pub fn applyDatabaseOps(self: *AssetServerCore, request_arena: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) !void {
+        try apply_database_ops.applyDatabaseOps(request_arena, io, log, self.baseDir, self.uuidGenerator, self.timestampProvider, self.sessionId, ops, self.nativeCaller);
     }
 
     //
     // The IAssetServerCore.VTable.serveAsset of this core.
     //
-    fn serveAssetErased(ptr: *anyopaque, allocator: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
+    fn serveAssetErased(ptr: *anyopaque, request_arena: std.mem.Allocator, thread_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
         const self: *AssetServerCore = @ptrCast(@alignCast(ptr));
-        return self.serveAsset(allocator, thread_arena, io, log, assetId, assetType, databasePath);
+        return self.serveAsset(request_arena, thread_arena, io, log, assetId, assetType, databasePath);
     }
 
     //
     // The IAssetServerCore.VTable.writeAsset of this core.
     //
-    fn writeAssetErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
+    fn writeAssetErased(ptr: *anyopaque, request_arena: std.mem.Allocator, io: std.Io, log: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
         const self: *AssetServerCore = @ptrCast(@alignCast(ptr));
-        return self.writeAsset(allocator, io, log, assetId, assetType, databasePath, contentType, inputStream, contentLength);
+        return self.writeAsset(request_arena, io, log, assetId, assetType, databasePath, contentType, inputStream, contentLength);
     }
 
     //
     // The IAssetServerCore.VTable.applyDatabaseOps of this core.
     //
-    fn applyDatabaseOpsErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void {
+    fn applyDatabaseOpsErased(ptr: *anyopaque, request_arena: std.mem.Allocator, io: std.Io, log: ILog, ops: []const IDatabaseOp) anyerror!void {
         const self: *AssetServerCore = @ptrCast(@alignCast(ptr));
-        return self.applyDatabaseOps(allocator, io, log, ops);
+        return self.applyDatabaseOps(request_arena, io, log, ops);
     }
 };
 

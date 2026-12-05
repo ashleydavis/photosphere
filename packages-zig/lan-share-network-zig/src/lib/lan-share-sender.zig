@@ -44,11 +44,13 @@ fn generatePairingCode(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
 //
 pub fn pairingCodeHashMatches(allocator: std.mem.Allocator, body: []const u8, codeHash: []const u8) !bool {
     // The last value of a repeated key wins.
-    const hashBody = std.json.parseFromSliceLeaky(std.json.Value, allocator, body, .{
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{
         .duplicate_field_behavior = .use_last,
     }) catch |err| {
         return errors.throwError("JSON Parse error: {s}", .{@errorName(err)});
     };
+    defer parsed.deinit();
+    const hashBody = parsed.value;
     const object = switch (hashBody) {
         .object => |object| object,
         .null => {
@@ -230,6 +232,7 @@ pub const LanShareSender = struct {
         defer connection.close();
 
         const certificate = try connection.peerCertificateDer(self.allocator);
+        defer self.allocator.free(certificate);
         if (certificate.len > 0) {
             const actualFingerprint = sha256Hex(certificate);
             if (!std.mem.eql(u8, &actualFingerprint, endpoint.certFingerprint)) {
@@ -238,6 +241,7 @@ pub const LanShareSender = struct {
         }
 
         const host = try std.fmt.allocPrint(self.allocator, "{s}:{d}", .{ endpoint.address, endpoint.port });
+        defer self.allocator.free(host);
         return https.request(self.allocator, connection, host, method, path, requestBody);
     }
 
@@ -252,6 +256,7 @@ pub const LanShareSender = struct {
 
         // Pre-send verification: confirm the receiver has the same pairing code.
         const hashResponse = try self.makeRequest(endpoint, "GET", "/pairing-code-hash", null);
+        defer self.allocator.free(hashResponse.body);
         if (hashResponse.statusCode != 200) {
             return false;
         }
@@ -262,10 +267,13 @@ pub const LanShareSender = struct {
 
         // Send the payload with the code hash for the receiver's second-layer check.
         var body: std.json.ObjectMap = .empty;
+        defer body.deinit(self.allocator);
         try body.put(self.allocator, "codeHash", .{ .string = &codeHash });
         try body.put(self.allocator, "payload", self.payload);
         const payloadBody = try std.json.Stringify.valueAlloc(self.allocator, std.json.Value{ .object = body }, .{});
+        defer self.allocator.free(payloadBody);
         const sendResponse = try self.makeRequest(endpoint, "POST", "/share-payload", payloadBody);
+        defer self.allocator.free(sendResponse.body);
 
         if (sendResponse.statusCode == 403) {
             return false;

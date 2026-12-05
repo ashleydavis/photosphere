@@ -36,6 +36,27 @@ fn makeData(allocator: std.mem.Allocator, databasePath: []const u8, includeJob: 
 }
 
 //
+// Runs the handler over the database at the path and reads its result.
+//
+fn run(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: *RecordingTaskContext, databasePath: []const u8, includeJob: bool) !std.json.Parsed(std.json.Value) {
+    var data = try makeData(allocator, databasePath, includeJob);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try loadAssetsHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingResult;
+    defer allocator.free(resultJson);
+    return test_environment.parseResult(allocator, resultJson);
+}
+
+//
+// Runs the handler over the database at the path and frees what it returned.
+//
+fn runIgnoringResult(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: *RecordingTaskContext, databasePath: []const u8, includeJob: bool) !void {
+    var data = try makeData(allocator, databasePath, includeJob);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    const resultJson = try loadAssetsHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data);
+    defer if (resultJson) |text| allocator.free(text);
+}
+
+//
 // The id of the asset at an index (record ids are UUIDs).
 //
 fn assetIdFor(allocator: std.mem.Allocator, index: usize) ![]const u8 {
@@ -47,22 +68,44 @@ fn assetIdFor(allocator: std.mem.Allocator, index: usize) ![]const u8 {
 // properties (which the handler must not send), and commits them.
 //
 fn insertAssets(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: *DatabaseFixture, assetCount: usize) !void {
+    // The database keeps the record ids and file names by reference until the commit writes them, so they outlive the loop.
+    var ownedStrings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (ownedStrings.items) |text| {
+            allocator.free(text);
+        }
+        ownedStrings.deinit(allocator);
+    }
+    // The record copied into the database shares the nested properties document, so it outlives the loop too.
+    var ownedProperties: std.ArrayList(BsonDocument) = .empty;
+    defer {
+        for (ownedProperties.items) |*document| {
+            document.deinitFields(allocator);
+        }
+        ownedProperties.deinit(allocator);
+    }
     for (0..assetCount) |index| {
-        var properties = try BsonDocument.fromFields(allocator, &.{
+        const properties = try BsonDocument.fromFields(allocator, &.{
             .{
                 .key = "exif",
                 .value = .{ .string = "large exif object" },
             },
         });
-        _ = &properties;
+        try ownedProperties.append(allocator, properties);
+        const assetId = try assetIdFor(allocator, index);
+        try ownedStrings.append(allocator, assetId);
+        const origFileName = try std.fmt.allocPrint(allocator, "photo-{d}.jpg", .{index});
+        try ownedStrings.append(allocator, origFileName);
+        const photoDate = try std.fmt.allocPrint(allocator, "2026-01-{d:0>2}T00:00:00.000Z", .{index + 1});
+        try ownedStrings.append(allocator, photoDate);
         var record = try BsonDocument.fromFields(allocator, &.{
             .{
                 .key = "_id",
-                .value = .{ .string = try assetIdFor(allocator, index) },
+                .value = .{ .string = assetId },
             },
             .{
                 .key = "origFileName",
-                .value = .{ .string = try std.fmt.allocPrint(allocator, "photo-{d}.jpg", .{index}) },
+                .value = .{ .string = origFileName },
             },
             .{
                 .key = "contentType",
@@ -74,17 +117,17 @@ fn insertAssets(allocator: std.mem.Allocator, io: std.Io, log: ILog, fixture: *D
             },
             .{
                 .key = "photoDate",
-                .value = .{ .string = try std.fmt.allocPrint(allocator, "2026-01-{d:0>2}T00:00:00.000Z", .{index + 1}) },
+                .value = .{ .string = photoDate },
             },
             .{
                 .key = "properties",
                 .value = .{ .document = properties },
             },
         });
+        defer record.deinitFields(allocator);
         try fixture.database.metadataCollection.insertOne(io, log, &record, null);
     }
     try fixture.database.bsonDatabase.commit(io, log);
-    try fixture.database.bsonDatabase.flush();
 }
 
 //
@@ -97,7 +140,11 @@ fn makePartialReplica(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourc
     try replicateData.put(allocator, "destPath", .{ .string = replicaPath });
     try replicateData.put(allocator, "partial", .{ .bool = true });
     try replicateData.put(allocator, "force", .{ .bool = false });
-    _ = try replicateDatabaseHandler(allocator, io, test_timers.timers(), log, .{ .object = replicateData }, context.taskContext());
+    const resultJson = try replicateDatabaseHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), .{ .object = replicateData });
+    defer if (resultJson) |text| {
+        allocator.free(text);
+    };
+    replicateData.deinit(allocator);
     return replicaPath;
 }
 
@@ -121,16 +168,14 @@ const BackendInstaller = struct {
     // Puts the test environment's backend back.
     //
     fn uninstall(self: *BackendInstaller) void {
-        _ = self;
         test_environment.restoreQueueBackend();
+        self.backend.deinit();
     }
 };
 
 test "queues the thumbnail prefetch of a partial database as background work" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -140,13 +185,15 @@ test "queues the thumbnail prefetch of a partial database as background work" {
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     const replicaPath = try makePartialReplica(allocator, io, log, fixture.dir, &context);
+    defer allocator.free(replicaPath);
     defer temp_dirs.removeTempDir(io, replicaPath);
     var installer: BackendInstaller = undefined;
     installer.install(allocator);
     defer installer.uninstall();
 
-    _ = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, replicaPath, false), context.taskContext());
+    try runIgnoringResult(allocator, io, log, &context, replicaPath, false);
 
     try std.testing.expectEqual(@as(usize, 1), installer.backend.countOfType("prefetch-database"));
     // Explicitly background: without it the prefetch inherits this task's interactive priority
@@ -156,9 +203,7 @@ test "queues the thumbnail prefetch of a partial database as background work" {
 
 test "queues no prefetch for a database that is not partial" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -168,20 +213,19 @@ test "queues no prefetch for a database that is not partial" {
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
     var installer: BackendInstaller = undefined;
     installer.install(allocator);
     defer installer.uninstall();
 
-    _ = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, false), context.taskContext());
+    try runIgnoringResult(allocator, io, log, &context, fixture.dir, false);
 
     try std.testing.expectEqual(@as(usize, 0), installer.backend.countOfType("prefetch-database"));
 }
 
 test "reports its job as it streams assets, carrying the tag it was queued with" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -191,10 +235,12 @@ test "reports its job as it streams assets, carrying the tag it was queued with"
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    _ = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, true), context.taskContext());
+    try runIgnoringResult(allocator, io, log, &context, fixture.dir, true);
 
     const jobMessages = try context.messagesOfType("job-progress");
+    defer allocator.free(jobMessages);
     try std.testing.expectEqual(@as(usize, 1), jobMessages.len);
     const job = jobMessages[0].object.get("job").?.object;
     try std.testing.expectEqualStrings("load:/test/db", job.get("id").?.string);
@@ -206,9 +252,7 @@ test "reports its job as it streams assets, carrying the tag it was queued with"
 
 test "reports no job when the load was queued without a tag" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -218,32 +262,34 @@ test "reports no job when the load was queued without a tag" {
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    _ = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, false), context.taskContext());
+    try runIgnoringResult(allocator, io, log, &context, fixture.dir, false);
 
-    try std.testing.expectEqual(@as(usize, 0), (try context.messagesOfType("job-progress")).len);
+    const jobMessages = try context.messagesOfType("job-progress");
+    defer allocator.free(jobMessages);
+    try std.testing.expectEqual(@as(usize, 0), jobMessages.len);
 }
 
 test "throws when databasePath is empty" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    try std.testing.expectError(error.Thrown, loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, "", false), context.taskContext()));
+    var data = try makeData(allocator, "", false);
+    defer test_environment.freeBuiltContainers(allocator, &data);
+    try std.testing.expectError(error.Thrown, loadAssetsHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data));
     try std.testing.expectEqualStrings("databasePath is required", errors.lastErrorMessage());
 }
 
 test "sends the assets as an asset-page message holding only the fields the gallery needs, newest first" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -253,19 +299,29 @@ test "sends the assets as an asset-page message holding only the fields the gall
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    const result = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, false), context.taskContext());
+    const result_parsed = try run(allocator, io, log, &context, fixture.dir, false);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(i64, 3), result.object.get("totalAssets").?.integer);
     try std.testing.expectEqual(@as(i64, 1), result.object.get("batchesSent").?.integer);
     const pages = try context.messagesOfType("asset-page");
+    defer allocator.free(pages);
     try std.testing.expectEqual(@as(usize, 1), pages.len);
     try std.testing.expectEqualStrings(fixture.dir, pages[0].object.get("databasePath").?.string);
     const batch = pages[0].object.get("batch").?.array.items;
     try std.testing.expectEqual(@as(usize, 3), batch.len);
-    try std.testing.expectEqualStrings(try assetIdFor(allocator, 2), batch[0].object.get("_id").?.string);
-    try std.testing.expectEqualStrings(try assetIdFor(allocator, 1), batch[1].object.get("_id").?.string);
-    try std.testing.expectEqualStrings(try assetIdFor(allocator, 0), batch[2].object.get("_id").?.string);
+    const firstAssetId = try assetIdFor(allocator, 2);
+    defer allocator.free(firstAssetId);
+    const secondAssetId = try assetIdFor(allocator, 1);
+    defer allocator.free(secondAssetId);
+    const thirdAssetId = try assetIdFor(allocator, 0);
+    defer allocator.free(thirdAssetId);
+    try std.testing.expectEqualStrings(firstAssetId, batch[0].object.get("_id").?.string);
+    try std.testing.expectEqualStrings(secondAssetId, batch[1].object.get("_id").?.string);
+    try std.testing.expectEqualStrings(thirdAssetId, batch[2].object.get("_id").?.string);
     try std.testing.expectEqualStrings("photo-2.jpg", batch[0].object.get("origFileName").?.string);
     try std.testing.expectEqual(@as(i64, 640), batch[0].object.get("width").?.integer);
     // The EXIF properties are left out, and so is any field the record does not hold.
@@ -275,9 +331,7 @@ test "sends the assets as an asset-page message holding only the fields the gall
 
 test "sends nothing and returns zero counts when the task is already cancelled" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -287,19 +341,22 @@ test "sends nothing and returns zero counts when the task is already cancelled" 
     try insertAssets(allocator, io, log, &fixture, 3);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, 0, null);
+    defer context.deinit();
 
-    const result = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, false), context.taskContext());
+    const result_parsed = try run(allocator, io, log, &context, fixture.dir, false);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(i64, 0), result.object.get("totalAssets").?.integer);
     try std.testing.expectEqual(@as(i64, 0), result.object.get("batchesSent").?.integer);
-    try std.testing.expectEqual(@as(usize, 0), (try context.messagesOfType("asset-page")).len);
+    const pages = try context.messagesOfType("asset-page");
+    defer allocator.free(pages);
+    try std.testing.expectEqual(@as(usize, 0), pages.len);
 }
 
 test "sends no pages for a database with no assets" {
     const log = utils.mute_log.MuteLog.init();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const io = std.testing.io;
     const test_env = try test_environment.setupEnvironment(io);
     defer test_env.deinit(log);
@@ -308,10 +365,15 @@ test "sends no pages for a database with no assets" {
     defer fixture.deinit(io, log);
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
+    defer context.deinit();
 
-    const result = try loadAssetsHandler(allocator, io, test_timers.timers(), log, try makeData(allocator, fixture.dir, false), context.taskContext());
+    const result_parsed = try run(allocator, io, log, &context, fixture.dir, false);
+    defer result_parsed.deinit();
+    const result = result_parsed.value;
 
     try std.testing.expectEqual(@as(i64, 0), result.object.get("totalAssets").?.integer);
     try std.testing.expectEqual(@as(i64, 0), result.object.get("batchesSent").?.integer);
-    try std.testing.expectEqual(@as(usize, 0), (try context.messagesOfType("asset-page")).len);
+    const pages = try context.messagesOfType("asset-page");
+    defer allocator.free(pages);
+    try std.testing.expectEqual(@as(usize, 0), pages.len);
 }

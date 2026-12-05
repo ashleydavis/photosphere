@@ -1,7 +1,7 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const media_file_database = @import("media-file-database.zig");
 const open_storage = @import("open-storage.zig");
 const database_base_dir = @import("database-base-dir.zig");
@@ -9,9 +9,9 @@ const tree = @import("tree.zig");
 const consolidate = @import("consolidate.zig");
 const prefetch_database_worker = @import("prefetch-database.worker.zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const createMediaFileDatabase = media_file_database.createMediaFileDatabase;
 const openStorage = open_storage.openStorage;
+const closeStorage = open_storage.closeStorage;
 const merkleTreeExists = tree.merkleTreeExists;
 const consolidateDatabases = consolidate.consolidateDatabases;
 const IConsolidationResult = consolidate.IConsolidationResult;
@@ -52,16 +52,19 @@ pub const IConsolidateProgressEvent = struct {
 // Sends a consolidate-progress task event, using the task context it holds.
 //
 const ProgressMessageSender = struct {
-    // The task context used to send the event.
-    context: ITaskContext,
+    // The task services used to send the event.
+    services: ziggy.task_runner.TaskServices,
 
     //
     // Sends one progress event.
     //
     fn send(callbackContext: ?*anyopaque, io: std.Io, log: utils.log.ILog, pushed: u64, total: u64) void {
+
         const self: *ProgressMessageSender = @ptrCast(@alignCast(callbackContext.?));
         // An allocator of this call's own, made on the task's thread: the callback is given none, and sendEvent writes the whole
         // message with it, which a fixed buffer is too small for.
+        // The progress callback is given no allocator, and the event message is too large for a fixed buffer, so this arena holds it
+        // and frees it when the event has been sent.
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
@@ -75,18 +78,19 @@ const ProgressMessageSender = struct {
         const value = std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}) catch |err| {
             std.debug.panic("The consolidate-progress message could not be read back: {s}", .{@errorName(err)});
         };
-        self.context.sendEvent(io, allocator, log, value);
+        self.services.sendEvent(io, allocator, value) catch |err| log.exception("Error sending a consolidate-progress event", err);
     }
 };
 
 //
 // Converts a JSON-serializable value to the JSON value a task handler returns or passes on.
 //
-fn toJson(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
+fn toJson(allocator: std.mem.Allocator, value: anytype) !std.json.Parsed(std.json.Value) {
     const text = try std.json.Stringify.valueAlloc(allocator, value, .{
         .emit_null_optional_fields = false,
     });
-    return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+    defer allocator.free(text);
+    return std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 //
@@ -94,16 +98,21 @@ fn toJson(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
 // (Zig: the task data and output are JSON values holding IConsolidateDatabaseData and IConsolidationResult.)
 //
 pub fn consolidateDatabaseHandler(
-    allocator: std.mem.Allocator,
-    io: std.Io,
+    services: ziggy.task_runner.TaskServices,
     timers: Timers,
-    log: utils.log.ILog,
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
-    const data = try std.json.parseFromValueLeaky(IConsolidateDatabaseData, allocator, taskData, .{
+) anyerror!?[]const u8 {
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
+    const parsed = try std.json.parseFromValue(IConsolidateDatabaseData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     });
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
@@ -111,23 +120,34 @@ pub fn consolidateDatabaseHandler(
         return errors.throwError("remotePath is required", .{});
     }
 
-    const uuidGenerator = context.uuidGenerator;
-    const timestampProvider = context.timestampProvider;
+    const uuidGenerator = services.task.worker.uuid_generator;
+    const timestampProvider = services.task.worker.timestamp_provider;
 
-    const local = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, null, null, context.nativeCaller);
-    const remote = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.remotePath, null, null, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    var local = try openStorage(allocator, io, log, base_dir, data.databasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer local.deinit(allocator);
+    var remote = try openStorage(allocator, io, log, base_dir, data.remotePath, null, null, native_caller);
+    defer remote.deinit(allocator);
 
     if (!try merkleTreeExists(allocator, io, remote.storage)) {
         return errors.throwError("There is no database at \"{s}\" to consolidate into.", .{data.remotePath});
     }
 
-    const localDatabase = try createMediaFileDatabase(allocator, local.storage, uuidGenerator, timestampProvider);
-    const remoteDatabase = try createMediaFileDatabase(allocator, remote.storage, uuidGenerator, timestampProvider);
+    var localDatabase = try createMediaFileDatabase(allocator, local.storage, uuidGenerator, timestampProvider);
+    // The caches the database and its collections hold are on the page allocator and nothing else frees them.
+    defer localDatabase.deinit();
+    var remoteDatabase = try createMediaFileDatabase(allocator, remote.storage, uuidGenerator, timestampProvider);
+    defer remoteDatabase.deinit();
 
-    log.info(try std.fmt.allocPrint(allocator, "Consolidating \"{s}\" into \"{s}\".", .{ data.databasePath, data.remotePath }));
+    const consolidatingMessage = try std.fmt.allocPrint(allocator, "Consolidating \"{s}\" into \"{s}\".", .{ data.databasePath, data.remotePath });
+    defer allocator.free(consolidatingMessage);
+    log.info(consolidatingMessage);
 
     var progressMessageSender: ProgressMessageSender = .{
-        .context = context,
+        .services = services,
     };
     const result = try consolidateDatabases(
         allocator,
@@ -150,15 +170,26 @@ pub fn consolidateDatabaseHandler(
         },
     );
 
+    // The result owns its database id; the JSON at the end holds its own copy of the text.
+    defer allocator.free(result.databaseId);
+
     // The local database is now a partial replica whose records and thumbnails live on the remote.
     // Pulling them down is what makes it usable: without it the gallery is empty until something
     // happens to read each file, and a machine that goes offline straight after connecting would
     // show nothing at all. This is the same prefetch a partial replica gets after replication.
-    _ = try prefetchDatabaseHandler(allocator, io, timers, log, try toJson(allocator, prefetch_database_worker.IPrefetchDatabaseData{
+    const prefetchData = try toJson(allocator, prefetch_database_worker.IPrefetchDatabaseData{
         .databasePath = data.databasePath,
-    }), context);
+    });
+    defer prefetchData.deinit();
+    // The prefetch handler's output is the task JSON the worker would free if it had called it, so this call frees it.
+    const prefetchOutput = try prefetchDatabaseHandler(services, timers, io, allocator, context, prefetchData.value);
+    defer if (prefetchOutput) |output| allocator.free(output);
 
-    log.info(try std.fmt.allocPrint(allocator, "Consolidated \"{s}\" into \"{s}\": {d} pushed, {d} already there.", .{ data.databasePath, data.remotePath, result.pushedCount, result.alreadyPresentCount }));
+    const consolidatedMessage = try std.fmt.allocPrint(allocator, "Consolidated \"{s}\" into \"{s}\": {d} pushed, {d} already there.", .{ data.databasePath, data.remotePath, result.pushedCount, result.alreadyPresentCount });
+    defer allocator.free(consolidatedMessage);
+    log.info(consolidatedMessage);
 
-    return toJson(allocator, result);
+    const resultJson = try toJson(allocator, result);
+    defer resultJson.deinit();
+    return try std.json.Stringify.valueAlloc(allocator, resultJson.value, .{ .emit_null_optional_fields = false });
 }

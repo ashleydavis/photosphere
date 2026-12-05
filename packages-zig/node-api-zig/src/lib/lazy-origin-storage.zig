@@ -3,6 +3,7 @@ const ILog = @import("utils-zig").log.ILog;
 const storage_zig = @import("storage-zig");
 
 const IStorage = storage_zig.storage.IStorage;
+const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IListResult = storage_zig.storage.IListResult;
@@ -33,6 +34,18 @@ pub const LazyOriginStorage = struct {
     origin: IStorage,
 
     //
+    // The storage factory result the local storage came from, when this wrapper owns it. deinit frees it.
+    // Null when the local storage is borrowed from the caller.
+    //
+    created: ?ICreateStorageResult = null,
+
+    //
+    // The storage factory result the origin storage came from, when this wrapper owns it. deinit frees it.
+    // Null when the origin storage is borrowed from the caller.
+    //
+    originCreated: ?ICreateStorageResult = null,
+
+    //
     // Creates the wrapper.
     //
     pub fn init(local: IStorage, origin: IStorage) LazyOriginStorage {
@@ -40,6 +53,22 @@ pub const LazyOriginStorage = struct {
             .local = local,
             .origin = origin,
         };
+    }
+
+    //
+    // Frees the storage factory results this wrapper owns, which frees their storage objects and keys.
+    // A local or origin storage the caller merely borrowed is left for its owner. Call this once, when the
+    // wrapper is finished with; neither of its storages is used afterwards.
+    //
+    pub fn deinit(self: *LazyOriginStorage, allocator: std.mem.Allocator) void {
+        if (self.created) |*created| {
+            created.deinit(allocator);
+            self.created = null;
+        }
+        if (self.originCreated) |*originCreated| {
+            originCreated.deinit(allocator);
+            self.originCreated = null;
+        }
     }
 
     //
@@ -154,7 +183,7 @@ pub const LazyOriginStorage = struct {
 
         const originStream = try self.origin.readStream(allocator, io, log, filePath);
         const cached = cached: {
-            defer originStream.destroy(io);
+            defer originStream.destroy(allocator, io);
             self.local.writeStream(allocator, io, filePath, null, originStream.reader(), null) catch {
                 break :cached false;
             };

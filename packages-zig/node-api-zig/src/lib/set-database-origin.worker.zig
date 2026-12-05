@@ -1,14 +1,14 @@
 const std = @import("std");
+const ziggy = @import("ziggy");
 const Timers = @import("ziggy").timers.Timers;
 const utils = @import("utils-zig");
-const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const open_storage = @import("open-storage.zig");
 const database_base_dir = @import("database-base-dir.zig");
 const errors = utils.errors;
-const ITaskContext = task_queue_zig.types.ITaskContext;
 const updateDatabaseConfig = api.database_config.updateDatabaseConfig;
 const openStorage = open_storage.openStorage;
+const closeStorage = open_storage.closeStorage;
 
 //
 // Records where a database syncs to, in the database's own config.
@@ -45,27 +45,38 @@ pub const ISetDatabaseOriginData = struct {
 // returns JSON null. The context is ignored.)
 //
 pub fn setDatabaseOriginHandler(
-    allocator: std.mem.Allocator,
+    services: ziggy.task_runner.TaskServices,
+    timers: Timers,
     io: std.Io,
-    _: Timers,
-    log: utils.log.ILog,
+    allocator: std.mem.Allocator,
+    context: ziggy.task_runner.TaskContext,
     taskData: std.json.Value,
-    context: ITaskContext,
-) anyerror!std.json.Value {
+) anyerror!?[]const u8 {
+    _ = timers;
+    const log = services.log;
+    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
+    const native_caller = services.nativeCaller(&native_caller_storage);
     // (Zig: reading the task data into the typed struct fails when a key holds the wrong type.
     // The failure is reported as a sentence, not a bare parser error name.)
-    const data = std.json.parseFromValueLeaky(ISetDatabaseOriginData, allocator, taskData, .{
+    const parsed = std.json.parseFromValue(ISetDatabaseOriginData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
         return errors.throwError("The set-database-origin task data is not valid: databasePath and origin must be strings", .{});
     };
+    defer parsed.deinit();
+    const data = parsed.value;
     if (data.databasePath.len == 0) {
         return errors.throwError("databasePath is required", .{});
     }
 
-    const opened = try openStorage(allocator, io, log, try database_base_dir.taskDatabaseBaseDir(allocator, taskData), data.databasePath, null, null, context.nativeCaller);
+    const base_dir = try database_base_dir.databaseBaseDir(allocator, context.data_dir);
+    defer allocator.free(base_dir);
+
+    var opened = try openStorage(allocator, io, log, base_dir, data.databasePath, null, null, native_caller);
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer opened.deinit(allocator);
     try updateDatabaseConfig(allocator, io, log, opened.rawStorage, .{
         .origin = data.origin,
     });
-    return .null;
+    return null;
 }

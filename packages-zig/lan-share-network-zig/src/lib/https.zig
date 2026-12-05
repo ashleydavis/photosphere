@@ -123,6 +123,11 @@ pub const Connection = struct {
             return throwSslError("SSL_set_fd");
         }
         const connection = try allocator.create(Connection);
+        errdefer allocator.destroy(connection);
+        const readerBuffer = try allocator.alloc(u8, buffer_size);
+        errdefer allocator.free(readerBuffer);
+        const writerBuffer = try allocator.alloc(u8, buffer_size);
+        errdefer allocator.free(writerBuffer);
         connection.* = .{
             .allocator = allocator,
             .ssl = ssl,
@@ -132,7 +137,7 @@ pub const Connection = struct {
                 .vtable = &.{
                     .stream = stream,
                 },
-                .buffer = try allocator.alloc(u8, buffer_size),
+                .buffer = readerBuffer,
                 .seek = 0,
                 .end = 0,
             },
@@ -140,7 +145,7 @@ pub const Connection = struct {
                 .vtable = &.{
                     .drain = drain,
                 },
-                .buffer = try allocator.alloc(u8, buffer_size),
+                .buffer = writerBuffer,
             },
         };
         return connection;
@@ -153,7 +158,12 @@ pub const Connection = struct {
         errdefer socket.close(handle);
         c.ERR_clear_error();
         const connection = try create(allocator, server.context, null, handle);
-        errdefer c.SSL_free(connection.ssl);
+        errdefer {
+            c.SSL_free(connection.ssl);
+            allocator.free(connection.reader.buffer);
+            allocator.free(connection.writer.buffer);
+            allocator.destroy(connection);
+        }
         if (c.SSL_accept(connection.ssl) != 1) {
             return throwSslError("SSL_accept");
         }
@@ -175,7 +185,12 @@ pub const Connection = struct {
         errdefer c.SSL_CTX_free(context);
         c.SSL_CTX_set_verify(context, c.SSL_VERIFY_NONE, null);
         const connection = try create(allocator, context, context, handle);
-        errdefer c.SSL_free(connection.ssl);
+        errdefer {
+            c.SSL_free(connection.ssl);
+            allocator.free(connection.reader.buffer);
+            allocator.free(connection.writer.buffer);
+            allocator.destroy(connection);
+        }
         if (c.SSL_connect(connection.ssl) != 1) {
             return throwSslError("SSL_connect");
         }

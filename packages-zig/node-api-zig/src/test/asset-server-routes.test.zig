@@ -39,8 +39,9 @@ const BytesStream = struct {
     //
     // Ends the stream. Its memory is the request's, freed when the request ends (see FakeCore.serveAsset).
     //
-    fn destroyFunction(ptr: *anyopaque, streamIo: std.Io) void {
+    fn destroyFunction(ptr: *anyopaque, allocator: std.mem.Allocator, streamIo: std.Io) void {
         _ = ptr;
+        _ = allocator;
         _ = streamIo;
     }
 
@@ -77,8 +78,9 @@ const FailingStream = struct {
     //
     // Ends the stream. Its memory is the request's, freed when the request ends (see FakeCore.serveAsset).
     //
-    fn destroyFunction(ptr: *anyopaque, streamIo: std.Io) void {
+    fn destroyFunction(ptr: *anyopaque, allocator: std.mem.Allocator, streamIo: std.Io) void {
         _ = ptr;
+        _ = allocator;
         _ = streamIo;
     }
 
@@ -164,7 +166,7 @@ const FakeCore = struct {
     // Remembers what it was asked and streams the bytes the test set, or fails with the error it set. The stream is in the request's
     // memory, the allocator given, which the routes free when the request ends.
     //
-    fn serveAsset(ptr: *anyopaque, allocator: std.mem.Allocator, _: std.mem.Allocator, streamIo: std.Io, _: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
+    fn serveAsset(ptr: *anyopaque, request_arena: std.mem.Allocator, _: std.mem.Allocator, streamIo: std.Io, _: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8) anyerror!IReadStream {
         _ = streamIo;
         const self: *FakeCore = @ptrCast(@alignCast(ptr));
         self.serveCalls += 1;
@@ -173,13 +175,13 @@ const FakeCore = struct {
             return err;
         }
         if (self.streamFailsAfterAssetBytes) {
-            const failing = try allocator.create(FailingStream);
+            const failing = try request_arena.create(FailingStream);
             failing.* = .{
                 .reader = .{
                     .vtable = &.{
                         .stream = FailingStream.streamFunction,
                     },
-                    .buffer = try allocator.alloc(u8, 64),
+                    .buffer = try request_arena.alloc(u8, 64),
                     .seek = 0,
                     .end = 0,
                 },
@@ -191,7 +193,7 @@ const FakeCore = struct {
                 .vtable = &FailingStream.vtable,
             };
         }
-        const stream = try allocator.create(BytesStream);
+        const stream = try request_arena.create(BytesStream);
         stream.* = .{
             .reader = std.Io.Reader.fixed(self.assetBytes),
         };
@@ -204,8 +206,8 @@ const FakeCore = struct {
     //
     // Remembers what it was asked and the body it was given, and fails with the error the test set, if any.
     //
-    fn writeAsset(ptr: *anyopaque, allocator: std.mem.Allocator, writeIo: std.Io, _: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
-        _ = allocator;
+    fn writeAsset(ptr: *anyopaque, request_arena: std.mem.Allocator, writeIo: std.Io, _: ILog, assetId: []const u8, assetType: []const u8, databasePath: []const u8, contentType: ?[]const u8, inputStream: *std.Io.Reader, contentLength: ?u64) anyerror!void {
+        _ = request_arena;
         _ = writeIo;
         const self: *FakeCore = @ptrCast(@alignCast(ptr));
         self.writeCalls += 1;
@@ -223,8 +225,8 @@ const FakeCore = struct {
     //
     // Remembers how many ops it was given and the record id of the first, and fails with the error the test set, if any.
     //
-    fn applyDatabaseOps(ptr: *anyopaque, allocator: std.mem.Allocator, applyIo: std.Io, _: ILog, ops: []const IDatabaseOp) anyerror!void {
-        _ = allocator;
+    fn applyDatabaseOps(ptr: *anyopaque, request_arena: std.mem.Allocator, applyIo: std.Io, _: ILog, ops: []const IDatabaseOp) anyerror!void {
+        _ = request_arena;
         _ = applyIo;
         const self: *FakeCore = @ptrCast(@alignCast(ptr));
         self.applyCalls += 1;
@@ -251,11 +253,15 @@ const Fixture = struct {
     // The HTTP server.
     server: *HttpServer,
 
+    // Every reply the test asked for, kept so stop can free what each one holds.
+    replies: std.ArrayList(http_requests.Reply),
+
     //
     // Starts the server.
     //
     fn start(fixture: *Fixture, enableCors: bool, log_queue: *MessageQueue) !void {
         fixture.fake = .{};
+        fixture.replies = .empty;
         fixture.routes = asset_server_routes.attachAssetServerRoutes(fixture.fake.core(), enableCors);
         // One connection thread, because every request uses the one fake core. Its state sends its console lines to the run's
         // queue, which the configuration names by its address.
@@ -276,27 +282,35 @@ const Fixture = struct {
     // Stops the server.
     //
     fn stop(fixture: *Fixture) void {
+        for (fixture.replies.items) |*reply| {
+            reply.deinit(std.testing.allocator);
+        }
+        fixture.replies.deinit(std.testing.allocator);
         fixture.server.stop(io, std.testing.allocator);
     }
 
     //
-    // Sends a request without a body.
+    // Sends a request without a body, keeping the reply so stop frees it.
     //
     fn get(fixture: *Fixture, allocator: std.mem.Allocator, method: std.http.Method, target: []const u8) !http_requests.Reply {
-        return http_requests.send(allocator, io, method, fixture.server.port, target, .{
+        const reply = try http_requests.send(allocator, io, method, fixture.server.port, target, .{
             .contentType = null,
             .payload = null,
         });
+        try fixture.replies.append(std.testing.allocator, reply);
+        return reply;
     }
 
     //
-    // Sends a POST with a body.
+    // Sends a POST with a body, keeping the reply so stop frees it.
     //
     fn post(fixture: *Fixture, allocator: std.mem.Allocator, target: []const u8, contentType: ?[]const u8, payload: []const u8) !http_requests.Reply {
-        return http_requests.send(allocator, io, .POST, fixture.server.port, target, .{
+        const reply = try http_requests.send(allocator, io, .POST, fixture.server.port, target, .{
             .contentType = contentType,
             .payload = payload,
         });
+        try fixture.replies.append(std.testing.allocator, reply);
+        return reply;
     }
 };
 
@@ -364,7 +378,6 @@ const QueueLines = struct {
 //
 const Run = struct {
     // The arena for the test.
-    arena: std.heap.ArenaAllocator,
 
     // The fixture.
     fixture: Fixture,
@@ -382,7 +395,6 @@ const Run = struct {
     // Captures stderr, and starts the server.
     //
     fn start(run: *Run, enableCors: bool) !void {
-        run.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         run.stderr = std.Io.Writer.Allocating.init(std.testing.allocator);
         utils.console.setCapture(null, &run.stderr.writer);
         run.main_queue = MessageQueue.init();
@@ -394,11 +406,12 @@ const Run = struct {
     // The errors and exceptions the server's connection thread has logged so far, read from its queue.
     //
     fn logged(run: *Run) ![]const u8 {
-        const allocator = run.arena.allocator();
+        const allocator = std.testing.allocator;
         while (run.main_queue.tryTake(io, allocator)) |message| {
             defer allocator.free(message.text);
-            const line = try std.json.parseFromSliceLeaky(std.json.Value, allocator, message.text, .{});
-            try run.logged_text.print(allocator, "{s}\n", .{line.object.get("message").?.string});
+            const line = try std.json.parseFromSlice(std.json.Value, allocator, message.text, .{});
+            defer line.deinit();
+            try run.logged_text.print(allocator, "{s}\n", .{line.value.object.get("message").?.string});
         }
         return run.logged_text.items;
     }
@@ -411,7 +424,7 @@ const Run = struct {
         utils.console.setCapture(null, null);
         run.stderr.deinit();
         run.main_queue.deinit();
-        run.arena.deinit();
+        run.logged_text.deinit(std.testing.allocator);
     }
 };
 
@@ -419,7 +432,7 @@ test "GET /asset serves the bytes the core streams as application/octet-stream a
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=asset-1&type=thumb&db=%2Fdb%2Fpath");
 
@@ -433,7 +446,7 @@ test "GET /asset serves an empty asset as an empty body" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.assetBytes = "";
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=a&type=thumb&db=%2Fdb");
@@ -446,7 +459,7 @@ test "GET /asset returns 400 when the id parameter is missing" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?type=thumb&db=%2Fdb%2Fpath");
 
@@ -459,7 +472,7 @@ test "GET /asset returns 400 when the db parameter is missing" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=a&type=thumb");
 
@@ -471,7 +484,7 @@ test "GET /asset returns 400 when the type parameter is missing" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=a&db=%2Fdb");
 
@@ -483,7 +496,7 @@ test "GET /asset returns 400 for a parameter that is there but empty" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=&type=thumb&db=%2Fdb");
 
@@ -494,7 +507,7 @@ test "GET /asset returns 500 and logs the error when the core cannot load the as
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.serveError = error.FileNotFound;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=missing&type=thumb&db=%2Fdb");
@@ -508,7 +521,7 @@ test "GET /asset returns 500 and logs the error when the asset cannot be read be
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.assetBytes = "";
     run.fixture.fake.streamFailsAfterAssetBytes = true;
 
@@ -523,7 +536,7 @@ test "GET /asset logs the error and ends the response without the rest of the as
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.assetBytes = "the-first-part";
     run.fixture.fake.streamFailsAfterAssetBytes = true;
 
@@ -537,7 +550,7 @@ test "HEAD /asset is answered like GET, without the body" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .HEAD, "/asset?id=a&type=thumb&db=%2Fdb");
 
@@ -550,7 +563,7 @@ test "a path is matched ignoring case and a trailing slash" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const upper = try run.fixture.get(allocator, .GET, "/ASSET?id=a&type=thumb&db=%2Fdb");
     const slash = try run.fixture.get(allocator, .GET, "/asset/?id=a&type=thumb&db=%2Fdb");
@@ -563,7 +576,7 @@ test "the query is decoded: percent-encoding and plus" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/asset?id=a%20b&type=thumb&db=C%3A%5Cphotos+one");
 
@@ -575,7 +588,7 @@ test "POST /asset writes the body through the core with the content type and the
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/asset?id=asset-1&type=display&db=%2Fdb%2Fpath", "image/jpeg", "0123456789");
 
@@ -589,7 +602,7 @@ test "POST /asset passes no length and no content type when the request has no c
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/asset?id=a&type=thumb&db=%2Fdb", null, "bytes");
 
@@ -602,7 +615,7 @@ test "POST /asset passes no length for an empty body" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/asset?id=a&type=thumb&db=%2Fdb", "image/png", "");
 
@@ -614,7 +627,7 @@ test "POST /asset returns 400 when the id, db or type query parameter is missing
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const noId = try run.fixture.post(allocator, "/asset?type=thumb&db=%2Fdb", "image/png", "x");
     const noDb = try run.fixture.post(allocator, "/asset?id=a&type=thumb", "image/png", "x");
@@ -631,7 +644,7 @@ test "POST /asset returns 500 with the error's message and logs it when the core
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.writeError = error.DiskFull;
 
     const reply = try run.fixture.post(allocator, "/asset?id=a&type=thumb&db=%2Fdb", "image/png", "x");
@@ -647,7 +660,7 @@ test "POST /apply-database-ops hands the ops to the core and answers 204" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":[" ++ SET_OP ++ "," ++ SET_OP ++ "]}");
 
@@ -661,7 +674,7 @@ test "POST /apply-database-ops reads a JSON body with a charset and a +json type
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const charset = try run.fixture.post(allocator, "/apply-database-ops", "application/json; charset=utf-8", "{\"ops\":[]}");
     const suffix = try run.fixture.post(allocator, "/apply-database-ops", "application/vnd.photosphere+json", "{\"ops\":[]}");
@@ -674,7 +687,7 @@ test "POST /apply-database-ops returns 400 when ops is missing" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{}");
 
@@ -687,7 +700,7 @@ test "POST /apply-database-ops returns 400 when ops is not an array, or the body
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const notArray = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":\"nope\"}");
     const empty = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "");
@@ -702,7 +715,7 @@ test "POST /apply-database-ops returns 400 for JSON that does not parse or is no
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const broken = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":[");
     const primitive = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "\"ops\"");
@@ -715,8 +728,9 @@ test "POST /apply-database-ops returns 413 for a body of more than 100kb" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     const big = try allocator.alloc(u8, 100 * 1024 + 100);
+    defer allocator.free(big);
     @memset(big, ' ');
     @memcpy(big[0..10], "{\"ops\":[]}");
 
@@ -730,7 +744,7 @@ test "POST /apply-database-ops returns 500 when the body is not declared as JSON
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/apply-database-ops", "text/plain", "{\"ops\":[]}");
 
@@ -742,7 +756,7 @@ test "POST /apply-database-ops returns 500 with the message when an op is not an
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":[{\"nonsense\":true}]}");
 
@@ -755,7 +769,7 @@ test "POST /apply-database-ops returns 500 with the error's message when the cor
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
     run.fixture.fake.applyError = error.WriteLockHeld;
 
     const reply = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":[" ++ SET_OP ++ "]}");
@@ -770,7 +784,7 @@ test "every response carries the CORS headers when the routes own the server" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const success = try run.fixture.get(allocator, .GET, "/asset?id=a&type=thumb&db=%2Fdb");
     const failure = try run.fixture.get(allocator, .GET, "/asset");
@@ -788,7 +802,7 @@ test "OPTIONS is answered 200 OK with the CORS headers for any path" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const asset = try run.fixture.get(allocator, .OPTIONS, "/asset");
     const anywhere = try run.fixture.get(allocator, .OPTIONS, "/anywhere/at/all");
@@ -804,7 +818,7 @@ test "no CORS headers are added when the routes are attached to a server they do
     var run: Run = undefined;
     try run.start(false);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const success = try run.fixture.get(allocator, .GET, "/asset?id=a&type=thumb&db=%2Fdb");
     const options = try run.fixture.get(allocator, .OPTIONS, "/asset");
@@ -823,7 +837,7 @@ test "OPTIONS for apply-database-ops lists POST, and OPTIONS for a path that is 
     var run: Run = undefined;
     try run.start(false);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const apply = try run.fixture.get(allocator, .OPTIONS, "/apply-database-ops");
     const nothing = try run.fixture.get(allocator, .OPTIONS, "/nothing");
@@ -841,7 +855,7 @@ test "the pages Express sends for a 404 and for an error carry the content secur
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const missing = try run.fixture.get(allocator, .GET, "/nothing");
     const unparsable = try run.fixture.post(allocator, "/apply-database-ops", "application/json", "{\"ops\":[");
@@ -858,7 +872,7 @@ test "a path that is not a route is answered 404 Cannot GET, and so is a route a
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const missing = try run.fixture.get(allocator, .GET, "/nothing");
     const wrongMethod = try run.fixture.get(allocator, .GET, "/apply-database-ops");
@@ -876,7 +890,7 @@ test "a path that is shown in the 404 page is escaped" {
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/%3Cscript%3E");
 
@@ -888,7 +902,7 @@ test "a path holding characters that mean something in HTML is shown escaped in 
     var run: Run = undefined;
     try run.start(true);
     defer run.stop();
-    const allocator = run.arena.allocator();
+    const allocator = std.testing.allocator;
 
     const reply = try run.fixture.get(allocator, .GET, "/a&b'c<d>e\"f");
 
@@ -899,18 +913,32 @@ test "a path holding characters that mean something in HTML is shown escaped in 
 // The functions the routes are built from
 
 test "queryParameter reads the first value of a name, decoded, and nothing for a name that is not there" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("one", (try asset_server_routes.queryParameter(allocator, "a=one&a=two", "a")).?);
-    try std.testing.expectEqualStrings("x y", (try asset_server_routes.queryParameter(allocator, "a=x+y", "a")).?);
-    try std.testing.expectEqualStrings("/a b", (try asset_server_routes.queryParameter(allocator, "a=%2Fa%20b", "a")).?);
-    try std.testing.expectEqualStrings("", (try asset_server_routes.queryParameter(allocator, "a=&b=1", "a")).?);
-    try std.testing.expectEqualStrings("", (try asset_server_routes.queryParameter(allocator, "a&b=1", "a")).?);
-    try std.testing.expectEqualStrings("100%", (try asset_server_routes.queryParameter(allocator, "a=100%", "a")).?);
-    try std.testing.expectEqualStrings("%zz", (try asset_server_routes.queryParameter(allocator, "a=%zz", "a")).?);
-    try std.testing.expectEqualStrings("1", (try asset_server_routes.queryParameter(allocator, "a=&b=1", "b")).?);
+    const firstOfTwo = (try asset_server_routes.queryParameter(allocator, "a=one&a=two", "a")).?;
+    defer allocator.free(firstOfTwo);
+    try std.testing.expectEqualStrings("one", firstOfTwo);
+    const plus = (try asset_server_routes.queryParameter(allocator, "a=x+y", "a")).?;
+    defer allocator.free(plus);
+    try std.testing.expectEqualStrings("x y", plus);
+    const percentDecoded = (try asset_server_routes.queryParameter(allocator, "a=%2Fa%20b", "a")).?;
+    defer allocator.free(percentDecoded);
+    try std.testing.expectEqualStrings("/a b", percentDecoded);
+    const emptyValue = (try asset_server_routes.queryParameter(allocator, "a=&b=1", "a")).?;
+    defer allocator.free(emptyValue);
+    try std.testing.expectEqualStrings("", emptyValue);
+    const emptyPair = (try asset_server_routes.queryParameter(allocator, "a&b=1", "a")).?;
+    defer allocator.free(emptyPair);
+    try std.testing.expectEqualStrings("", emptyPair);
+    const cutPercent = (try asset_server_routes.queryParameter(allocator, "a=100%", "a")).?;
+    defer allocator.free(cutPercent);
+    try std.testing.expectEqualStrings("100%", cutPercent);
+    const badPercent = (try asset_server_routes.queryParameter(allocator, "a=%zz", "a")).?;
+    defer allocator.free(badPercent);
+    try std.testing.expectEqualStrings("%zz", badPercent);
+    const secondValue = (try asset_server_routes.queryParameter(allocator, "a=&b=1", "b")).?;
+    defer allocator.free(secondValue);
+    try std.testing.expectEqualStrings("1", secondValue);
     try std.testing.expect(try asset_server_routes.queryParameter(allocator, "a=1", "b") == null);
     try std.testing.expect(try asset_server_routes.queryParameter(allocator, "", "a") == null);
 }
@@ -926,13 +954,17 @@ test "isJsonType accepts the types express.json() accepts and no others" {
 }
 
 test "parseJsonBody reads objects and arrays, makes an empty body an empty object, and refuses the rest" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
-    try std.testing.expect((try asset_server_routes.parseJsonBody(allocator, "")) == .object);
-    try std.testing.expect((try asset_server_routes.parseJsonBody(allocator, "  {\"a\":1}")) == .object);
-    try std.testing.expect((try asset_server_routes.parseJsonBody(allocator, "\n[1]")) == .array);
+    const emptyBody = try asset_server_routes.parseJsonBody(allocator, "");
+    defer emptyBody.deinit();
+    try std.testing.expect(emptyBody.value == .object);
+    const objectBody = try asset_server_routes.parseJsonBody(allocator, "  {\"a\":1}");
+    defer objectBody.deinit();
+    try std.testing.expect(objectBody.value == .object);
+    const arrayBody = try asset_server_routes.parseJsonBody(allocator, "\n[1]");
+    defer arrayBody.deinit();
+    try std.testing.expect(arrayBody.value == .array);
     try std.testing.expectError(error.InvalidJson, asset_server_routes.parseJsonBody(allocator, "\"text\""));
     try std.testing.expectError(error.InvalidJson, asset_server_routes.parseJsonBody(allocator, "42"));
     try std.testing.expectError(error.InvalidJson, asset_server_routes.parseJsonBody(allocator, "{\"a\":"));

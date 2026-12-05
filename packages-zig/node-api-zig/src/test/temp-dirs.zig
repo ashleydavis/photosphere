@@ -12,8 +12,11 @@ pub fn makeTempDir(allocator: std.mem.Allocator, io: std.Io, name: []const u8) !
     var randomBytes: [8]u8 = undefined;
     io.random(&randomBytes);
     const currentPath = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(currentPath);
+    const uniqueName = try std.fmt.allocPrint(allocator, "{s}-{s}", .{ name, &std.fmt.bytesToHex(randomBytes, .lower) });
+    defer allocator.free(uniqueName);
     // Joined with the platform separator, as createTestTempDir's path.join does.
-    const tempDir = try std.fs.path.join(allocator, &.{ currentPath, ".zig-cache", "tmp-tests", try std.fmt.allocPrint(allocator, "{s}-{s}", .{ name, &std.fmt.bytesToHex(randomBytes, .lower) }) });
+    const tempDir = try std.fs.path.join(allocator, &.{ currentPath, ".zig-cache", "tmp-tests", uniqueName });
     const cwd = std.Io.Dir.cwd();
     cwd.deleteTree(io, tempDir) catch {};
     try cwd.createDirPath(io, tempDir);
@@ -39,11 +42,14 @@ pub fn copyDirectory(allocator: std.mem.Allocator, io: std.Io, sourcePath: []con
     defer walker.deinit();
     while (try walker.next(io)) |entry| {
         const targetPath = try std.fs.path.join(allocator, &.{ destPath, entry.path });
+        defer allocator.free(targetPath);
         switch (entry.kind) {
             .directory => try cwd.createDirPath(io, targetPath),
             .file => {
                 const sourceFile = try std.fs.path.join(allocator, &.{ sourcePath, entry.path });
+                defer allocator.free(sourceFile);
                 const data = try cwd.readFileAlloc(io, sourceFile, allocator, .unlimited);
+                defer allocator.free(data);
                 if (std.fs.path.dirname(targetPath)) |parent| {
                     try cwd.createDirPath(io, parent);
                 }
@@ -59,7 +65,10 @@ pub fn copyDirectory(allocator: std.mem.Allocator, io: std.Io, sourcePath: []con
 //
 pub fn copyTestDatabase(allocator: std.mem.Allocator, io: std.Io, name: []const u8) ![]const u8 {
     const tempDir = try makeTempDir(allocator, io, name);
+    defer allocator.free(tempDir);
     const databaseDir = try std.fs.path.join(allocator, &.{ tempDir, "db" });
-    try copyDirectory(allocator, io, try std.fs.path.join(allocator, &.{ fixture_dirs.TEST_DBS_DIR, name }), databaseDir);
+    const sourceDir = try std.fs.path.join(allocator, &.{ fixture_dirs.TEST_DBS_DIR, name });
+    defer allocator.free(sourceDir);
+    try copyDirectory(allocator, io, sourceDir, databaseDir);
     return databaseDir;
 }

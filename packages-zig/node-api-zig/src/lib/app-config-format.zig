@@ -81,6 +81,31 @@ pub const IAppConfig = struct {
     // false when unset.
     //
     autoImportCleanupEnabled: ?bool = null,
+
+    //
+    // Frees everything the configuration owns: the saved searches, the default database path and the watched places,
+    // each of which loadAppConfig allocates.
+    //
+    pub fn deinit(self: IAppConfig, allocator: std.mem.Allocator) void {
+        if (self.savedSearches) |savedSearches| {
+            for (savedSearches) |savedSearch| {
+                allocator.free(savedSearch);
+            }
+            allocator.free(savedSearches);
+        }
+        if (self.defaultDatabasePath) |defaultDatabasePath| {
+            allocator.free(defaultDatabasePath);
+        }
+        if (self.autoImportSources) |sources| {
+            for (sources) |source| {
+                switch (source) {
+                    .folder => |folder| allocator.free(folder.path),
+                    .@"device-album" => |album| allocator.free(album.albumId),
+                }
+            }
+            allocator.free(sources);
+        }
+    }
 };
 
 //
@@ -105,6 +130,16 @@ pub fn getAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, i
     const path = @field(APP_CONFIG_PATHS, field_name);
     if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
         const stored = try config_state.config.get(?[]const IStoredAutoImportSource, arena, io, config_path, path);
+        // The sources handed back keep the stored paths and album ids, but not their type strings or the array holding
+        // the stored structs.
+        defer if (stored) |items| {
+            for (items) |item| {
+                if (item.@"type") |text| {
+                    arena.free(text);
+                }
+            }
+            arena.free(items);
+        };
         return try autoImportSourcesFromStored(arena, stored);
     }
     return config_state.config.get(@FieldType(IAppConfig, field_name), arena, io, config_path, path);
@@ -117,6 +152,7 @@ pub fn setAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, i
     const path = @field(APP_CONFIG_PATHS, field_name);
     if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
         const stored = try autoImportSourcesToStored(arena, value);
+        defer if (stored) |items| arena.free(items);
         return config_state.config.set(arena, io, config_path, path, stored);
     }
     return config_state.config.set(arena, io, config_path, path, value);

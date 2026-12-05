@@ -14,6 +14,7 @@ const cleanupMetadata = bdb.merge_records.cleanupMetadata;
 const property = js_object_builders.property;
 const numberValue = js_object_builders.numberValue;
 const objectValue = js_object_builders.objectValue;
+const deinitDocumentTree = js_object_builders.deinitDocumentTree;
 
 //
 // The largest integer a JavaScript number holds exactly (Number.MAX_SAFE_INTEGER).
@@ -78,23 +79,27 @@ fn timestampOf(metadata: Metadata) f64 {
 }
 
 test "should return undefined for metadata with timestamp less than or equal to cutoff" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try leaf(allocator, 1000)).document;
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result == null);
 }
 
 test "should return metadata with timestamp greater than cutoff when no fields" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try leaf(allocator, 3000)).document;
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(f64, 3000), timestampOf(result.?));
@@ -102,26 +107,30 @@ test "should return metadata with timestamp greater than cutoff when no fields" 
 }
 
 test "should return undefined when timestamp is equal to cutoff" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try leaf(allocator, 2000)).document;
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result == null);
 }
 
 test "should preserve fields with timestamps greater than cutoff" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, 3000)),
         property("field2", try leaf(allocator, 2500)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(f64, 1000), timestampOf(result.?));
@@ -133,16 +142,18 @@ test "should preserve fields with timestamps greater than cutoff" {
 }
 
 test "should remove fields with timestamps less than or equal to cutoff" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, 3000)),
         property("field2", try leaf(allocator, 1500)), // removed
         property("field3", try leaf(allocator, 2000)), // removed (equal)
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(fieldsOf(result.?) != null);
@@ -152,16 +163,18 @@ test "should remove fields with timestamps less than or equal to cutoff" {
 }
 
 test "should preserve fields with nested fields even if timestamp is old" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("nested", try node(allocator, 1500, &.{ // old timestamp
             property("inner", try leaf(allocator, 3000)), // but has new nested field
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(fieldsOf(result.?) != null);
@@ -172,15 +185,17 @@ test "should preserve fields with nested fields even if timestamp is old" {
 }
 
 test "should remove fields with no nested fields and old timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, 3000)),
         property("field2", try node(allocator, 1500, &.{})), // empty nested fields
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(fieldsOf(result.?) != null);
@@ -189,9 +204,7 @@ test "should remove fields with no nested fields and old timestamps" {
 }
 
 test "should recursively clean up nested metadata" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("level1", try node(allocator, 2000, &.{
             property("level2", try node(allocator, 1500, &.{ // should be removed
@@ -201,7 +214,11 @@ test "should recursively clean up nested metadata" {
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     const level1 = child(fieldsOf(result.?).?, "level1");
@@ -214,29 +231,33 @@ test "should recursively clean up nested metadata" {
 }
 
 test "should return undefined when root timestamp is old and no valid fields remain" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, 1500)),
         property("field2", try leaf(allocator, 1800)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result == null);
 }
 
 test "should return metadata when root timestamp is old but valid fields exist" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, 1500)),
         property("field2", try leaf(allocator, 3000)), // valid field
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(f64, 1000), timestampOf(result.?));
@@ -246,9 +267,7 @@ test "should return metadata when root timestamp is old but valid fields exist" 
 }
 
 test "should handle deeply nested structures with all valid timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 5000, &.{
         property("a", try node(allocator, 4000, &.{
             property("b", try node(allocator, 3000, &.{
@@ -257,7 +276,11 @@ test "should handle deeply nested structures with all valid timestamps" {
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(f64, 5000), timestampOf(result.?));
@@ -269,14 +292,16 @@ test "should handle deeply nested structures with all valid timestamps" {
 }
 
 test "should handle metadata without timestamp property" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try objectValue(allocator, &.{
         property("fields", try objectValue(allocator, &.{property("field1", try leaf(allocator, 3000))})),
     })).document;
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(fieldsOf(result.?) != null);
@@ -284,23 +309,27 @@ test "should handle metadata without timestamp property" {
 }
 
 test "should handle empty fields object" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{});
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result == null);
 }
 
 test "should handle undefined fields property" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try leaf(allocator, 3000)).document;
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expectEqual(@as(f64, 3000), timestampOf(result.?));
@@ -308,9 +337,7 @@ test "should handle undefined fields property" {
 }
 
 test "should use provided timestamp as fallback when metadata timestamp is undefined" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = (try objectValue(allocator, &.{
         property("fields", try objectValue(allocator, &.{
             property("field1", try node(allocator, 1500, &.{property("inner", try leaf(allocator, 3000))})),
@@ -318,7 +345,11 @@ test "should use provided timestamp as fallback when metadata timestamp is undef
     })).document;
 
     // When cleaning nested field, if it has no timestamp, use the provided timestamp
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     // field1 has timestamp 1500 < 2000, but has nested fields
@@ -328,9 +359,7 @@ test "should use provided timestamp as fallback when metadata timestamp is undef
 }
 
 test "should preserve complex nested structure with mixed timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("user", try node(allocator, 2500, &.{
             property("name", try leaf(allocator, 3000)),
@@ -345,7 +374,11 @@ test "should preserve complex nested structure with mixed timestamps" {
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     const user = child(fieldsOf(result.?).?, "user");
@@ -362,15 +395,17 @@ test "should preserve complex nested structure with mixed timestamps" {
 }
 
 test "should handle cutoff timestamp of zero" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("field1", try leaf(allocator, -100)),
         property("field2", try leaf(allocator, 500)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 0);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     // field1 (-100) and field2 (500) both have timestamps < root timestamp (1000)
     // So when cleaning them with root timestamp 1000 as cutoff, both are removed
@@ -381,14 +416,16 @@ test "should handle cutoff timestamp of zero" {
 }
 
 test "should handle very large timestamps" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, MAX_SAFE_INTEGER, &.{
         property("field1", try leaf(allocator, MAX_SAFE_INTEGER - 1)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, MAX_SAFE_INTEGER - 2);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     // field1 has timestamp Number.MAX_SAFE_INTEGER - 1
     // When cleaning with root timestamp (Number.MAX_SAFE_INTEGER) as cutoff,
@@ -400,9 +437,7 @@ test "should handle very large timestamps" {
 }
 
 test "should remove all nested fields when they are all old" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("level1", try node(allocator, 1500, &.{
             property("level2", try node(allocator, 1200, &.{
@@ -411,7 +446,11 @@ test "should remove all nested fields when they are all old" {
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     // All timestamps are < 2000, but the nested structure is preserved
     // because level3 has fields (empty object from cleanup), so the structure
@@ -423,9 +462,7 @@ test "should remove all nested fields when they are all old" {
 }
 
 test "should preserve structure when only leaf nodes are new" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1000, &.{
         property("a", try node(allocator, 500, &.{
             property("b", try node(allocator, 300, &.{
@@ -434,7 +471,11 @@ test "should preserve structure when only leaf nodes are new" {
         })),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 2000);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     const a = child(fieldsOf(result.?).?, "a");
@@ -453,14 +494,16 @@ test "should preserve structure when only leaf nodes are new" {
 // merged record byte-for-byte identical to the one it was merged into. This holds the surviving
 // case still: a field genuinely edited after the record was created keeps its timestamp.
 test "a field stamped later than the record survives the cleanup mergeRecords performs" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1786316805276, &.{
         property("description", try leaf(allocator, 1786316809381)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 0);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(child(fieldsOf(result.?).?, "description") != null);
@@ -468,14 +511,16 @@ test "a field stamped later than the record survives the cleanup mergeRecords pe
 }
 
 test "a field stamped no later than the record is dropped by the cleanup mergeRecords performs" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const metadata = try metadataOf(allocator, 1786316805276, &.{
         property("description", try leaf(allocator, 1786316805276)),
     });
 
+    defer deinitDocumentTree(allocator, metadata);
     const result = try cleanupMetadata(allocator, metadata, 0);
+    defer if (result) |document| {
+        deinitDocumentTree(allocator, document);
+    };
 
     try std.testing.expect(result != null);
     try std.testing.expect(fieldsOf(result.?) == null);

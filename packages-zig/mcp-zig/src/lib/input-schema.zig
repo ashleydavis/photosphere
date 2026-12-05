@@ -7,6 +7,50 @@ const jsonStringifyIndented = bdb.js_value.jsonStringifyIndented;
 const writeNumber = serialization_zig.js_number.writeNumber;
 
 //
+// Puts a field with an owned copy of its key and an already owned value, so the document can be freed with deinit.
+//
+fn putOwned(allocator: std.mem.Allocator, document: *BsonDocument, key: []const u8, value: BsonValue) !void {
+    try document.putOwnedKey(allocator, try allocator.dupe(u8, key), value);
+}
+
+//
+// Puts a field whose value is a string, owning copies of the key and the text.
+//
+fn putString(allocator: std.mem.Allocator, document: *BsonDocument, key: []const u8, text: []const u8) !void {
+    try putOwned(allocator, document, key, .{ .string = try allocator.dupe(u8, text) });
+}
+
+//
+// Copies a value into memory the allocator owns, so a document of copies can be freed with BsonValue.deinit.
+//
+fn copyValue(allocator: std.mem.Allocator, value: BsonValue) std.mem.Allocator.Error!BsonValue {
+    return switch (value) {
+        .string => |text| .{ .string = try allocator.dupe(u8, text) },
+        .array => |elements| {
+            const copied = try allocator.alloc(BsonValue, elements.len);
+            for (elements, 0..) |element, elementIndex| {
+                copied[elementIndex] = try copyValue(allocator, element);
+            }
+            return .{ .array = copied };
+        },
+        .document => |document| .{ .document = try copyDocument(allocator, document) },
+        .binary => |binary| .{ .binary = .{ .subType = binary.subType, .data = try allocator.dupe(u8, binary.data) } },
+        else => value,
+    };
+}
+
+//
+// Copies every field and value of a document into memory the allocator owns.
+//
+fn copyDocument(allocator: std.mem.Allocator, document: BsonDocument) std.mem.Allocator.Error!BsonDocument {
+    var copied: BsonDocument = .empty;
+    for (document.fields.items) |field| {
+        try putOwned(allocator, &copied, field.key, try copyValue(allocator, field.value));
+    }
+    return copied;
+}
+
+//
 // The input schemas of the tools: the JSON Schema that tools/list reports, and the check of the arguments of
 // tools/call, whose issues become the text of the "Input validation error".
 //
@@ -82,6 +126,24 @@ pub const IParseResult = union(enum) {
 
     // The arguments are not valid: the issues zod reports, as the objects it reports them as.
     failure: []const BsonValue,
+
+    //
+    // Frees the parsed arguments and every part of them, or the issues and every part of each issue.
+    //
+    pub fn deinit(self: *IParseResult, allocator: std.mem.Allocator) void {
+        switch (self.*) {
+            .success => |*document| {
+                document.deinit(allocator);
+            },
+            .failure => |issues| {
+                const mutable: []BsonValue = @constCast(issues);
+                for (mutable) |*issue| {
+                    issue.deinit(allocator);
+                }
+                allocator.free(mutable);
+            },
+        }
+    }
 };
 
 //
@@ -89,9 +151,9 @@ pub const IParseResult = union(enum) {
 //
 fn emptyObjectJsonSchema(allocator: std.mem.Allocator) !BsonValue {
     var schema: BsonDocument = .empty;
-    try schema.put(allocator, "$schema", .{ .string = "http://json-schema.org/draft-07/schema#" });
-    try schema.put(allocator, "type", .{ .string = "object" });
-    try schema.put(allocator, "properties", .{ .document = .empty });
+    try putString(allocator, &schema, "$schema", "http://json-schema.org/draft-07/schema#");
+    try putString(allocator, &schema, "type", "object");
+    try putOwned(allocator, &schema, "properties", .{ .document = .empty });
     return .{ .document = schema };
 }
 
@@ -102,34 +164,34 @@ fn fieldJsonSchema(allocator: std.mem.Allocator, field: IField) !BsonValue {
     var schema: BsonDocument = .empty;
     switch (field.fieldType) {
         .string => {
-            try schema.put(allocator, "type", .{ .string = "string" });
+            try putString(allocator, &schema, "type", "string");
         },
         .boolean => {
-            try schema.put(allocator, "type", .{ .string = "boolean" });
+            try putString(allocator, &schema, "type", "boolean");
         },
         .integer => |range| {
-            try schema.put(allocator, "type", .{ .string = "integer" });
-            try schema.put(allocator, "minimum", .{ .number = range.minimum });
-            try schema.put(allocator, "maximum", .{ .number = range.maximum });
+            try putString(allocator, &schema, "type", "integer");
+            try putOwned(allocator, &schema, "minimum", .{ .number = range.minimum });
+            try putOwned(allocator, &schema, "maximum", .{ .number = range.maximum });
         },
         .stringArray => {
             var items: BsonDocument = .empty;
-            try items.put(allocator, "type", .{ .string = "string" });
-            try schema.put(allocator, "type", .{ .string = "array" });
-            try schema.put(allocator, "items", .{ .document = items });
+            try putString(allocator, &items, "type", "string");
+            try putString(allocator, &schema, "type", "array");
+            try putOwned(allocator, &schema, "items", .{ .document = items });
         },
         .enumeration => |values| {
             const valueList = try allocator.alloc(BsonValue, values.len);
             for (values, 0..) |value, valueIndex| {
-                valueList[valueIndex] = .{ .string = value };
+                valueList[valueIndex] = .{ .string = try allocator.dupe(u8, value) };
             }
-            try schema.put(allocator, "type", .{ .string = "string" });
-            try schema.put(allocator, "enum", .{ .array = valueList });
+            try putString(allocator, &schema, "type", "string");
+            try putOwned(allocator, &schema, "enum", .{ .array = valueList });
         },
     }
     switch (field.presence) {
         .default => |defaultValue| {
-            try schema.put(allocator, "default", defaultValue);
+            try putOwned(allocator, &schema, "default", try copyValue(allocator, defaultValue));
         },
         .required, .optional => {},
     }
@@ -148,20 +210,20 @@ pub fn toJsonSchema(allocator: std.mem.Allocator, shape: []const IField) !BsonVa
     var properties: BsonDocument = .empty;
     var required: std.ArrayList(BsonValue) = .empty;
     for (shape) |field| {
-        try properties.put(allocator, field.name, try fieldJsonSchema(allocator, field));
+        try putOwned(allocator, &properties, field.name, try fieldJsonSchema(allocator, field));
         if (field.presence == .required) {
-            try required.append(allocator, .{ .string = field.name });
+            try required.append(allocator, .{ .string = try allocator.dupe(u8, field.name) });
         }
     }
 
     var schema: BsonDocument = .empty;
-    try schema.put(allocator, "type", .{ .string = "object" });
-    try schema.put(allocator, "properties", .{ .document = properties });
+    try putString(allocator, &schema, "type", "object");
+    try putOwned(allocator, &schema, "properties", .{ .document = properties });
     if (required.items.len > 0) {
-        try schema.put(allocator, "required", .{ .array = required.items });
+        try putOwned(allocator, &schema, "required", .{ .array = try required.toOwnedSlice(allocator) });
     }
-    try schema.put(allocator, "additionalProperties", .{ .boolean = false });
-    try schema.put(allocator, "$schema", .{ .string = "http://json-schema.org/draft-07/schema#" });
+    try putOwned(allocator, &schema, "additionalProperties", .{ .boolean = false });
+    try putString(allocator, &schema, "$schema", "http://json-schema.org/draft-07/schema#");
     return .{ .document = schema };
 }
 
@@ -187,7 +249,11 @@ pub fn parsedType(value: ?BsonValue) []const u8 {
 // An issue path: the names and indexes that lead to the value an issue is about.
 //
 fn issuePath(allocator: std.mem.Allocator, elements: []const BsonValue) !BsonValue {
-    return .{ .array = try allocator.dupe(BsonValue, elements) };
+    const copied = try allocator.alloc(BsonValue, elements.len);
+    for (elements, 0..) |element, elementIndex| {
+        copied[elementIndex] = try copyValue(allocator, element);
+    }
+    return .{ .array = copied };
 }
 
 //
@@ -197,11 +263,11 @@ fn issuePath(allocator: std.mem.Allocator, elements: []const BsonValue) !BsonVal
 fn invalidTypeIssue(allocator: std.mem.Allocator, expected: []const u8, value: ?BsonValue, path: BsonValue) !BsonValue {
     const received = parsedType(value);
     var issue: BsonDocument = .empty;
-    try issue.put(allocator, "code", .{ .string = "invalid_type" });
-    try issue.put(allocator, "expected", .{ .string = expected });
-    try issue.put(allocator, "received", .{ .string = received });
-    try issue.put(allocator, "path", path);
-    try issue.put(allocator, "message", .{ .string = try invalidTypeMessage(allocator, expected, received) });
+    try putString(allocator, &issue, "code", "invalid_type");
+    try putString(allocator, &issue, "expected", expected);
+    try putString(allocator, &issue, "received", received);
+    try putOwned(allocator, &issue, "path", path);
+    try putOwned(allocator, &issue, "message", .{ .string = try invalidTypeMessage(allocator, expected, received) });
     return .{ .document = issue };
 }
 
@@ -210,7 +276,7 @@ fn invalidTypeIssue(allocator: std.mem.Allocator, expected: []const u8, value: ?
 //
 fn invalidTypeMessage(allocator: std.mem.Allocator, expected: []const u8, received: []const u8) ![]const u8 {
     if (std.mem.eql(u8, received, "undefined")) {
-        return "Required";
+        return try allocator.dupe(u8, "Required");
     }
     return std.fmt.allocPrint(allocator, "Expected {s}, received {s}", .{ expected, received });
 }
@@ -221,10 +287,10 @@ fn invalidTypeMessage(allocator: std.mem.Allocator, expected: []const u8, receiv
 //
 pub fn invalidTypeIssue4(allocator: std.mem.Allocator, expected: []const u8, value: ?BsonValue, path: []const BsonValue) !BsonValue {
     var issue: BsonDocument = .empty;
-    try issue.put(allocator, "expected", .{ .string = expected });
-    try issue.put(allocator, "code", .{ .string = "invalid_type" });
-    try issue.put(allocator, "path", try issuePath(allocator, path));
-    try issue.put(allocator, "message", .{ .string = try std.fmt.allocPrint(allocator, "Invalid input: expected {s}, received {s}", .{ expected, parsedType(value) }) });
+    try putString(allocator, &issue, "expected", expected);
+    try putString(allocator, &issue, "code", "invalid_type");
+    try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
+    try putOwned(allocator, &issue, "message", .{ .string = try std.fmt.allocPrint(allocator, "Invalid input: expected {s}, received {s}", .{ expected, parsedType(value) }) });
     return .{ .document = issue };
 }
 
@@ -234,7 +300,7 @@ pub fn invalidTypeIssue4(allocator: std.mem.Allocator, expected: []const u8, val
 fn formatNumber(allocator: std.mem.Allocator, value: f64) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     try writeNumber(&output.writer, value);
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
@@ -248,44 +314,48 @@ fn joinValues(allocator: std.mem.Allocator, values: []const []const u8) ![]const
         }
         try output.writer.print("'{s}'", .{value});
     }
-    return output.written();
+    return output.toOwnedSlice();
 }
 
 //
 // Appends the issues of an integer field with a number value (zod 3's ZodNumber checks: int, then min, then max;
 // every failing check is reported).
 //
-fn checkInteger(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), range: IIntegerRange, number: f64, path: BsonValue) !void {
+fn checkInteger(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), range: IIntegerRange, number: f64, path: []const BsonValue) !void {
     const isInteger = std.math.isFinite(number) and @floor(number) == number;
     if (!isInteger) {
         var issue: BsonDocument = .empty;
-        try issue.put(allocator, "code", .{ .string = "invalid_type" });
-        try issue.put(allocator, "expected", .{ .string = "integer" });
-        try issue.put(allocator, "received", .{ .string = "float" });
-        try issue.put(allocator, "message", .{ .string = "Expected integer, received float" });
-        try issue.put(allocator, "path", path);
+        try putString(allocator, &issue, "code", "invalid_type");
+        try putString(allocator, &issue, "expected", "integer");
+        try putString(allocator, &issue, "received", "float");
+        try putString(allocator, &issue, "message", "Expected integer, received float");
+        try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
         try issues.append(allocator, .{ .document = issue });
     }
     if (number < range.minimum) {
         var issue: BsonDocument = .empty;
-        try issue.put(allocator, "code", .{ .string = "too_small" });
-        try issue.put(allocator, "minimum", .{ .number = range.minimum });
-        try issue.put(allocator, "type", .{ .string = "number" });
-        try issue.put(allocator, "inclusive", .{ .boolean = true });
-        try issue.put(allocator, "exact", .{ .boolean = false });
-        try issue.put(allocator, "message", .{ .string = try std.fmt.allocPrint(allocator, "Number must be greater than or equal to {s}", .{try formatNumber(allocator, range.minimum)}) });
-        try issue.put(allocator, "path", path);
+        try putString(allocator, &issue, "code", "too_small");
+        try putOwned(allocator, &issue, "minimum", .{ .number = range.minimum });
+        try putString(allocator, &issue, "type", "number");
+        try putOwned(allocator, &issue, "inclusive", .{ .boolean = true });
+        try putOwned(allocator, &issue, "exact", .{ .boolean = false });
+        const minimumText = try formatNumber(allocator, range.minimum);
+        defer allocator.free(minimumText);
+        try putOwned(allocator, &issue, "message", .{ .string = try std.fmt.allocPrint(allocator, "Number must be greater than or equal to {s}", .{minimumText}) });
+        try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
         try issues.append(allocator, .{ .document = issue });
     }
     if (number > range.maximum) {
         var issue: BsonDocument = .empty;
-        try issue.put(allocator, "code", .{ .string = "too_big" });
-        try issue.put(allocator, "maximum", .{ .number = range.maximum });
-        try issue.put(allocator, "type", .{ .string = "number" });
-        try issue.put(allocator, "inclusive", .{ .boolean = true });
-        try issue.put(allocator, "exact", .{ .boolean = false });
-        try issue.put(allocator, "message", .{ .string = try std.fmt.allocPrint(allocator, "Number must be less than or equal to {s}", .{try formatNumber(allocator, range.maximum)}) });
-        try issue.put(allocator, "path", path);
+        try putString(allocator, &issue, "code", "too_big");
+        try putOwned(allocator, &issue, "maximum", .{ .number = range.maximum });
+        try putString(allocator, &issue, "type", "number");
+        try putOwned(allocator, &issue, "inclusive", .{ .boolean = true });
+        try putOwned(allocator, &issue, "exact", .{ .boolean = false });
+        const maximumText = try formatNumber(allocator, range.maximum);
+        defer allocator.free(maximumText);
+        try putOwned(allocator, &issue, "message", .{ .string = try std.fmt.allocPrint(allocator, "Number must be less than or equal to {s}", .{maximumText}) });
+        try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
         try issues.append(allocator, .{ .document = issue });
     }
 }
@@ -293,16 +363,16 @@ fn checkInteger(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue),
 //
 // Appends the issues of an enum field (zod 3's ZodEnum).
 //
-fn checkEnumeration(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), values: []const []const u8, value: ?BsonValue, path: BsonValue) !void {
+fn checkEnumeration(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), values: []const []const u8, value: ?BsonValue, path: []const BsonValue) !void {
     const text = if (value != null and value.? == .string) value.?.string else {
         const expected = try joinValues(allocator, values);
         const received = parsedType(value);
         var issue: BsonDocument = .empty;
-        try issue.put(allocator, "expected", .{ .string = expected });
-        try issue.put(allocator, "received", .{ .string = received });
-        try issue.put(allocator, "code", .{ .string = "invalid_type" });
-        try issue.put(allocator, "path", path);
-        try issue.put(allocator, "message", .{ .string = try invalidTypeMessage(allocator, expected, received) });
+        try putOwned(allocator, &issue, "expected", .{ .string = expected });
+        try putString(allocator, &issue, "received", received);
+        try putString(allocator, &issue, "code", "invalid_type");
+        try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
+        try putOwned(allocator, &issue, "message", .{ .string = try invalidTypeMessage(allocator, expected, received) });
         try issues.append(allocator, .{ .document = issue });
         return;
     };
@@ -313,14 +383,16 @@ fn checkEnumeration(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonVal
     }
     const options = try allocator.alloc(BsonValue, values.len);
     for (values, 0..) |allowed, valueIndex| {
-        options[valueIndex] = .{ .string = allowed };
+        options[valueIndex] = .{ .string = try allocator.dupe(u8, allowed) };
     }
+    const expectedText = try joinValues(allocator, values);
+    defer allocator.free(expectedText);
     var issue: BsonDocument = .empty;
-    try issue.put(allocator, "received", .{ .string = text });
-    try issue.put(allocator, "code", .{ .string = "invalid_enum_value" });
-    try issue.put(allocator, "options", .{ .array = options });
-    try issue.put(allocator, "path", path);
-    try issue.put(allocator, "message", .{ .string = try std.fmt.allocPrint(allocator, "Invalid enum value. Expected {s}, received '{s}'", .{ try joinValues(allocator, values), text }) });
+    try putString(allocator, &issue, "received", text);
+    try putString(allocator, &issue, "code", "invalid_enum_value");
+    try putOwned(allocator, &issue, "options", .{ .array = options });
+    try putOwned(allocator, &issue, "path", try issuePath(allocator, path));
+    try putOwned(allocator, &issue, "message", .{ .string = try std.fmt.allocPrint(allocator, "Invalid enum value. Expected {s}, received '{s}'", .{ expectedText, text }) });
     try issues.append(allocator, .{ .document = issue });
 }
 
@@ -329,29 +401,28 @@ fn checkEnumeration(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonVal
 //
 fn checkField(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), field: IField, value: ?BsonValue) !bool {
     const issueCount = issues.items.len;
-    const path = try issuePath(allocator, &.{.{ .string = field.name }});
     switch (field.fieldType) {
         .string => {
             if (value == null or value.? != .string) {
-                try issues.append(allocator, try invalidTypeIssue(allocator, "string", value, path));
+                try issues.append(allocator, try invalidTypeIssue(allocator, "string", value, try issuePath(allocator, &.{.{ .string = field.name }})));
             }
         },
         .boolean => {
             if (value == null or value.? != .boolean) {
-                try issues.append(allocator, try invalidTypeIssue(allocator, "boolean", value, path));
+                try issues.append(allocator, try invalidTypeIssue(allocator, "boolean", value, try issuePath(allocator, &.{.{ .string = field.name }})));
             }
         },
         .integer => |range| {
             if (value == null or value.? != .number) {
-                try issues.append(allocator, try invalidTypeIssue(allocator, "number", value, path));
+                try issues.append(allocator, try invalidTypeIssue(allocator, "number", value, try issuePath(allocator, &.{.{ .string = field.name }})));
             }
             else {
-                try checkInteger(allocator, issues, range, value.?.number, path);
+                try checkInteger(allocator, issues, range, value.?.number, &.{.{ .string = field.name }});
             }
         },
         .stringArray => {
             if (value == null or value.? != .array) {
-                try issues.append(allocator, try invalidTypeIssue(allocator, "array", value, path));
+                try issues.append(allocator, try invalidTypeIssue(allocator, "array", value, try issuePath(allocator, &.{.{ .string = field.name }})));
             }
             else {
                 for (value.?.array, 0..) |element, elementIndex| {
@@ -363,7 +434,7 @@ fn checkField(allocator: std.mem.Allocator, issues: *std.ArrayList(BsonValue), f
             }
         },
         .enumeration => |values| {
-            try checkEnumeration(allocator, issues, values, value, path);
+            try checkEnumeration(allocator, issues, values, value, &.{.{ .string = field.name }});
         },
     }
     return issues.items.len == issueCount;
@@ -383,7 +454,7 @@ pub fn parseArguments(allocator: std.mem.Allocator, shape: []const IField, argum
         else {
             try issues.append(allocator, try invalidTypeIssue(allocator, "object", null, try issuePath(allocator, &.{})));
         }
-        return .{ .failure = issues.items };
+        return .{ .failure = try issues.toOwnedSlice(allocator) };
     };
 
     var parsed: BsonDocument = .empty;
@@ -395,18 +466,19 @@ pub fn parseArguments(allocator: std.mem.Allocator, shape: []const IField, argum
                     continue;
                 },
                 .default => |defaultValue| {
-                    try parsed.put(allocator, field.name, defaultValue);
+                    try putOwned(allocator, &parsed, field.name, try copyValue(allocator, defaultValue));
                     continue;
                 },
                 .required => {},
             }
         }
         if (try checkField(allocator, &issues, field, value)) {
-            try parsed.put(allocator, field.name, value.?);
+            try putOwned(allocator, &parsed, field.name, try copyValue(allocator, value.?));
         }
     }
     if (issues.items.len > 0) {
-        return .{ .failure = issues.items };
+        parsed.deinit(allocator);
+        return .{ .failure = try issues.toOwnedSlice(allocator) };
     }
     return .{ .success = parsed };
 }

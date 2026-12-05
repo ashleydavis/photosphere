@@ -59,7 +59,7 @@ fn startAndDiscover(receiver: *LanShareReceiver, sender: *LanShareSender, code: 
         }
         try std.testing.io.sleep(.fromMilliseconds(1), .awake);
     }
-    receiver.start(code) catch |err| {
+    receiver.start(std.testing.allocator, code) catch |err| {
         sender.cancel();
         waiting.join();
         return err;
@@ -72,20 +72,21 @@ fn startAndDiscover(receiver: *LanShareReceiver, sender: *LanShareSender, code: 
 
 test "cancel stops the sender" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "data", .{ .string = "test" }), null);
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "data", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, null);
+    defer allocator.free(sender.pairingCode);
     // Should not throw
     sender.cancel();
 }
 
 test "cancel ends a wait in progress instead of leaving it to time out" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "data", .{ .string = "test" }), try pairing_code.pairingCode());
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "data", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, try pairing_code.pairingCode());
 
     // The timeout is far longer than this test is allowed to take, so the wait can only finish
     // because cancel() ended it.
@@ -106,10 +107,11 @@ test "cancel ends a wait in progress instead of leaving it to time out" {
 
 test "pairingCode is a 4-digit string when not supplied" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "data", .{ .string = "test" }), null);
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "data", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    const sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, null);
+    defer allocator.free(sender.pairingCode);
     try std.testing.expectEqual(@as(usize, 4), sender.pairingCode.len);
     const code = try std.fmt.parseInt(u32, sender.pairingCode, 10);
     try std.testing.expect(code >= 1000);
@@ -118,22 +120,25 @@ test "pairingCode is a 4-digit string when not supplied" {
 
 test "pairingCode uses the supplied value when provided" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "data", .{ .string = "test" }), "4321");
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "data", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    const sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, "4321");
     try std.testing.expectEqualStrings("4321", sender.pairingCode);
 }
 
 test "waitForReceiver returns endpoint or null within timeout" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "data", .{ .string = "test" }), null);
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "data", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, null);
+    defer allocator.free(sender.pairingCode);
     // The wait is on the socket, which no virtual clock reaches, so the timeout is kept short.
     const result = try sender.waitForReceiver(std.testing.io, 50);
     if (result) |endpoint| {
+        defer allocator.free(endpoint.address);
+        defer allocator.free(endpoint.certFingerprint);
         try std.testing.expect(endpoint.port > 0);
         try std.testing.expect(endpoint.address.len > 0);
         try std.testing.expect(endpoint.certFingerprint.len > 0);
@@ -142,24 +147,25 @@ test "waitForReceiver returns endpoint or null within timeout" {
 
 test "full send-receive round trip" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     var payloadObject: std.json.ObjectMap = .empty;
     try payloadObject.put(allocator, "message", .{ .string = "hello from sender" });
     try payloadObject.put(allocator, "count", .{ .integer = 42 });
+    defer payloadObject.deinit(allocator);
     const payload: std.json.Value = .{ .object = payloadObject };
     const code = try pairing_code.pairingCode();
 
     // Start receiver with the known code
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
+    defer receiver.deinit(std.testing.allocator);
 
     // Start sender with the same code
     var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, code);
     try std.testing.expectEqualStrings(code, sender.pairingCode);
 
     const endpoint = try startAndDiscover(&receiver, &sender, code);
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -185,27 +191,27 @@ test "full send-receive round trip" {
 test "discovery ignores a receiver whose pairing code is not the one being looked for" {
     const log = utils.mute_log.MuteLog.init();
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const foreignCode = try pairing_code.pairingCode();
 
     // Stands in for an unrelated share happening at the same time: another worktree's smoke tests,
     // another machine on the LAN, or the app itself. It announces on the same machine-wide
     // discovery port, so this sender hears it.
     var foreignReceiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer foreignReceiver.deinit();
+    defer foreignReceiver.deinit(std.testing.allocator);
 
     // The sender is listening before the stranger announces, so it hears the announcement the stranger makes as it starts, and
     // the test does not wait for the next one a second later. The wait has no timeout the test could run out of: it goes on
     // until the sender is cancelled, which is what shows that it held out.
-    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "message", .{ .string = "test" }), try pairing_code.otherPairingCode(foreignCode));
+    var payload = try objectPayload(allocator, "message", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, try pairing_code.otherPairingCode(foreignCode));
     var outcome: IWaitOutcome = .{};
     const waiting = try std.Thread.spawn(.{}, waitOnThread, .{ &sender, 60000, &outcome });
     while (!sender.isWaiting.load(.acquire)) {
         try std.testing.io.sleep(.fromMilliseconds(1), .awake);
     }
-    try foreignReceiver.start(foreignCode);
+    try foreignReceiver.start(std.testing.allocator, foreignCode);
 
     // The sender has heard the stranger once it has recorded it. A sender that took the stranger would have ended its wait by
     // then, so the loop stops in that case too and the check below fails.
@@ -227,29 +233,29 @@ test "discovery ignores a receiver whose pairing code is not the one being looke
     try std.testing.expect(sender.sawMismatchedReceiver);
 
     foreignReceiver.cancel();
-    _ = try foreignReceiver.receive(log);
+    _ = try foreignReceiver.receive(std.testing.allocator, log);
 }
 
 // A receiver given a mistyped code used to hear nothing at all from the sender and ended as if nobody were sharing, because
 // only the sender compares the codes. The sender now tells the receiver it heard it, so both devices can say the code is wrong.
 test "a receiver heard by a sender with a different pairing code learns of it" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const receiverCode = try pairing_code.pairingCode();
 
     // The receive ends on its own timeout, which is when a person would be told; the sender only needs to hear one announcement
     // within it, and the receiver announces once a second.
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 3000);
-    defer receiver.deinit();
-    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, try objectPayload(allocator, "message", .{ .string = "test" }), try pairing_code.otherPairingCode(receiverCode));
+    defer receiver.deinit(std.testing.allocator);
+    var payload = try objectPayload(allocator, "message", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
+    var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, try pairing_code.otherPairingCode(receiverCode));
     var outcome: IWaitOutcome = .{};
     const waiting = try std.Thread.spawn(.{}, waitOnThread, .{ &sender, 3000, &outcome });
     while (!sender.isWaiting.load(.acquire)) {
         try std.testing.io.sleep(.fromMilliseconds(1), .awake);
     }
-    try receiver.start(receiverCode);
+    try receiver.start(std.testing.allocator, receiverCode);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -269,10 +275,10 @@ test "a receiver no sender heard does not report a different pairing code" {
     const log = utils.mute_log.MuteLog.init();
     const discoveryPort = try lan_share.socket.freeUdpPort();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 1500);
-    defer receiver.deinit();
-    try receiver.start(try pairing_code.pairingCode());
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, try pairing_code.pairingCode());
 
-    const received = try receiver.receive(log);
+    const received = try receiver.receive(std.testing.allocator, log);
 
     try std.testing.expect(received == null);
     try std.testing.expect(!receiver.sawMismatchedSender);
@@ -280,20 +286,21 @@ test "a receiver no sender heard does not report a different pairing code" {
 
 test "send returns false when the receiver it is given has a different pairing code" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const payload = try objectPayload(allocator, "message", .{ .string = "test" });
+    const allocator = std.testing.allocator;
+    var payload = try objectPayload(allocator, "message", .{ .string = "test" });
+    defer payload.object.deinit(allocator);
     const code = try pairing_code.pairingCode();
 
     // The endpoint is obtained by a sender that does hold the matching code, because discovery now
     // refuses to hand a mismatched receiver to anybody. The pairing-code check inside send() is a
     // second line of defence and is still worth covering on its own.
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
+    defer receiver.deinit(std.testing.allocator);
 
     var matchingSender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, code);
     const endpoint = try startAndDiscover(&receiver, &matchingSender, code);
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -306,9 +313,7 @@ test "send returns false when the receiver it is given has a different pairing c
 }
 
 test "the pairing code hash response is read as JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const matches = lan_share.lan_share_sender.pairingCodeHashMatches;
 
     try std.testing.expect(try matches(allocator, "{\"codeHash\":\"abc\"}", "abc"));
@@ -350,30 +355,56 @@ test "the announced port is read as parseInt(text, 10) reads it" {
 //
 // Sends a payload from a sender to a receiver with the same pairing code and returns what the receiver received.
 //
-fn sendAndReceive(discoveryPort: u16, allocator: std.mem.Allocator, payload: std.json.Value) !?std.json.Value {
+fn sendAndReceive(discoveryPort: u16, allocator: std.mem.Allocator, payload: std.json.Value) !?std.json.Parsed(std.json.Value) {
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
+    defer receiver.deinit(std.testing.allocator);
     var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, payload, code);
     const endpoint = try startAndDiscover(&receiver, &sender, code);
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
     try std.testing.expect(try sender.send(endpoint));
     // The payload belongs to the receiver, which is freed on the way out, so the caller is given a copy in its allocator.
     const received = (try receiving.finish()) orelse return null;
-    return try std.json.parseFromSliceLeaky(std.json.Value, allocator, try std.json.Stringify.valueAlloc(allocator, received, .{}), .{});
+    const text = try std.json.Stringify.valueAlloc(allocator, received, .{});
+    defer allocator.free(text);
+    return try std.json.parseFromSlice(std.json.Value, allocator, text, .{});
 }
 
 test "a falsy payload is received as no payload, as the callers' `if (!rawPayload)` reads it" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    try std.testing.expect((try sendAndReceive(discoveryPort, allocator, .{ .bool = false })) == null);
-    try std.testing.expect((try sendAndReceive(discoveryPort, allocator, .{ .integer = 0 })) == null);
-    try std.testing.expect((try sendAndReceive(discoveryPort, allocator, .{ .string = "" })) == null);
-    try std.testing.expectEqualStrings("x", (try sendAndReceive(discoveryPort, allocator, .{ .string = "x" })).?.string);
+    const allocator = std.testing.allocator;
+    const falsyBool = try sendAndReceive(discoveryPort, allocator, .{ .bool = false });
+    defer {
+        if (falsyBool) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expect(falsyBool == null);
+    const falsyInteger = try sendAndReceive(discoveryPort, allocator, .{ .integer = 0 });
+    defer {
+        if (falsyInteger) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expect(falsyInteger == null);
+    const falsyString = try sendAndReceive(discoveryPort, allocator, .{ .string = "" });
+    defer {
+        if (falsyString) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expect(falsyString == null);
+    const text = try sendAndReceive(discoveryPort, allocator, .{ .string = "x" });
+    defer {
+        if (text) |parsed| {
+            parsed.deinit();
+        }
+    }
+    try std.testing.expectEqualStrings("x", text.?.value.string);
 }
 
 //
@@ -408,20 +439,26 @@ fn announceUntilStopped(announcer: *IAnnouncer) void {
 
 test "discovery skips announcements it cannot read, and reads a fingerprint that holds colons" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     const codeHash = lan_share.lan_share_sender.sha256Hex(code);
+    const codeHashDatagram = try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}", .{&codeHash});
+    defer allocator.free(codeHashDatagram);
+    const portDatagram = try std.fmt.allocPrint(allocator, "PSIE_RECV:port:{s}:aa:bb", .{&codeHash});
+    defer allocator.free(portDatagram);
+    const trailingColonDatagram = try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:", .{&codeHash});
+    defer allocator.free(trailingColonDatagram);
+    const fullDatagram = try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:aa:bb", .{&codeHash});
+    defer allocator.free(fullDatagram);
     var announcer: IAnnouncer = .{
         .port = discoveryPort,
         .datagrams = &.{
             "not an announcement",
             "PSIE_RECV:4321",
-            try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}", .{&codeHash}),
-            try std.fmt.allocPrint(allocator, "PSIE_RECV:port:{s}:aa:bb", .{&codeHash}),
-            try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:", .{&codeHash}),
-            try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:aa:bb", .{&codeHash}),
+            codeHashDatagram,
+            portDatagram,
+            trailingColonDatagram,
+            fullDatagram,
         },
         .stop = .init(false),
     };
@@ -431,6 +468,8 @@ test "discovery skips announcements it cannot read, and reads a fingerprint that
 
     var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, .null, code);
     const endpoint = (try sender.waitForReceiver(std.testing.io, 10000)).?;
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     try std.testing.expectEqual(@as(u16, 4321), endpoint.port);
     try std.testing.expectEqualStrings("aa:bb", endpoint.certFingerprint);
 }
@@ -442,15 +481,15 @@ test "discovery skips announcements it cannot read, and reads a fingerprint that
 //
 test "a sender that was cancelled before it started waiting ignores the receiver it hears" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     const codeHash = lan_share.lan_share_sender.sha256Hex(code);
+    const datagram = try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:aa", .{&codeHash});
+    defer allocator.free(datagram);
     var announcer: IAnnouncer = .{
         .port = discoveryPort,
         .datagrams = &.{
-            try std.fmt.allocPrint(allocator, "PSIE_RECV:4321:{s}:aa", .{&codeHash}),
+            datagram,
         },
         .stop = .init(false),
     };
@@ -479,19 +518,20 @@ fn spendRequests(allocator: std.mem.Allocator, endpoint: IReceiverEndpoint, coun
     for (0..count) |_| {
         const connection = try lan_share.https.Connection.connect(allocator, .{ .address = .{ 127, 0, 0, 1 }, .port = endpoint.port });
         defer connection.close();
-        _ = try lan_share.https.request(allocator, connection, "127.0.0.1", "POST", "/share-payload", "{}");
+        const response = try lan_share.https.request(allocator, connection, "127.0.0.1", "POST", "/share-payload", "{}");
+        allocator.free(response.body);
     }
 }
 
 test "send refuses a receiver whose certificate is not the one announced" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
+    defer receiver.deinit(std.testing.allocator);
     const endpoint = try discoverReceiver(discoveryPort, allocator, &receiver, code);
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -507,15 +547,15 @@ test "send refuses a receiver whose certificate is not the one announced" {
 
 test "send gives up when the receiver refuses its first request, and fails on a status it does not expect" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
 
     // The whole budget spent: the check of the code is refused with 429.
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
+    defer receiver.deinit(std.testing.allocator);
     const endpoint = try discoverReceiver(discoveryPort, allocator, &receiver, code);
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -527,8 +567,10 @@ test "send gives up when the receiver refuses its first request, and fails on a 
     // All but one request spent: the check passes and the payload is refused with 429.
     const otherCode = try pairing_code.otherPairingCode(code);
     var otherReceiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer otherReceiver.deinit();
+    defer otherReceiver.deinit(std.testing.allocator);
     const otherEndpoint = try discoverReceiver(discoveryPort, allocator, &otherReceiver, otherCode);
+    defer allocator.free(otherEndpoint.address);
+    defer allocator.free(otherEndpoint.certFingerprint);
     var otherReceiving: ReceiveThread = .{ .receiver = &otherReceiver };
     try otherReceiving.start();
     defer otherReceiving.stop();
@@ -576,11 +618,12 @@ fn serveRefusing(listener: lan_share.socket.Handle, starts: *MessageQueue, outco
     threaded.allocator = thread_allocator.allocator();
     defer threaded.deinit();
     const io = threaded.io();
-    var arena = std.heap.ArenaAllocator.init(thread_allocator.allocator());
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const message = starts.take(io, allocator, .none).?;
-    const start = std.json.parseFromSliceLeaky(IRefusingReceiverStart, allocator, message.text, .{}) catch @panic("The server could not read its start message.");
+    defer allocator.free(message.text);
+    var parsed_start = std.json.parseFromSlice(IRefusingReceiverStart, allocator, message.text, .{}) catch @panic("The server could not read its start message.");
+    defer parsed_start.deinit();
+    const start = parsed_start.value;
     var outcome: IRefusingReceiverOutcome = .{
         .failure = null,
     };
@@ -588,6 +631,7 @@ fn serveRefusing(listener: lan_share.socket.Handle, starts: *MessageQueue, outco
         outcome.failure = @errorName(err);
     };
     const text = std.json.Stringify.valueAlloc(allocator, outcome, .{}) catch @panic("out of memory reporting the outcome");
+    defer allocator.free(text);
     outcomes.post(io, 0, text) catch @panic("out of memory reporting the outcome");
 }
 
@@ -611,23 +655,26 @@ fn serveRefusingOrFail(allocator: std.mem.Allocator, start: IRefusingReceiverSta
             const response: IPairingCodeHashResponse = .{
                 .codeHash = start.codeHash,
             };
-            const body = try ziggy.json.stringify(allocator, response);
+            const body = try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false });
+            defer allocator.free(body);
             try request.respond(body, .{ .status = .ok });
             continue;
         }
         var readBuffer: [4096]u8 = undefined;
         const bodyReader = try request.readerExpectContinue(&readBuffer);
-        _ = try bodyReader.allocRemaining(allocator, .unlimited);
+        const requestBody = try bodyReader.allocRemaining(allocator, .unlimited);
+        defer allocator.free(requestBody);
         try request.respond("{\"error\":\"Invalid pairing code\"}", .{ .status = .forbidden });
     }
 }
 
 test "send returns false when the receiver refuses the payload with 403" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     const selfSigned = try lan_share.lan_share_receiver.generateSelfSignedCert(allocator, std.testing.io);
+    defer allocator.free(selfSigned.cert);
+    defer allocator.free(selfSigned.key);
+    defer allocator.free(selfSigned.fingerprint);
     const listener = try lan_share.socket.createTcp();
     defer lan_share.socket.close(listener);
     try lan_share.socket.bind(listener, try lan_share.socket.parseAddress("127.0.0.1", 0));
@@ -637,11 +684,13 @@ test "send returns false when the receiver refuses the payload with 403" {
     defer starts.deinit();
     var outcomes = MessageQueue.init();
     defer outcomes.deinit();
-    try starts.post(std.testing.io, 0, try std.json.Stringify.valueAlloc(allocator, IRefusingReceiverStart{
+    const startText = try std.json.Stringify.valueAlloc(allocator, IRefusingReceiverStart{
         .cert = selfSigned.cert,
         .key = selfSigned.key,
         .codeHash = &codeHash,
-    }, .{}));
+    }, .{});
+    defer allocator.free(startText);
+    try starts.post(std.testing.io, 0, startText);
     const thread = try std.Thread.spawn(.{}, serveRefusing, .{ listener, &starts, &outcomes });
 
     var sender = try LanShareSender.init(try lan_share.socket.freeUdpPort(), allocator, std.testing.io, .{ .string = "x" }, code);
@@ -651,27 +700,27 @@ test "send returns false when the receiver refuses the payload with 403" {
         .certFingerprint = selfSigned.fingerprint,
     });
     thread.join();
-    const outcome = try std.json.parseFromSliceLeaky(IRefusingReceiverOutcome, allocator, outcomes.tryTake(std.testing.io, allocator).?.text, .{});
+    const message = outcomes.tryTake(std.testing.io, allocator).?;
+    defer allocator.free(message.text);
+    var parsed_outcome = try std.json.parseFromSlice(IRefusingReceiverOutcome, allocator, message.text, .{});
+    defer parsed_outcome.deinit();
+    const outcome = parsed_outcome.value;
     try std.testing.expect(outcome.failure == null);
     try std.testing.expect(!success);
 }
 
 test "pairingCodeHashMatches fails for a response that is not JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectError(error.Thrown, lan_share.lan_share_sender.pairingCodeHashMatches(arena.allocator(), "not json", "hash"));
+    try std.testing.expectError(error.Thrown, lan_share.lan_share_sender.pairingCodeHashMatches(std.testing.allocator, "not json", "hash"));
     try std.testing.expect(std.mem.startsWith(u8, utils.errors.lastErrorMessage(), "JSON Parse error: "));
 }
 
 test "a sender finds the receiver while the receiver serves a connection" {
     const discoveryPort = try lan_share.socket.freeUdpPort();
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    const allocator = std.testing.allocator;
     const code = try pairing_code.pairingCode();
     var receiver = LanShareReceiver.init(discoveryPort, std.testing.io, 15000);
-    defer receiver.deinit();
-    try receiver.start(code);
+    defer receiver.deinit(std.testing.allocator);
+    try receiver.start(std.testing.allocator, code);
     var receiving: ReceiveThread = .{ .receiver = &receiver };
     try receiving.start();
     defer receiving.stop();
@@ -685,5 +734,7 @@ test "a sender finds the receiver while the receiver serves a connection" {
     // the connection. It listens for less than the five seconds the receiver would hold the connection.
     var sender = try LanShareSender.init(discoveryPort, allocator, std.testing.io, .null, code);
     const endpoint = (try sender.waitForReceiver(std.testing.io, 3000)) orelse return error.ReceiverNotFound;
+    defer allocator.free(endpoint.address);
+    defer allocator.free(endpoint.certFingerprint);
     try std.testing.expectEqual(receiver.httpsPort, endpoint.port);
 }

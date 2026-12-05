@@ -23,6 +23,7 @@ fn join(allocator: std.mem.Allocator, left: []const u8, right: []const u8) ![]co
 //
 fn resolve(allocator: std.mem.Allocator, io: std.Io, pathToResolve: []const u8) ![]const u8 {
     const cwd = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(cwd);
     return std.fs.path.resolve(allocator, &.{ cwd, pathToResolve });
 }
 
@@ -62,12 +63,15 @@ fn isExistingFile(io: std.Io, filePath: []const u8) bool {
 //
 pub fn isMediaDatabase(allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !bool {
     const dbDir = try join(allocator, dirPath, ".db");
+    defer allocator.free(dbDir);
     if (!pathExists(io, dbDir)) {
         return false;
     }
 
     const filesDatPath = try join(allocator, dbDir, "files.dat");
+    defer allocator.free(filesDatPath);
     const treeDatPath = try join(allocator, dbDir, "tree.dat");
+    defer allocator.free(treeDatPath);
     return pathExists(io, filesDatPath) or pathExists(io, treeDatPath);
 }
 
@@ -157,6 +161,7 @@ pub fn pickDirectory(
     validator: ?Validator,
 ) !?[]const u8 {
     const currentPath = try resolve(allocator, io, currentDir);
+    defer allocator.free(currentPath);
 
     // Check if current directory is valid
     var canUseCurrentDir = true;
@@ -168,6 +173,7 @@ pub fn pickDirectory(
     }
 
     var options: std.ArrayList(prompts.Option) = .empty;
+    defer options.deinit(allocator);
 
     // Option 1: Use current directory (only if empty/valid)
     if (canUseCurrentDir) {
@@ -205,6 +211,7 @@ pub fn pickDirectory(
     if (isCancel(choice)) {
         return null;
     }
+    defer allocator.free(choice.value);
 
     const choiceValue = choice.value;
     if (std.mem.eql(u8, choiceValue, "current")) {
@@ -212,6 +219,7 @@ pub fn pickDirectory(
     }
     else if (std.mem.eql(u8, choiceValue, "subdirectory")) {
         const validateContext = try allocator.create(SubdirectoryValidateContext);
+        defer allocator.destroy(validateContext);
         validateContext.* = .{ .io = io, .currentPath = currentPath };
         const subdirName = try text(allocator, io, .{
             .message = "Enter name for subdirectory:",
@@ -222,12 +230,20 @@ pub fn pickDirectory(
         if (isCancel(subdirName)) {
             return null;
         }
+        defer allocator.free(subdirName.value);
 
         const trimmedName = utils.js_string.trim(subdirName.value);
         const subdirPath = try join(allocator, currentPath, trimmedName);
+        defer allocator.free(subdirPath);
         const relativePath = try std.mem.concat(allocator, u8, &.{ "./", trimmedName });
+        errdefer allocator.free(relativePath);
         mkdirRecursive(io, subdirPath) catch |err| {
-            try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "Failed to create directory: {s}", .{utils.errors.errorMessage(err)})), .{});
+            const failure = try std.fmt.allocPrint(allocator, "Failed to create directory: {s}", .{utils.errors.errorMessage(err)});
+            defer allocator.free(failure);
+            const redFailure = try pc.red(allocator, failure);
+            defer allocator.free(redFailure);
+            try outro(io, redFailure, .{});
+            allocator.free(relativePath);
             return null;
         };
 
@@ -235,7 +251,10 @@ pub fn pickDirectory(
         if (validator) |validate| {
             const result = try validate(allocator, io, subdirPath);
             if (result) |problem| {
-                try outro(io, try pc.red(allocator, problem), .{});
+                const redProblem = try pc.red(allocator, problem);
+                defer allocator.free(redProblem);
+                try outro(io, redProblem, .{});
+                allocator.free(relativePath);
                 return null;
             }
         }
@@ -252,13 +271,20 @@ pub fn pickDirectory(
         if (isCancel(fullPath)) {
             return null;
         }
+        defer allocator.free(fullPath.value);
 
         const resolvedPath = try resolve(allocator, io, utils.js_string.trim(fullPath.value));
+        errdefer allocator.free(resolvedPath);
 
         // Create directory if it doesn't exist
         if (!pathExists(io, resolvedPath)) {
             mkdirRecursive(io, resolvedPath) catch |err| {
-                try outro(io, try pc.red(allocator, try std.fmt.allocPrint(allocator, "Failed to create directory: {s}", .{utils.errors.errorMessage(err)})), .{});
+                const failure = try std.fmt.allocPrint(allocator, "Failed to create directory: {s}", .{utils.errors.errorMessage(err)});
+                defer allocator.free(failure);
+                const redFailure = try pc.red(allocator, failure);
+                defer allocator.free(redFailure);
+                try outro(io, redFailure, .{});
+                allocator.free(resolvedPath);
                 return null;
             };
         }
@@ -267,7 +293,10 @@ pub fn pickDirectory(
         if (validator) |validate| {
             const result = try validate(allocator, io, resolvedPath);
             if (result) |problem| {
-                try outro(io, try pc.red(allocator, problem), .{});
+                const redProblem = try pc.red(allocator, problem);
+                defer allocator.free(redProblem);
+                try outro(io, redProblem, .{});
+                allocator.free(resolvedPath);
                 return null;
             }
         }
@@ -341,8 +370,10 @@ pub fn getDirectoryForCommand(
         else {
             // Current directory is not empty, skip asking and go straight to picker in interactive mode
             if (nonInteractive) {
-                log.err(try pc.red(allocator, "Current directory is not empty. Please specify an empty directory or use a different location."));
-                exit(io, log, 1);
+                const message = try pc.red(allocator, "Current directory is not empty. Please specify an empty directory or use a different location.");
+                defer allocator.free(message);
+                log.err(message);
+                exit(io, allocator, log, 1);
             }
         }
     }
@@ -355,12 +386,16 @@ pub fn getDirectoryForCommand(
     // If non-interactive and we get here, we can't proceed
     if (nonInteractive) {
         if (commandType == .init) {
-            log.err(try pc.red(allocator, "Current directory is not empty. Please specify an empty directory or use a different location."));
+            const message = try pc.red(allocator, "Current directory is not empty. Please specify an empty directory or use a different location.");
+            defer allocator.free(message);
+            log.err(message);
         }
         else {
-            log.err(try pc.red(allocator, "Current directory is not a media database. Please specify a valid media database directory."));
+            const message = try pc.red(allocator, "Current directory is not a media database. Please specify a valid media database directory.");
+            defer allocator.free(message);
+            log.err(message);
         }
-        exit(io, log, 1);
+        exit(io, allocator, log, 1);
     }
 
     // Interactive mode: show directory picker
@@ -377,8 +412,10 @@ pub fn getDirectoryForCommand(
     const selectedDir = try pickDirectory(allocator, io, message, currentDir, validator);
 
     if (selectedDir == null) {
-        try outro(io, try pc.red(allocator, "No directory selected"), .{});
-        exit(io, log, 1);
+        const noneSelected = try pc.red(allocator, "No directory selected");
+        defer allocator.free(noneSelected);
+        try outro(io, noneSelected, .{});
+        exit(io, allocator, log, 1);
     }
 
     return selectedDir.?;

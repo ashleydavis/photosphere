@@ -67,7 +67,8 @@ pub fn isDate(value: BsonValue) bool {
 pub fn toString(allocator: std.mem.Allocator, value: BsonValue) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     try writeString(&output.writer, value);
-    return output.written();
+    // The caller frees the result, so it must be an allocation of exactly the written length.
+    return try output.toOwnedSlice();
 }
 
 //
@@ -165,7 +166,19 @@ pub fn toPrimitive(allocator: std.mem.Allocator, value: BsonValue) !JsPrimitive 
 // Converts a value like `Number(value)`.
 //
 pub fn toNumber(allocator: std.mem.Allocator, value: BsonValue) !f64 {
-    return primitiveToNumber(try toPrimitive(allocator, value));
+    const primitive = try toPrimitive(allocator, value);
+    return switch (primitive) {
+        .number => |number| number,
+        .string => |text| blk: {
+            // A string in the value is borrowed; the one toPrimitive made from an object is this function's to free.
+            defer {
+                if (value != .string) {
+                    allocator.free(text);
+                }
+            }
+            break :blk stringToNumber(text);
+        },
+    };
 }
 
 //
@@ -356,13 +369,13 @@ pub fn applyToJson(allocator: std.mem.Allocator, value: BsonValue) !BsonValue {
             }
             var output: std.Io.Writer.Allocating = .init(allocator);
             try writeIsoString(&output.writer, time);
-            return .{ .string = output.written() };
+            return .{ .string = try output.toOwnedSlice() };
         },
         .binary => |binary| {
             if (binary.subType == 4 and binary.data.len == 16) {
                 var output: std.Io.Writer.Allocating = .init(allocator);
                 try writeUuid(&output.writer, binary.data);
-                return .{ .string = output.written() };
+                return .{ .string = try output.toOwnedSlice() };
             }
             const encoder = std.base64.standard.Encoder;
             const encoded = try allocator.alloc(u8, encoder.calcSize(binary.data.len));
@@ -404,9 +417,11 @@ pub fn jsonStringifyIndented(allocator: std.mem.Allocator, value: BsonValue) ![]
     var output: std.Io.Writer.Allocating = .init(allocator);
     const written = try writeJsonIndented(allocator, &output.writer, value, 0);
     if (!written) {
+        output.deinit();
         return "undefined";
     }
-    return output.written();
+    // The caller frees the result, so it must be an allocation of exactly the written length.
+    return try output.toOwnedSlice();
 }
 
 //
@@ -424,7 +439,11 @@ fn writeIndent(writer: *std.Io.Writer, level: usize) !void {
 // Writes a value as indented JSON in insertion key order. Returns false when the value is undefined (nothing written).
 //
 fn writeJsonIndented(allocator: std.mem.Allocator, writer: *std.Io.Writer, rawValue: BsonValue, level: usize) !bool {
-    const value = try applyToJson(allocator, rawValue);
+    var value = try applyToJson(allocator, rawValue);
+    // A Date, Binary, ObjectId or Long becomes a new string or document, which the caller must free.
+    defer if (rawValue == .date or rawValue == .binary or rawValue == .objectId or rawValue == .int64) {
+        value.deinit(allocator);
+    };
     switch (value) {
         .undefined => {
             return false;
@@ -489,6 +508,52 @@ fn writeJsonIndented(allocator: std.mem.Allocator, writer: *std.Io.Writer, rawVa
         else => unreachable,
     }
     return true;
+}
+
+//
+// Copies a document and every document, array, string and binary value nested in it into memory the caller owns, so the
+// copy can be freed in full with BsonDocument.deinit. The keys are borrowed, as they are in the document it copies.
+//
+pub fn cloneDocument(allocator: std.mem.Allocator, document: BsonDocument) std.mem.Allocator.Error!BsonDocument {
+    var copiedDocument: BsonDocument = .empty;
+    errdefer copiedDocument.deinit(allocator);
+    for (document.fields.items) |field| {
+        const copiedValue = try cloneValue(allocator, field.value);
+        copiedDocument.put(allocator, field.key, copiedValue) catch |err| {
+            var freedValue = copiedValue;
+            freedValue.deinit(allocator);
+            return err;
+        };
+    }
+    return copiedDocument;
+}
+
+//
+// Copies a value with cloneDocument's ownership: documents, arrays, strings and binary data are copied, and every other
+// value is copied as it is.
+//
+pub fn cloneValue(allocator: std.mem.Allocator, value: BsonValue) std.mem.Allocator.Error!BsonValue {
+    return switch (value) {
+        .document => |document| .{ .document = try cloneDocument(allocator, document) },
+        .array => |elements| blk: {
+            const copiedElements = try allocator.alloc(BsonValue, elements.len);
+            var copiedCount: usize = 0;
+            errdefer {
+                for (copiedElements[0..copiedCount]) |*element| {
+                    element.deinit(allocator);
+                }
+                allocator.free(copiedElements);
+            }
+            for (elements, 0..) |element, elementIndex| {
+                copiedElements[elementIndex] = try cloneValue(allocator, element);
+                copiedCount += 1;
+            }
+            break :blk .{ .array = copiedElements };
+        },
+        .string => |text| .{ .string = try allocator.dupe(u8, text) },
+        .binary => |binary| .{ .binary = .{ .subType = binary.subType, .data = try allocator.dupe(u8, binary.data) } },
+        else => value,
+    };
 }
 
 //
