@@ -155,7 +155,8 @@ jobs:
         shell: bash
         run: |
           build_dir="$PWD/out/app"
-          bun run --filter=ziggy build:linux -- --prefix "$build_dir"
+          # Debug, so std.start installs its DebugAllocator: every local test suite runs a Debug build and fails on a leak.
+          bun run --filter=ziggy build:linux -- --prefix "$build_dir" --optimize Debug
 
       - name: Save the app build's Zig build cache
         if: always()

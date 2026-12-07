@@ -161,9 +161,10 @@ jobs:
       # it from.
       - name: Build
         shell: bash
-        # The release build, minified and stripped, so the smoke tests run what ships and the package job packages this build
-        # rather than compiling the app again.
-        run: bun run --filter=ziggy build:linux -- --prefix "$PWD/out/app" --minify --strip
+        # The Debug build, minified but not stripped, so std.start installs its DebugAllocator and a leak report names the line
+        # that allocated the memory. The smoke suite fails a scenario whose log holds one. Release builds, in the release
+        # workflows, pass --optimize ReleaseSafe.
+        run: bun run --filter=ziggy build:linux -- --prefix "$PWD/out/app" --minify --optimize Debug
 
       - name: Save the app build's Zig build cache
         if: always()

@@ -137,6 +137,29 @@ start_scenario() {
 }
 
 #
+# Prints the leak reports a scenario's logs hold, and returns 0 when there are none. The suite builds the app in Debug, so
+# std.start installs its DebugAllocator, which prints every allocation still live when a process exits: the app's report goes
+# to its own log, and the CLI's to the scenario's output. A scenario that leaks fails whatever else it found.
+# Usage: print_scenario_leaks <test dir>
+#
+print_scenario_leaks() {
+    local test_dir="$1"
+    local leak_count=0
+    local log
+    for log in "$test_dir/scenario-run.log" "$test_dir/app.log" "$test_dir"/logcat-*.log "$test_dir"/background-*.log; do
+        [ -f "$log" ] || continue
+        local leaks
+        leaks="$(grep -E 'error\(DebugAllocator\): memory address .* leaked:' "$log" || true)"
+        if [ -n "$leaks" ]; then
+            echo "LEAK REPORT in $(basename "$log"):"
+            echo "$leaks"
+            leak_count=$((leak_count + 1))
+        fi
+    done
+    [ "$leak_count" -eq 0 ]
+}
+
+#
 # Prints a finished scenario's output together, then its verdict, and counts it.
 # Usage: report_scenario <status> <scenario test.sh path> <test dir>
 #
@@ -146,6 +169,12 @@ report_scenario() {
     scenario_name="$(basename "$(dirname "$2")")"
     echo "--- $scenario_name"
     cat "$test_dir/scenario-run.log"
+    if ! print_scenario_leaks "$test_dir"; then
+        echo "FAILED: $scenario_name leaked memory. Its files are in $test_dir"
+        failed=$((failed + 1))
+        failed_names="$failed_names $scenario_name"
+        return
+    fi
     if [ "$status" -eq 0 ]; then
         echo "PASSED: $scenario_name"
         passed=$((passed + 1))

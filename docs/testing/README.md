@@ -18,6 +18,18 @@ Runs are gated on changed paths: a script is only run when the paths it watches 
 
 That is also what the checked-in git hooks run. They gate commits and pushes locally, and they have to be installed once per clone. See [Git hooks](../git-hooks.md).
 
+## Memory leaks fail the tests
+
+Every suite builds what it tests in Debug. In Debug, Zig's `std.start` installs its `DebugAllocator`, which prints every allocation still live when a process exits:
+
+```
+error(DebugAllocator): memory address 0x... leaked:
+```
+
+That report does not change the exit code. The CLI smoke suite fails a test whose log holds one, and the desktop and mobile smoke suite fails a scenario whose logs hold one, so a leak fails the run and the test workflow job. The release workflows keep building `ReleaseSafe`.
+
+A manual walkthrough treats a leak report the same way: it fails the step and the test.
+
 Run all unit tests:
 
 ```bash

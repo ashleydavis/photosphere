@@ -115,7 +115,9 @@ photosphere_platform_prepare() {
     local build="${PHOTOSPHERE_SMOKE_BUILD:-}"
     if [ -z "$build" ]; then
         build="$run_dir/build"
-        bash "$IOS_SCRIPTS_DIR/build-ios.sh" --sdk simulator --configuration Release --native-dir "$build/native" --build-dir "$build/xcode" || return 1
+        # Debug, so std.start installs its DebugAllocator: a build in any other mode has no leak checking, and the suite fails
+        # a scenario whose app log holds a leak report.
+        bash "$IOS_SCRIPTS_DIR/build-ios.sh" --sdk simulator --configuration Release --optimize Debug --native-dir "$build/native" --build-dir "$build/xcode" || return 1
     fi
     local built_app="$build/xcode/Build/Products/Release-iphonesimulator/Photosphere.app"
     if [ ! -d "$built_app" ]; then

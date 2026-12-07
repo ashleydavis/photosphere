@@ -208,7 +208,8 @@ jobs:
       # it from. Only the app is saved, not the rest of Xcode's derived data.
       - name: Build the app for the iOS simulator
         shell: bash
-        run: bun run --filter=ziggy build:ios -- --sdk simulator --configuration Release --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
+        # Debug, so std.start installs its DebugAllocator and the smoke suite fails a scenario whose log holds a leak report.
+        run: bun run --filter=ziggy build:ios -- --sdk simulator --configuration Release --optimize Debug --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
 
       - name: Save the app build's Zig build cache
         if: always()

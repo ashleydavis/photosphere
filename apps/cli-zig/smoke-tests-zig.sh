@@ -360,6 +360,16 @@ allocate_isolated_test_dir() {
     photosphere_test_temp_dir "$1"
 }
 
+#
+# Prints the leak reports the given test log holds, and returns 0 when it holds none. The CLI is built in Debug, so
+# std.start installs its DebugAllocator, which prints every allocation still live when a psi process exits. A test that
+# leaks fails whatever else it found.
+# Usage: test_log_leaks <log file>
+#
+test_log_leaks() {
+    grep -E 'error\(DebugAllocator\): memory address .* leaked:' "$1"
+}
+
 # Run a single test script sequentially; redirect all script output to its log file.
 run_one() {
     local test_sh="$1"
@@ -374,6 +384,16 @@ run_one() {
     local test_start=$SECONDS
     local test_status=0
     run_test_with_timeout "$PHOTOSPHERE_PER_TEST_TIMEOUT" bash "$test_sh" >"$log_file" 2>&1 || test_status=$?
+    local test_leaks
+    test_leaks="$(test_log_leaks "$log_file" || true)"
+    if [ -n "$test_leaks" ]; then
+        local test_duration
+        test_duration=$(format_duration $((SECONDS - test_start)))
+        printf "${RED}FAIL${NC}  %2s  %-30s  %s  (leaked memory; log: %s)\n" "$num" "$name" "$test_duration" "$log_file"
+        echo "$test_leaks"
+        FAILED_TEST_LOGS+=("$log_file")
+        return 1
+    fi
     if test_timed_out "$test_status"; then
         report_test_timeout "$name" "$PHOTOSPHERE_PER_TEST_TIMEOUT" "$log_file"
         FAILED_TEST_LOGS+=("$log_file")
@@ -480,6 +500,16 @@ report_cli_pool_result() {
     name="$(test_name "$test_sh")"
     log_file="$test_dir/test-run.log"
     test_duration=$(format_duration "$(cat "$test_dir/test-duration.txt" 2>/dev/null || echo 0)")
+
+    local test_leaks
+    test_leaks="$(test_log_leaks "$log_file" || true)"
+    if [ -n "$test_leaks" ]; then
+        printf "${RED}FAIL${NC}  %2s  %-30s  %s  (leaked memory; log: %s)\n" "$num" "$name" "$test_duration" "$log_file"
+        echo "$test_leaks"
+        FAILED_TEST_LOGS+=("$log_file")
+        fail=$((fail + 1))
+        return 0
+    fi
 
     if [ "$status" -eq "$TEST_SKIPPED_EXIT_CODE" ]; then
         printf "${BLUE}SKIP${NC}  %2s  %-30s  %s  (log: %s)\n" "$num" "$name" "$test_duration" "$log_file"

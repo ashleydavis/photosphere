@@ -299,7 +299,9 @@ photosphere_platform_prepare() {
             return 1
         fi
         echo "Building for: $(printf '%s ' $architectures)"
-        bash "$ANDROID_SCRIPTS_DIR/build-android.sh" --optimize ReleaseSafe --arch "$(printf '%s ' $architectures)" --output-dir "$build" || return 1
+        # Debug, so std.start installs its DebugAllocator: a build in any other mode has no leak checking, and the suite fails
+        # a scenario whose logcat holds a leak report.
+        bash "$ANDROID_SCRIPTS_DIR/build-android.sh" --optimize Debug --arch "$(printf '%s ' $architectures)" --output-dir "$build" || return 1
     fi
     if [ ! -f "$build/photosphere.apk" ]; then
         echo "The Android build $build has no photosphere.apk." >&2

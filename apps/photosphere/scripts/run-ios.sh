@@ -37,7 +37,8 @@ if [ -n "$UDID" ]; then
     if [ -n "$fixture_dir" ]; then
         apple_fail "a test database can be put on a simulator only, and the device $UDID is connected."
     fi
-    bash "$SCRIPT_DIR/build-ios.sh" --sdk device --arch arm64
+    # Debug, so std.start installs its DebugAllocator and a leak is reported rather than passing silently.
+    bash "$SCRIPT_DIR/build-ios.sh" --sdk device --arch arm64 --optimize Debug
     APP="$APPLE_APP_DIR/native/ios/zig-out/xcode/Build/Products/Debug-iphoneos/Photosphere.app"
     node "$SCRIPT_DIR/ios-device.ts" install "$UDID" au.com.codecapers.photosphere.ziggy "$APP"
     # The helper launches the app under the device's debugserver, paused, and lldb detaches from it, which lets it run on
@@ -59,7 +60,8 @@ if [ -n "$UDID" ]; then
     echo "Launched au.com.codecapers.photosphere.ziggy on $UDID"
     exit 0
 fi
-bash "$SCRIPT_DIR/build-ios.sh" --sdk simulator
+# Debug, so std.start installs its DebugAllocator and a leak is reported rather than passing silently.
+bash "$SCRIPT_DIR/build-ios.sh" --sdk simulator --optimize Debug
 UDID="$(apple_pick_simulator)"
 APP="$APPLE_APP_DIR/native/ios/zig-out/xcode/Build/Products/Debug-iphonesimulator/Photosphere.app"
 xcrun simctl install "$UDID" "$APP"

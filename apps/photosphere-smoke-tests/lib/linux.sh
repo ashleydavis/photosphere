@@ -15,7 +15,9 @@ photosphere_platform_prepare() {
     local build="${PHOTOSPHERE_SMOKE_BUILD:-}"
     if [ -z "$build" ]; then
         build="$run_dir/build"
-        (cd "$PHOTOSPHERE_SMOKE_REPO_ROOT" && bun run --filter=ziggy build:linux -- --prefix "$build") || return 1
+        # Debug, so std.start installs its DebugAllocator: a build in any other mode has no leak checking, and the suite fails
+        # a scenario whose app log holds a leak report.
+        (cd "$PHOTOSPHERE_SMOKE_REPO_ROOT" && bun run --filter=ziggy build:linux -- --prefix "$build" --optimize Debug) || return 1
     fi
     if [ ! -f "$build/bin/photosphere" ]; then
         echo "The Linux build $build has no bin/photosphere." >&2

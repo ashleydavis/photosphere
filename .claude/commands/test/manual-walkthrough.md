@@ -8,6 +8,8 @@ Take the human through `docs/testing/e2e/CHECKLIST.md`, one test at a time and o
 
 This is manual testing: the human does every step themselves, the prep and the UI steps on a device included. A request to run, rerun or retest a manual test, in any words and with or without this command, means walking the human through it this way. Never drive the app or run a step yourself unless the human answers that step with "y", "yy" or "yyy". The one exception: when the human asked you to fix a problem a manual test exposed, run that test yourself on the fixed code, without asking.
 
+Every platform runs a Debug build. The CLI and desktop prep commands build it, and the mobile steps run the app built by `bun run android` and `bun run ios`, which are Debug too. Never hand over a step on a release build.
+
 ## Before you start
 
 - Read `docs/testing/e2e/CHECKLIST.md` from the repo root. Read `docs/testing/e2e/CHECKLIST-NOTES.md` only when you start a test (step 3) and when you append a note (step 5).
@@ -68,6 +70,7 @@ When the human asks you to run desktop steps yourself, drive the app through a r
 - **Do not skip steps.** Run every step in the order the test writes it. Do not reorder, defer or merge steps, or decide one is not worth running. Only the human can ask for that. The one exception, which the human asked for, is the prep step in step 4.
 - **Do not skip prep.** Every command in a test's Prep goes into the prep step, read from every code block in the Prep section, and every one is run. A skipped prep command makes a test fail for no reason.
 - **An unexpected error fails the test.** A new `[ERROR]` line in the app's errors log, or an error shown on screen, that the test's expectations do not name makes the step 🔴 and the test fails. As soon as it is seen, in the same message, write a note under the test in `CHECKLIST-NOTES.md` naming the step and copying the error word for word, and mark the test `- [-]` in `CHECKLIST.md`. Do not wait for "f" or for the end of the test. `[WARN]` lines are listed in the result but do not fail a step on their own.
+- **A memory leak fails the test.** The CLI and the app are built in Debug, so Zig's `std.start` installs its `DebugAllocator`, which prints `error(DebugAllocator): memory address 0x... leaked:` to standard error when a process exits with allocations still live. A line beginning `error(DebugAllocator):` in a step's output, or in a log the step checks, makes the step 🔴 whatever else it found, and the test fails. Write a note under the test naming the step and copying the leaked lines, and mark the test `- [-]`. The command still exits 0, so the output has to be read; the menu's `y` steps and a "d" step's errors log both cover it.
 - When a step fails, check that every prep command ran before calling it a failure.
 - **Only "y", "yy" and "yyy" run a command.** Every other request to go to, start, restart or run a test ("run that", "run this test") means walk the human through it: give its prep step and wait. Never run a step yourself unless the human answers that step with "y", "yy" or "yyy".
 - **Every Android reset in the run uses the confirmation taken before the run.** `bun run android:reset -- --yes --yes` is the only command you add flags to; never run it without the two yes answers taken before any test started. See Before you start.
