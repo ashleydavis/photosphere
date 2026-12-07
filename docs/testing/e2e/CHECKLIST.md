@@ -208,15 +208,15 @@ Run each of these on the mobile app (Android and iOS) and on the desktop app (Li
 ### Database
 - [x] [edit-database-origin](desktop/database/edit-database-origin.md)
 - [x] [load-50-asset-fixture](desktop/database/load-50-asset-fixture.md)
-- [ ] [open-existing-database](desktop/database/open-existing-database.md)
-- [ ] [remove-recent-database](desktop/database/remove-recent-database.md)
-- [ ] [view-database-details](desktop/database/view-database-details.md)
-- [ ] [view-database-secret](desktop/database/view-database-secret.md)
+- [x] [open-existing-database](desktop/database/open-existing-database.md)
+- [x] [remove-recent-database](desktop/database/remove-recent-database.md)
+- [x] [view-database-details](desktop/database/view-database-details.md)
+- [x] [view-database-secret](desktop/database/view-database-secret.md)
 
 ### Secrets
-- [ ] [add-duplicate-name](desktop/secrets/add-duplicate-name.md)
-- [ ] [add-api-key](desktop/secrets/add-api-key.md)
-- [ ] [add-encryption-key](desktop/secrets/add-encryption-key.md)
+- [x] [add-duplicate-name](desktop/secrets/add-duplicate-name.md)
+- [x] [add-api-key](desktop/secrets/add-api-key.md)
+- [x] [add-encryption-key](desktop/secrets/add-encryption-key.md)
 - [ ] [add-s3-credentials](desktop/secrets/add-s3-credentials.md)
 - [ ] [rename-secret](desktop/secrets/rename-secret.md)
 - [ ] [view-secret](desktop/secrets/view-secret.md)
@@ -236,7 +236,7 @@ Run each of these on the mobile app (Android and iOS) and on the desktop app (Li
 Run each of these on Android and on iOS. Tick a test only when it has passed on both, and say which platform failed when one does.
 
 ### Automatic import
-- [ ] [auto-import-new-remote](mobile/auto-import/auto-import-new-remote.md)
+- [-] [auto-import-new-remote](mobile/auto-import/auto-import-new-remote.md)
 - [ ] [auto-import-existing-remote](mobile/auto-import/auto-import-existing-remote.md)
 - [ ] [auto-import-no-permission](mobile/auto-import/auto-import-no-permission.md)
 - [ ] [auto-import-delete-after-backup](mobile/auto-import/auto-import-delete-after-backup.md)

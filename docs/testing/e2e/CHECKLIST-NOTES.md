@@ -192,6 +192,7 @@ All desktop results below come from a test-hooks build of the app driven through
 - Rerun, failed at Test step 2: the app does refuse the duplicate (the vault still holds one `dup-secret` with the original values), but it shows no error, so the user is never told why Save did nothing.
 - Linux, rerun: failed at Test step 2 again. After Save on the second `dup-secret`, the Add Secret dialog stays open with no error in it and no toast. The error reaches only the errors log, word for word: `[ERROR] [Frontend] Save error:` / `Error: A secret named 'dup-secret' already exists.` / `addSecret@ziggy-app://app/assets/index-Dx0kBPy-.js:55360:22`. `handleSave` in `secrets-page.tsx` is still caught by `log.exception('Save error:', ...)` and nothing else. Step 1 passed. Step 3 was not run.
 - Linux, rerun: passed with a note. Step 1 added `dup-secret`. Step 2: the duplicate was refused, but the error again reached only the log (`[ERROR] [Frontend] Save error:` / `Error: A secret named 'dup-secret' already exists.`), not the screen; that is the known issue of errors shown only in the log, so it does not fail the test. Step 3: the vault holds one `dup-secret` with the values from step 1.
+- Linux rerun: passed with the same known issue. Step 1 added `dup-secret` as an api-key with the value `first-value-111`. Step 2: the duplicate was refused and the vault still held only the first value, but the Add Secret dialog stayed open with no error in it and no toast; the only record was the errors log, word for word: `[ERROR] [Frontend] Save error:` / `Error: A secret named 'dup-secret' already exists.` / `addSecret@ziggy-app://app/assets/index-BgEHmxom.js:62721:22`. Step 3: the page showed `1 secret` and one `dup-secret` row, and the vault held one `dup-secret` with `first-value-111`.
 
 #### add-api-key
 
@@ -259,6 +260,23 @@ Known issues. Each is noted under the tests it shows up in, and none of them fai
 - The missing database id is a known issue and not a fail. The test is left untested: steps 9 to 16 still need running, and step 9 needs the id read some other way.
 - Android rerun: fails at step 12. Steps 1 to 11 passed. The database id was read from a copy of `files/dbs/photosphere-default` with `psi database-id`, and the remote was created with it. The origin was typed into **Origin** (`s3:photosphere-smoke-test/auto-sync-test`), saved, and shown in **View details** with S3 credentials `My Photos`. With syncing on, the first pass failed: `[ERROR] [Worker 3] Sync failed for "/data/user/0/au.com.codecapers.photosphere.ziggy/files/dbs/photosphere-default"` / `Error: Failed to check if file exists: Could not load credentials from any providers: Could not load credentials from any providers` / `Caused by:` / `CredentialsProviderError: Could not load credentials from any providers`. `psi summary` on the remote still reports 0 files imported. Steps 13 to 16 were not run.
 - Android: passed, after step 8 was changed to receive the bucket with `psi dbs send` (so the bucket has its own database-list entry with its credentials) and step 10 to pick it from **Choose…**. The step 12 failure above came from step 8 Route A, which gave the bucket no entry, so the origin had no credentials; Route A has been removed. Every step went as expected: 23 library photos imported, the camera photo in the gallery 7 seconds after returning, the first sync pass merged 24 records into the bucket, a photo taken with import off was not imported, `psi verify` on the bucket passed with 24 files imported matching the gallery, and after import was switched back on a new photo was in the gallery in 6 seconds and the bucket held 26, the same as the gallery. Step 6 showed the known Import page issue. No errors log lines. Run on Android only.
+- Android: fails at step 3. While automatic import ran, the errors log had these unexpected lines:
+```
+[2026-12-07T22:09:12.754Z] [ERROR] [Worker 2] Invalid video /data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1790.mp4 - analysis failed
+Error: Failed to get video info for /data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1790.mp4: Error: Failed to get video info: Error: Command failed: ffprobe -v quiet -print_format json -show_format -show_streams /data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1790.mp4
+{
+    "error": {
+        "code": -1094995529,
+        "string": "Invalid data found when processing input"
+    }
+}
+
+Thrown
+[2026-12-07T22:09:12.760Z] [ERROR] [Worker 4] Failed to hash file "/data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1790.mp4": Failed to validate and hash file "/data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1790.mp4"
+[2026-12-07T22:13:59.622Z] [ERROR] [Worker 7] Failed to get exif data from /data/user/0/au.com.codecapers.photosphere.ziggy/cache/.media-tmp/1000008130.jpeg
+Error: InvalidJpegSectionOffset
+```
+
 
 #### auto-import-existing-remote
 
