@@ -15,6 +15,7 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 - Only an entry that links a test file is a test. An entry that links no file has no steps: skip it and leave it unticked.
 - Build the desktop app once, before any subagent starts: `bun run --filter=ziggy bundle:ui`, then `zig build photosphere-linux -p tmp/desktop-hooks/test`.
 - Run `bun run emu:and:pool:status -- --quiet` to decide whether the Android tests can run, at the moment you start them.
+- If a real Android device is attached, ask the human twice, as two separate questions, whether the run may wipe Photosphere's data on it. Run `bun run android:reset -- --yes --yes` only after both answers are yes. If either answer is no, do not reset the real device and run the Android tests on an emulator from the pool instead. A real device is attached when `adb devices` lists one whose serial does not start with `emulator-`. A real device is one device, so give every Android test to the same subagent, which runs them one after another.
 - Split the tests into as many groups as there are subagents, keeping each `###` group whole, and give each subagent one group list. Each subagent runs its tests one after another; the groups run in parallel.
 
 ## Running a test
@@ -25,7 +26,7 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 - Every test keeps its data in its own `/tmp/psi-…` folder, named in its Prep, so tests in different subagents never share state. Do not use any other folder.
 - Desktop steps: start a remote control server with `bun run ziggy-remote-control-server --app-port 0 --script-port 0` (it prints the two ports it listens on), then start the build hidden under `xvfb-run` with `--remote-control 127.0.0.1:<app port>`, the test's export block and the variables `photosphere_platform_start` in `apps/photosphere-smoke-tests/lib/linux.sh` sets, and drive it through the server's script port the way `apps/photosphere-smoke-tests/lib/common.sh` does (`click`, `type`, `navigate`, `pick-answer`, `get-value`, `long-press`, `long-press-click`, `screenshot`, `quit`). Elements are found only by `data-id`, in `packages/user-interface/src`. Use bash for the control connection, since zsh has no `/dev/tcp`. Take a screenshot and look at it for every step whose expectation is about what the window shows.
 - CLI steps: run them from the repo root with the test's export block, through `mise exec --`. `psi` is the Zig CLI the test's Prep builds into `zig-out/bin`.
-- Android steps run only when the pool check says the pool is up, driven the way `apps/photosphere-smoke-tests` drives Android. iOS steps run only on macOS.
+- Android steps run the way `apps/photosphere-smoke-tests` drives Android: on a plugged-in real device when one is attached, and otherwise only when the pool check says the pool is up. iOS steps run only on macOS.
 - Before and after every step under Test and Check, read the errors log of every app the test has started with `bun run app:log`: `--errors --path` and the file's line count before the step, `--from-line <count + 1>` after it, as in `manual-walkthrough.md`. When the path has changed (the app restarted), read the whole new file.
 - Record the pid of every app you start, quit it with the control connection's `quit` as soon as its test is done, and check it has exited. Never kill by name or command line.
 
@@ -37,7 +38,7 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 - When an expectation contradicts the fixture (the files it names are not the ones the fixture holds) or names a button, field or page the app does not have under any name, the test is wrong: fix the test file, keeping what it checks, record the fix in the notes, and run the test again from Prep.
 - Before calling a test failed, check that every prep command ran. If one did not, run the test again from Prep.
 - When the app does something different from what the test expects, the test fails. Never change a test's expectation to match what the app did.
-- Leave a test unmarked, and say why at the end, only when it cannot run on this machine: another platform's installer, Android with the pool down, iOS off macOS, or a test that adds or removes secrets in the real OS keychain. These reasons cover a whole test that cannot start on this machine, never a single step: no other reason leaves a test unmarked.
+- Leave a test unmarked, and say why at the end, only when it cannot run on this machine: another platform's installer, Android with no real device attached and the pool down, iOS off macOS, or a test that adds or removes secrets in the real OS keychain. These reasons cover a whole test that cannot start on this machine, never a single step: no other reason leaves a test unmarked.
 
 ## Checklist and notes
 
