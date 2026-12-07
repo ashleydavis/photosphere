@@ -95,6 +95,12 @@ Upcoming version: 0.0.9
 - Not run. Both keychain tests add and remove secrets with fixed names in the real OS keychain of the machine running them, so they were not run automatically.
 - Linux: both keychain tests passed against the real OS keychain, and every test secret was removed at the end. Both test files were laid out as Prep, Test and Check first, with every command, expectation and step order kept.
 
+### S3
+
+#### s3-database
+
+- Linux: failed at Test step 2. The functional output was right (`Files added: 1`, `Files failed: 0`), but `psi add` printed DebugAllocator memory-leak errors to stderr, several blocks such as `error(DebugAllocator): memory address 0x7062183c0530 leaked:` with the stack `s3-client.zig:2094:34 in dupeHeader` / `s3-client.zig:1866:43 in headObject` / `cloud-storage.zig:686:46 in info`. Step 3 printed more of them after `psi verify`. The errors logs were empty; the leaks reach stderr only, and the test's expectations do not name them.
+
 ### Origin
 
 #### consolidate-unrelated-remote

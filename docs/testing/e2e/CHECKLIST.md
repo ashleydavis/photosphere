@@ -141,16 +141,16 @@ Run the story player and check every story cycles through without failures, then
 
 ### LAN Share
 - [x] [share-database](cli/lan-share/share-database.md)
-- [ ] [share-secret](cli/lan-share/share-secret.md)
+- [x] [share-secret](cli/lan-share/share-secret.md)
 
 ### Encryption
-- [ ] [encrypt-in-place](cli/encryption/encrypt-in-place.md)
-- [ ] [decrypt-in-place](cli/encryption/decrypt-in-place.md)
-- [ ] [replicate-encrypted](cli/encryption/replicate-encrypted.md)
-- [ ] [sync-encrypted](cli/encryption/sync-encrypted.md)
+- [x] [encrypt-in-place](cli/encryption/encrypt-in-place.md)
+- [x] [decrypt-in-place](cli/encryption/decrypt-in-place.md)
+- [x] [replicate-encrypted](cli/encryption/replicate-encrypted.md)
+- [x] [sync-encrypted](cli/encryption/sync-encrypted.md)
 
 ### S3
-- [ ] [s3-database](cli/s3/s3-database.md)
+- [-] [s3-database](cli/s3/s3-database.md)
 - [ ] [s3-replicate-and-sync](cli/s3/s3-replicate-and-sync.md)
 
 ### Origin
@@ -195,10 +195,10 @@ Run each of these on the mobile app (Android and iOS) and on the desktop app (Li
 - [x] [import-zip](desktop/import/import-zip.md)
 
 ### Move
-- [ ] [move-file-between-databases](desktop/move/move-file-between-databases.md)
+- [x] [move-file-between-databases](desktop/move/move-file-between-databases.md)
 
 ### Download
-- [ ] [download-multiple-assets](desktop/download/download-multiple-assets.md)
+- [x] [download-multiple-assets](desktop/download/download-multiple-assets.md)
 - [ ] [download-single-asset](desktop/download/download-single-asset.md)
 
 ### Replication
