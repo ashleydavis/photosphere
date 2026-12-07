@@ -199,15 +199,15 @@ Run each of these on the mobile app (Android and iOS) and on the desktop app (Li
 
 ### Download
 - [x] [download-multiple-assets](desktop/download/download-multiple-assets.md)
-- [ ] [download-single-asset](desktop/download/download-single-asset.md)
+- [x] [download-single-asset](desktop/download/download-single-asset.md)
 
 ### Replication
-- [ ] [replicate-full-copy](desktop/replication/replicate-full-copy.md)
-- [ ] [replicate-partial-copy](desktop/replication/replicate-partial-copy.md)
+- [x] [replicate-full-copy](desktop/replication/replicate-full-copy.md)
+- [x] [replicate-partial-copy](desktop/replication/replicate-partial-copy.md)
 
 ### Database
-- [ ] [edit-database-origin](desktop/database/edit-database-origin.md)
-- [ ] [load-50-asset-fixture](desktop/database/load-50-asset-fixture.md)
+- [x] [edit-database-origin](desktop/database/edit-database-origin.md)
+- [x] [load-50-asset-fixture](desktop/database/load-50-asset-fixture.md)
 - [ ] [open-existing-database](desktop/database/open-existing-database.md)
 - [ ] [remove-recent-database](desktop/database/remove-recent-database.md)
 - [ ] [view-database-details](desktop/database/view-database-details.md)

@@ -161,12 +161,21 @@ All desktop results below come from a test-hooks build of the app driven through
 
 ### Replication
 
+#### replicate-full-copy
+
+- The progress indicator was not seen: replication of the single asset finished before a screenshot could be taken. The dialog showed its success message, the replica listed the same asset and `psi verify` passed, and `psi origin` showed the source path.
+
 #### replicate-partial-copy
 
 - Failed at step 6: `psi list` on the replica says "No files found in the database", where `test.jpg` was expected. `psi verify` on the same replica passes with `Files imported: 1`. The CLI test of the same name fails the same way.
 - Linux: passed with a known issue. `psi list` on a partial replica printed "No files found in the database." where `test.jpg` was expected, because `psi list` reads only the local disk, where a partial replica holds no records. That is a `psi list` problem, not a failure of this test. Steps 1 to 5, 7 and 8 passed: `psi verify` on the replica passed with `Files imported: 1` and `psi origin` printed the source path. No new lines in the errors logs.
+- Linux rerun: passed with the same `psi list` message. The replication dialog showed its success message; the progress indicator was not seen because the replication of the single asset finished before a screenshot could be taken. `psi verify` on the replica passed with `Files imported: 1` and `psi origin` printed the source path. No new lines in the errors logs.
 
 ### Database
+
+#### load-50-asset-fixture
+
+- The bottom five thumbnails were below the fold and could not be scrolled to: the control connection has no scroll command, and PageDown did not move the gallery. The app logged `Load assets task completed: 50 assets loaded`, the visible thumbnails rendered with no broken placeholders, and an asset's detail view opened with its larger preview and metadata. No new lines in the errors log.
 
 #### view-database-details
 
