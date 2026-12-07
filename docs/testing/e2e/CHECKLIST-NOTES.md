@@ -58,6 +58,8 @@ Upcoming version: 0.0.9
 - Linux: failed again at Test step 1. `psi move test/test.jpg --db ... --dest ...` printed `error: unknown command 'move'` and `(Did you mean remove?)`, and exited 1. `psi help` lists no `move` command.
 - The `psi move` command is not yet implemented.
 - Passed with notes: the test cannot run until `psi move` is implemented.
+- Linux: failed at Test step 1. `psi move test/test.jpg --db /tmp/psi-cli-move-move-file-between-databases/source --dest /tmp/psi-cli-move-move-file-between-databases/dest` printed `error: unknown command 'move'` and `(Did you mean remove?)` and exited 1. Steps 2 and 3 were not run.
+- Known issue. Command doesn't exist.
 
 ### Replication
 
@@ -72,6 +74,9 @@ Upcoming version: 0.0.9
 - `psi list` needs work for partial databases: it should show the real file list even when no files were replicated, but it reads only the local disk, where a partial replica holds no records.
 - A partial replica copying 0 files and 0 records is intended: the files are fetched lazily. The "files copied" expectation in step 1 does not hold for a partial replica.
 - Linux: passed with the `psi list` problem above. Steps 3 and 4 passed: `psi verify` on the replica passed with `Files imported: 1` and 0 failures, and `psi origin` showed the source path. No errors in the errors logs.
+- Linux: failed at Test step 1. The partial replicate reported `Total files copied: 0` and `Total records copied: 0`, so the results do not show files copied. Step 2 then printed `No files found in the database.` where `test.jpg` was expected. Steps 3 and 4 were not run. No errors in the errors logs.
+- Linux: rerun failed at Test step 1 in the same way. The partial replicate reported `Total files copied: 0` and `Total records copied: 0` with `✅ Replication completed successfully`. No errors in the errors logs.
+- Linux: rerun of steps 2 to 4. `psi list` on the partial replica printed `No files found in the database.`, the known `psi list` issue above. `psi verify` on the replica passed with `Files imported: 1` and 0 failures, and `psi origin` printed `/tmp/psi-cli-replication-replicate-partial-copy/source`. No errors in the errors logs.
 
 #### replicate-unrelated-fails
 
