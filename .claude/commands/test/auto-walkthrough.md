@@ -41,7 +41,7 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 
 ## Checklist and notes
 
-- Subagents never edit `CHECKLIST.md` or `CHECKLIST-NOTES.md`. Each one reports back, per test: passed or failed, and for a failure, the step that failed with what was expected and what happened, in a sentence or two, plus any test file it fixed and why.
+- Subagents never edit `CHECKLIST.md` or `CHECKLIST-NOTES.md`. Each one reports back, per test, naming it `Test X of Y: <name>`, where X is its position among the tests in its checklist `##` section, Y is how many tests that section has, and `<name>` is the text of its checklist link (for example `Test 2 of 82: add-duplicate-content`): passed or failed, and for a failure, the step that failed with what was expected and what happened, in a sentence or two, plus any test file it fixed and why.
 - Read the notes before writing them, so you keep the **revist and confirm** notes and update the `### General` notes correctly.
 - You alone write both files, after every subagent has reported.
 - Tick a passed test (`- [x]`) and mark a failed one `- [-]`.
@@ -54,4 +54,4 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 
 ## At the end
 
-Report, per section, how many tests passed, how many failed and how many were not run, then name each failed test with its failing step in one line, and each test not run with why.
+Report, per section, how many tests passed, how many failed and how many were not run, then list each failed test as `Test X of Y: <name>` with its failing step in one line, and each test not run with why.
