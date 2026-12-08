@@ -12,9 +12,10 @@ const std = @import("std");
 pub const MAX_VALUE_16BITS: i64 = 65535;
 
 //
-// "\xFF\xFF\xFF\xFF" as DataReader.readInt reads it: well, "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF" is parsed as -1.
+// "\xFF\xFF\xFF\xFF" as DataReader.readInt reads it. readInt accumulates in 64 bits, so the value is
+// 4294967295, not the -1 JavaScript's 32-bit bitwise arithmetic produced.
 //
-pub const MAX_VALUE_32BITS: i64 = -1;
+pub const MAX_VALUE_32BITS: i64 = 4294967295;
 
 //
 // Resolve all relative path components, "." and "..", in a path. If these relative components

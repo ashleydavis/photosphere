@@ -10,14 +10,13 @@ const utils_zig = @import("utils-zig");
 const errors = utils_zig.errors;
 
 //
-// JavaScript's `(result << 8) + byte` for the running value of readInt: the value is converted to a 32-bit integer
-// (ToInt32), shifted left by 8 in 32 bits, and the byte is then added as a double (so the sum is not truncated).
+// JavaScript's `(result << 8) + byte` for the running value of readInt, accumulated in 64 bits rather than the
+// 32-bit ToInt32 JavaScript uses: a zip's central directory and local header offsets pass 2 GiB, and a 32-bit
+// value turns them negative and fails an archive that is valid.
 // (No JavaScript counterpart: the expression is written inline in readInt.)
 //
 fn shiftLeftEightAndAdd(result: i64, byte: u8) i64 {
-    const asUnsigned: u32 = @truncate(@as(u64, @bitCast(result)));
-    const shifted: i32 = @bitCast(asUnsigned << 8);
-    return @as(i64, shifted) + byte;
+    return (result << 8) + byte;
 }
 
 //

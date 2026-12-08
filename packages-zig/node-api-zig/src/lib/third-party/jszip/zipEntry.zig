@@ -176,7 +176,7 @@ pub const ZipEntry = struct {
         self.fileName = try reader.readData(self.fileNameLength);
         try reader.skip(localExtraFieldsLength);
 
-        if (self.compressedSize == -1 or self.uncompressedSize == -1) {
+        if (self.compressedSize == utils.MAX_VALUE_32BITS or self.uncompressedSize == utils.MAX_VALUE_32BITS) {
             return errors.throwError("Bug or corrupted zip : didn't get enough information from the central directory (compressedSize === -1 || uncompressedSize === -1)", .{});
         }
 

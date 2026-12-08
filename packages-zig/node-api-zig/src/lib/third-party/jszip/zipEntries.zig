@@ -231,12 +231,9 @@ pub const ZipEntries = struct {
         if (self.diskNumber == utils.MAX_VALUE_16BITS or self.diskWithCentralDirStart == utils.MAX_VALUE_16BITS or self.centralDirRecordsOnThisDisk == utils.MAX_VALUE_16BITS or self.centralDirRecords == utils.MAX_VALUE_16BITS or self.centralDirSize == utils.MAX_VALUE_32BITS or self.centralDirOffset == utils.MAX_VALUE_32BITS) {
             self.zip64 = true;
 
-            // Warning : the zip64 extension is supported, but ONLY if the 64bits integer read from
-            // the zip file can fit into a 32bits integer. This cannot be solved : JavaScript represents
-            // all numbers as 64-bit double precision IEEE 754 floating point numbers.
-            // So, we have 53bits for integers and bitwise operations treat everything as 32bits.
-            // see https://developer.mozilla.org/en-US/docs/JavaScript/Reference/Operators/Bitwise_Operators
-            // and http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-262.pdf section 8.5
+            // readInt accumulates in 64 bits, so the 64-bit offsets a Zip64 archive stores are read in full.
+            // JavaScript's 32-bit bitwise arithmetic turned an offset past 2 GiB negative, and an archive with
+            // one did not load.
 
             // should look for a zip64 EOCD locator
             offset = self.reader.lastIndexOfSignature(sig.ZIP64_CENTRAL_DIRECTORY_LOCATOR);

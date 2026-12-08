@@ -601,3 +601,21 @@ test "resolves dot segments and doubled slashes in names" {
         try std.testing.expectEqualStrings(expected, actual);
     }
 }
+
+//
+// Loads one of the real Google Takeout archives through the same loader the file scanner uses. The archive is
+// 4.3 GB, so its central directory lies beyond 2 GiB, and loadAsync throws the "End of data reached" error the
+// CLI logged for parts 001 to 006. The path is the copy beside this repository, so this test only runs on the
+// machine those archives were downloaded to.
+//
+test "loads a real 4.3 GB Takeout archive" {
+    const allocator = std.testing.allocator;
+    const zipPath = "../../../photosphere-takeout-2026-12-08/takeout-20261207T211807Z-1-001.zip";
+    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, zipPath, allocator, .unlimited);
+    defer allocator.free(data);
+
+    var zip = JSZip.init(allocator);
+    defer zip.deinit();
+    const loaded = try zip.loadAsync(data);
+    try std.testing.expect(loaded.files.names.items.len > 1);
+}

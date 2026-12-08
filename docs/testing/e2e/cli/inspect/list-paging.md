@@ -39,8 +39,8 @@ Expected:
 ### 2. Count the files shown
 
 ```bash
-psi list --db /tmp/psi-cli-inspect-list-paging/db --page-size 20 --yes | grep -cE '^[0-9a-f-]{36} '
-psi list --db /tmp/psi-cli-inspect-list-paging/db --page-size 20 --yes | grep -oE '^[0-9a-f-]{36}' | sort | uniq -d
+psi list --db /tmp/psi-cli-inspect-list-paging/db --page-size 20 --yes | sed 's/\x1b\[[0-9;]*m//g' | grep -cE '^[0-9a-f-]{36} '
+psi list --db /tmp/psi-cli-inspect-list-paging/db --page-size 20 --yes | sed 's/\x1b\[[0-9;]*m//g' | grep -oE '^[0-9a-f-]{36}' | sort | uniq -d
 ```
 
 Press Enter twice for each command: it waits for a key between pages, and the prompt goes into the pipe, so it is not shown.
