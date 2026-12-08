@@ -320,3 +320,89 @@ test "the termination callback addPaths registers shuts the queue down without f
 
     try node_utils.termination.invokeTerminationCallbacks(io, allocator, log, 130);
 }
+
+//
+// Google Takeout can name a JPEG with a .heic extension. The content type is taken from the name, so the importer
+// asks FFmpeg to decode a picture that is not a HEIC, and the HEIF demuxer rejects the JPEG. The picture must be
+// imported for what its bytes are, not what its name says.
+//
+test "addPaths imports JPEGs that are named with a .heic extension" {
+    const log = MuteLog.init();
+    const allocator = std.testing.allocator;
+    const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const io = std.testing.io;
+    defer node_utils.termination.clearTerminationCallbacks();
+    const fixture = try createImportFixture(allocator, io, log, "add-paths-heic-named-jpeg");
+    defer deinitImportFixture(allocator, io, fixture);
+
+    // The import runs ImageMagick, which only the queue backend the App runs on can give its tasks.
+    var queue: ProductionQueueBackend = undefined;
+    try queue.start(allocator);
+    defer queue.stop(log, allocator);
+
+    try copyTestFile(allocator, io, "failing-import/jpeg-named-heic-1.heic", fixture.photosDir, "jpeg-named-heic-1.heic");
+    try copyTestFile(allocator, io, "failing-import/jpeg-named-heic-2.heic", fixture.photosDir, "jpeg-named-heic-2.heic");
+    try copyTestFile(allocator, io, "failing-import/jpeg-named-heic-3.heic", fixture.photosDir, "jpeg-named-heic-3.heic");
+    try copyTestFile(allocator, io, "failing-import/jpeg-named-heic-4.heic", fixture.photosDir, "jpeg-named-heic-4.heic");
+
+    const summary = try addPaths(allocator, io, log, test_timers.timers(), fixture.uuidGenerator.uuidGenerator(), .{ .databasePath = fixture.databaseDir }, &.{fixture.photosDir}, null, "heic-named-session-1", false, null, null);
+
+    try std.testing.expectEqual(@as(f64, 4), summary.filesAdded);
+    try std.testing.expectEqual(@as(f64, 0), summary.filesFailed);
+}
+
+//
+// A video shorter than the midpoint the screenshot is taken from leaves FFmpeg nothing to write. The picture must
+// still be made, from the first frame.
+//
+test "addPaths imports a video shorter than a second" {
+    const log = MuteLog.init();
+    const allocator = std.testing.allocator;
+    const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const io = std.testing.io;
+    defer node_utils.termination.clearTerminationCallbacks();
+    const fixture = try createImportFixture(allocator, io, log, "add-paths-short-video");
+    defer deinitImportFixture(allocator, io, fixture);
+
+    // The import runs ImageMagick and FFmpeg, which only the queue backend the App runs on can give its tasks.
+    var queue: ProductionQueueBackend = undefined;
+    try queue.start(allocator);
+    defer queue.stop(log, allocator);
+
+    try copyTestFile(allocator, io, "failing-import/very-short-video.mp4", fixture.photosDir, "very-short-video.mp4");
+
+    const summary = try addPaths(allocator, io, log, test_timers.timers(), fixture.uuidGenerator.uuidGenerator(), .{ .databasePath = fixture.databaseDir }, &.{fixture.photosDir}, null, "short-video-session-1", false, null, null);
+
+    try std.testing.expectEqual(@as(f64, 1), summary.filesAdded);
+    try std.testing.expectEqual(@as(f64, 0), summary.filesFailed);
+}
+
+//
+// A recording an export could not finish has no moov atom and no picture to make. It is not an import error: the
+// file is ignored, and the rest of the import still succeeds.
+//
+test "addPaths ignores a video that cannot be read" {
+    const log = MuteLog.init();
+    const allocator = std.testing.allocator;
+    const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const io = std.testing.io;
+    defer node_utils.termination.clearTerminationCallbacks();
+    const fixture = try createImportFixture(allocator, io, log, "add-paths-incomplete-video");
+    defer deinitImportFixture(allocator, io, fixture);
+
+    // The import runs FFprobe, which only the queue backend the App runs on can give its tasks.
+    var queue: ProductionQueueBackend = undefined;
+    try queue.start(allocator);
+    defer queue.stop(log, allocator);
+
+    try copyTestFile(allocator, io, "failing-import/incomplete-video.mp4", fixture.photosDir, "incomplete-video.mp4");
+
+    const summary = try addPaths(allocator, io, log, test_timers.timers(), fixture.uuidGenerator.uuidGenerator(), .{ .databasePath = fixture.databaseDir }, &.{fixture.photosDir}, null, "incomplete-video-session-1", false, null, null);
+
+    try std.testing.expectEqual(@as(f64, 0), summary.filesAdded);
+    try std.testing.expectEqual(@as(f64, 0), summary.filesFailed);
+    try std.testing.expectEqual(@as(f64, 1), summary.filesIgnored);
+}

@@ -1247,6 +1247,21 @@ const ImportRun = struct {
                 }
             }
             else if (taskResult.status == TaskStatus.Failed) {
+                // A recording the camera never finished has no container to read and nothing to import. It is not
+                // an import error, so it is ignored and the rest of the import carries on.
+                const cannotBeRead = std.mem.indexOf(u8, taskResult.errorMessage orelse "", "Failed to validate and hash file") != null;
+                if (std.mem.startsWith(u8, hashFileData.contentType, "video/") and cannotBeRead) {
+                    const ignoredMessage = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" because it cannot be read as a video.", .{hashFileData.logicalPath});
+                    defer allocator.free(ignoredMessage);
+                    log.verbose(ignoredMessage);
+                    var ignoredEvent: std.json.ObjectMap = .empty;
+                    defer ignoredEvent.deinit(allocator);
+                    try ignoredEvent.put(allocator, "type", .{ .string = "file-ignored" });
+                    try ignoredEvent.put(allocator, "count", .{ .integer = 1 });
+                    try self.services.sendEvent(self.io, self.allocator, std.json.Value{ .object = ignoredEvent });
+                    self.releaseFile(log, hashFileData.filePath);
+                    return;
+                }
                 const message = try std.fmt.allocPrint(allocator, "Failed to hash file \"{s}\": {s}", .{ hashFileData.logicalPath, taskResult.errorMessage orelse "undefined" });
                 defer allocator.free(message);
                 log.err(message);

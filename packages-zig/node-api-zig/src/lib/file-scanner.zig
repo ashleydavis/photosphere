@@ -169,6 +169,25 @@ fn getMimeType(allocator: std.mem.Allocator, filePath: []const u8) !?[]const u8 
 }
 
 //
+// The content type of a file judged by what it holds, not only by its name: Google Takeout names some JPEGs with a
+// .heic extension, and a HEIC content type sends the picture to FFmpeg's HEIF demuxer, which rejects the JPEG.
+//
+fn contentTypeForContent(io: std.Io, filePath: []const u8, contentType: []const u8) []const u8 {
+    const isHeic = std.ascii.eqlIgnoreCase(contentType, "image/heic") or std.ascii.eqlIgnoreCase(contentType, "image/heif");
+    if (!isHeic) {
+        return contentType;
+    }
+    const file = std.Io.Dir.cwd().openFile(io, filePath, .{}) catch return contentType;
+    defer file.close(io);
+    var header: [3]u8 = undefined;
+    const read = file.readPositionalAll(io, &header, 0) catch return contentType;
+    if (read == header.len and header[0] == 0xFF and header[1] == 0xD8 and header[2] == 0xFF) {
+        return "image/jpeg";
+    }
+    return contentType;
+}
+
+//
 // A directory entry that walkDirectory filters and sorts.
 //
 const IDirectoryEntry = struct {
@@ -605,8 +624,9 @@ fn extractFile(
     }
 
     // Create file stat from the actual extracted file
+    const resolvedContentType = contentTypeForContent(io, tempFilePath.*.?, contentType);
     const extractedFileInfo: IFileStat = .{
-        .contentType = contentType,
+        .contentType = resolvedContentType,
         .length = stats.size,
         .lastModified = statModifiedTime(stats),
     };
@@ -614,7 +634,7 @@ fn extractFile(
     try visitFile.call(log, .{
         .filePath = tempFilePath.*.?, // Temporary file path
         .fileStat = extractedFileInfo,
-        .contentType = contentType,
+        .contentType = resolvedContentType,
         .labels = &.{},
         .logicalPath = try constructLogicalPath(allocator, zipPathStack, fileName), // Logical path showing root zip, parent zips, and file name
     });
@@ -673,9 +693,10 @@ const DirectoryScan = struct {
             state.numFilesIgnored += 1;
             return;
         };
+        const resolvedContentType = contentTypeForContent(self.io, filePath, knownContentType);
 
-        if (!shouldIncludeFile(knownContentType)) {
-            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, knownContentType });
+        if (!shouldIncludeFile(resolvedContentType)) {
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, resolvedContentType });
             defer allocator.free(message);
             log.verbose(message);
             state.numFilesIgnored += 1;
@@ -699,12 +720,12 @@ const DirectoryScan = struct {
         }
 
         const fileInfo: IFileStat = .{
-            .contentType = knownContentType,
+            .contentType = resolvedContentType,
             .length = stats.size,
             .lastModified = statModifiedTime(stats),
         };
 
-        if (std.mem.eql(u8, knownContentType, "application/zip")) {
+        if (std.mem.eql(u8, resolvedContentType, "application/zip")) {
             // If it's a zip file, we need to scan its contents.
             // Start the zip path stack with the root zip file path
             try scanZipFile(allocator, self.io, log, filePath, fileInfo, &.{filePath}, self.visitFile, self.progressCallback, state, self.options, self.tempDir, self.uuidGenerator);
@@ -715,7 +736,7 @@ const DirectoryScan = struct {
             try self.visitFile.call(log, .{
                 .filePath = filePath,
                 .fileStat = fileInfo,
-                .contentType = knownContentType,
+                .contentType = resolvedContentType,
                 .labels = &.{},
                 .logicalPath = filePath, // For non-zip files, logicalPath equals filePath
             });
@@ -807,9 +828,10 @@ fn scanPathInternal(
             state.numFilesIgnored += 1;
             return;
         };
+        const resolvedContentType = contentTypeForContent(io, filePath, contentType);
 
-        if (!shouldIncludeFile(contentType)) {
-            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, contentType });
+        if (!shouldIncludeFile(resolvedContentType)) {
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, resolvedContentType });
             defer allocator.free(message);
             log.verbose(message);
             state.numFilesIgnored += 1;
@@ -817,12 +839,12 @@ fn scanPathInternal(
         }
 
         const fileInfo: IFileStat = .{
-            .contentType = contentType,
+            .contentType = resolvedContentType,
             .length = stats.size,
             .lastModified = statModifiedTime(stats),
         };
 
-        if (std.mem.eql(u8, contentType, "application/zip")) {
+        if (std.mem.eql(u8, resolvedContentType, "application/zip")) {
             // If it's a zip file, we need to scan its contents.
             // Start the zip path stack with the root zip file path
             try scanZipFile(
@@ -846,7 +868,7 @@ fn scanPathInternal(
             try visitFile.call(log, .{
                 .filePath = filePath,
                 .fileStat = fileInfo,
-                .contentType = contentType,
+                .contentType = resolvedContentType,
                 .labels = &.{},
                 .logicalPath = filePath, // For non-zip files, logicalPath equals filePath
             });

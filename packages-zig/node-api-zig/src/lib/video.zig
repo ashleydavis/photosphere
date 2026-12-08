@@ -85,7 +85,9 @@ pub fn getVideoDetails(allocator: std.mem.Allocator, io: std.Io, log: ILog, tool
     const screenshotPath = try path.join(allocator, &.{ tempDir, screenshotName });
     defer allocator.free(screenshotPath);
     const duration = assetInfo.duration;
-    const screenshotTime = @min(if (duration != null and isTruthy(duration.?)) duration.? / 2 else 1, 300); // Max 5 minutes
+    const midpoint = if (duration != null and isTruthy(duration.?)) duration.? / 2 else 1;
+    // A video shorter than the midpoint has no frame there to write, so its first frame is used instead.
+    const screenshotTime = if (midpoint < 1) 0 else @min(midpoint, 300); // Max 5 minutes
     const screenshotStartedAt = dateNow(io);
     _ = try video.extractScreenshot(allocator, io, log, toolRunner, screenshotPath, screenshotTime);
     const screenshotMs = dateNow(io) - screenshotStartedAt;
