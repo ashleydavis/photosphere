@@ -66,17 +66,23 @@ pub const SortNode = struct { //todo: Would be nice to have SortLeaf and SortPar
     // True when name and contentHash were allocated for this node, as a deserialized node's are. A node built in memory
     // borrows them from the caller, and deinit leaves them alone.
     //
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
+    //
     ownsStrings: bool = false,
 
     //
     // True when this node owns its name and frees it in deinit (a leaf added in memory from a HashedItem that gave
     // ownership of the name to the tree).
     //
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
+    //
     ownsName: bool = false,
 
     //
     // True when this node owns its contentHash and frees it in deinit (a leaf added in memory from a HashedItem that
     // gave ownership of the hash to the tree).
+    //
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
     //
     ownsHash: bool = false,
 };
@@ -104,11 +110,15 @@ pub const MerkleNode = struct {
     // True when hash and name were allocated for this node. A node that borrows them from the string and hash tables of a
     // tree, or from the caller that built it in memory, leaves them to its owner.
     //
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
+    //
     ownsStrings: bool = false,
 
     //
     // True when this node owns its hash and frees it in deinit. A leaf node borrows the content hash of its sort leaf
     // (which the sort tree frees), so only the combined nodes of a tree built in memory own their hash.
+    //
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
     //
     ownsHash: bool = false,
 };
@@ -151,9 +161,11 @@ pub const HashedItem = struct {
     lastModified: i64,
 
     // True when the tree takes ownership of the name and frees it in deinit.
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
     ownsName: bool = false,
 
     // True when the tree takes ownership of the hash and frees it in deinit.
+    //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
     ownsHash: bool = false,
 };
 

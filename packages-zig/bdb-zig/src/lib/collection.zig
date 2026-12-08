@@ -911,11 +911,17 @@ pub const BsonCollection = struct {
             const shardTree = try shardMerkleRef.get(io, log);
             const collectionMerkleRef = try self.merkleTree();
             if (shardTree != null and shardTree.?.merkle != null) {
+                // The collection's leaf keeps this hash, so it owns a copy: the shard's tree frees its
+                // own copy of it when it next rebuilds, and a leaf pointing at that would read freed
+                // memory on the next rebuild of this tree.
+                const leafHash = try self.allocator.dupe(u8, shardTree.?.merkle.?.hash);
+                errdefer self.allocator.free(leafHash);
                 try collectionMerkleRef.upsert(io, log, .{
                     .name = shardId,
-                    .hash = shardTree.?.merkle.?.hash,
+                    .hash = leafHash,
                     .length = shardTree.?.merkle.?.nodeCount,
                     .lastModified = std.Io.Clock.real.now(io).toMilliseconds(),
+                    .ownsHash = true,
                 });
             }
             else {

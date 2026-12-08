@@ -235,11 +235,17 @@ pub const BsonDatabase = struct {
             const collMerkle = try collMerkleRef.get(io, log);
             const databaseMerkleRef = try self.merkleTree();
             if (collMerkle != null and collMerkle.?.merkle != null) {
+                // The database's leaf keeps this hash, so it owns a copy: the collection's tree frees
+                // its own copy of it when it next rebuilds, and a leaf pointing at that would read
+                // freed memory on the next rebuild of this tree.
+                const leafHash = try self.allocator.dupe(u8, collMerkle.?.merkle.?.hash);
+                errdefer self.allocator.free(leafHash);
                 try databaseMerkleRef.upsert(io, log, .{
                     .name = collName,
-                    .hash = collMerkle.?.merkle.?.hash,
+                    .hash = leafHash,
                     .length = collMerkle.?.merkle.?.nodeCount,
                     .lastModified = std.Io.Clock.real.now(io).toMilliseconds(),
+                    .ownsHash = true,
                 });
             }
             else {
