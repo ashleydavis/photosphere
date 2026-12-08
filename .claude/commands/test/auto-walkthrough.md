@@ -6,17 +6,19 @@ description: Run every test in the manual e2e testing checklist without the huma
 
 Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST.md` yourself, from start to finish, and mark each one passed or failed. Skip tests already marked `- [x]` (passed) or `- [-]` (failed). The human is not following along and gives no input during the run.
 
-`$ARGUMENTS` is the number of subagents to use. Use exactly that many, and never more. When it is empty, ask the human how many subagents to use before doing anything else, and wait for the answer.
+`$ARGUMENTS` is the number of subagents to use. Use exactly that many, and never more, except for Android: add one subagent for each available pool emulator beyond that count, so the whole emulator pool is used. When it is empty, ask the human how many subagents to use before doing anything else, and wait for the answer.
 
 ## Before you start
 
-- Read `docs/testing/e2e/CHECKLIST.md` from the repo root. Read `docs/testing/e2e/CHECKLIST-NOTES.md` when you write results and notes at the end.
+- Read `docs/testing/e2e/CHECKLIST.md` from the repo root. Read `docs/testing/e2e/CHECKLIST-NOTES.md` before you start and again before each write of results and notes.
 - Every test's link in the checklist resolves against the checklist's own directory, `docs/testing/e2e/`, so a link such as `cli/import/add-and-verify.md` is the file `docs/testing/e2e/cli/import/add-and-verify.md`.
 - Only an entry that links a test file is a test. An entry that links no file has no steps: skip it and leave it unticked.
 - Every platform runs a Debug build. Build the desktop app once, before any subagent starts: `bun run --filter=ziggy bundle:ui`, then `zig build photosphere-linux -p tmp/desktop-hooks/test`. Never run a test on a release build.
 - Run `bun run emu:and:pool:status -- --quiet` to decide whether the Android tests can run, at the moment you start them.
 - Before any test starts, check for a real Android device: `adb devices` lists one whose serial does not start with `emulator-`. If there is one, ask the human twice, as two separate questions, whether the run may wipe Photosphere's data on it. Start no test until both answers are yes; those answers cover every reset in the run, and every Android reset is run as `bun run android:reset -- --yes --yes`. If either answer is no, do not reset the real device, and run the Android tests on an emulator from the pool instead, naming it with `PHOTOSPHERE_ANDROID_TARGET` for each Android command. A real device is one device, so give every Android test to the same subagent, which runs them one after another.
-- Split the tests into as many groups as there are subagents, keeping each `###` group whole, and give each subagent one group list. Each subagent runs its tests one after another; the groups run in parallel.
+- Split the tests into groups, keeping each `###` group whole, and give each subagent one group list. Each subagent runs its tests one after another; the groups run in parallel.
+- When Android tests run, use the whole emulator pool. Every available pool emulator gets a lane of its own: pin the lane with `PHOTOSPHERE_ANDROID_TARGET`, hold that emulator's device locks, and never leave an available emulator idle while Android tests remain. Never put all the Android tests on one lane.
+- Save progress as you go. The moment one subagent reports, write its results to `CHECKLIST.md` and `CHECKLIST-NOTES.md` before doing anything else. Never hold a completed group until the other groups report or until the end of the run.
 
 ## Running a test
 
@@ -45,7 +47,7 @@ Run every untested test (marked `- [ ]`) linked from `docs/testing/e2e/CHECKLIST
 
 - Subagents never edit `CHECKLIST.md` or `CHECKLIST-NOTES.md`. Each one reports back, per test, naming it `Test X of Y: <name>`, where X is its position among the tests in its checklist `##` section, Y is how many tests that section has, and `<name>` is the text of its checklist link (for example `Test 2 of 82: add-duplicate-content`): passed or failed, and for a failure, the step that failed with what was expected and what happened, in a sentence or two, plus any test file it fixed and why.
 - Read the notes before writing them, so you keep the **revist and confirm** notes and update the `### General` notes correctly.
-- You alone write both files, after every subagent has reported.
+- You alone write both files, and you write them incrementally. As soon as a subagent reports, mark its tests and write its notes, before reading or acting on anything else. Never batch results until the end: if the run stops, every completed group is already saved and is never run again.
 - Tick a passed test (`- [x]`) and mark a failed one `- [-]`.
 - For a failed test, replace its old failure notes with what happened in this run. For a passed test, delete its failure notes.
 - Never touch a note marked **revist and confirm**: those are the human's to confirm.
