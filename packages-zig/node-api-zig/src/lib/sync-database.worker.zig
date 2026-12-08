@@ -102,33 +102,14 @@ const SyncBatcher = struct {
         var updated: std.ArrayList(std.json.Value) = .empty;
         var deletedIds: std.ArrayList([]const u8) = .empty;
 
-        // Frees the containers the conversions allocated once the batch has been serialized into its event. Their
-        // strings and keys are the BSON records' own slices, so those are left alone, and the lists are freed too.
+        // Frees the strings, objects and arrays the conversions allocated once the batch has been serialized into its
+        // event. The keys borrow the BSON records' field names, so those are left alone, and the lists are freed too.
         defer {
-            const JsonContainers = struct {
-                fn free(innerAllocator: std.mem.Allocator, value: *std.json.Value) void {
-                    switch (value.*) {
-                        .array => |*array| {
-                            for (array.items) |*nestedItem| {
-                                free(innerAllocator, nestedItem);
-                            }
-                            array.deinit();
-                        },
-                        .object => |*object| {
-                            for (object.values()) |*nestedValue| {
-                                free(innerAllocator, nestedValue);
-                            }
-                            object.deinit(innerAllocator);
-                        },
-                        else => {},
-                    }
-                }
-            };
             for (added.items) |*value| {
-                JsonContainers.free(self.allocator, value);
+                bson_json.freeJsonValue(self.allocator, value);
             }
             for (updated.items) |*value| {
-                JsonContainers.free(self.allocator, value);
+                bson_json.freeJsonValue(self.allocator, value);
             }
             added.deinit(self.allocator);
             updated.deinit(self.allocator);

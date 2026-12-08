@@ -341,6 +341,8 @@ pub fn verifyFileHandler(services: ziggy.task_runner.TaskServices, timers: Timer
         defer node_utils.fs.deinitJsonValue(allocator, &value);
         return try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer fileInfo.deinit(allocator);
 
     const sizeChanged = node.size != fileInfo.length;
     const timestampChanged = node.lastModified == null or node.lastModified.? != fileInfo.lastModified;

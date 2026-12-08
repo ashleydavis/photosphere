@@ -114,6 +114,7 @@ Photosphere is a self-hosted, cross-platform photo and video management applicat
 - `bun run test:everything:force` - The whole set for this platform, changed or not. The same as `-- --force`.
 - `bun run test` - Run unit tests only
 - `bun run test -- <test-name-or-pattern>` - Run a single test by name or pattern.
+- Zig unit-test line coverage must stay at or above 91%. `scripts/check-coverage.sh` enforces it and the test workflows fail below it. The reason for the floor is in [Zig test coverage](docs/zig-test-coverage.md).
 - `bun run clean` - Clean all build artifacts
 - `bun run <linux|windows|macos|ios|android>` - Build and run the Photosphere App on that platform
 - `bun run build:cli` - Build the Zig CLI to `zig-out/bin/psi`

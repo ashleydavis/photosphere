@@ -120,10 +120,6 @@ test "returns storage, rawStorage, encryptionKeyPems, s3Config, storageOptions, 
     try vault.set(allocator, io, .{ .name = "open-storage-geo", .type = "api-key", .value = "google-api-key" });
 
     const result = try openStorage(allocator, io, log, "", dir, null, null, null);
-    // The resolved API key is the caller's to free; openStorage's result keeps it but does not own it.
-    defer if (result.googleApiKey) |googleApiKey| {
-        allocator.free(googleApiKey);
-    };
     defer result.deinit(allocator);
 
     try std.testing.expectEqualStrings("google-api-key", result.googleApiKey.?);

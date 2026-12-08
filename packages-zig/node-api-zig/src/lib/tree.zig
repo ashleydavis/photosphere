@@ -269,6 +269,8 @@ fn readAndHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: ISt
     const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("No info for file listed in storage: {s}", .{fileName});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer info.deinit(allocator);
     var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await storage.readStream(fileName))") = .{
         .storage = storage,
         .fileName = fileName,

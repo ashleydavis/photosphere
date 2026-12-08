@@ -211,6 +211,8 @@ pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: T
     try ensureDir(io, sessionTempDir);
 
     const credentials = try resolveStorageCredentials(allocator, io, log, data.storageDescriptor.databasePath, data.storageDescriptor.encryptionKey, null, native_caller);
+    // Frees the geocoding key copied for this task, once the storage built from the credentials is done with them.
+    defer credentials.deinit(allocator);
     var loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
     // The storage keeps a copy of the keys, so the originals are freed last, after every use of the storage.
     defer loadedKeys.deinit(allocator);

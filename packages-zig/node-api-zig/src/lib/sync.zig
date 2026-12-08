@@ -717,6 +717,8 @@ const PushState = struct {
         const sourceFileInfo = try self.sourceAssetStorage.info(allocator, io, fileName) orelse {
             return errors.throwError("Failed to find file {s} in source database.", .{fileName});
         };
+        // The store allocated the content type for the caller, which this function frees on return.
+        defer sourceFileInfo.deinit(allocator);
         self.millisecondsAskingAboutTheSource += now(io) - askedAboutTheSourceAt;
 
         // What the source's tree records for this file, which is what the target's tree is about to
@@ -742,6 +744,11 @@ const PushState = struct {
         const openedAt = now(io);
         const storedInfo: IFileInfo = (if (self.bytes.verbatim) try self.bytes.source.info(allocator, io, fileName) else sourceFileInfo) orelse {
             return errors.throwError("Failed to find the stored bytes of {s} in the source database.", .{fileName});
+        };
+        // A store asked for the stored bytes made a second content type, freed here. When the stored bytes are
+        // sourceFileInfo, the defer above frees that one.
+        defer if (self.bytes.verbatim) {
+            storedInfo.deinit(allocator);
         };
         var hashForTheStore = sourceHash;
         // The hash is the source tree's, which the tree owns, unless the stored bytes had to be hashed here, in which
@@ -793,6 +800,8 @@ const PushState = struct {
             const copiedFileInfo = try self.bytes.target.info(allocator, io, fileName) orelse {
                 return errors.throwError("Failed to copy {s} to target db.", .{fileName});
             };
+            // The store allocated the content type for the caller, and this function reads only the length.
+            defer copiedFileInfo.deinit(allocator);
 
             const storedHash = try self.bytes.target.storedHash(allocator, io, fileName);
             if (storedHash) |targetHash| {

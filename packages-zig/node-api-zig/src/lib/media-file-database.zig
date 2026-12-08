@@ -395,6 +395,8 @@ pub fn createReadme(
     const readmeInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("README.md file not found after creation.", .{});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer readmeInfo.deinit(allocator);
 
     var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await rawStorage.readStream(\"README.md\"))") = .{
         .storage = rawStorage,
@@ -754,6 +756,8 @@ fn writeAssetTry(
     const assetInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to get info for file \"{s}\"", .{assetPath});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer assetInfo.deinit(allocator);
 
     var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
         .storage = assetStorage,
@@ -891,6 +895,8 @@ fn writeAssetStreamTry(
     if (assetInfo == null or assetInfo.?.length == 0) {
         return errors.throwError("Asset data is empty", .{});
     }
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer assetInfo.?.deinit(allocator);
 
     var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
         .storage = assetStorage,
@@ -963,6 +969,8 @@ pub fn writeAssetStreamVerified(
     const sourceInfo = try retry(allocator, io, log, &sourceInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Verification failed: source file \"{s}\" is no longer accessible after write.", .{sourceAssetPath});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer sourceInfo.deinit(allocator);
 
     var destInfoOperation: retry_operations.InfoOperation("() => destStorage.info(destAssetPath)") = .{
         .storage = destStorage,
@@ -971,6 +979,8 @@ pub fn writeAssetStreamVerified(
     const destInfo = try retry(allocator, io, log, &destInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Verification failed: destination file \"{s}\" not found after write.", .{destAssetPath});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer destInfo.deinit(allocator);
 
     var sourceHashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await sourceStorage.readStream(sourceAssetPath), sourceInfo)") = .{
         .storage = sourceStorage,
@@ -1210,6 +1220,8 @@ pub fn createLazyDatabaseStorageOwned(allocator: std.mem.Allocator, io: std.Io, 
     }
 
     const credentials = try resolve_storage_credentials.resolveStorageCredentials(allocator, io, log, origin, null, null, host);
+    // Frees the geocoding key copied for this path, once the storage built from the credentials is done with them.
+    defer credentials.deinit(allocator);
     const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
     const originCreated = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options);
     const lazyStorage = try allocator.create(LazyOriginStorage);
@@ -1218,6 +1230,10 @@ pub fn createLazyDatabaseStorageOwned(allocator: std.mem.Allocator, io: std.Io, 
         .origin = originCreated.storage,
         .created = created,
         .originCreated = originCreated,
+        .s3Config = credentials.s3Config,
+        .s3ConfigIsOwned = credentials.s3ConfigIsOwned,
+        .storageOptions = loadedKeys.options,
+        .encryptionKeyPems = credentials.encryptionKeyPems,
     };
     return .{ .storage = lazyStorage.storage(), .created = null, .lazyOrigin = lazyStorage };
 }
@@ -1284,6 +1300,8 @@ pub fn openLazyOriginStorageOwned(allocator: std.mem.Allocator, io: std.Io, log:
     }
 
     const credentials = try resolve_storage_credentials.resolveStorageCredentials(allocator, io, log, origin, null, null, host);
+    // Frees the geocoding key copied for this path, once the storage built from the credentials is done with them.
+    defer credentials.deinit(allocator);
     const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
     var originCreated = try storage_zig.storage_factory.createStorage(allocator, io, baseDir, origin, credentials.s3Config, loadedKeys.options);
     errdefer originCreated.deinit(allocator);
@@ -1292,6 +1310,10 @@ pub fn openLazyOriginStorageOwned(allocator: std.mem.Allocator, io: std.Io, log:
         .local = localStorage,
         .origin = originCreated.storage,
         .originCreated = originCreated,
+        .s3Config = credentials.s3Config,
+        .s3ConfigIsOwned = credentials.s3ConfigIsOwned,
+        .storageOptions = loadedKeys.options,
+        .encryptionKeyPems = credentials.encryptionKeyPems,
     };
     return .{ .storage = lazyStorage.storage(), .lazyStorage = lazyStorage };
 }

@@ -211,6 +211,8 @@ const RepairState = struct {
             log.warn(message);
             return false;
         };
+        // The store allocated the content type for the caller, which this function frees on return.
+        defer sourceFileInfo.deinit(allocator);
 
         // Verify source file hash matches expected
         const hashStream = try self.sourceAssetStorage.readStream(allocator, io, log, fileName);
@@ -240,6 +242,8 @@ const RepairState = struct {
             log.warn(message);
             return false;
         };
+        // The store allocated the content type for the caller, which this function frees after the hash.
+        defer copiedFileInfo.deinit(allocator);
 
         const copiedStream = try self.assetStorage.readStream(allocator, io, log, fileName);
         defer copiedStream.destroy(allocator, io);
@@ -285,6 +289,8 @@ const RepairState = struct {
             }
             return;
         };
+        // The store allocated the content type for the caller, which this function frees after the hash.
+        defer fileInfo.deinit(allocator);
 
         // Check if file is corrupted.
         if (node.size != fileInfo.length or node.lastModified.? != fileInfo.lastModified or (self.options.full orelse false)) {

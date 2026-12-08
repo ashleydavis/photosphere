@@ -1525,3 +1525,75 @@ test "a write of the interface's own state keeps the recents and the last databa
     defer allocator.free(last);
     try std.testing.expectEqualStrings("/a", last);
 }
+
+test "names match case-insensitively" {
+    try std.testing.expect(databases_config.namesMatch("Photos", "photos"));
+    try std.testing.expect(!databases_config.namesMatch("photos", "photos-2"));
+}
+
+test "the TOML object becomes entries with every field copied" {
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"databases\":[{\"name\":\"db1\",\"description\":\"first\",\"path\":\"/tmp/db1\",\"origin\":\"s3:bucket/db1\",\"s3_key\":\"s3\",\"encryption_key\":\"enc\",\"geocoding_key\":\"geo\"},{\"name\":\"db2\",\"description\":\"\",\"path\":\"/tmp/db2\"}]}", .{});
+    defer parsed.deinit();
+
+    var config = try databases_config.tomlToDatabasesConfig(allocator, parsed.value.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
+
+    try std.testing.expectEqual(@as(usize, 2), config.databases.len);
+    const first = config.databases[0];
+    try std.testing.expectEqualStrings("db1", first.name);
+    try std.testing.expectEqualStrings("first", first.description);
+    try std.testing.expectEqualStrings("/tmp/db1", first.path);
+    try std.testing.expectEqualStrings("s3:bucket/db1", first.origin.?);
+    try std.testing.expectEqualStrings("s3", first.s3Key.?);
+    try std.testing.expectEqualStrings("enc", first.encryptionKey.?);
+    try std.testing.expectEqualStrings("geo", first.geocodingKey.?);
+    try std.testing.expect(config.databases[1].origin == null);
+}
+
+test "a TOML object with no databases list is an empty config" {
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{}", .{});
+    defer parsed.deinit();
+
+    var config = try databases_config.tomlToDatabasesConfig(allocator, parsed.value.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
+    try std.testing.expectEqual(@as(usize, 0), config.databases.len);
+
+    var notAnArrayParsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"databases\":\"no\"}", .{});
+    defer notAnArrayParsed.deinit();
+    var other = try databases_config.tomlToDatabasesConfig(allocator, notAnArrayParsed.value.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &other);
+    try std.testing.expectEqual(@as(usize, 0), other.databases.len);
+}
+
+test "an entry that is not an object is read as empty fields" {
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"databases\":[7]}", .{});
+    defer parsed.deinit();
+
+    var config = try databases_config.tomlToDatabasesConfig(allocator, parsed.value.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
+    try std.testing.expectEqual(@as(usize, 1), config.databases.len);
+    try std.testing.expectEqualStrings("", config.databases[0].name);
+    try std.testing.expectEqualStrings("", config.databases[0].path);
+}
+
+test "the entries become the TOML object and read back the same" {
+    const allocator = std.testing.allocator;
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"databases\":[{\"name\":\"db1\",\"description\":\"first\",\"path\":\"/tmp/db1\",\"s3_key\":\"s3\"}]}", .{});
+    defer parsed.deinit();
+
+    var config = try databases_config.tomlToDatabasesConfig(allocator, parsed.value.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &config);
+
+    var asToml = try databases_config.databasesConfigToToml(allocator, config);
+    defer test_environment.freeBuiltContainers(allocator, &asToml);
+    var roundTripped = try databases_config.tomlToDatabasesConfig(allocator, asToml.object);
+    defer databases_config.deinitDatabasesConfig(allocator, &roundTripped);
+
+    try std.testing.expectEqual(@as(usize, 1), roundTripped.databases.len);
+    try std.testing.expectEqualStrings("db1", roundTripped.databases[0].name);
+    try std.testing.expectEqualStrings("first", roundTripped.databases[0].description);
+    try std.testing.expectEqualStrings("s3", roundTripped.databases[0].s3Key.?);
+}

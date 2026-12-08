@@ -76,6 +76,11 @@ pub fn createDatabaseHandler(
                 }
             }
         }
+        if (credentials.googleApiKeyIsOwned) {
+            if (credentials.googleApiKey) |key| {
+                allocator.free(key);
+            }
+        }
     }
     var loadedKeys = try loadEncryptionKeysFromPem(allocator, credentials.encryptionKeyPems);
     // The storage keeps a copy of the keys, so the originals are freed last, after every use of the storage.

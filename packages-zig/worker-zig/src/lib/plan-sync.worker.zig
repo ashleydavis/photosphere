@@ -4,6 +4,7 @@ const Timers = @import("ziggy").timers.Timers;
 const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const node_api = @import("node-api-zig");
+const node_utils = @import("node-utils-zig");
 const network_status = @import("../shims/network-status.zig");
 const ITaskContext = task_queue_zig.types.ITaskContext;
 const IJobTag = task_queue_zig.types.IJobTag;
@@ -231,7 +232,9 @@ pub fn planSyncHandler(
     });
 
     if (!allowed) {
-        return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "the connection is \"{s}\" and syncing is not allowed on it", .{@tagName(connectionType)}), settings, pauseBetweenRunsMs));
+        const reason = try std.fmt.allocPrint(allocator, "the connection is \"{s}\" and syncing is not allowed on it", .{@tagName(connectionType)});
+        defer allocator.free(reason);
+        return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
     // After the master switch and the connection, and before the database is resolved, because the
@@ -272,12 +275,8 @@ pub fn planSyncHandler(
     defer allocator.free(base_dir);
 
     var opened = try openStorage(allocator, io, log, base_dir, databasePath.?, null, null, context.nativeCaller);
-    // The S3 client behind an S3 path owns threads and sockets the allocator does not free, and the created
-    // storage result owns the storage objects and keys; release both when the task ends.
-    defer {
-        node_api.open_storage.closeStorage(opened);
-        opened.created.deinit(allocator);
-    }
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer opened.deinit(allocator);
     const databaseConfig = try loadDatabaseConfig(allocator, io, log, opened.rawStorage);
     defer {
         if (databaseConfig) |parsed| {
@@ -285,9 +284,27 @@ pub fn planSyncHandler(
         }
     }
     if (configOrigin(databaseConfig) == null) {
-        return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to sync to", .{databasePath.?}), settings, pauseBetweenRunsMs));
+        const reason = try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to sync to", .{databasePath.?});
+        defer allocator.free(reason);
+        return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
+    const jobId = try std.fmt.allocPrint(allocator, "sync:{s}", .{databasePath.?});
+    defer allocator.free(jobId);
+    // The step's data is a value of its own: the result below is serialized and parsed again, so the copy
+    // placed in it is a second tree that nothing else would free.
+    var stepData = try toJsonValue(allocator, ISyncStepData{
+        .databasePath = databasePath.?,
+        // Named here rather than natively, so a mobile's sync row reads the same as a
+        // desktop's. No cancel source: the pass is queued by the native driver under a
+        // source of its own that the WebView never learns, and syncing is switched off
+        // from Settings rather than stopped from the job list.
+        .job = .{
+            .id = jobId,
+            .name = "Syncing database",
+        },
+    });
+    defer node_utils.fs.deinitJsonValue(allocator, &stepData);
     return toJsonValue(allocator, IPlanSyncResult{
         .shouldRun = true,
         .databasePath = databasePath.?,
@@ -300,17 +317,7 @@ pub fn planSyncHandler(
                 // and the same one the desktop's timer queues. It works out what to move for itself,
                 // and early-outs when both sides already hold the same content.
                 .@"type" = "sync-database",
-                .data = try toJsonValue(allocator, ISyncStepData{
-                    .databasePath = databasePath.?,
-                    // Named here rather than natively, so a mobile's sync row reads the same as a
-                    // desktop's. No cancel source: the pass is queued by the native driver under a
-                    // source of its own that the WebView never learns, and syncing is switched off
-                    // from Settings rather than stopped from the job list.
-                    .job = .{
-                        .id = try std.fmt.allocPrint(allocator, "sync:{s}", .{databasePath.?}),
-                        .name = "Syncing database",
-                    },
-                }),
+                .data = stepData,
             },
         },
     });

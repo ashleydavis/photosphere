@@ -172,3 +172,46 @@ test "getImageMetadata goes on without the metadata of a HEIC whose EXIF cannot 
     try std.testing.expect(metadata.photoDate == null);
     try std.testing.expect(metadata.coordinates == null);
 }
+
+test "exifAsJpeg reports an error for each iloc form it rejects" {
+    const allocator = std.testing.allocator;
+    const valid = try heifWithIdatItem(allocator, "Exif", tiny_tiff);
+    defer allocator.free(valid);
+
+    const ilocType = std.mem.indexOf(u8, valid, "iloc") orelse return error.NoIlocBox;
+    // The iloc content starts after the four bytes of the box's type.
+    const content = ilocType + 4;
+
+    // A version newer than the two this reads.
+    {
+        const bytes = try allocator.dupe(u8, valid);
+        defer allocator.free(bytes);
+        bytes[content] = 3;
+        try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, bytes));
+    }
+
+    // An item built by a construction method other than 0 or 1, which is the high nibble of the data reference field.
+    {
+        const bytes = try allocator.dupe(u8, valid);
+        defer allocator.free(bytes);
+        bytes[content + 10] = 0x20;
+        try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, bytes));
+    }
+
+    // An item in two pieces.
+    {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(allocator);
+        try bytes.appendSlice(allocator, valid);
+        try bytes.insertSlice(allocator, content + 14, valid[content + 14 .. content + 22]);
+        const count_offset = content + 12;
+        bytes.items[count_offset] = 0;
+        bytes.items[count_offset + 1] = 2;
+        try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, bytes.items));
+    }
+
+    // A box header at the end of the file that is cut short.
+    {
+        try std.testing.expectError(error.Thrown, heic_exif.exifAsJpeg(allocator, valid[0 .. valid.len - 2]));
+    }
+}

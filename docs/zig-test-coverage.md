@@ -74,3 +74,15 @@ its end. storage-zig includes its integration tests against MinIO.
 | vault-zig | 91.1% (419/460) | 99.0% (493/498) | 98.0% (485/495), the unit test program alone |
 
 The line counts move between the columns because the code changed during the audit. The uncovered lines of the last column are not yet each covered or explained. The task queue was a package of this repository during the audit and is now part of Ziggy's core, in Ziggy's repository.
+
+## The 91% floor
+
+The Zig unit tests must keep line coverage at or above 91%. `scripts/check-coverage.sh` checks it, and the Zig unit-test jobs of the Linux test workflows fail when it drops below. The floor is the measured figure rounded down: the combined report (the packages' unit tests, the CLI's unit tests and the storage integration tests against MinIO) was 91.72% (31,553 of 34,402 lines) when it was measured on 8 December 2026.
+
+The floor is 91% because of how kcov measures this source and where the remaining uncovered code runs:
+
+- kcov records some lines as never executed while the tests that execute them pass. A line's address can be shared by several source lines, and only one of them gets the hit.
+- The remaining uncovered code runs outside a unit test: interactive prompts wait for a person at a terminal, network fetches need a server, process exit and signals end the test program, and the keychain vaults belong to their platforms.
+- Vendored third-party code and every test file are excluded from the report, so the figure measures this project's code alone.
+
+A threshold below 91% would let real regressions through. The way to raise the floor is a coverage tool that counts the inlined and merged lines kcov misses.

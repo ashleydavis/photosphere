@@ -33,6 +33,10 @@ const ScriptedPassServices = struct {
     last_plan_request: ?[]const u8,
     // How many steps run before the pass services report the pass as stopped, or null when it is never stopped that way.
     stop_after_steps: ?usize,
+    // How many holdAwake calls have been made.
+    awake_calls: usize = 0,
+    // After how many successful holdAwake calls the next one fails, or null when none fails.
+    awake_fail_after: ?usize = null,
 
     const vtable: PassServices.VTable = .{
         .readPlan = readPlan,
@@ -97,6 +101,12 @@ const ScriptedPassServices = struct {
     fn holdAwake(ptr: *anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, awake: bool) anyerror!void {
         const self: *ScriptedPassServices = @ptrCast(@alignCast(ptr));
         self.note("awake {}", .{awake});
+        self.awake_calls += 1;
+        if (self.awake_fail_after) |limit| {
+            if (self.awake_calls > limit) {
+                return error.HoldAwakeFailed;
+            }
+        }
     }
 
     fn report(ptr: *anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, message: []const u8) void {
@@ -402,4 +412,33 @@ test "a task type is matched to its pass" {
     try std.testing.expectEqual(background_work.Pass.sync, background_work.Pass.fromTaskType("background-sync").?);
     try std.testing.expectEqual(background_work.Pass.prefetch, background_work.Pass.fromTaskType("background-prefetch").?);
     try std.testing.expect(background_work.Pass.fromTaskType("sync-database") == null);
+}
+
+test "an import pass whose mobile cannot be held awake reports the error and runs no steps" {
+    const plan = "{\"shouldRun\":true,\"databasePath\":\"photos\",\"pauseBetweenRunsMs\":7000,\"steps\":[{\"type\":\"import-assets\",\"data\":{}}]}";
+    var pass_services = newPassServices(&.{plan}, &.{ok});
+    defer pass_services.deinit();
+    pass_services.awake_fail_after = 0;
+
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    try std.testing.expectEqual(@as(usize, 3), pass_services.events.items.len);
+    try std.testing.expectEqualStrings("plan plan-auto-import", pass_services.events.items[0]);
+    try std.testing.expectEqualStrings("awake true", pass_services.events.items[1]);
+    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[2], "error Could not keep the mobile awake for automatic import"));
+    try expectResult(7000, false, result);
+}
+
+test "an import pass whose mobile cannot be let sleep again reports the error after its steps" {
+    const plan = "{\"shouldRun\":true,\"databasePath\":\"photos\",\"pauseBetweenRunsMs\":7000,\"steps\":[{\"type\":\"import-assets\",\"data\":{}}]}";
+    var pass_services = newPassServices(&.{plan}, &.{ok});
+    defer pass_services.deinit();
+    pass_services.awake_fail_after = 1;
+
+    const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
+    try std.testing.expectEqual(@as(usize, 6), pass_services.events.items.len);
+    try std.testing.expectEqualStrings("awake true", pass_services.events.items[1]);
+    try std.testing.expectEqualStrings("step import-assets", pass_services.events.items[3]);
+    try std.testing.expectEqualStrings("awake false", pass_services.events.items[4]);
+    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[5], "error Could not let the mobile sleep again after automatic import"));
+    try expectResult(7000, false, result);
 }

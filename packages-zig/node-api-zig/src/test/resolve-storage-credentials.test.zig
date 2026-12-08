@@ -479,6 +479,7 @@ test "falls back to GOOGLE_API_KEY env var when geocoding vault entry is missing
     };
 
     const result = try resolveStorageCredentials(allocator, io, log, "/local/db", null, null, null);
+    defer allocator.free(result.googleApiKey.?);
 
     try std.testing.expectEqualStrings("env-geo-key", result.googleApiKey.?);
 }
@@ -711,6 +712,7 @@ test "falls back to GOOGLE_API_KEY for a database whose registered geocoding vau
     };
 
     const result = try resolveStorageCredentials(allocator, io, log, "/local/db", null, null, null);
+    defer allocator.free(result.googleApiKey.?);
 
     try std.testing.expectEqualStrings("env-geo-key", result.googleApiKey.?);
 }

@@ -265,7 +265,7 @@ pub fn build(b: *std.Build) !void {
     test_packages_step.dependOn(&b.addRunArtifact(translate_target_tests).step);
     compile_step.dependOn(&translate_target_tests.step);
     try addOwnProcessTests(b, test_packages_step, compile_step, modules, target, optimize, stand_ins);
-    try addStorageIntegrationTests(b, compile_step, modules, target, optimize);
+    try addStorageIntegrationTests(b, compile_step, modules, target, optimize, coverage_dir);
     try addCli(b, test_cli_step, compile_step, modules, target, optimize, coverage_dir);
     try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules, compile_step);
 
@@ -1001,6 +1001,7 @@ fn addStorageIntegrationTests(
     modules: std.StringHashMap(*std.Build.Module),
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
+    coverage_dir: ?[]const u8,
 ) !void {
     const integration_test_step = b.step("test-integration", "Run the storage integration tests against the S3 server the environment names");
     const integration_tests = b.createModule(.{
@@ -1015,11 +1016,34 @@ fn addStorageIntegrationTests(
     const integration_test = b.addTest(.{
         .name = "integration-test",
         .root_module = integration_tests,
+        // kcov reads the DWARF that LLVM writes.
+        .use_llvm = coverage_dir != null,
     });
     compile_step.dependOn(&integration_test.step);
-    const run_integration_test = b.addRunArtifact(integration_test);
-    run_integration_test.has_side_effects = true;
-    integration_test_step.dependOn(&run_integration_test.step);
+    if (coverage_dir) |directory| {
+        // The integration tests run against a real S3 server, and are the only tests that reach the
+        // client's HTTP request building, so their lines are part of the coverage when a report is
+        // being written.
+        const run_with_coverage = b.addSystemCommand(&.{
+            "kcov",
+            // The same root as the unit tests' report, so a line has the same name in both and
+            // the reports merge.
+            b.fmt("--include-path={s}", .{b.pathFromRoot("packages-zig")}),
+            b.fmt("--exclude-path={s}", .{b.pathFromRoot("packages-zig/storage-zig/src/test")}),
+            // The integration test file is test code, so the report leaves it out.
+            b.fmt("--exclude-path={s}", .{
+                b.pathFromRoot("packages-zig/storage-zig/integration-tests"),
+            }),
+            b.pathFromRoot(directory),
+        });
+        run_with_coverage.addArtifactArg(integration_test);
+        run_with_coverage.has_side_effects = true;
+        integration_test_step.dependOn(&run_with_coverage.step);
+    } else {
+        const run_integration_test = b.addRunArtifact(integration_test);
+        run_integration_test.has_side_effects = true;
+        integration_test_step.dependOn(&run_integration_test.step);
+    }
 }
 
 //
@@ -1277,8 +1301,9 @@ fn addCli(
     const run_test = if (coverage_dir) |directory| blk: {
         const run = b.addSystemCommand(&.{
             "kcov",
-            b.fmt("--include-path={s}", .{b.pathFromRoot("apps/cli-zig/src/lib")}),
-            b.fmt("--include-path={s}", .{b.pathFromRoot("apps/cli-zig/src/cmd")}),
+            // One comma-separated list: kcov keeps only the last --include-path it is given, so passing them separately
+            // reported the command sources alone and none of the library.
+            b.fmt("--include-path={s},{s}", .{ b.pathFromRoot("apps/cli-zig/src/lib"), b.pathFromRoot("apps/cli-zig/src/cmd") }),
             b.fmt("--exclude-path={s}", .{b.pathFromRoot("apps/cli-zig/src/test")}),
             b.pathFromRoot(b.fmt("{s}/cli", .{directory})),
         });
@@ -1496,10 +1521,14 @@ fn addPhotosphereUnavailable(b: *std.Build, target: std.Build.ResolvedTarget) !v
 fn addCoverageRun(b: *std.Build, unit_test: *std.Build.Step.Compile, coverage_dir: []const u8) !*std.Build.Step.Run {
     var test_paths: std.ArrayList(u8) = .empty;
     for (packages) |package| {
-        if (test_paths.items.len > 0) {
-            try test_paths.append(b.allocator, ',');
+        // The package's tests, and its vendored third-party code: a dependency's code is not this project's coverage, and its
+        // tests run in their own processes, which this kcov does not instrument, so counting it reports it as wholly uncovered.
+        for ([_][]const u8{ "src/test", "src/lib/third-party" }) |excluded| {
+            if (test_paths.items.len > 0) {
+                try test_paths.append(b.allocator, ',');
+            }
+            try test_paths.appendSlice(b.allocator, b.pathFromRoot(b.fmt("packages-zig/{s}/{s}", .{ package.name, excluded })));
         }
-        try test_paths.appendSlice(b.allocator, b.pathFromRoot(b.fmt("packages-zig/{s}/src/test", .{package.name})));
     }
     const run = b.addSystemCommand(&.{
         "kcov",

@@ -76,6 +76,8 @@ pub fn decryptFile(
     const srcFileInfo = try retry(allocator, io, log, &srcInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Source file \"{s}\" does not exist.", .{fileName});
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer srcFileInfo.deinit(allocator);
 
     const header = try readEncryptionHeader(allocator, io, log, rawReadStorage, fileName);
 
@@ -106,6 +108,8 @@ pub fn decryptFile(
                 const updatedInfo = try retry(allocator, io, log, &updatedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
                     return errors.throwError("Written file \"{s}\" has no info.", .{fileName});
                 };
+                // The store allocated the content type for the caller, which this function frees on return.
+                defer updatedInfo.deinit(allocator);
                 _ = try updateItem(allocator, merkleTree, .{
                     .name = fileName,
                     .hash = existingInfo.hash,

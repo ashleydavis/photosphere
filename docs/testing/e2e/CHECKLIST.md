@@ -217,19 +217,19 @@ Run each of these on the mobile app (Android and iOS) and on the desktop app (Li
 - [x] [add-duplicate-name](desktop/secrets/add-duplicate-name.md)
 - [x] [add-api-key](desktop/secrets/add-api-key.md)
 - [x] [add-encryption-key](desktop/secrets/add-encryption-key.md)
-- [ ] [add-s3-credentials](desktop/secrets/add-s3-credentials.md)
-- [ ] [rename-secret](desktop/secrets/rename-secret.md)
-- [ ] [view-secret](desktop/secrets/view-secret.md)
+- [x] [add-s3-credentials](desktop/secrets/add-s3-credentials.md)
+- [x] [rename-secret](desktop/secrets/rename-secret.md)
+- [x] [view-secret](desktop/secrets/view-secret.md)
 
 ### LAN Share
-- [ ] [share-database](desktop/lan-share/share-database.md)
-- [ ] [share-secret](desktop/lan-share/share-secret.md)
+- [x] [share-database](desktop/lan-share/share-database.md)
+- [x] [share-secret](desktop/lan-share/share-secret.md)
 
 ### News
-- [ ] [news-notifications](desktop/news/news-notifications.md)
+- [x] [news-notifications](desktop/news/news-notifications.md)
 
 ### MCP
-- [ ] [mcp-server](desktop/mcp/mcp-server.md)
+- [x] [mcp-server](desktop/mcp/mcp-server.md)
 
 ## Mobile
 

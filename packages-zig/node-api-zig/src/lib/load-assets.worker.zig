@@ -163,25 +163,12 @@ pub fn loadAssetsHandler(
         // Whitelist only the fields needed for gallery display.
         const batch = try allocator.alloc(std.json.Value, result.records.len);
         var filled: usize = 0;
-        // The values borrow the records' strings, so only the objects and arrays they allocate are freed here; the
-        // strings go with the leaf entries the records borrow them from. They are serialized into the event below,
-        // which copies them, before this runs.
+        // The values own the strings converted from the records, and their own objects and arrays. The keys borrow
+        // the field names of the record and the constant field names of the gallery, so they stay with their owners.
+        // The values are serialized into the event below, which copies them, before this runs.
         defer {
             for (batch[0..filled]) |*value| {
-                switch (value.*) {
-                    .object => |*object| {
-                        for (object.values()) |*fieldValue| {
-                            switch (fieldValue.*) {
-                                .object => |*nestedObject| nestedObject.deinit(allocator),
-                                .array => |*nestedArray| nestedArray.deinit(),
-                                else => {},
-                            }
-                        }
-                        object.deinit(allocator);
-                    },
-                    .array => |*array| array.deinit(),
-                    else => {},
-                }
+                bson_json.freeJsonValue(allocator, value);
             }
             allocator.free(batch);
         }

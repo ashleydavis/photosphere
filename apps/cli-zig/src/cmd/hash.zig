@@ -79,6 +79,8 @@ pub fn hashCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, filePath
         log.err(message_64_2);
         exit(io, allocator, log, 1);
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer fileInfo.deinit(allocator);
 
     const stream = try storage.readStream(allocator, io, log, fileName);
     defer stream.destroy(allocator, io);

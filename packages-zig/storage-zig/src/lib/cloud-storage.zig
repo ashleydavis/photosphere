@@ -691,6 +691,13 @@ pub const CloudStorage = struct {
             defer allocator.free(message);
             return errors.throwWrappedError("Failed to get info for {s}: {s}", .{ filePath, message });
         };
+        // The client allocated the checksum for the caller too, and only the content type goes
+        // into the IFileInfo below, which its caller frees, so the checksum is freed here.
+        defer if (self.s3.send == null) {
+            if (headResult.ChecksumSHA256) |checksum| {
+                allocator.free(checksum);
+            }
+        };
         const lastModified = headResult.LastModified orelse {
             // The client allocated the content type for the caller, and it is not returned here.
             if (self.s3.send == null) {

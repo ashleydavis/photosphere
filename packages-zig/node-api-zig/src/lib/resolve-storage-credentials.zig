@@ -45,6 +45,22 @@ pub const IResolvedStorageCredentials = struct {
     // Google geocoding API key when configured. Null when not configured.
     //
     googleApiKey: ?[]const u8 = null,
+
+    //
+    // True when googleApiKey was copied here and the caller frees it.
+    //
+    googleApiKeyIsOwned: bool = false,
+
+    //
+    // Frees the geocoding key this struct owns, once the storage built from these credentials no longer needs it.
+    //
+    pub fn deinit(self: IResolvedStorageCredentials, allocator: std.mem.Allocator) void {
+        if (self.googleApiKeyIsOwned) {
+            if (self.googleApiKey) |key| {
+                allocator.free(key);
+            }
+        }
+    }
 };
 
 //
@@ -296,7 +312,9 @@ pub fn resolveStorageCredentials(
         }
 
         if (!isTruthy(googleApiKey) and isTruthy(process_env.getEnv("GOOGLE_API_KEY"))) {
-            googleApiKey = process_env.getEnv("GOOGLE_API_KEY");
+            // The result owns this key, so the environment's copy cannot be handed on: the environment map outlives it
+            // and frees its own strings.
+            googleApiKey = try allocator.dupe(u8, process_env.getEnv("GOOGLE_API_KEY").?);
             log.verbose("Geocoding key: loaded from environment variable (GOOGLE_API_KEY)");
         }
     }
@@ -309,6 +327,7 @@ pub fn resolveStorageCredentials(
         .s3ConfigIsOwned = s3ConfigIsOwned,
         .encryptionKeyPems = encryptionKeyPems,
         .googleApiKey = googleApiKey,
+        .googleApiKeyIsOwned = googleApiKey != null,
     };
 }
 

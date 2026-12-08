@@ -181,6 +181,10 @@ pub fn moveAssetsHandler(
                     .fileName = assetPath,
                 };
                 const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
+                // The store allocated the content type for the caller, which this function frees on return.
+                defer if (info) |fileInfo| {
+                    fileInfo.deinit(allocator);
+                };
                 const stream = try streamAsset(allocator, io, log, sourceStorage, assetId, assetType);
                 defer stream.destroy(allocator, io);
                 try writeAssetStreamVerified(

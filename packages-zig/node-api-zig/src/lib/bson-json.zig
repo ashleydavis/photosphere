@@ -13,9 +13,8 @@ const applyToJson = bdb.js_value.applyToJson;
 // where a number with a fraction becomes a float. A field whose value is undefined is left out of a document and
 // written as null in an array, as JSON.stringify does.
 //
-// The arrays and objects of the result are allocated for the caller, which frees each of them once it has finished with
-// the value. Their strings are the BSON document's own slices, except the string made from a Date, Binary or ObjectId,
-// which this allocates and hands to the caller with the value.
+// The arrays, objects and strings of the result are allocated for the caller, which frees each of them once it has
+// finished with the value. A string is a copy, so it outlives the BSON document it came from.
 //
 pub fn bsonValueToJson(allocator: std.mem.Allocator, rawValue: BsonValue) anyerror!std.json.Value {
     var value = try applyToJson(allocator, rawValue);
@@ -29,6 +28,13 @@ pub fn bsonValueToJson(allocator: std.mem.Allocator, rawValue: BsonValue) anyerr
             return numberToJson(number);
         },
         .string => |text| {
+            // A string the BSON document holds is copied, so the result outlives it. A string applyToJson made for a
+            // Date, Binary, UUID or ObjectId is already the caller's.
+            if (rawValue == .string) {
+                return .{
+                    .string = try allocator.dupe(u8, text),
+                };
+            }
             return .{
                 .string = text,
             };
@@ -96,4 +102,27 @@ fn numberToJson(number: f64) std.json.Value {
     return .{
         .float = number,
     };
+}
+
+//
+// Frees the arrays, objects and strings a converted value owns. The keys borrow the BSON document's field names, so an
+// object releases its storage and leaves the keys alone.
+//
+pub fn freeJsonValue(allocator: std.mem.Allocator, value: *std.json.Value) void {
+    switch (value.*) {
+        .string => |text| allocator.free(text),
+        .array => |*array| {
+            for (array.items) |*element| {
+                freeJsonValue(allocator, element);
+            }
+            array.deinit();
+        },
+        .object => |*object| {
+            for (object.values()) |*fieldValue| {
+                freeJsonValue(allocator, fieldValue);
+            }
+            object.deinit(allocator);
+        },
+        else => {},
+    }
 }

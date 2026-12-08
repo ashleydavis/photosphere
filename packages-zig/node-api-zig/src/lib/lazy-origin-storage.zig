@@ -1,13 +1,17 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const storage_zig = @import("storage-zig");
+const encryption = @import("encryption-zig");
 
 const IStorage = storage_zig.storage.IStorage;
+const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IListResult = storage_zig.storage.IListResult;
 const IWriteLockInfo = storage_zig.storage.IWriteLockInfo;
+const IStorageOptions = encryption.encryption_types.IStorageOptions;
+const IEncryptionKeyPem = encryption.key_utils.IEncryptionKeyPem;
 
 //
 // A storage wrapper that transparently fetches missing files from an origin storage
@@ -46,6 +50,28 @@ pub const LazyOriginStorage = struct {
     originCreated: ?ICreateStorageResult = null,
 
     //
+    // The S3 credentials resolved for the origin, when this wrapper owns them. deinit frees the copies,
+    // after the storages that read them are gone.
+    //
+    s3Config: ?IS3Credentials = null,
+
+    //
+    // True when s3Config's strings were copied for this wrapper and deinit frees them.
+    //
+    s3ConfigIsOwned: bool = false,
+
+    //
+    // The encryption keys loaded for the origin, when this wrapper owns them. deinit frees them, after the
+    // storages that read them are gone.
+    //
+    storageOptions: ?IStorageOptions = null,
+
+    //
+    // The PEM key pairs resolved for the origin, when this wrapper owns them. deinit frees them.
+    //
+    encryptionKeyPems: ?[]const IEncryptionKeyPem = null,
+
+    //
     // Creates the wrapper.
     //
     pub fn init(local: IStorage, origin: IStorage) LazyOriginStorage {
@@ -68,6 +94,29 @@ pub const LazyOriginStorage = struct {
         if (self.originCreated) |*originCreated| {
             originCreated.deinit(allocator);
             self.originCreated = null;
+        }
+        // After the storages are gone, which read the credential strings and the keys.
+        if (self.s3ConfigIsOwned) {
+            if (self.s3Config) |s3Config| {
+                if (s3Config.region) |region| {
+                    allocator.free(region);
+                }
+                allocator.free(s3Config.accessKeyId);
+                allocator.free(s3Config.secretAccessKey);
+                if (s3Config.endpoint) |endpoint| {
+                    allocator.free(endpoint);
+                }
+            }
+        }
+        if (self.storageOptions) |*options| {
+            options.deinit(allocator);
+        }
+        if (self.encryptionKeyPems) |keyPems| {
+            for (keyPems) |keyPem| {
+                allocator.free(keyPem.privateKeyPem);
+                allocator.free(keyPem.publicKeyPem);
+            }
+            allocator.free(keyPems);
         }
     }
 

@@ -57,6 +57,11 @@ pub const IOpenStorageResult = struct {
     googleApiKey: ?[]const u8,
 
     //
+    // True when googleApiKey was copied for this result and deinit frees it.
+    //
+    googleApiKeyIsOwned: bool,
+
+    //
     // The S3 storage underneath the wrappers, or null for a file system path. It owns an S3 client
     // whose threads and file descriptors outlive the allocator's memory, so deinit must be called
     // to release them.
@@ -99,6 +104,11 @@ pub const IOpenStorageResult = struct {
         // The list itself was allocated by resolveStorageCredentials (an empty one is a static empty slice, which freeing does
         // nothing to). Without this, every openStorage leaks the list that holds its key PEMs.
         allocator.free(self.encryptionKeyPems);
+        if (self.googleApiKeyIsOwned) {
+            if (self.googleApiKey) |key| {
+                allocator.free(key);
+            }
+        }
     }
 };
 
@@ -137,6 +147,7 @@ pub fn openStorage(
         .s3ConfigIsOwned = credentials.s3ConfigIsOwned,
         .storageOptions = storageOptions,
         .googleApiKey = credentials.googleApiKey,
+        .googleApiKeyIsOwned = credentials.googleApiKeyIsOwned,
         .cloudStorage = created.cloudStorage,
         .created = created,
     };

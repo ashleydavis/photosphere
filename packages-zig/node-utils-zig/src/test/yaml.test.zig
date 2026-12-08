@@ -670,3 +670,4 @@ test "dump folds a last word that makes the line too long, and leaves empty and 
         },
     });
 }
+

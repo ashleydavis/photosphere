@@ -653,9 +653,47 @@ jobs:
         shell: bash
         run: bash scripts/make-format-test-images.sh
 
-      # Built for any x86-64 CPU. Built for the runner's own, which differs from run to run, every compile step missed the build cache
-      # restored above, so each run compiled everything again.
-      - name: Run the Zig unit tests
-        timeout-minutes: 40
+      # kcov is not in Ubuntu's package archive, so it is built from its source. It needs the libcurl headers even when its
+      # code-coverage uploads are never used.
+      - name: Build kcov
         shell: bash
-        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libcurl4-openssl-dev libdw-dev libelf-dev binutils-dev
+          git clone --depth 1 --branch v43 https://github.com/SimonKagstrom/kcov.git "$RUNNER_TEMP/kcov"
+          cmake -S "$RUNNER_TEMP/kcov" -B "$RUNNER_TEMP/kcov/build" -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/kcov-install"
+          cmake --build "$RUNNER_TEMP/kcov/build" --parallel 4
+          cmake --install "$RUNNER_TEMP/kcov/build"
+          echo "$RUNNER_TEMP/kcov-install/bin" >> "$GITHUB_PATH"
+
+      # Built for any x86-64 CPU. Built for the runner's own, which differs from run to run, every compile step missed the build cache
+      # restored above, so each run compiled everything again. Measured with kcov so the coverage can be checked below.
+      # The storage integration tests are the only ones that reach the S3 client's request building, so they are part of the
+      # measurement against the local server the smoke tests use.
+      - name: Start the S3 emulator for the coverage run
+        shell: bash
+        run: |
+          bun run s3-emulator start "$PWD/tmp/coverage-s3"
+          source tmp/coverage-s3/env
+          echo "AWS_ACCESS_KEY_ID=$S3_EMULATOR_ACCESS_KEY" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$S3_EMULATOR_SECRET_KEY" >> "$GITHUB_ENV"
+          echo "AWS_REGION=us-east-1" >> "$GITHUB_ENV"
+          echo "AWS_ENDPOINT_URL=http://127.0.0.1:$S3_EMULATOR_PORT" >> "$GITHUB_ENV"
+          echo "TEST_S3_BUCKET=$S3_EMULATOR_BUCKET" >> "$GITHUB_ENV"
+
+      - name: Run the Zig unit tests with coverage
+        timeout-minutes: 60
+        shell: bash
+        run: |
+          mkdir -p tmp/coverage
+          zig build test test-integration -Dcpu=baseline -Dcoverage="$PWD/tmp/coverage" --summary all --test-timeout 20m
+
+      - name: Stop the S3 emulator
+        if: always()
+        shell: bash
+        run: bun run s3-emulator stop "$PWD/tmp/coverage-s3"
+
+      - name: Check the unit test coverage is at least 95%
+        if: always()
+        shell: bash
+        run: bash scripts/check-coverage.sh tmp/coverage

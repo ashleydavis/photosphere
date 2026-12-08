@@ -4,6 +4,7 @@ const Timers = @import("ziggy").timers.Timers;
 const task_queue_zig = @import("ziggy").task_queue;
 const api = @import("api-zig");
 const node_api = @import("node-api-zig");
+const node_utils = @import("node-utils-zig");
 const network_status = @import("../shims/network-status.zig");
 const ITaskContext = task_queue_zig.types.ITaskContext;
 const ISyncSettings = api.sync_settings.ISyncSettings;
@@ -166,7 +167,9 @@ pub fn planPrefetchHandler(
     });
 
     if (!allowed) {
-        return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "the connection is \"{s}\" and syncing is not allowed on it", .{@tagName(connectionType)}), settings, pauseBetweenRunsMs));
+        const reason = try std.fmt.allocPrint(allocator, "the connection is \"{s}\" and syncing is not allowed on it", .{@tagName(connectionType)});
+        defer allocator.free(reason);
+        return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
     // The database the app last opened, and failing that the one automatic import writes to. The
@@ -186,12 +189,8 @@ pub fn planPrefetchHandler(
     defer allocator.free(base_dir);
 
     var opened = try openStorage(allocator, io, log, base_dir, databasePath.?, null, null, context.nativeCaller);
-    // The S3 client behind an S3 path owns threads and sockets the allocator does not free, and the created
-    // storage result owns the storage objects and keys; release both when the task ends.
-    defer {
-        node_api.open_storage.closeStorage(opened);
-        opened.created.deinit(allocator);
-    }
+    // The result owns the storage objects, the encryption keys and the S3 client; deinit releases all of them.
+    defer opened.deinit(allocator);
     const databaseConfig = try loadDatabaseConfig(allocator, io, log, opened.rawStorage);
     defer {
         if (databaseConfig) |parsed| {
@@ -199,7 +198,9 @@ pub fn planPrefetchHandler(
         }
     }
     if (configOrigin(databaseConfig) == null) {
-        return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to fill in from", .{databasePath.?}), settings, pauseBetweenRunsMs));
+        const reason = try std.fmt.allocPrint(allocator, "\"{s}\" has no origin to fill in from", .{databasePath.?});
+        defer allocator.free(reason);
+        return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
     // And a full database has nothing missing. The prefetch task itself checks this and returns, but
@@ -213,9 +214,27 @@ pub fn planPrefetchHandler(
     // origin, every pass reported "Checksum mismatch: expected <the last 32 bytes of the encrypted
     // file> got <a hash of the rest of it>". `load-assets` passes them at the same call.
     if (!try isDatabasePartial(allocator, io, log, base_dir, databasePath.?, opened.s3Config, opened.storageOptions)) {
-        return toJsonValue(allocator, refuse(try std.fmt.allocPrint(allocator, "\"{s}\" is not a partial replica, so there is nothing to fill in", .{databasePath.?}), settings, pauseBetweenRunsMs));
+        const reason = try std.fmt.allocPrint(allocator, "\"{s}\" is not a partial replica, so there is nothing to fill in", .{databasePath.?});
+        defer allocator.free(reason);
+        return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
+    const jobId = try std.fmt.allocPrint(allocator, "prefetch:{s}", .{databasePath.?});
+    defer allocator.free(jobId);
+    // The step's data is a value of its own: the result below is serialized and parsed again, so the copy
+    // placed in it is a second tree that nothing else would free.
+    var stepData = try toJsonValue(allocator, IPrefetchDatabaseData{
+        .databasePath = databasePath.?,
+        // Named here rather than natively, so a mobile's job row reads the same whatever
+        // queued it. No cancel source: the pass is queued by the native driver under a
+        // source the WebView never learns, and it is switched off from Settings rather
+        // than stopped from the job list.
+        .job = .{
+            .id = jobId,
+            .name = "Filling in this database",
+        },
+    });
+    defer node_utils.fs.deinitJsonValue(allocator, &stepData);
     return toJsonValue(allocator, IPrefetchPlanResult{
         .shouldRun = true,
         .databasePath = databasePath.?,
@@ -227,17 +246,7 @@ pub fn planPrefetchHandler(
                 // One prefetch task per pass, the same task load-assets queues when a database is
                 // opened. It works out what is missing for itself.
                 .@"type" = "prefetch-database",
-                .data = try toJsonValue(allocator, IPrefetchDatabaseData{
-                    .databasePath = databasePath.?,
-                    // Named here rather than natively, so a mobile's job row reads the same whatever
-                    // queued it. No cancel source: the pass is queued by the native driver under a
-                    // source the WebView never learns, and it is switched off from Settings rather
-                    // than stopped from the job list.
-                    .job = .{
-                        .id = try std.fmt.allocPrint(allocator, "prefetch:{s}", .{databasePath.?}),
-                        .name = "Filling in this database",
-                    },
-                }),
+                .data = stepData,
             },
         },
     });

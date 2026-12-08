@@ -67,6 +67,15 @@ pub const IFileInfo = struct {
     // The last modified date of the file (milliseconds since the Unix epoch, like a JS Date).
     //
     lastModified: i64,
+
+    //
+    // Frees the content type the store allocated for this info.
+    //
+    pub fn deinit(self: *const IFileInfo, allocator: std.mem.Allocator) void {
+        if (self.contentType) |contentType| {
+            allocator.free(contentType);
+        }
+    }
 };
 
 //

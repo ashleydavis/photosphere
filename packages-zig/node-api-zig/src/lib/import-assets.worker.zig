@@ -991,30 +991,11 @@ const ImportRun = struct {
             // (Zig: the upload carries the record encoded, so this sends the decoded record as
             // JSON. The gallery sets its layout fields on it, so it has to be an object.)
             var assetObject = try bson_json.bsonDocumentToJsonObject(allocator, assetRecord);
-            // Frees the arrays and nested objects the conversion allocated. Their strings and keys are the BSON record's
-            // own slices, so they are left alone. sendEvent serializes the arrival before these defers run.
+            // Frees the strings, arrays and nested objects the conversion allocated. The keys borrow the record's field
+            // names, so they are left alone. sendEvent serializes the arrival before these defers run.
             defer {
-                const JsonContainers = struct {
-                    fn free(innerAllocator: std.mem.Allocator, value: *std.json.Value) void {
-                        switch (value.*) {
-                            .array => |*array| {
-                                for (array.items) |*nestedItem| {
-                                    free(innerAllocator, nestedItem);
-                                }
-                                array.deinit();
-                            },
-                            .object => |*object| {
-                                for (object.values()) |*nestedValue| {
-                                    free(innerAllocator, nestedValue);
-                                }
-                                object.deinit(innerAllocator);
-                            },
-                            else => {},
-                        }
-                    }
-                };
                 for (assetObject.values()) |*value| {
-                    JsonContainers.free(allocator, value);
+                    bson_json.freeJsonValue(allocator, value);
                 }
                 assetObject.deinit(allocator);
             }
@@ -1698,6 +1679,11 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
                 if (s3Config.endpoint) |endpoint| {
                     allocator.free(endpoint);
                 }
+            }
+        }
+        if (credentials.googleApiKeyIsOwned) {
+            if (credentials.googleApiKey) |key| {
+                allocator.free(key);
             }
         }
     }

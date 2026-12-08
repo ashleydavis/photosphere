@@ -29,6 +29,10 @@ pub const MemoryStorage = struct {
     // own (a filesystem) answers undefined, which is what an empty map does.
     storedHashes: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
 
+    // The content type info hands the caller, duplicated with the caller's allocator as a cloud store does. Null unless
+    // a test sets it, so the storage answers as a filesystem does by default.
+    infoContentType: ?[]const u8 = null,
+
     //
     // Creates an empty storage.
     //
@@ -310,11 +314,13 @@ pub const MemoryStorage = struct {
     // Gets the length of a file (null when it does not exist).
     //
     pub fn info(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !?IFileInfo {
-        _ = allocator;
         const data = self.files.get(filePath) orelse {
             return null;
         };
-        return .{ .contentType = null, .length = data.len, .lastModified = std.Io.Clock.real.now(io).toMilliseconds() };
+        // A cloud store allocates the content type for the caller, which frees it. This does the same when a test sets
+        // one, so a caller that drops it leaks.
+        const contentType = if (self.infoContentType) |contentType| try allocator.dupe(u8, contentType) else null;
+        return .{ .contentType = contentType, .length = data.len, .lastModified = std.Io.Clock.real.now(io).toMilliseconds() };
     }
 
     //

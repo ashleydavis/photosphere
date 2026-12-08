@@ -578,7 +578,7 @@ pub fn uploadAssetHandler(services: ziggy.task_runner.TaskServices, timers: Time
 // record, or returns null when the task is cancelled part way.
 // It is a function so uploadAssetHandler can catch its errors.
 //
-fn uploadAndDescribe(
+pub fn uploadAndDescribe(
     allocator: std.mem.Allocator,
     io: std.Io,
     log: utils.log.ILog,
@@ -631,6 +631,9 @@ fn uploadAndDescribe(
         const assetInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwError("Failed to get info for file {s} ({s})", .{ assetPath, assetId });
         };
+        // The store allocated the content type for the caller, so this function frees it once the
+        // length has been read.
+        defer assetInfo.deinit(allocator);
 
         // The stored copy is not read back to learn its hash. The hash is the one the
         // import already has for this file, taken natively from the file on disk before
@@ -690,6 +693,9 @@ fn uploadAndDescribe(
             const thumbInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
                 return errors.throwError("Failed to get info for thumbnail {s} ({s})", .{ thumbPath, assetId });
             };
+            // The store allocated the content type for the caller, so this function frees it once
+            // the length has been read.
+            defer thumbInfo.deinit(allocator);
             // Hashed from the file it was made into, natively where there is a native
             // hasher, rather than read back out of the store: see the asset above.
             var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.thumbnailPath, getNativeFileHasher())") = .{
@@ -739,6 +745,9 @@ fn uploadAndDescribe(
             const displayInfo = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
                 return errors.throwError("Failed to get info for display {s} ({s})", .{ displayPath, assetId });
             };
+            // The store allocated the content type for the caller, so this function frees it once
+            // the length has been read.
+            defer displayInfo.deinit(allocator);
             // Hashed from the file it was made into, for the same reason as the thumbnail.
             var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.displayPath, getNativeFileHasher())") = .{
                 .localPath = details.displayPath.?,

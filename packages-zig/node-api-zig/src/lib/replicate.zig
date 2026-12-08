@@ -251,6 +251,8 @@ const ReplicateFilesState = struct {
             }
             return errors.throwError("Source file \"{s}\" does not exist in the source database.", .{fileName});
         };
+        // The store allocated the content type for the caller, which this function frees on return.
+        defer srcFileInfo.deinit(allocator);
 
         //
         // Copy the file from source to dest.
@@ -290,6 +292,8 @@ const ReplicateFilesState = struct {
         const copiedFileInfo = try retry(allocator, io, log, &copiedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwError("Failed to read dest info for file: {s}", .{fileName});
         };
+        // The store allocated the content type for the caller, which this function frees on return.
+        defer copiedFileInfo.deinit(allocator);
 
         //
         // Add or update the file in the destination merkle tree.
@@ -1188,6 +1192,8 @@ fn copyFileIfExists(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileNam
     const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return;
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer info.deinit(allocator);
     var copyOperation: retry_operations.CopyStreamOperation("async () => {\n    const readStream = await sourceStorage.readStream(fileName);\n    await destStorage.writeStream(fileName, info.contentType, readStream);\n  }") = .{
         .sourceStorage = sourceStorage,
         .destStorage = destStorage,

@@ -120,12 +120,19 @@ pub const IOpenedDatabaseStorage = struct {
     rawStorage: storage_zig.storage.IStorage,
     // The created storage whose wrappers rawStorage points into. The caller deinits it when it is done with the storage.
     created: storage_zig.storage_factory.ICreateStorageResult,
+    // The parse the S3 credentials were read from, which the storage's client borrows. Null for a local path.
+    credentials_arena: ?*std.heap.ArenaAllocator = null,
 
     //
-    // Frees the storage's wrappers, which rawStorage points into, so call it only when the storage is no longer used.
+    // Frees the storage's wrappers, which rawStorage points into, and the credentials their client borrows, so call it
+    // only when the storage is no longer used.
     //
     pub fn deinit(self: *IOpenedDatabaseStorage, allocator: std.mem.Allocator) void {
         self.created.deinit(allocator);
+        if (self.credentials_arena) |arena| {
+            arena.deinit();
+            allocator.destroy(arena);
+        }
     }
 };
 
@@ -143,6 +150,12 @@ pub fn openDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, base_dir: [
         }
     }
     var s3_credentials: ?IS3Credentials = null;
+    // The storage's client borrows the credential strings, so the parse they came from lives in the storage's result.
+    var credentials_arena: ?*std.heap.ArenaAllocator = null;
+    errdefer if (credentials_arena) |arena| {
+        arena.deinit();
+        allocator.destroy(arena);
+    };
     if (database_entry) |found_entry| {
         if (found_entry.s3Key) |s3_key| {
             if (s3_key.len > 0) {
@@ -155,7 +168,10 @@ pub fn openDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, base_dir: [
                     }
                 }
                 if (s3_secret) |secret| {
-                    s3_credentials = try s3CredentialsFromSecret(allocator, secret.value);
+                    const arena = try allocator.create(std.heap.ArenaAllocator);
+                    arena.* = std.heap.ArenaAllocator.init(allocator);
+                    credentials_arena = arena;
+                    s3_credentials = try s3CredentialsFromSecret(arena.allocator(), secret.value);
                 }
             }
         }
@@ -165,6 +181,7 @@ pub fn openDatabaseStorage(allocator: std.mem.Allocator, io: std.Io, base_dir: [
         .entry = database_entry,
         .rawStorage = created.rawStorage,
         .created = created,
+        .credentials_arena = credentials_arena,
     };
 }
 
@@ -371,10 +388,15 @@ fn listS3Dirs(services: TaskServices, timers: Timers, io: std.Io, allocator: std
     const found_secret = secret orelse {
         return try allocator.dupe(u8, "[]");
     };
-    const credentials = try s3CredentialsFromSecret(allocator, found_secret.value);
+    // The storage's client borrows the credential strings, so the parse lives as long as this function's use of it.
+    var credentials_arena = std.heap.ArenaAllocator.init(allocator);
+    defer credentials_arena.deinit();
+    const credentials = try s3CredentialsFromSecret(credentials_arena.allocator(), found_secret.value);
     var storage = CloudStorage.init(bucket, credentials);
     const path = try storage_zig.storage_factory.pathJoin(allocator, &.{ bucket, prefix });
+    defer allocator.free(path);
     const result = try storage.listDirs(allocator, io, path, 100, null);
+    defer result.deinit(allocator);
     return try std.json.Stringify.valueAlloc(allocator, result.names, .{ .emit_null_optional_fields = false });
 }
 

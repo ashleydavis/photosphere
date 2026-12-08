@@ -8,6 +8,7 @@ const serialization_zig = @import("serialization-zig");
 const node_api = @import("node-api-zig");
 const media_tools = @import("media-tools-zig");
 const temp_dirs = @import("temp-dirs.zig");
+const MemoryStorage = @import("memory-storage.zig").MemoryStorage;
 const test_files = @import("test-files.zig");
 const console_capture = @import("console-capture.zig");
 const test_environment = @import("test-environment.zig");
@@ -703,4 +704,113 @@ test "makes the thumbnail of a photo and of a video with the tools built into th
     const videoThumbDescription = try describeStoredImage(&video, log, "thumb/asset-1");
     defer std.testing.allocator.free(videoThumbDescription);
     try std.testing.expectEqualStrings("533 300 JPEG", videoThumbDescription);
+}
+
+test "the content type storage.info allocates for the caller is freed" {
+    // CloudStorage allocates the content type it returns (see CloudStorage.info), and the caller frees it. A local
+    // database's FileStorage returns null, so this uses a memory store that allocates one the same way. The test
+    // allocator fails the test while the content type that uploadAndDescribe drops stays allocated.
+    const log = utils.mute_log.MuteLog.init();
+    var context: UploadTest = undefined;
+    try context.init();
+    defer context.deinit(log);
+
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var memory = MemoryStorage.init(allocator);
+    defer memory.deinit(allocator);
+    memory.infoContentType = "image/jpeg";
+
+    const data = context.makeUploadAssetData();
+    const hashBuffer = try allocator.alloc(u8, data.expectedHash.len / 2);
+    defer allocator.free(hashBuffer);
+    _ = try std.fmt.hexToBytes(hashBuffer, data.expectedHash);
+
+    var tools = media_tools.ThreadTools.init();
+    var uploadMs: f64 = 0;
+    var geocodeMs: f64 = 0;
+    var dominantColorMs: f64 = 0;
+    const uploaded = try upload_asset_worker.uploadAndDescribe(
+        allocator,
+        io,
+        log,
+        data,
+        context.context.services(log),
+        tools.runner(),
+        null,
+        memory.asStorage(),
+        hashBuffer,
+        "asset/asset-1",
+        "thumb/asset-1",
+        "display/asset-1",
+        false,
+        null,
+        &uploadMs,
+        &geocodeMs,
+        &dominantColorMs,
+    ) orelse return error.NoResult;
+    const assetData = uploaded;
+    defer allocator.free(assetData.assetRecord);
+    defer allocator.free(assetData.assetHash);
+    defer if (assetData.thumbHash) |hash| allocator.free(hash);
+    defer if (assetData.displayHash) |hash| allocator.free(hash);
+}
+
+test "the content types storage.info allocates for the thumbnail and display are freed" {
+    // The same leak as the test above, at the two derivative uploads: a cloud store allocates each content type and the
+    // upload drops it.
+    const log = utils.mute_log.MuteLog.init();
+    var context: UploadTest = undefined;
+    try context.init();
+    defer context.deinit(log);
+
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var memory = MemoryStorage.init(allocator);
+    defer memory.deinit(allocator);
+    memory.infoContentType = "image/jpeg";
+
+    const data = context.makeUploadAssetData();
+    const hashBuffer = try allocator.alloc(u8, data.expectedHash.len / 2);
+    defer allocator.free(hashBuffer);
+    _ = try std.fmt.hexToBytes(hashBuffer, data.expectedHash);
+
+    const details: node_api.media_file_database.IAssetDetails = .{
+        .resolution = .{ .width = 2560, .height = 1920 },
+        .detailTimings = .{},
+        .microPath = context.filePath,
+        .thumbnailPath = context.filePath,
+        .thumbnailContentType = "image/jpeg",
+        .displayPath = context.filePath,
+        .displayContentType = "image/jpeg",
+    };
+
+    var tools = media_tools.ThreadTools.init();
+    var uploadMs: f64 = 0;
+    var geocodeMs: f64 = 0;
+    var dominantColorMs: f64 = 0;
+    const uploaded = try upload_asset_worker.uploadAndDescribe(
+        allocator,
+        io,
+        log,
+        data,
+        context.context.services(log),
+        tools.runner(),
+        details,
+        memory.asStorage(),
+        hashBuffer,
+        "asset/asset-1",
+        "thumb/asset-1",
+        "display/asset-1",
+        false,
+        null,
+        &uploadMs,
+        &geocodeMs,
+        &dominantColorMs,
+    ) orelse return error.NoResult;
+    const assetData = uploaded;
+    defer allocator.free(assetData.assetRecord);
+    defer allocator.free(assetData.assetHash);
+    defer if (assetData.thumbHash) |hash| allocator.free(hash);
+    defer if (assetData.displayHash) |hash| allocator.free(hash);
 }

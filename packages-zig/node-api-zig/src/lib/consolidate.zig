@@ -213,6 +213,8 @@ fn copyAssetFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileName: 
     const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return false;
     };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer info.deinit(allocator);
 
     var copyOperation: retry_operations.CopyStreamOperation("async () => {\n    const readStream = await sourceStorage.readStream(fileName);\n    await destStorage.writeStream(fileName, info.contentType, readStream);\n  }") = .{
         .sourceStorage = sourceStorage,
@@ -353,6 +355,10 @@ fn pushAbsentAssets(
                 .fileName = fileName,
             };
             const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null);
+            // The store allocated the content type for the caller, which this function frees on return.
+            defer if (info) |fileInfo| {
+                fileInfo.deinit(allocator);
+            };
             const localItem = if (localTree.sort != null) try findLeaf(allocator, localTree, fileName) else null;
             if (info == null or localItem == null or localItem.?.contentHash == null) {
                 return errors.throwError("Consolidation copied {s} to the remote but could not record it in the remote's merkle tree.", .{fileName});

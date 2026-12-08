@@ -31,7 +31,9 @@ test "a number that is not finite becomes null, as JSON.stringify writes it" {
 test "strings, booleans, null and undefined convert to their JSON counterparts" {
     const allocator = std.testing.allocator;
 
-    try std.testing.expectEqualStrings("text", (try bsonValueToJson(allocator, .{ .string = "text" })).string);
+    const stringValue = try bsonValueToJson(allocator, .{ .string = "text" });
+    defer allocator.free(stringValue.string);
+    try std.testing.expectEqualStrings("text", stringValue.string);
     try std.testing.expect((try bsonValueToJson(allocator, .{ .boolean = true })).bool);
     try std.testing.expect((try bsonValueToJson(allocator, .null)) == .null);
     try std.testing.expect((try bsonValueToJson(allocator, .undefined)) == .null);
@@ -66,6 +68,7 @@ test "an array converts its elements, and an undefined element becomes null" {
 
     var value = try bsonValueToJson(allocator, .{ .array = &elements });
     defer value.array.deinit();
+    defer allocator.free(value.array.items[0].string);
 
     try std.testing.expectEqual(@as(usize, 3), value.array.items.len);
     try std.testing.expectEqualStrings("a", value.array.items[0].string);
@@ -101,6 +104,7 @@ test "a document converts its fields in order and leaves out a field whose value
     var value: std.json.Value = .{ .object = try bsonDocumentToJsonObject(allocator, document) };
     defer test_environment.freeBuiltContainers(allocator, &value);
     const object = value.object;
+    defer allocator.free(object.get("_id").?.string);
 
     try std.testing.expectEqual(@as(u32, 2), object.count());
     try std.testing.expectEqualStrings("asset-1", object.get("_id").?.string);

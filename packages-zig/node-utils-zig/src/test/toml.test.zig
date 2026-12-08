@@ -440,3 +440,4 @@ test "stringifyStruct writes a struct, a tuple of tables and escapes a backslash
     defer allocator.free(text);
     try std.testing.expectEqualStrings("[[databases]]\nname = \"db\"\npath = \"C:\\\\photos\\\\one\"\ncount = 3\n", text);
 }
+

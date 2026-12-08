@@ -174,6 +174,8 @@ pub const AssetServerCore = struct {
             return cached.storage;
         }
         const credentials = try resolve_storage_credentials.resolveStorageCredentials(thread_arena, io, log, databasePath, null, null, self.nativeCaller);
+        // Frees the geocoding key copied for this path, once the storage built from the credentials is done with them.
+        defer credentials.deinit(thread_arena);
         const loadedKeys = try encryption.key_utils.loadEncryptionKeysFromPem(thread_arena, credentials.encryptionKeyPems);
         const ownedStorage = try media_file_database.createLazyDatabaseStorageOwned(thread_arena, io, log, self.baseDir, databasePath, credentials.s3Config, loadedKeys.options, self.nativeCaller);
         try self.storageCache.put(thread_arena, try thread_arena.dupe(u8, databasePath), ownedStorage);

@@ -138,6 +138,10 @@ fn fillLastModified(context: *const IFillLastModifiedContext, _: ILog, node: *So
     if (node.name) |name| {
         if (node.lastModified == null or node.lastModified.? == 0) {
             const fileInfo = try context.assetStorage.info(context.allocator, context.io, name);
+            // The store allocated the content type for the caller, which this function frees on return.
+            defer if (fileInfo) |storedFileInfo| {
+                storedFileInfo.deinit(context.allocator);
+            };
             if (fileInfo) |info| {
                 // Fill in missing lastModified from file info
                 node.lastModified = info.lastModified;
@@ -381,6 +385,10 @@ fn upgradeLocked(
 
                 // Get file info and compute hash of source file
                 const fileInfo = try assetStorage.info(allocator, io, sourceFile);
+                // The store allocated the content type for the caller, which this function frees on return.
+                defer if (fileInfo) |storedFileInfo| {
+                    storedFileInfo.deinit(allocator);
+                };
                 if (fileInfo) |info| {
                     const sourceHash = try computeStorageHash(allocator, io, log, assetStorage, sourceFile);
 
@@ -399,6 +407,8 @@ fn upgradeLocked(
                     const destFileInfo = try assetStorage.info(allocator, io, destFile) orelse {
                         return throwError("Failed to get info for file {s}", .{destFile});
                     };
+                    // The store allocated the content type for the caller, which this function frees on return.
+                    defer destFileInfo.deinit(allocator);
 
                     // Only delete the source file after successful verification
                     try assetStorage.deleteFile(allocator, io, sourceFile);
@@ -465,6 +475,10 @@ fn upgradeLocked(
                 const data = try assetStorage.read(allocator, io, log, filePath);
                 if (data) |bytes| {
                     const info = try assetStorage.info(allocator, io, filePath);
+                    // The store allocated the content type for the caller, which this function frees on return.
+                    defer if (info) |storedFileInfo| {
+                        storedFileInfo.deinit(allocator);
+                    };
                     try assetStorage.write(allocator, io, filePath, if (info) |fileInfo| fileInfo.contentType else null, bytes);
                 }
             }
