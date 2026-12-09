@@ -43,7 +43,7 @@ pub fn parseXdgPicturesDir(allocator: std.mem.Allocator, fileContents: []const u
         }
 
         if (std.mem.startsWith(u8, value, "$HOME/")) {
-            return try std.fs.path.join(allocator, &.{ homeDir, value["$HOME/".len..] });
+            return try path.join(allocator, &.{ homeDir, value["$HOME/".len..] });
         }
 
         return try allocator.dupe(u8, value);
