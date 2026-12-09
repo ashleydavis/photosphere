@@ -280,7 +280,7 @@
 			repositoryURL = "https://github.com/ashleydavis/ziggy";
 			requirement = {
 				kind = exactVersion;
-				version = 0.0.35;
+				version = 0.0.36;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
