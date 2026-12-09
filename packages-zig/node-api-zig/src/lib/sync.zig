@@ -534,7 +534,7 @@ pub fn chooseHowToPushBytes(allocator: std.mem.Allocator, io: std.Io, log: ILog,
 }
 
 //
-// The state of a push, shared by copyFile and sayWhereTheTimeWent.
+// The state of a push, shared by copyFile and the rest of the push.
 //
 const PushState = struct {
     // Allocates the tree and the messages.
@@ -569,7 +569,7 @@ const PushState = struct {
     // count and the files it describes are always saved together.
     assetsNotYetCounted: u64 = 0,
 
-    // Where the time goes, in milliseconds, reported every so often while a push runs.
+    // Where the time goes, in milliseconds, measured while a push runs.
     //
     // Without it a slow sync is a number of files a minute and nothing else. The import path has the
     // same thing for the same reason: its unmeasured remainder turned out to be 54% of an import.
@@ -627,6 +627,7 @@ const PushState = struct {
         self.assetsNotYetCounted = 0;
     }
 
+    // TODO: replace this timing output with telemetry.
     //
     // Says where the push's time has gone so far.
     //
@@ -634,35 +635,35 @@ const PushState = struct {
     // always the one that does not belong: a pass that spent forty-six minutes of its forty-six
     // minutes writing the merkle tree said so here and nowhere else.
     //
-    fn sayWhereTheTimeWent(self: *PushState, log: ILog) !void {
-        const loggedAt = now(self.io);
-        const elapsed = now(self.io) - self.pushStartedAt;
-        const unaccounted = elapsed - self.millisecondsAskingAboutTheSource - self.millisecondsWriting
-            - self.millisecondsUpdatingTheTree - self.millisecondsSavingTheTree
-            - self.millisecondsDiffingTheTrees - self.millisecondsDecidingWhetherToCopy - self.millisecondsLogging;
-        const timings = try utils.json.stringify(self.allocator, .{
-            .filesCopied = self.filesCopied,
-            .leavesVisited = self.leavesVisited,
-            .nodesVisited = self.nodesVisited,
-            .bytesCopied = self.bytesCopied,
-            .elapsedMs = elapsed,
-            .copyFileMs = self.millisecondsInsideCopyFile,
-            .diffMs = self.millisecondsDiffingTheTrees,
-            .decideMs = self.millisecondsDecidingWhetherToCopy,
-            .openSourceMs = self.millisecondsOpeningTheSource,
-            .sourceInfoMs = self.millisecondsAskingAboutTheSource,
-            .writeMs = self.millisecondsWriting,
-            .treeUpdateMs = self.millisecondsUpdatingTheTree,
-            .treeSaveMs = self.millisecondsSavingTheTree,
-            .loggingMs = self.millisecondsLogging,
-            .unaccountedMs = unaccounted,
-        });
-        defer self.allocator.free(timings);
-        const message = try std.mem.concat(self.allocator, u8, &.{ "Sync timings: ", timings });
-        defer self.allocator.free(message);
-        log.info(message);
-        self.millisecondsLogging += now(self.io) - loggedAt;
-    }
+    // fn sayWhereTheTimeWent(self: *PushState, log: ILog) !void {
+    //     const loggedAt = now(self.io);
+    //     const elapsed = now(self.io) - self.pushStartedAt;
+    //     const unaccounted = elapsed - self.millisecondsAskingAboutTheSource - self.millisecondsWriting
+    //         - self.millisecondsUpdatingTheTree - self.millisecondsSavingTheTree
+    //         - self.millisecondsDiffingTheTrees - self.millisecondsDecidingWhetherToCopy - self.millisecondsLogging;
+    //     const timings = try utils.json.stringify(self.allocator, .{
+    //         .filesCopied = self.filesCopied,
+    //         .leavesVisited = self.leavesVisited,
+    //         .nodesVisited = self.nodesVisited,
+    //         .bytesCopied = self.bytesCopied,
+    //         .elapsedMs = elapsed,
+    //         .copyFileMs = self.millisecondsInsideCopyFile,
+    //         .diffMs = self.millisecondsDiffingTheTrees,
+    //         .decideMs = self.millisecondsDecidingWhetherToCopy,
+    //         .openSourceMs = self.millisecondsOpeningTheSource,
+    //         .sourceInfoMs = self.millisecondsAskingAboutTheSource,
+    //         .writeMs = self.millisecondsWriting,
+    //         .treeUpdateMs = self.millisecondsUpdatingTheTree,
+    //         .treeSaveMs = self.millisecondsSavingTheTree,
+    //         .loggingMs = self.millisecondsLogging,
+    //         .unaccountedMs = unaccounted,
+    //     });
+    //     defer self.allocator.free(timings);
+    //     const message = try std.mem.concat(self.allocator, u8, &.{ "Sync timings: ", timings });
+    //     defer self.allocator.free(message);
+    //     log.info(message);
+    //     self.millisecondsLogging += now(self.io) - loggedAt;
+    // }
 
     //
     // Copies a single file if necessary.
@@ -935,16 +936,15 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
     // finds them in the difference and tries them again.
     var filesLeftBehind: u64 = 0;
 
-    // What filesCopied stood at when the tree was last saved and when the timings were last said.
+    // What filesCopied stood at when the tree was last saved.
     //
-    // Both of those happen every so many files, and both are checked once per leaf rather than once
-    // per copy, so a count sitting on a multiple repeated them for every leaf walked and matched
-    // afterwards. Measured on a Pixel 6 pushing to an origin holding thousands of photos, the timings
-    // line came out five times in a row for leaves 417 to 421 with the count stuck at sixty, and the
-    // tree save does the same thing at every hundredth file, which is a megabyte written back per
-    // leaf to record that nothing changed.
+    // That is checked once per leaf rather than once per copy, so a count sitting on a multiple
+    // repeated the save for every leaf walked and matched afterwards. Measured on a Pixel 6 pushing
+    // to an origin holding thousands of photos, the tree save does this at every hundredth file,
+    // which is a megabyte written back per leaf to record that nothing changed.
     var filesCopiedAtLastTreeSave: u64 = 0;
-    var filesCopiedAtLastTimingsLine: u64 = 0;
+    // TODO: replace this timing output with telemetry.
+    // var filesCopiedAtLastTimingsLine: u64 = 0;
 
     //
     // The files to consider: every file the source's tree describes that the target's does not, or
@@ -1035,6 +1035,7 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
             state.millisecondsSavingTheTree += now(io) - savedAt;
         }
 
+        // TODO: replace this timing output with telemetry.
         // Where the time went, said out loud often enough to be useful and rarely enough to
         // be readable. A sync that is slow is otherwise just a number of files a minute.
         //
@@ -1043,10 +1044,10 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
         // every leaf walked and matched afterwards. On a Pixel 6 pushing to an origin holding
         // thousands of photos that was five identical lines for leaves 417 to 421, and the
         // line that mattered was somewhere under them.
-        if (state.filesCopied % 20 == 0 and state.filesCopied != filesCopiedAtLastTimingsLine) {
-            filesCopiedAtLastTimingsLine = state.filesCopied;
-            try state.sayWhereTheTimeWent(log);
-        }
+        // if (state.filesCopied % 20 == 0 and state.filesCopied != filesCopiedAtLastTimingsLine) {
+        //     filesCopiedAtLastTimingsLine = state.filesCopied;
+        //     try state.sayWhereTheTimeWent(log);
+        // }
     }
 
     // Delete assets that are marked as deleted in source (but not yet deleted in target)
@@ -1153,9 +1154,10 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
         state.millisecondsSavingTheTree += now(io) - savedAt;
     }
 
+    // TODO: replace this timing output with telemetry.
     // Said once at the end whatever the pass did, because a pass that copied nothing is exactly the
     // one whose time needs explaining and is the one the every-twenty-files line above never reaches.
-    try state.sayWhereTheTimeWent(log);
+    // try state.sayWhereTheTimeWent(log);
 
     const completionMessage = try std.fmt.allocPrint(allocator, "Push completed: {d} files copied, {d} left behind for the next pass, {d} deleted from target", .{ state.filesCopied, filesLeftBehind, assetsDeleted });
     defer allocator.free(completionMessage);

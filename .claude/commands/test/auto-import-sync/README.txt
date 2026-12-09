@@ -27,7 +27,7 @@ What the check compares
 - Import: the device's photo and video count against what the last automatic import pass found already imported or failed to import.
 - Sync: the names of the originals in my-photos on the mobile against the names under the run's asset/ folder in the bucket.
 - The remote database's own figures: psi summary for the run's folder, including "Files imported", which sync keeps up to date.
-- Timing: the timestamps of the import and sync lines in the app's log, and the "Sync timings" lines for where sync's time went.
+- Timing: the timestamps of the import and sync lines in the app's log.
 
 Things it never does
 

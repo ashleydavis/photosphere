@@ -1,13 +1,9 @@
 //
-// Tests for how often a push says where its time went.
+// Tests that a push prints no "Sync timings" lines.
 //
-// It is meant to be every twenty files, and zero divides by twenty exactly, so a pass that copied
-// nothing said it on every leaf it walked instead. On a Pixel 6 pushing to an origin holding 8,481
-// photos that was one line per leaf, thousands of them saying the same thing, and the line that
-// mattered (the copy that had failed) was somewhere in the middle of them.
-//
-// Saying it once at the end covers the pass that copies nothing, which is exactly the pass whose
-// time needs explaining: the one that spent forty-six minutes and moved no bytes.
+// The timings were a diagnostic for where a push's time went. They are no longer printed, because
+// they are the user's output and a diagnostic line does not belong in it. The measurements are still
+// made, for the telemetry that will replace the line.
 //
 
 const std = @import("std");
@@ -79,10 +75,10 @@ fn linesStartingWith(allocator: std.mem.Allocator, text: []const u8, prefix: []c
 }
 
 //
-// The leaves a push walks and does not copy are what the counter sat at zero through, and on a
-// real library they are nearly all of them: an origin holding 8,481 photos was missing a handful.
+// The leaves a push walks and does not copy are nearly all of them on a real library: an origin
+// holding 8,481 photos was missing a handful. None of them prints a timings line.
 //
-test "the leaves a push walks without copying say nothing, and the end says it once" {
+test "the leaves a push walks without copying print no sync timings" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
         .verbose = false,
         .debug = false,
@@ -118,16 +114,17 @@ test "the leaves a push walks without copying say nothing, and the end says it o
 
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
     defer allocator.free(timingLines);
-    try std.testing.expectEqual(@as(usize, 1), timingLines.len);
-    try std.testing.expect(std.mem.indexOf(u8, timingLines[0], "\"filesCopied\":1") != null);
+    try std.testing.expectEqual(@as(usize, 0), timingLines.len);
+    const completionLines = try linesStartingWith(allocator, memory.stdout(), "Push completed:");
+    defer allocator.free(completionLines);
+    try std.testing.expectEqual(@as(usize, 1), completionLines.len);
 }
 
 //
-// The line is meant to come every twenty files, and it is reached once per leaf, so a count
-// resting on a multiple of twenty said the same thing again for every leaf walked and matched
-// after it. On a Pixel 6 that was five identical lines in a row with the count stuck at sixty.
+// A run of leaves that copy nothing after the twentieth file used to repeat the timings line for
+// every leaf. None of them prints one now.
 //
-test "a run of leaves that copy nothing after the twentieth file says nothing more" {
+test "a run of leaves that copy nothing after the twentieth file prints no sync timings" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
         .verbose = false,
         .debug = false,
@@ -178,13 +175,16 @@ test "a run of leaves that copy nothing after the twentieth file says nothing mo
     defer bsonDatabase.deinit(allocator);
     try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
-    // The twentieth file's line, and the one at the end of the push.
+    // Nothing is said during the push or at the end of it.
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
     defer allocator.free(timingLines);
-    try std.testing.expectEqual(@as(usize, 2), timingLines.len);
+    try std.testing.expectEqual(@as(usize, 0), timingLines.len);
+    const completionLines = try linesStartingWith(allocator, memory.stdout(), "Push completed:");
+    defer allocator.free(completionLines);
+    try std.testing.expectEqual(@as(usize, 1), completionLines.len);
 }
 
-test "a push that copies files says it while it works and again at the end" {
+test "a push that copies files prints no sync timings" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
         .verbose = false,
         .debug = false,
@@ -214,9 +214,12 @@ test "a push that copies files says it while it works and again at the end" {
     defer bsonDatabase.deinit(allocator);
     try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
 
-    // Twenty and forty files in, then the one at the end.
+    // Nothing is said during the push or at the end of it, and the push still copies every file.
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
     defer allocator.free(timingLines);
-    try std.testing.expectEqual(@as(usize, 3), timingLines.len);
-    try std.testing.expect(std.mem.indexOf(u8, timingLines[timingLines.len - 1], "\"filesCopied\":45") != null);
+    try std.testing.expectEqual(@as(usize, 0), timingLines.len);
+    const completionLines = try linesStartingWith(allocator, memory.stdout(), "Push completed:");
+    defer allocator.free(completionLines);
+    try std.testing.expectEqual(@as(usize, 1), completionLines.len);
+    try std.testing.expect(std.mem.indexOf(u8, completionLines[0], "45 files copied") != null);
 }

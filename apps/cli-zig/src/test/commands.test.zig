@@ -1206,27 +1206,6 @@ test "upgrade upgrades the v5 database" {
 }
 
 //
-// Replaces the milliseconds of every "Sync timings" line (`"...Ms":<number>`) with N, because they are times.
-//
-fn maskSyncTimings(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
-    var result: std.ArrayList(u8) = .empty;
-    var index: usize = 0;
-    while (index < text.len) {
-        if (std.mem.startsWith(u8, text[index..], "Ms\":")) {
-            try result.appendSlice(allocator, "Ms\":N");
-            index += "Ms\":".len;
-            while (index < text.len and (std.ascii.isDigit(text[index]) or text[index] == '-')) {
-                index += 1;
-            }
-            continue;
-        }
-        try result.append(allocator, text[index]);
-        index += 1;
-    }
-    return result.toOwnedSlice(allocator);
-}
-
-//
 // The report of `psi sync` from <root>/db to
 // <root>/dest, a copy of the same database with its one asset removed: the pull deletes the asset from <root>/db.
 //
@@ -1235,7 +1214,6 @@ const sync_report =
     \\  Source:    <root>/db
     \\  Target:    <root>/dest
     \\
-    \\Sync timings: {"filesCopied":0,"leavesVisited":0,"nodesVisited":0,"bytesCopied":0,"elapsedMs":N,"copyFileMs":N,"diffMs":N,"decideMs":N,"openSourceMs":N,"sourceInfoMs":N,"writeMs":N,"treeUpdateMs":N,"treeSaveMs":N,"loggingMs":N,"unaccountedMs":N}
     \\Push completed: 0 files copied, 0 left behind for the next pass, 1 deleted from target
     \\Finding differing records using hierarchical merkle trees...
     \\No differing records found.
@@ -1260,10 +1238,7 @@ test "sync synchronizes two databases" {
     const assetId = "89171cd9-a652-4047-b869-1154bf2c95a1";
     try expectResult(try runZig(allocator, environment, &.{ "remove", "--db", dest, assetId, "--yes" }), "\u{2713} Successfully removed asset 89171cd9-a652-4047-b869-1154bf2c95a1 from database\n", "", 0);
 
-    var result = try normalize(allocator, try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--yes" }), root, "<root>");
-    const maskedTimings = try maskSyncTimings(allocator, result.stdout);
-    allocator.free(result.stdout);
-    result.stdout = maskedTimings;
+    const result = try normalize(allocator, try runZig(allocator, environment, &.{ "sync", "--db", db, "--dest", dest, "--yes" }), root, "<root>");
     try expectResult(result, sync_report, "", 0);
 
     // The asset the destination removed is gone from the source too, and the two hold the same files.
