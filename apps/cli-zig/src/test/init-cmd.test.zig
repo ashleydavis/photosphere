@@ -13,6 +13,7 @@ const storage_zig = @import("storage-zig");
 const encryption_zig = @import("encryption-zig");
 const helpers = @import("test-helpers.zig");
 const init_cmd = cli.init_cmd;
+const storage_helper = cli.storage_helper;
 const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const IEncryptionKeyPem = encryption_zig.key_utils.IEncryptionKeyPem;
 
@@ -1021,6 +1022,98 @@ test "resolveDatabaseEntry matches the path first, then the name ignoring case" 
     defer init_cmd.deinitDatabaseEntry(allocator, byName);
     try std.testing.expectEqualStrings("/data/photos", byName.path);
     try std.testing.expect(try init_cmd.resolveDatabaseEntry(allocator, std.testing.io, log, "/other") == null);
+}
+
+test "resolveDatabaseTarget uses an entry's path and linked key, and an explicit key wins" {
+    const log = utils.mute_log.MuteLog.init();
+    var environment: TestEnvironment = undefined;
+    try environment.init();
+    defer environment.deinit();
+    const allocator = std.testing.allocator;
+    try registerDatabases(&environment, &.{
+        .{
+            .name = "RemotePhotos",
+            .description = "",
+            .path = "s3:photos-bucket",
+            .encryptionKey = "remote-photos-key",
+        },
+    });
+
+    // A name resolves to the entry's path and its linked encryption key.
+    const byName = try storage_helper.resolveDatabaseTarget(
+        allocator,
+        std.testing.io,
+        log,
+        "remotephotos",
+        null,
+    );
+    defer byName.deinit(allocator);
+    try std.testing.expectEqualStrings("s3:photos-bucket", byName.path);
+    try std.testing.expectEqualStrings("remote-photos-key", byName.keyName.?);
+
+    // The entry's path resolves to the same entry and its linked encryption key.
+    const byPath = try storage_helper.resolveDatabaseTarget(
+        allocator,
+        std.testing.io,
+        log,
+        "s3:photos-bucket",
+        null,
+    );
+    defer byPath.deinit(allocator);
+    try std.testing.expectEqualStrings("s3:photos-bucket", byPath.path);
+    try std.testing.expectEqualStrings("remote-photos-key", byPath.keyName.?);
+
+    // An explicit key wins over the key linked to the entry.
+    const withExplicitKey = try storage_helper.resolveDatabaseTarget(
+        allocator,
+        std.testing.io,
+        log,
+        "remotephotos",
+        "explicit-key",
+    );
+    defer withExplicitKey.deinit(allocator);
+    try std.testing.expectEqualStrings("s3:photos-bucket", withExplicitKey.path);
+    try std.testing.expectEqualStrings("explicit-key", withExplicitKey.keyName.?);
+}
+
+test "resolveDatabaseTarget leaves a value that matches no entry as the path it is" {
+    const log = utils.mute_log.MuteLog.init();
+    var environment: TestEnvironment = undefined;
+    try environment.init();
+    defer environment.deinit();
+    const allocator = std.testing.allocator;
+    try registerDatabases(&environment, &.{
+        .{
+            .name = "RemotePhotos",
+            .description = "",
+            .path = "s3:photos-bucket",
+            .encryptionKey = "remote-photos-key",
+        },
+    });
+
+    // A value that matches no entry is the path, and keeps no key of its own.
+    const unknown = try storage_helper.resolveDatabaseTarget(
+        allocator,
+        std.testing.io,
+        log,
+        "/some/other/database",
+        null,
+    );
+    defer unknown.deinit(allocator);
+    try std.testing.expectEqualStrings("/some/other/database", unknown.path);
+    try std.testing.expect(unknown.keyName == null);
+
+    // The explicit key is kept when the value matches no entry.
+    const unknownWithKey = try storage_helper.resolveDatabaseTarget(
+        allocator,
+        std.testing.io,
+        log,
+        "/some/other/database",
+        "explicit-key",
+    );
+    defer unknownWithKey.deinit(allocator);
+    try std.testing.expectEqualStrings("/some/other/database", unknownWithKey.path);
+    try std.testing.expectEqualStrings("explicit-key", unknownWithKey.keyName.?);
 }
 
 test "findSimilarDatabaseNames suggests close database names" {

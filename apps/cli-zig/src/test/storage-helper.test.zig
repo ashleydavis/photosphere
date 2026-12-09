@@ -2,6 +2,7 @@ const std = @import("std");
 const cli = @import("cli-zig");
 const helpers = @import("test-helpers.zig");
 const node_utils = @import("node-utils-zig");
+const utils = @import("utils-zig");
 const storage_helper = cli.storage_helper;
 
 test "local paths never fetch S3 credentials" {
@@ -159,7 +160,8 @@ test "resolveDatabasePath keeps an absolute or s3 path as it is" {
     try std.testing.expectEqualStrings("s3:bucket/photos", try storage_helper.resolveDatabasePath(allocator, io, "s3:bucket/photos"));
 }
 
-test "resolveDatabaseOption leaves a --db value that names a database record, and resolves one that names none" {
+test "resolveDatabaseTarget resolves a simple name to its directory, and a named record to its path" {
+    const log = utils.mute_log.MuteLog.init();
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const dataDir = try helpers.makeTempDir(allocator, "resolve-option");
@@ -182,11 +184,12 @@ test "resolveDatabaseOption leaves a --db value that names a database record, an
     defer node_utils.process_env.setEnvironMap(previous);
 
     // No database record yet: the simple name is found in the data directory's dbs directory.
-    const resolvedDatabasePath = try storage_helper.resolveDatabaseOption(allocator, io, name);
-    defer allocator.free(resolvedDatabasePath);
-    try std.testing.expectEqualStrings(databaseDir, resolvedDatabasePath);
+    const resolvedDirectory = try storage_helper.resolveDatabaseTarget(allocator, io, log, name, null);
+    defer resolvedDirectory.deinit(allocator);
+    try std.testing.expectEqualStrings(databaseDir, resolvedDirectory.path);
+    try std.testing.expect(resolvedDirectory.keyName == null);
 
-    // A database record named the same, in another letter case: the value is left for the command to look the record up by.
+    // A database record named the same, in another letter case: the record's path is used.
     const toml = try std.fmt.allocPrint(allocator, "[[databases]]\nname = \"{s}\"\ndescription = \"\"\npath = \"/elsewhere\"\n", .{name});
     defer allocator.free(toml);
     const tomlPath = try std.fs.path.join(allocator, &.{ configDir, "databases.toml" });
@@ -197,7 +200,7 @@ test "resolveDatabaseOption leaves a --db value that names a database record, an
     });
     const upperName = try std.ascii.allocUpperString(allocator, name);
     defer allocator.free(upperName);
-    // The record matches by name, so the value is returned as it is (borrowed), not freed here.
-    const resolvedUpperName = try storage_helper.resolveDatabaseOption(allocator, io, upperName);
-    try std.testing.expectEqualStrings(upperName, resolvedUpperName);
+    const resolvedRecord = try storage_helper.resolveDatabaseTarget(allocator, io, log, upperName, null);
+    defer resolvedRecord.deinit(allocator);
+    try std.testing.expectEqualStrings("/elsewhere", resolvedRecord.path);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const ILog = @import("utils-zig").log.ILog;
 const storage_zig = @import("storage-zig");
 const encryption = @import("encryption-zig");
 const node_api = @import("node-api-zig");
@@ -8,8 +9,6 @@ const createStorage = storage_zig.storage_factory.createStorage;
 const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const IStorageOptions = encryption.encryption_types.IStorageOptions;
-const IDatabasesConfig = node_api.databases_config.IDatabasesConfig;
-const deinitDatabasesConfig = node_api.databases_config.deinitDatabasesConfig;
 const getDefaultS3Config = init_cmd.getDefaultS3Config;
 
 //
@@ -64,16 +63,61 @@ pub fn resolveDatabasePath(allocator: std.mem.Allocator, io: std.Io, databasePat
 }
 
 //
-// The --db value every command is given, resolved once when the command line is parsed (see resolveDatabasePath). A value that a
-// database record in databases.toml has as its path or its name is left as it is, so each command can still look the record up by it.
+// A database location option (--db, --dest and any later one) resolved to what the command opens: the path, and the
+// encryption key to use.
 //
-pub fn resolveDatabaseOption(allocator: std.mem.Allocator, io: std.Io, databaseOption: []const u8) ![]const u8 {
-    const databasesConfig: IDatabasesConfig = .{ .databases = try node_api.databases_config.getDatabases(allocator, io) };
-    defer deinitDatabasesConfig(allocator, &databasesConfig);
-    for (databasesConfig.databases) |databaseRecord| {
-        if (std.mem.eql(u8, databaseRecord.path, databaseOption) or node_api.databases_config.namesMatch(databaseRecord.name, databaseOption)) {
-            return databaseOption;
+pub const IResolvedDatabase = struct {
+    // The database path to open.
+    path: []const u8,
+
+    // The vault key name to use, when one is known: the explicit key when one was given, or the key linked to the
+    // matched database entry otherwise.
+    keyName: ?[]const u8 = null,
+
+    //
+    // Frees the strings.
+    //
+    pub fn deinit(self: IResolvedDatabase, allocator: std.mem.Allocator) void {
+        allocator.free(self.path);
+        if (self.keyName) |keyName| {
+            allocator.free(keyName);
         }
     }
-    return resolveDatabasePath(allocator, io, databaseOption);
+};
+
+//
+// Resolves a database location option: a value that matches a database entry by path or name opens that entry's path
+// and uses its linked encryption key. An explicit key always wins over the linked one. A value that matches no entry
+// is resolved as a path.
+//
+pub fn resolveDatabaseTarget(allocator: std.mem.Allocator, io: std.Io, log: ILog, value: []const u8, explicitKey: ?[]const u8) !IResolvedDatabase {
+    const matchedEntry = try init_cmd.resolveDatabaseEntry(allocator, io, log, value);
+    defer if (matchedEntry) |entry| {
+        init_cmd.deinitDatabaseEntry(allocator, entry);
+    };
+
+    var path: []const u8 = undefined;
+    if (matchedEntry) |entry| {
+        path = try allocator.dupe(u8, entry.path);
+    }
+    else {
+        const resolvedPath = try resolveDatabasePath(allocator, io, value);
+        defer if (resolvedPath.ptr != value.ptr) allocator.free(resolvedPath);
+        path = try allocator.dupe(u8, resolvedPath);
+    }
+    errdefer allocator.free(path);
+
+    var keyName: ?[]const u8 = null;
+    if (explicitKey != null and explicitKey.?.len > 0) {
+        keyName = try allocator.dupe(u8, explicitKey.?);
+    }
+    else if (matchedEntry) |entry| {
+        if (entry.encryptionKey) |encryptionKey| {
+            if (encryptionKey.len > 0) {
+                keyName = try allocator.dupe(u8, encryptionKey);
+            }
+        }
+    }
+
+    return .{ .path = path, .keyName = keyName };
 }

@@ -727,10 +727,12 @@ fn flagValue(values: *const OptionValues, name: []const u8) ?bool {
 }
 
 //
-// Resolves the --db value of the command parsed, once, for every command (see storage_helper.resolveDatabaseOption), so a simple name
-// finds a database in the working directory or else in the desktop app's databases directory without each command doing it.
+// Resolves the --db and --dest values of the command parsed, once, for every command (see
+// storage_helper.resolveDatabaseTarget), so a simple name finds a database in the working directory
+// or else in the desktop app's databases directory, or names a database entry whose path and linked
+// encryption key are used, without each command doing it.
 //
-fn resolveDatabaseOptions(allocator: std.mem.Allocator, io: std.Io, outcome: *ParseOutcome) !void {
+fn resolveDatabaseOptions(allocator: std.mem.Allocator, io: std.Io, log: ILog, outcome: *ParseOutcome) !void {
     switch (outcome.*) {
         inline else => |*parsed| {
             const Parsed = @TypeOf(parsed.*);
@@ -738,21 +740,31 @@ fn resolveDatabaseOptions(allocator: std.mem.Allocator, io: std.Io, outcome: *Pa
                 return;
             }
             if (comptime @hasField(Parsed, "base")) {
-                try resolveBaseDatabaseOption(allocator, io, &parsed.base);
+                try resolveDatabaseLocationOption(allocator, io, log, &parsed.base.db, &parsed.base.key);
             }
             else if (comptime @hasField(Parsed, "options") and @typeInfo(@TypeOf(parsed.options)) == .@"struct" and @hasField(@TypeOf(parsed.options), "base")) {
-                try resolveBaseDatabaseOption(allocator, io, &parsed.options.base);
+                try resolveDatabaseLocationOption(allocator, io, log, &parsed.options.base.db, &parsed.options.base.key);
+            }
+            if (comptime @hasField(Parsed, "dest")) {
+                try resolveDatabaseLocationOption(allocator, io, log, &parsed.dest, &parsed.destKey);
             }
         },
     }
 }
 
 //
-// Replaces the --db value in a command's shared options with the path it resolves to.
+// Replaces a database location option, and the key that goes with it, with what it resolves to: the
+// entry's path and linked encryption key for a value that names an entry, the key given when one was.
 //
-fn resolveBaseDatabaseOption(allocator: std.mem.Allocator, io: std.Io, base: *IBaseCommandOptions) !void {
-    if (base.db) |databaseOption| {
-        base.db = try storage_helper.resolveDatabaseOption(allocator, io, databaseOption);
+fn resolveDatabaseLocationOption(allocator: std.mem.Allocator, io: std.Io, log: ILog, value: *?[]const u8, key: *?[]const u8) !void {
+    const optionValue = value.* orelse return;
+    const resolved = try storage_helper.resolveDatabaseTarget(allocator, io, log, optionValue, key.*);
+    value.* = resolved.path;
+    if (key.* == null or key.*.?.len == 0) {
+        key.* = resolved.keyName;
+    }
+    else if (resolved.keyName) |keyName| {
+        allocator.free(keyName);
     }
 }
 
@@ -2731,7 +2743,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
     const program = try createProgram(allocator, &state);
     defer program.deinit();
     var outcome = try parseCommandLine(program, &state, userArgs);
-    try resolveDatabaseOptions(allocator, io, &outcome);
+    try resolveDatabaseOptions(allocator, io, consoleLog, &outcome);
     switch (outcome) {
         .failure => |failure| {
             // Commander has written the help or the error. main() exits with 0 for help and quietly with 1 for
