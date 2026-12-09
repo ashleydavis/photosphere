@@ -450,9 +450,21 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          # Only the logs, never the whole tree: it also holds each test's media, and a CLI smoke
+          # test names a media file with a double quote, which upload-artifact refuses. That failure
+          # would replace the failure being diagnosed.
           mkdir -p "$RUNNER_TEMP/cli-smoke-logs"
           if [ -d "${TMPDIR:-/tmp}/photosphere-tests" ]; then
-              cp -R "${TMPDIR:-/tmp}/photosphere-tests" "$RUNNER_TEMP/cli-smoke-logs/"
+              find "${TMPDIR:-/tmp}/photosphere-tests" -name test-run.log -type f -print0 |
+                  while IFS= read -r -d '' test_log; do
+                      test_dir="$(dirname "$test_log")"
+                      test_name="$(basename "$test_dir")"
+                      mkdir -p "$RUNNER_TEMP/cli-smoke-logs/$test_name"
+                      cp "$test_log" "$RUNNER_TEMP/cli-smoke-logs/$test_name/"
+                      if [ -d "$test_dir/photosphere/logs" ]; then
+                          cp -R "$test_dir/photosphere/logs" "$RUNNER_TEMP/cli-smoke-logs/$test_name/"
+                      fi
+                  done
           fi
 
       - name: Upload the logs of failed CLI smoke tests
