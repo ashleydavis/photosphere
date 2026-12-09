@@ -455,13 +455,8 @@ const ImportRun = struct {
     // The database's storage without encryption, for the write lock and the state file.
     rawStorage: IStorage,
 
-    // The BSON database.
-    bsonDatabase: *BsonDatabase,
-
-    // The metadata collection.
-    metadataCollection: *IBsonCollection,
-
-    // Every hash the database already holds, and the asset it belongs to.
+    // Every hash the database already holds, and the asset it belongs to. The keys and values borrow from
+    // the records of the database the handler read; the handler frees that database after the run is destroyed.
     existingAssetIdsByHash: std.StringHashMapUnmanaged([]const u8),
 
     // The import's hash cache.
@@ -529,7 +524,8 @@ const ImportRun = struct {
     fn deinit(self: *ImportRun) void {
         const allocator = self.allocator;
 
-        // Keys and values both borrow from the database's internal records, which outlive the run.
+        // Keys and values both borrow from the reader database's records, which the handler frees
+        // after this run is deinitialized.
         self.existingAssetIdsByHash.deinit(allocator);
 
         // Both the path and the cache key are the run's own copies, made in visitFile.
@@ -875,6 +871,18 @@ const ImportRun = struct {
         const allocator = self.allocator;
         const io = self.io;
 
+        // The run read the database when it started, to work out which files it already held, and
+        // another writer may have committed since. A shard written from that earlier copy loses the
+        // other writer's record, because the commit writes the whole shard. This database is only
+        // opened now, with the write lock held, so its collection's cache is empty and every shard
+        // it touches is read from storage at that moment. It owns its own shards and is freed when
+        // the batch ends, which is before the lock is released. The database the run read is left
+        // to the handler, which frees it once the run is over and which keeps the records
+        // existingAssetIdsByHash borrows from alive.
+        var writeDatabase = try BsonDatabase.init(allocator, self.storage, ".db/bson", self.services.task.worker.uuid_generator, self.services.task.worker.timestamp_provider);
+        defer writeDatabase.deinit();
+        const writeCollection = try writeDatabase.collection("metadata");
+
         var loadOperation: LoadMerkleTreeOperation("() => loadMerkleTree(storage)") = .{
             .storage = self.storage,
         };
@@ -926,7 +934,7 @@ const ImportRun = struct {
                 // The collection copies the field list into its shard but keeps the keys and values, pointing into this
                 // record. The record is kept in `imported` until the run ends, so ImportRun.deinit frees those keys and
                 // values once, after the last write and before the database is freed.
-                try self.metadataCollection.insertOne(io, log, &assetRecord, null);
+                try writeCollection.insertOne(io, log, &assetRecord, null);
 
                 // Recorded only here, on the far side of the write, so an id in the cache always
                 // means the asset really is in the database rather than that an import once
@@ -1026,7 +1034,7 @@ const ImportRun = struct {
             };
             try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
 
-            try self.bsonDatabase.commit(io, log);
+            try writeDatabase.commit(io, log);
 
             try stampDatabaseModified(allocator, io, log, self.storage, self.rawStorage);
         }
@@ -1735,8 +1743,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .hashCacheDir = hashCacheDir,
         .storage = created.storage,
         .rawStorage = created.rawStorage,
-        .bsonDatabase = bsonDatabase,
-        .metadataCollection = metadataCollection,
         .existingAssetIdsByHash = .empty,
         .localHashCache = try HashCache.init(allocator, hashCacheDir, false),
         .cacheKeysByPath = .empty,
@@ -1772,7 +1778,7 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     // A snapshot taken at the start is enough, because anything added during the run is added to
     // hashesQueuedForImport below, which is checked as well.
     //
-    try loadExistingHashes(run, log);
+    try loadExistingHashes(run, log, metadataCollection);
 
     _ = try run.localHashCache.load(allocator, io, log);
 
@@ -1969,10 +1975,14 @@ fn runResult(run: *ImportRun) IImportAssetsResult {
 //
 // Reads every record's hash into existingAssetIdsByHash.
 //
-fn loadExistingHashes(run: *ImportRun, log: ILog) !void {
+// TODO: this is expensive: it reads and copies every record in the metadata collection at the start of every import,
+// and it should be unnecessary. Look each file's hash up in the metadata collection's hash sort index as it is hashed,
+// instead of building a map of the whole database.
+//
+fn loadExistingHashes(run: *ImportRun, log: ILog, metadataCollection: *IBsonCollection) !void {
     var next: ?[]const u8 = null;
     while (true) {
-        const page = try run.metadataCollection.getAll(run.io, log, next);
+        const page = try metadataCollection.getAll(run.io, log, next);
         defer {
             // The records are copies that borrow their values from the shard's internal records, so only the lists the
             // collection allocated are freed here.
