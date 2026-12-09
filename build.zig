@@ -101,7 +101,7 @@ const packages = [_]IPackage{
     },
     .{
         .name = "node-api-zig",
-        .dependencies = &.{ "lan-share-network-zig", "utils-zig", "node-utils-zig", "encryption-zig", "serialization-zig", "storage-zig", "merkle-tree-zig", "bdb-zig", "api-zig", "vault-zig", "tools-zig", "media-tools-zig" },
+        .dependencies = &.{ "curl", "lan-share-network-zig", "utils-zig", "node-utils-zig", "encryption-zig", "serialization-zig", "storage-zig", "merkle-tree-zig", "bdb-zig", "api-zig", "vault-zig", "tools-zig", "media-tools-zig" },
         .link_libc = true,
     },
     .{
@@ -116,7 +116,7 @@ const packages = [_]IPackage{
     },
     .{
         .name = "telemetry",
-        .dependencies = &.{},
+        .dependencies = &.{ "curl" },
         .link_libc = true,
     },
     .{
@@ -311,6 +311,34 @@ fn addPackageModules(
     const zlib = try findThirdPartyLibraries(b, target, "zlib-ng");
     const imagemagick = try findThirdPartyLibraries(b, target, "imagemagick");
     const ffmpeg = try findThirdPartyLibraries(b, target, "ffmpeg");
+    // libcurl, which sends the telemetry and, in Debug, fetches the update and news feeds: Zig's own HTTP client connects
+    // to every address a host name resolves to at once, and a Debug build panics on the error one of those connections can
+    // return. Its C (libcurl, mbedtls and zlib) is built with sanitize_c off in Debug only, because a Debug build instruments
+    // C with UBSan and Xcode's linker has no UBSan runtime. A release build is built as it was.
+    const curl_dependency = b.dependency("curl", .{
+        .target = target,
+        .optimize = optimize,
+        .sanitize_c = if (optimize == .Debug) std.zig.SanitizeC.off else null,
+    });
+    const curl = curl_dependency.module("curl");
+    // zig-curl translates libcurl's headers in its own build, which has no C library for an Android target to read them
+    // against. Its import is replaced with one translated here, the way the AWS headers are, so its own translation, which
+    // fails for Android, is never built.
+    const curl_headers = b.addTranslateC(.{
+        .root_source_file = curl_dependency.path("src/c.h"),
+        .target = translate_target.translateTarget(b, target),
+        .optimize = .Debug,
+    });
+    curl_headers.addIncludePath((curl_dependency.builder.lazyDependency("curl", .{}) orelse return null).path("include"));
+    try android_libc.addLibcIncludes(b, curl_headers, target);
+    curl.addImport("c", curl_headers.createModule());
+    makePositionIndependent(curl);
+    // Only on Apple's systems, where the zlib compile failed without it. Linux and Android build it without, and MSVC has
+    // no <unistd.h>.
+    if (target.result.os.tag.isDarwin()) {
+        defineHaveUnistdForZlib(curl);
+    }
+    try modules.put("curl", curl);
     for (packages) |package| {
         const module = b.addModule(package.name, .{
             .root_source_file = b.path(b.fmt("packages-zig/{s}/src/index.zig", .{package.name})),
@@ -390,38 +418,12 @@ fn addPackageModules(
             }));
         }
         if (std.mem.eql(u8, package.name, "telemetry")) {
-            // libcurl, which sends the telemetry: Zig's own HTTP client cannot look up host names on Android.
-            const curl_dependency = b.dependency("curl", .{
-                .target = target,
-                .optimize = optimize,
-            });
-            const curl = curl_dependency.module("curl");
-            // zig-curl translates libcurl's headers in its own build, which has no C library for an Android target to read them
-            // against. Its import is replaced with one translated here, the way the AWS headers are, so its own translation, which
-            // fails for Android, is never built.
-            const curl_headers = b.addTranslateC(.{
-                .root_source_file = curl_dependency.path("src/c.h"),
-                .target = translate_target.translateTarget(b, target),
-                .optimize = .Debug,
-            });
-            curl_headers.addIncludePath((curl_dependency.builder.lazyDependency("curl", .{}) orelse return null).path("include"));
-            try android_libc.addLibcIncludes(b, curl_headers, target);
-            curl.addImport("c", curl_headers.createModule());
-            makePositionIndependent(curl);
-            // Only on Apple's systems, where the zlib compile failed without it. Linux and Android build it without, and MSVC has
-            // no <unistd.h>.
-            if (target.result.os.tag.isDarwin()) {
-                defineHaveUnistdForZlib(curl);
-            }
-            module.addImport("curl", curl);
             // The token telemetry is sent with and the URL it is sent to are built into the code, from the environment or else from
             // .env.local. A build without either sends no telemetry.
             const telemetry_options = b.addOptions();
             telemetry_options.addOption(?[]const u8, "source_token", b.graph.environ_map.get("BETTERSTACK_SOURCE_TOKEN"));
             telemetry_options.addOption(?[]const u8, "source_url", b.graph.environ_map.get("BETTERSTACK_SOURCE_URL"));
             module.addOptions("telemetry_options", telemetry_options);
-            // The tests of the package compile its source into their own module, which needs it too.
-            try modules.put("curl", curl);
         }
         if (std.mem.eql(u8, package.name, "storage-zig")) {
             // The AWS SDK for C's headers translated to Zig, which the S3 client binds to. Its libraries are linked by encryption-zig.
@@ -1016,8 +1018,10 @@ fn addStorageIntegrationTests(
     const integration_test = b.addTest(.{
         .name = "integration-test",
         .root_module = integration_tests,
-        // kcov reads the DWARF that LLVM writes.
-        .use_llvm = coverage_dir != null,
+        // In Debug, LLVM: the self-hosted backend cannot link compiler_rt on Windows, and writes a malformed
+        // thread-local section for x86_64 macOS. In a release build the choice is as it was. kcov also reads the
+        // DWARF that LLVM writes.
+        .use_llvm = if (optimize == .Debug) true else coverage_dir != null,
     });
     compile_step.dependOn(&integration_test.step);
     if (coverage_dir) |directory| {
