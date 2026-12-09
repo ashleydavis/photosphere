@@ -692,16 +692,12 @@ const PushState = struct {
             return;
         }
 
-        // Check if target database is partial - if so, only copy thumb directory files and root-level files
+        // A partial target keeps the origin's whole tree and none of its files, so every file is recorded and none is
+        // copied.
         const isTargetPartial = media_file_database.isPartialDatabase(self.targetMerkleTree.databaseMetadata);
         if (isTargetPartial) {
-            const normalizedFileName = try allocator.dupe(u8, fileName);
-            defer allocator.free(normalizedFileName);
-            std.mem.replaceScalar(u8, normalizedFileName, '\\', '/');
-            const isThumbFile = std.mem.startsWith(u8, normalizedFileName, "thumb/");
-            const isRootFile = std.mem.indexOfScalar(u8, normalizedFileName, '/') == null;
-            if (!isThumbFile and !isRootFile) {
-                const skippedMessage = try std.fmt.allocPrint(allocator, "Skipped {s} (target database is partial, only thumb files and root files are copied)", .{fileName});
+            {
+                const skippedMessage = try std.fmt.allocPrint(allocator, "Skipped {s} (target database is partial, only its tree is updated)", .{fileName});
                 defer allocator.free(skippedMessage);
                 log.verbose(skippedMessage);
                 // A partial replica's tree describes the origin's whole tree, so the entry is recorded even though the

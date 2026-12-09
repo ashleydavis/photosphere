@@ -103,35 +103,6 @@ test "deletes from the target an asset the source has deleted, and counts one fe
     try std.testing.expectEqualStrings(ASSET_ID, deletedAssetIds[0].string);
 }
 
-test "copies only the thumbnails and root files into a partial target" {
-    const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var capture: sync_helpers.Capture = undefined;
-    capture.start(allocator);
-    defer capture.deinit();
-    const assetPath = "asset/" ++ ASSET_ID;
-    const thumbPath = "thumb/" ++ ASSET_ID;
-    var source = MemoryStorage.init(allocator);
-    defer source.deinit(allocator);
-    const sourceFiles = try sync_helpers.filesNamed(allocator, &.{ "README.md", assetPath, thumbPath });
-    defer allocator.free(sourceFiles);
-    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
-    var target = MemoryStorage.init(allocator);
-    defer target.deinit(allocator);
-    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{}, &.{});
-    var partialTree = try loadFilesTree(allocator, io, log, &target);
-    defer partialTree.deinit(allocator);
-    try partialTree.databaseMetadata.?.put(allocator, "isPartial", .{ .boolean = true });
-    try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &partialTree, target.asStorage(), "FTRE");
-
-    try push(allocator, io, log, &source, &target);
-
-    try std.testing.expect(try target.asStorage().fileExists(allocator, io, thumbPath));
-    try std.testing.expect(try target.asStorage().fileExists(allocator, io, "README.md"));
-    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, assetPath));
-}
-
 //
 // A partial target's tree records every file the origin holds, including the originals it leaves at the
 // origin: a partial replica is the origin's whole tree with only the thumbnails and root files stored.
@@ -208,4 +179,74 @@ test "records an original in a partial target's tree when there is nothing to co
     var targetTree = try loadFilesTree(allocator, io, log, &target);
     defer targetTree.deinit(allocator);
     try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, assetPath)) != null);
+}
+
+//
+// A sync into a partial target updates its tree and copies no files at all: the target keeps the origin's whole tree
+// and leaves every file at the origin, as a partial replicate does.
+//
+test "copies no files into a partial target" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var capture: sync_helpers.Capture = undefined;
+    capture.start(allocator);
+    defer capture.deinit();
+    const assetPath = "asset/" ++ ASSET_ID;
+    const thumbPath = "thumb/" ++ ASSET_ID;
+    var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, &.{ "README.md", assetPath, thumbPath });
+    defer allocator.free(sourceFiles);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
+    var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{}, &.{});
+    var partialTree = try loadFilesTree(allocator, io, log, &target);
+    defer partialTree.deinit(allocator);
+    try partialTree.databaseMetadata.?.put(allocator, "isPartial", .{ .boolean = true });
+    try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &partialTree, target.asStorage(), "FTRE");
+
+    try push(allocator, io, log, &source, &target);
+
+    // No file is copied, the original, the thumbnail and the root file included.
+    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, assetPath));
+    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, thumbPath));
+    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, "README.md"));
+    var targetTree = try loadFilesTree(allocator, io, log, &target);
+    defer targetTree.deinit(allocator);
+    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, assetPath)) != null);
+    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, thumbPath)) != null);
+    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, "README.md")) != null);
+}
+
+//
+// A root file is recorded in a partial target's tree and left where it is, as every other file is.
+//
+test "copies a root file nowhere when the target is partial" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var capture: sync_helpers.Capture = undefined;
+    capture.start(allocator);
+    defer capture.deinit();
+    var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, &.{"README.md"});
+    defer allocator.free(sourceFiles);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
+    var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
+    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, &.{}, &.{});
+    var partialTree = try loadFilesTree(allocator, io, log, &target);
+    defer partialTree.deinit(allocator);
+    try partialTree.databaseMetadata.?.put(allocator, "isPartial", .{ .boolean = true });
+    try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &partialTree, target.asStorage(), "FTRE");
+
+    try push(allocator, io, log, &source, &target);
+
+    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, "README.md"));
+    var targetTree = try loadFilesTree(allocator, io, log, &target);
+    defer targetTree.deinit(allocator);
+    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, "README.md")) != null);
 }
