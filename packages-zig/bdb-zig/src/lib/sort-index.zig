@@ -1352,14 +1352,22 @@ pub const SortIndex = struct {
             }
         }
         else if (inferredType == .string) {
-            // Convert to strings for string comparison
-            const stringA = try js_value.toString(self.allocator, first);
-            defer self.allocator.free(stringA);
-            const stringB = try js_value.toString(self.allocator, second);
-            defer self.allocator.free(stringB);
+            var compareResult: i32 = undefined;
+            if (first == .string and second == .string) {
+                // Both values are already strings, so compare them in place. Converting them with toString would
+                // allocate and free two strings for every key at every tree level.
+                compareResult = locale_compare.localeCompare(first.string, second.string);
+            }
+            else {
+                // Convert to strings for string comparison
+                const stringA = try js_value.toString(self.allocator, first);
+                defer self.allocator.free(stringA);
+                const stringB = try js_value.toString(self.allocator, second);
+                defer self.allocator.free(stringB);
 
-            // Use localeCompare for proper string comparison
-            const compareResult = locale_compare.localeCompare(stringA, stringB);
+                // Use localeCompare for proper string comparison
+                compareResult = locale_compare.localeCompare(stringA, stringB);
+            }
             if (compareResult < 0) {
                 return if (self.direction == .asc) -1 else 1;
             }
