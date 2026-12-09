@@ -171,3 +171,41 @@ test "records the originals a partial target does not keep in its tree" {
     const sourceEntry = (try merkle_tree.getItemInfo(&sourceTree, assetPath)).?;
     try std.testing.expectEqualStrings(sourceEntry.hash, targetEntry.?.hash);
 }
+
+//
+// A partial target that already holds every thumbnail and root file has nothing to copy, and still records the
+// originals it leaves at the origin: the tree is saved for what was recorded, not only for what was copied.
+//
+test "records an original in a partial target's tree when there is nothing to copy" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var capture: sync_helpers.Capture = undefined;
+    capture.start(allocator);
+    defer capture.deinit();
+    const assetPath = "asset/" ++ ASSET_ID;
+    const thumbPath = "thumb/" ++ ASSET_ID;
+    var source = MemoryStorage.init(allocator);
+    defer source.deinit(allocator);
+    const sourceFiles = try sync_helpers.filesNamed(allocator, &.{ "README.md", assetPath, thumbPath });
+    defer allocator.free(sourceFiles);
+    try sync_helpers.fillDatabase(allocator, io, log, source.asStorage(), dbId, sourceFiles, &.{});
+    var target = MemoryStorage.init(allocator);
+    defer target.deinit(allocator);
+    const targetFiles = try sync_helpers.filesNamed(allocator, &.{ "README.md", thumbPath });
+    defer allocator.free(targetFiles);
+    try sync_helpers.fillDatabase(allocator, io, log, target.asStorage(), dbId, targetFiles, &.{});
+    var partialTree = try loadFilesTree(allocator, io, log, &target);
+    defer partialTree.deinit(allocator);
+    try partialTree.databaseMetadata.?.put(allocator, "isPartial", .{ .boolean = true });
+    try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &partialTree, target.asStorage(), "FTRE");
+
+    try push(allocator, io, log, &source, &target);
+
+    // Nothing was copied, because the thumbnail and the root file are already at the target.
+    try std.testing.expect(try target.asStorage().fileExists(allocator, io, thumbPath));
+    try std.testing.expect(!try target.asStorage().fileExists(allocator, io, assetPath));
+    var targetTree = try loadFilesTree(allocator, io, log, &target);
+    defer targetTree.deinit(allocator);
+    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, assetPath)) != null);
+}

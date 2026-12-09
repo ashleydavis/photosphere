@@ -564,6 +564,11 @@ const PushState = struct {
     // The number of files copied.
     filesCopied: u64 = 0,
 
+    // The number of files recorded in the target's tree without being copied, which a partial target
+    // does for the originals it leaves at the origin. They are what a pass with no files to copy has
+    // to save.
+    filesRecorded: u64 = 0,
+
     // The originals copied since the target's imported count was last brought up to date. They are
     // added to the count just before each save of the target tree, as import adds a batch, so the
     // count and the files it describes are always saved together.
@@ -710,6 +715,7 @@ const PushState = struct {
                     .length = sourceTreeInfo.length,
                     .lastModified = sourceTreeInfo.lastModified,
                 });
+                self.filesRecorded += 1;
                 return;
             }
         }
@@ -1154,7 +1160,7 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
     // write took twenty-nine seconds of a thirty-one second pass, every five minutes, for as long as
     // the app was running: it is the whole cost of a sync that has nothing to do, and it was
     // competing for the connection with the import that did.
-    if (state.filesCopied > 0 or assetsDeleted > 0) {
+    if (state.filesCopied > 0 or state.filesRecorded > 0 or assetsDeleted > 0) {
         try state.countAssetsAsImported();
         const savedAt = now(io);
         var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(targetMerkleTree, targetAssetStorage)") = .{
