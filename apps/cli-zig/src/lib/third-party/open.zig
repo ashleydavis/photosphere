@@ -65,12 +65,16 @@ pub fn openCommand(allocator: std.mem.Allocator, target: []const u8) !IOpenComma
     }
     if (builtin.os.tag == .windows) {
         const encodedArguments = try std.fmt.allocPrint(allocator, "Start \"{s}\"", .{target});
+        defer allocator.free(encodedArguments);
         const utf16 = try std.unicode.utf8ToUtf16LeAlloc(allocator, encodedArguments);
+        defer allocator.free(utf16);
         const utf16Bytes = std.mem.sliceAsBytes(utf16);
         const encoder = std.base64.standard.Encoder;
         const encodedCommand = try allocator.alloc(u8, encoder.calcSize(utf16Bytes.len));
+        errdefer allocator.free(encodedCommand);
         _ = encoder.encode(encodedCommand, utf16Bytes);
         const cliArguments = try allocator.alloc([]const u8, 6);
+        errdefer allocator.free(cliArguments);
         cliArguments[0] = "-NoProfile";
         cliArguments[1] = "-NonInteractive";
         cliArguments[2] = "-ExecutionPolicy";

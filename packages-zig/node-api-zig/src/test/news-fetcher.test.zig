@@ -264,11 +264,19 @@ test "fileURLToPath parses the URL first, as Bun's fileURLToPath does" {
     const fileURLToPath = node_api.news_fetcher.fileURLToPath;
 
     if (builtin.os.tag == .windows) {
-        try std.testing.expectEqualStrings("C:\\b\\c", try fileURLToPath(allocator, "file:///C:/a/../b/./c?x=1#y"));
-        try std.testing.expectEqualStrings("\\\\server\\share\\f", try fileURLToPath(allocator, "file://server/share/f"));
+        const resolvedPath = try fileURLToPath(allocator, "file:///C:/a/../b/./c?x=1#y");
+        defer allocator.free(resolvedPath);
+        try std.testing.expectEqualStrings("C:\\b\\c", resolvedPath);
+        const uncPath = try fileURLToPath(allocator, "file://server/share/f");
+        defer allocator.free(uncPath);
+        try std.testing.expectEqualStrings("\\\\server\\share\\f", uncPath);
         // A drive letter where the host would be is the start of the path, written with slashes or backslashes.
-        try std.testing.expectEqualStrings("C:\\a\\b", try fileURLToPath(allocator, "file://C:\\a\\b"));
-        try std.testing.expectEqualStrings("C:\\a\\b", try fileURLToPath(allocator, "file://C:/a/b"));
+        const backslashPath = try fileURLToPath(allocator, "file://C:\\a\\b");
+        defer allocator.free(backslashPath);
+        try std.testing.expectEqualStrings("C:\\a\\b", backslashPath);
+        const slashPath = try fileURLToPath(allocator, "file://C:/a/b");
+        defer allocator.free(slashPath);
+        try std.testing.expectEqualStrings("C:\\a\\b", slashPath);
         try std.testing.expectError(error.Thrown, fileURLToPath(allocator, "file:///C:/a%2Fb"));
         try std.testing.expectEqualStrings("File URL path must not include encoded \\ or / characters", utils.errors.lastErrorMessage());
         return;

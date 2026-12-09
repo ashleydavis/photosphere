@@ -881,14 +881,14 @@ pub fn callNativeApp(services: TaskServices, io: std.Io, allocator: std.mem.Allo
 pub fn callOnDesktop(allocator: std.mem.Allocator, method: []const u8, request_json: []const u8) ![]const u8 {
     if (builtin.os.tag == .windows) {
         if (try windows_native_calls.call(allocator, method, request_json)) |result| {
-            // The desktop's backgroundLog answers with a literal, so it is copied to give the caller the allocated text it frees.
-            return if (std.mem.eql(u8, method, "backgroundLog")) try allocator.dupe(u8, result) else result;
+            // Every answer these desktop calls give is a literal, so it is copied to give the caller the allocated text it frees.
+            return try allocator.dupe(u8, result);
         }
     }
     if (builtin.os.tag == .macos) {
         if (try macos_native_calls.call(allocator, method, request_json)) |result| {
-            // The desktop's backgroundLog answers with a literal, so it is copied to give the caller the allocated text it frees.
-            return if (std.mem.eql(u8, method, "backgroundLog")) try allocator.dupe(u8, result) else result;
+            // Every answer these desktop calls give is a literal, so it is copied to give the caller the allocated text it frees.
+            return try allocator.dupe(u8, result);
         }
     }
     return utils.errors.throwError("{s} is only available in the Photosphere app on a mobile.", .{method});
