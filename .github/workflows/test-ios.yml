@@ -1,3 +1,5 @@
+# The arm64 macOS jobs run on macos-26, the image macos-latest names (macos-26-arm64, version 20261130.0538.1, which passed),
+# so a macOS promotion in the fleet cannot change CI under unchanged code.
 # The iOS tests: the Release iOS workflow without its tag, packaging and release jobs. It builds and tests what a
 # release would and publishes no release. It runs on every push to a branch and when started from the Actions tab.
 name: Test iOS
@@ -26,7 +28,7 @@ jobs:
   # Every job that runs the Zig build restores the libraries from those artifacts with the third-party-libraries action.
   build-aws-sdk:
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -45,7 +47,7 @@ jobs:
 
   build-zlib-ng:
     timeout-minutes: 30
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -64,7 +66,7 @@ jobs:
 
   build-imagemagick:
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -85,7 +87,7 @@ jobs:
 
   build-ffmpeg:
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -115,7 +117,7 @@ jobs:
   app-build:
     timeout-minutes: 150
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -237,7 +239,7 @@ jobs:
     # or newer. The CLI that makes the scenarios' fixtures is built by the smoke runner over the libraries app-build saved.
     timeout-minutes: 90
     needs: [app-build]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -402,7 +404,7 @@ jobs:
   zig-unit-tests:
     timeout-minutes: 50
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, app-build]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

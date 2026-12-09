@@ -1,3 +1,7 @@
+# The arm64 macOS jobs run on macos-26, the image macos-latest names (macos-26-arm64, version 20261130.0538.1, which passed),
+# so a macOS promotion in the fleet cannot change CI under unchanged code.
+# The Windows jobs run on windows-2022 rather than windows-latest: the windows-2025-vs2026 image built on 2026-12-07 carries no
+# unzip, which Install ffmpeg (Windows) unpacks its download with, and windows-latest draws either that image or the one before it.
 # Builds the Photosphere App on every platform, starts it and records the screen from before it opens until after its splash screen
 # has faded out, then uploads each video, kept for 3 days, to check the splash frame by frame. It is started by hand only. Each job
 # builds the app the way its release workflow's app-build job does: the third-party-libraries action restores each library the
@@ -75,7 +79,7 @@ jobs:
 
   splash-video-windows:
     timeout-minutes: 150
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -146,7 +150,7 @@ jobs:
 
   splash-video-macos:
     timeout-minutes: 120
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -211,7 +215,7 @@ jobs:
 
   splash-video-ios:
     timeout-minutes: 150
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

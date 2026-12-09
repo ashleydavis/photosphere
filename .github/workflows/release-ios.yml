@@ -1,3 +1,5 @@
+# The arm64 macOS jobs run on macos-26, the image macos-latest names (macos-26-arm64, version 20261130.0538.1, which passed),
+# so a macOS promotion in the fleet cannot change CI under unchanged code.
 # The Photosphere App for iOS, built once and then tested, packaged and released. prepare-tag resolves the release tag, and each
 # third-party library (the AWS SDK for C, zlib-ng, ImageMagick and FFmpeg) has its own job that builds and stores it, all side by
 # side. Then app-build builds the app for the simulator over those libraries and saves it in the cache under a key of its own for
@@ -75,7 +77,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -96,7 +98,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 30
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -117,7 +119,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -140,7 +142,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 60
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -170,7 +172,7 @@ jobs:
   app-build:
     timeout-minutes: 150
     needs: [prepare-tag, build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -297,7 +299,7 @@ jobs:
     # or newer. The CLI that makes the scenarios' fixtures is built by the smoke runner over the libraries app-build saved.
     timeout-minutes: 90
     needs: [app-build]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -466,7 +468,7 @@ jobs:
   zig-unit-tests:
     timeout-minutes: 50
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, app-build]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

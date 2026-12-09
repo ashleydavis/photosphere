@@ -1,3 +1,5 @@
+# The Windows jobs run on windows-2022 rather than windows-latest: the windows-2025-vs2026 image built on 2026-12-07 carries no
+# unzip, which Install ffmpeg (Windows) unpacks its download with, and windows-latest draws either that image or the one before it.
 # The Photosphere App and the Zig CLI for Windows, each built once and then tested, packaged and released. prepare-tag resolves the
 # release tag, and each third-party library (the AWS SDK for C, zlib-ng, ImageMagick and FFmpeg) has its own job that builds and
 # stores it, all side by side. Then app-build builds the app and cli-build builds the CLI, side by side, over those libraries, and
@@ -76,7 +78,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 60
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -96,7 +98,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 30
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -116,7 +118,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 45
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -136,7 +138,7 @@ jobs:
     needs: [prepare-tag]
     if: needs.prepare-tag.outputs.should-build == 'true'
     timeout-minutes: 60
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -162,7 +164,7 @@ jobs:
   app-build:
     timeout-minutes: 150
     needs: [prepare-tag, build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -287,7 +289,7 @@ jobs:
     # used by both.
     timeout-minutes: 60
     needs: [prepare-tag, build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -398,7 +400,7 @@ jobs:
     # Setup takes about 5 minutes and the smoke suites about 15.
     timeout-minutes: 75
     needs: [cli-build]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -519,7 +521,7 @@ jobs:
     # the WebView2 SDK, which the setup step fetches. The CLI that makes the scenarios' fixtures is the one cli-build built.
     timeout-minutes: 75
     needs: [app-build, cli-build]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -708,7 +710,7 @@ jobs:
   zig-unit-tests:
     timeout-minutes: 50
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, cli-build]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -804,7 +806,7 @@ jobs:
   package:
     timeout-minutes: 120
     needs: [prepare-tag, app-build]
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
