@@ -674,6 +674,19 @@ const PushState = struct {
         const decidingStartedAt = now(io);
         self.leavesVisited += 1;
 
+        // Check if this asset is in the deleted list
+        const assetId = extractAssetId(fileName) orelse {
+            return errors.throwError("Failed to extract asset ID from file name: {s}", .{fileName});
+        };
+
+        if (self.sourceDeletedIds.contains(assetId) or self.targetDeletedIds.contains(assetId)) {
+            // Asset is deleted, skip copying it
+            const deletedMessage = try std.fmt.allocPrint(allocator, "Skipped deleted asset file: {s}", .{fileName});
+            defer allocator.free(deletedMessage);
+            log.verbose(deletedMessage);
+            return;
+        }
+
         // Check if target database is partial - if so, only copy thumb directory files and root-level files
         const isTargetPartial = media_file_database.isPartialDatabase(self.targetMerkleTree.databaseMetadata);
         if (isTargetPartial) {
@@ -686,21 +699,19 @@ const PushState = struct {
                 const skippedMessage = try std.fmt.allocPrint(allocator, "Skipped {s} (target database is partial, only thumb files and root files are copied)", .{fileName});
                 defer allocator.free(skippedMessage);
                 log.verbose(skippedMessage);
+                // A partial replica's tree describes the origin's whole tree, so the entry is recorded even though the
+                // file itself stays at the origin.
+                const sourceTreeInfo = try getItemInfo(self.sourceMerkleTree, fileName) orelse {
+                    return errors.throwError("Source file \"{s}\" is in the source tree's merkle nodes but not in its sort tree.", .{fileName});
+                };
+                self.targetMerkleTree.* = try upsertItem(allocator, self.targetMerkleTree, .{
+                    .name = fileName,
+                    .hash = sourceHash,
+                    .length = sourceTreeInfo.length,
+                    .lastModified = sourceTreeInfo.lastModified,
+                });
                 return;
             }
-        }
-
-        // Check if this asset is in the deleted list
-        const assetId = extractAssetId(fileName) orelse {
-            return errors.throwError("Failed to extract asset ID from file name: {s}", .{fileName});
-        };
-
-        if (self.sourceDeletedIds.contains(assetId) or self.targetDeletedIds.contains(assetId)) {
-            // Asset is deleted, skip copying it
-            const deletedMessage = try std.fmt.allocPrint(allocator, "Skipped deleted asset file: {s}", .{fileName});
-            defer allocator.free(deletedMessage);
-            log.verbose(deletedMessage);
-            return;
         }
 
         // Check if file already exists in destination tree with matching hash.
