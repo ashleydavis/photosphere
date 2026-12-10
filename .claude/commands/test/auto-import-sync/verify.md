@@ -1,5 +1,5 @@
 ---
-description: Verify a finished Android auto import and sync test. Lists every asset imported on the mobile in a CSV, confirms each one in the remote database, runs a full verify of the local and remote databases, compares them, checks the remote database for duplicate assets and verifies encryption on a sample of new assets.
+description: Verify a finished Android auto import and sync test. Lists every asset imported on the mobile in a CSV, confirms each one in the remote database, verifies the local database in full and the remote database, compares them, checks the remote database for duplicate assets and verifies encryption on a sample of new assets.
 ---
 
 # Verify the auto import and sync test
@@ -9,7 +9,7 @@ Checks the result of a run started with `/test:auto-import-sync:start`, once imp
 - The bucket is `photosphere-test-bucket-1`. The run's folder is the only `psi-test-` folder in it: list the bucket's top level to find it. In the commands below, `<run>` is that folder's name, such as `psi-test-7`.
 - The remote database is `s3:photosphere-test-bucket-1/<run>`.
 - The local database is the replica named `my-photos` on the mobile. Its copy on this machine is `tmp/auto-import-sync-verify/<run>-<time>/my-photos`, where `<time>` is the local time the copy is made, as `YYYYMMDD-HHMMSS`. Every run of this command makes a new folder: the mobile drops originals once the remote holds them, so a copy written over an older one would keep originals the mobile no longer has.
-- The CSV is `docs/testing/auto-import-sync/<run>-assets.csv`.
+- The CSV is `tmp/auto-import-sync-verify/<run>-<time>/assets.csv`, beside the copy. It is never written into the repository: it lists the human's assets.
 
 ## Rules
 
@@ -54,7 +54,7 @@ Use the same `<time>` in every command below. The copy stays where it is when th
 
 ## 3. Write the CSV
 
-Write `docs/testing/auto-import-sync/<run>-assets.csv`, creating the directory when it is missing. It has one row per asset ID in `tmp/auto-import-sync-verify/<run>-<time>/my-photos/thumb`, sorted by asset ID, and a header row naming these columns in this order:
+Write `tmp/auto-import-sync-verify/<run>-<time>/assets.csv`, beside the copy. It has one row per asset ID in `tmp/auto-import-sync-verify/<run>-<time>/my-photos/thumb`, sorted by asset ID, and a header row naming these columns in this order:
 
 `asset_id, hash, original_file_name, original_path, content_type, width, height, original_on_mobile, size_bytes, file_date, photo_date, upload_date, remote_check, remote_hash`
 
@@ -62,7 +62,7 @@ Write `docs/testing/auto-import-sync/<run>-assets.csv`, creating the directory w
 - `asset_id` is `_id`, `hash` is `hash`, `original_file_name` is `origFileName`, `original_path` is `origPath`, `content_type` is `contentType`, and `width`, `height`, `file_date`, `photo_date` and `upload_date` are `width`, `height`, `fileDate`, `photoDate` and `uploadDate`.
 - `original_on_mobile` is `yes` when the copy has `asset/<asset id>` and `no` when it does not. `size_bytes` is that file's size, `stat -c %s tmp/auto-import-sync-verify/<run>-<time>/my-photos/asset/<asset id>`, and is empty when the original is not on the mobile.
 - `remote_check` and `remote_hash` are left empty until step 4.
-- The CSV is checked in, so it must not hold a path with a user name: in `original_path`, replace a leading `/home/<user>` or `/Users/<user>` with `~` (in `jq`, `sub("^/(home|Users)/[^/]+"; "~")`). The photo the run starts with was added from this machine and has such a path.
+- The CSV must not hold a path with a user name: in `original_path`, replace a leading `/home/<user>` or `/Users/<user>` with `~` (in `jq`, `sub("^/(home|Users)/[^/]+"; "~")`). The photo the run starts with was added from this machine and has such a path.
 - Leave out the coordinates, the EXIF properties and the labels: they are personal and make the file large.
 - Build each row with `jq -r '[...] | @csv'` so every value is quoted and a comma or quote in a file name cannot break a row. Run the records eight at a time (`xargs -P 8`), since one record takes under half a second and there are thousands.
 
@@ -84,7 +84,9 @@ The local database is a partial replica: its metadata is complete but originals 
 
 ## 6. Verify the remote database
 
-`psi verify --db s3:photosphere-test-bucket-1/<run> --full --yes`
+`psi verify --db s3:photosphere-test-bucket-1/<run> --yes`
+
+Leave out `--full`: it downloads every file in the remote database to check its content, which takes hours on a large database. Without it, verify checks the database files and the file tree.
 
 ## 7. Compare the two databases
 
