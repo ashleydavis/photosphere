@@ -1,0 +1,109 @@
+# The root-cause experiment's confirmation on the whole job. See root-cause/README.md.
+#
+# It builds the app and the CLI from ec2aa2360, the commit that differs from the failing one only in freeing the background report
+# the macOS native call parses, and runs the whole app smoke suite. If the single cause explains every failing scenario, this passes
+# where run 48747023311 failed. Started by hand on the temporary root-cause branch.
+
+name: Root cause experiment full suite
+
+env:
+  BETTERSTACK_SOURCE_TOKEN: ${{ secrets.BETTERSTACK_SOURCE_TOKEN }}
+  BETTERSTACK_TEAM_TOKEN: ${{ secrets.BETTERSTACK_TEAM_TOKEN }}
+  BETTERSTACK_SOURCE_URL: ${{ secrets.BETTERSTACK_SOURCE_URL }}
+  BETTERSTACK_SOURCE_ID: ${{ secrets.BETTERSTACK_SOURCE_ID }}
+
+on:
+  workflow_dispatch:
+
+jobs:
+  full-suite-cause-removed:
+    timeout-minutes: 150
+    runs-on: macos-26
+    steps:
+      - name: Checkout the code with the leak removed
+        uses: actions/checkout@v4
+        with:
+          ref: ec2aa23609174fa37e3601847b57967bf2ddbd22
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: bun
+
+      - name: Setup Node.js (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: node
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: zig jq
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-
+
+      - name: Install what-changed
+        uses: ./.github/actions/install-what-changed
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Set config
+        shell: bash
+        run: |
+          VERSION="$(bash ./scripts/set-build-config.sh --commit "${{ github.sha }}")"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Build the app in Debug
+        shell: bash
+        run: bun run --filter=ziggy build:macos -- --configuration Release --optimize Debug --minify --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      # No PHOTOSPHERE_SMOKE_PSI, so the runner builds the psi the scenarios use as the other side of a LAN share.
+      - name: Run the Photosphere App smoke tests
+        timeout-minutes: 90
+        shell: bash
+        run: PHOTOSPHERE_SMOKE_BUILD="$PWD/out/app" bun run test:ziggy
+
+      - name: Collect the logs of failed scenarios and any crash reports
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/app-smoke-logs/crash-reports"
+          if [ -d "${TMPDIR%/}/photosphere-tests" ]; then
+              cp -R "${TMPDIR%/}/photosphere-tests" "$RUNNER_TEMP/app-smoke-logs/"
+          fi
+          if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
+              cp -R "$HOME/Library/Logs/DiagnosticReports/." "$RUNNER_TEMP/app-smoke-logs/crash-reports/"
+          fi
+          ls -R "$RUNNER_TEMP/app-smoke-logs/crash-reports"
+
+      - name: Upload the logs of failed scenarios and any crash reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-cause-full-suite-logs
+          path: ${{ runner.temp }}/app-smoke-logs
+          retention-days: 5

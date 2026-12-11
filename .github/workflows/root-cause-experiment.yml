@@ -13,14 +13,8 @@ env:
   BETTERSTACK_SOURCE_URL: ${{ secrets.BETTERSTACK_SOURCE_URL }}
   BETTERSTACK_SOURCE_ID: ${{ secrets.BETTERSTACK_SOURCE_ID }}
 
+# Started by hand, so a later push of this temporary branch does not run it again.
 on:
-  push:
-    branches:
-      - "tmp-root-cause-macos-smoke-leak"
-    # The evidence commit touches only root-cause/ and must not start another run.
-    paths-ignore:
-      - "root-cause/**"
-
   workflow_dispatch:
 
 jobs:
