@@ -1,0 +1,40 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-63-database-summary-jKPSt6/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=44924, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=44924, packaged=true)
+Asset server listening on http://127.0.0.1:51598
+REST API initialized on port 51598
+[EVENT] Main window created
+MCP server initialized on port 51599
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-63-database-summary-jKPSt6/files/dbs/source-db"
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-63-database-summary-jKPSt6/files/dbs/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 4] Database opened: source-db
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-63-database-summary-jKPSt6/files/dbs/source-db"
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="sidebar-database-summary" nth=0
+[Frontend] Database summary loaded: 1 imports, 4 files
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-click: clicking element data-id="database-photo-count" nth=0
+[Frontend] Database summary loaded: 1 imports, 4 files
+[Frontend] test-click: clicking element data-id="database-summary-dialog-close" nth=0
+Photosphere Desktop shutting down...

@@ -1,0 +1,35 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-46-export-asset-jcBkBT/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=28734, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=28734, packaged=true)
+Asset server listening on http://127.0.0.1:50758
+REST API initialized on port 50758
+[EVENT] Main window created
+MCP server initialized on port 50759
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-46-export-asset-jcBkBT/files/dbs/test-db"
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-46-export-asset-jcBkBT/files/dbs/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 2] Database opened: test-db
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-46-export-asset-jcBkBT/files/dbs/test-db"
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] test-click: clicking element data-id="download-asset-button" nth=0
+Stopped the background automatic import.
+[EVENT] [Frontend] Download cancelled: test-1.jpeg
+Photosphere Desktop shutting down...

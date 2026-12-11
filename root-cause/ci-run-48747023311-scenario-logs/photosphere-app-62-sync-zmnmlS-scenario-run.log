@@ -1,0 +1,21 @@
+[0;34m[INFO][0m LAN share discovery port: 30825
+
+============================================================================
+=== TEST 62: sync ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 44225 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 44233, control port 51528)
+[0;34m[INFO][0m Waiting for app to be ready on port 51528...
+[0;34m[INFO][0m App is ready
+Seeded database fixture 'sync-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-62-sync-zmnmlS/files/dbs/sync-db
+Seeded database fixture '50-assets' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-62-sync-zmnmlS/files/dbs/sync-origin
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 24)
+[0;34m[INFO][0m Found: Database opened (line 30)
+[0;34m[INFO][0m Waiting for log pattern: Sync started (after line 30)
+[0;34m[INFO][0m Found: Sync started (line 44)
+[0;34m[INFO][0m Waiting for log pattern: Sync completed (after line 44)
+[0;34m[INFO][0m Found: Sync completed (line 47)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 62 passed: sync

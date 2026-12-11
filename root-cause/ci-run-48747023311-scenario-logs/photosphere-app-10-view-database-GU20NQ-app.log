@@ -1,0 +1,46 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=7815, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=7815, packaged=true)
+Asset server listening on http://127.0.0.1:49536
+REST API initialized on port 49536
+[EVENT] Main window created
+MCP server initialized on port 49537
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /databases
+Stopped the background automatic import.
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="select-geocoding-button" nth=0
+[Frontend] Select secret modal ready
+[Frontend] test-click: clicking element data-id="secret-select-button" nth=0
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 3] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-10-view-database-GU20NQ/test-db
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-navigate: navigating to /databases
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-10-view-database-GU20NQ/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 2] Database opened: test-db
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-10-view-database-GU20NQ/test-db"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="view-database-button" nth=0
+[Frontend] View database dialog opened
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] test-click: clicking element data-id="view-secret-geocoding-button" nth=0
+[Frontend] View secret dialog opened
+[Frontend] test-click: clicking element data-id="reveal-secret-button" nth=0
+[Frontend] Secret revealed
+Photosphere Desktop shutting down...

@@ -1,0 +1,22 @@
+[0;34m[INFO][0m LAN share discovery port: 22384
+
+============================================================================
+=== TEST 47: create-database-no-collision ===
+============================================================================
+[0;34m[INFO][0m App started (PID 29042, control port 50784)
+[0;34m[INFO][0m Waiting for app to be ready on port 50784...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Create database dialog opened (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Database opened: db-one (after line 21)
+[0;34m[INFO][0m Found: Database opened: db-one (line 26)
+[0;34m[INFO][0m Waiting for log pattern: Database created (after line 26)
+[0;34m[INFO][0m Found: Database created (line 27)
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 27)
+[0;34m[INFO][0m Found: Create database dialog opened (line 37)
+[0;34m[INFO][0m Waiting for log pattern: Database opened: db-two (after line 37)
+[0;34m[INFO][0m Found: Database opened: db-two (line 42)
+[0;34m[INFO][0m Waiting for log pattern: Database created (after line 42)
+[0;34m[INFO][0m Found: Database created (line 43)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 47 passed: create-database-no-collision

@@ -1,0 +1,31 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-1-load-fixture-Jz2FnY/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=4209, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=4209, packaged=true)
+Asset server listening on http://127.0.0.1:49307
+REST API initialized on port 49307
+[EVENT] Main window created
+MCP server initialized on port 49309
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-open-database: opening database "/Users/runner/work/photosphere/photosphere/test/dbs/50-assets"
+[EVENT] [Worker 3] Database opened: 50-assets
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/Users/runner/work/photosphere/photosphere/test/dbs/50-assets"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "/Users/runner/work/photosphere/photosphere/test/dbs/50-assets"
+[EVENT] [Frontend] Background job started: Loading assets
+Stopped the background automatic import.
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Load assets task completed: 50 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 50 assets
+Photosphere Desktop shutting down...

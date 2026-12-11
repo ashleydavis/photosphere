@@ -1,0 +1,45 @@
+[0;34m[INFO][0m LAN share discovery port: 30618
+
+============================================================================
+=== TEST 37: reset-device ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database with the CLI...
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 22719 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 22731, control port 50412)
+[0;34m[INFO][0m Waiting for app to be ready on port 50412...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 19)
+[0;34m[INFO][0m Found: Add database dialog opened (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 24)
+[0;34m[INFO][0m Found: Database entry added (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 28)
+[0;34m[INFO][0m Found: Open database dialog opened (line 40)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 0 assets loaded (after line 40)
+[0;34m[INFO][0m Found: Load assets task completed: 0 assets loaded (line 48)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 0 assets (after line 48)
+[0;34m[INFO][0m Found: Gallery loaded: 0 assets (line 51)
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 51)
+[0;34m[INFO][0m Found: Import page ready (line 55)
+[0;34m[INFO][0m Waiting for log pattern: 1 assets imported (after line 55)
+[0;34m[INFO][0m Found: 1 assets imported (line 62)
+[0;32m[PASS][0m The import left the app something to clear in its cache directory
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 62)
+[0;34m[INFO][0m Found: Secrets page loaded (line 64)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 64)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 66)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 66)
+[0;34m[INFO][0m Found: Secret added (line 69)
+[0;32m[PASS][0m Setting up left the database and the secret in place
+[0;32m[PASS][0m Cancelling on the first step left the database and the secret in place
+[0;32m[PASS][0m Cancelling on the final step left the database and the secret in place
+[0;34m[INFO][0m Waiting for log pattern: Device reset: (after line 69)
+[0;34m[INFO][0m Found: Device reset: (line 93)
+[0;32m[PASS][0m The database entry is gone from the configured list
+[0;32m[PASS][0m The secret is gone from the vault
+[0;32m[PASS][0m The app's config directory has been emptied
+[0;32m[PASS][0m The app's cache directory has been emptied
+[0;32m[PASS][0m The user's database on disk, and the photo in it, were left alone
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 37 passed: reset-device

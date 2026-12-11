@@ -1,0 +1,46 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=11777, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=11777, packaged=true)
+Asset server listening on http://127.0.0.1:49736
+REST API initialized on port 49736
+[EVENT] Main window created
+MCP server initialized on port 49737
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+Stopped the background automatic import.
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-21-import-video-PjpCfG/files/dbs/import-target
+[EVENT] [Worker 2] Database opened: import-target
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-21-import-video-PjpCfG/files/dbs/import-target"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-21-import-video-PjpCfG/files/dbs/import-target"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="import-button" nth=0
+[EVENT] [Frontend] Import page ready
+[Frontend] test-click: clicking element data-id="import-files-button" nth=0
+[Frontend] Import: 1 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] [Frontend] Background job started: Importing photos
+[EVENT] [Frontend] Import progress shown
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Importing photos
+[EVENT] [Frontend] 1 assets imported
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] test-click: clicking element data-id="asset-view-close-button" nth=0
+Photosphere Desktop shutting down...

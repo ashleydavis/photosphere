@@ -1,0 +1,16 @@
+[0;34m[INFO][0m LAN share discovery port: 30316
+
+============================================================================
+=== TEST 11: edit-encryption-key ===
+============================================================================
+[0;34m[INFO][0m App started (PID 7761, control port 49526)
+[0;34m[INFO][0m Waiting for app to be ready on port 49526...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Edit secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Edit secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret updated (after line 22)
+[0;34m[INFO][0m Found: Secret updated (line 24)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 11 passed: edit-encryption-key

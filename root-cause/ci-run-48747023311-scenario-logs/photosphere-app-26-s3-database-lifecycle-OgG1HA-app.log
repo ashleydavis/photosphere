@@ -1,0 +1,49 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=15128, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=15128, packaged=true)
+Asset server listening on http://127.0.0.1:49980
+REST API initialized on port 49980
+[EVENT] Main window created
+MCP server initialized on port 49981
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Opening database: s3:photosphere-smoke-test/lifecycle
+Stopped the background automatic import.
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "s3:photosphere-smoke-test/lifecycle"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 2] Loading assets from database "s3:photosphere-smoke-test/lifecycle"
+[EVENT] [Worker 5] Database opened: lifecycle
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 2 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 2 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: s3:photosphere-smoke-test/lifecycle
+Stopped the background automatic import.
+[Frontend] [loadAssets] Starting load for database: "s3:photosphere-smoke-test/lifecycle"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Frontend] [loadAssets] Load already in progress for database: s3:photosphere-smoke-test/lifecycle, skipping
+[Worker 3] Loading assets from database "s3:photosphere-smoke-test/lifecycle"
+[EVENT] [Worker 4] Database opened: lifecycle
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 2 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 2 assets
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 2 assets
+[EVENT] [Frontend] Gallery items rendered
+Photosphere Desktop shutting down...

@@ -1,0 +1,231 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=28926, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=28926, packaged=true)
+Asset server listening on http://127.0.0.1:50781
+REST API initialized on port 50781
+[EVENT] Main window created
+MCP server initialized on port 50782
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Automatic sync decided from: syncEnabled=true, wifiOnly=true
+Sync gate set to true
+Sync debounce triggered
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[Frontend] test-click: element not found data-id="page-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="receive-database-button" nth=0
+[EVENT] [Frontend] Receive database dialog opened
+[Frontend] test-type: typing into element data-id="receive-database-code-input"
+[Frontend] test-click: clicking element data-id="receive-database-start-button" nth=0
+[EVENT] [Frontend] Database review step
+[Frontend] test-click: clicking element data-id="receive-database-save-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Database imported
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="receive-database-close-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: s3:photosphere-smoke-test/shared-encrypted
+[Frontend] [loadAssets] Starting load for database: "s3:photosphere-smoke-test/shared-encrypted"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "s3:photosphere-smoke-test/shared-encrypted"
+[EVENT] [Worker 1] Database opened: shared-encrypted
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Starting background syncing.
+Started the background automatic import.
+[Frontend] test-click: clicking element data-id="right-sidebar-button" nth=0
+Automatic import is switched off.
+[Frontend] test-click: clicking element data-id="close-database-button" nth=0
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+No database to fill in: "s3:photosphere-smoke-test/shared-encrypted" has no origin to fill in from
+[Frontend] test-click: element not found data-id="entity-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-mode-partial" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 3] Replication started from s3:photosphere-smoke-test/shared-encrypted to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica
+[Worker 3] Replication completed from s3:photosphere-smoke-test/shared-encrypted to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica
+[EVENT] Replication completed for "local-replica"
+[Frontend] Replication completed for "local-replica"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Open database dialog opened
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-1" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 5] Database opened: local-replica
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-navigate: navigating to /
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+Started the background automatic import.
+Automatic import is switched off.
+[Frontend] test-notify-database-edited: scheduling a background sync
+Sync debounce triggered
+Queuing sync task for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[Worker 1] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica" (origin: s3:photosphere-smoke-test/shared-encrypted)
+[EVENT] Sync started
+[Worker 1] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job started: Syncing database
+[EVENT] [Frontend] Background job finished: Syncing database
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] test-click: clicking element data-id="open-info-button" nth=0
+[Frontend] test-type: typing into element data-id="asset-description-input"
+[Frontend] Database ops applied: 1 op(s)
+Sync debounce triggered
+Queuing sync task for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[Worker 4] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica" (origin: s3:photosphere-smoke-test/shared-encrypted)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 4] Finding differing records using hierarchical merkle trees...
+[Worker 4] Sync completed: 1 records merged.
+[Worker 4] Finding differing records using hierarchical merkle trees...
+[Worker 4] Sync completed: 1 records merged.
+[Worker 4] Sync completed for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[EVENT] Sync completed: changes synced
+[EVENT] [Frontend] Background job finished: Syncing database
+[Frontend] test-click: clicking element data-id="asset-view-close-button" nth=0
+[Frontend] test-click: clicking element data-id="right-sidebar-button" nth=0
+[Frontend] test-click: clicking element data-id="close-database-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Open database dialog opened
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-1" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica"
+[EVENT] [Worker 5] Database opened: local-replica
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] test-click: clicking element data-id="open-info-button" nth=0
+Started the background automatic import.
+Automatic import is switched off.
+[Frontend] test-click: clicking element data-id="asset-view-close-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Open database dialog opened
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: s3:photosphere-smoke-test/shared-encrypted
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "s3:photosphere-smoke-test/shared-encrypted"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "s3:photosphere-smoke-test/shared-encrypted"
+[EVENT] [Worker 1] Database opened: shared-encrypted
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[Frontend] test-click: clicking element data-id="open-info-button" nth=0
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x136322c00 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x13632e900 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1361a2600 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1361ae300 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x136300000 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x135fcf000 leaked: 
+???:?:?: 0x1053cd6fb in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053cd41b in _array_list.Aligned(debug.Dwarf.FileEntry,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d5333 in _array_list.Aligned(debug.Dwarf.FileEntry,null).addOne (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1053d51df in _array_list.Aligned(debug.Dwarf.FileEntry,null).append (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588e2eb in _lib.bson.BsonDocument.putField (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10588df9b in _lib.bson.BsonDocument.put (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x12ff22480 leaked: 
+???:?:?: 0x1054a6b93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1054a98d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1054a67db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105b95e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105b952e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105b9504b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/logs/photosphere-2026-12-11T09-02-08-28926-errors.log

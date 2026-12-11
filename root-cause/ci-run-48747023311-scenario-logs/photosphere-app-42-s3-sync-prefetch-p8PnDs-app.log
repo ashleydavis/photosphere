@@ -1,0 +1,80 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=26970, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=26970, packaged=true)
+Asset server listening on http://127.0.0.1:50680
+REST API initialized on port 50680
+[EVENT] Main window created
+MCP server initialized on port 50681
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Automatic sync decided from: syncEnabled=true, wifiOnly=true
+Sync gate set to true
+Sync debounce triggered
+[Frontend] test-navigate: navigating to /secrets
+Stopped the background automatic import.
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-click: clicking element data-id="add-secret-button" nth=0
+[Frontend] Add secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-name-input"
+[Frontend] test-type: typing into element data-id="secret-s3-endpoint-input"
+[Frontend] test-type: typing into element data-id="secret-s3-region-input"
+[Frontend] test-type: typing into element data-id="secret-s3-access-key-input"
+[Frontend] test-type: typing into element data-id="secret-s3-secret-key-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret added
+[Frontend] Secrets page loaded: 1 secret(s)
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 5] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica"
+[EVENT] [Worker 3] Database opened: s3-replica
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Starting background syncing.
+Started the background automatic import.
+Automatic import is switched off.
+[Frontend] test-notify-database-edited: scheduling a background sync
+Sync debounce triggered
+Filling in "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica".
+[EVENT] [Frontend] Background job started: Filling in this database
+[EVENT] [Frontend] Background job finished: Filling in this database
+"/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica" is filled in; nothing left to fetch.
+Queuing sync task for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica"
+[Worker 5] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica" (origin: s3:photosphere-smoke-test/mobile-origin)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 5] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job finished: Syncing database
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x1336a6000 leaked: 
+???:?:?: 0x10592067f in _array_list.AlignedManaged(u8,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1059201e7 in _array_list.AlignedManaged(u8,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105937813 in _array_list.AlignedManaged(u8,null).ensureUnusedCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10593a85b in _array_list.AlignedManaged(u8,null).appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105939e93 in _json.Scanner.appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10593a21f in _json.Scanner.allocNextIntoArrayListMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1336a7000 leaked: 
+???:?:?: 0x105936b93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1059398d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1059367db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x106025e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1060252e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10602504b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

@@ -1,0 +1,121 @@
+[0;34m[INFO][0m LAN share discovery port: 22868
+
+============================================================================
+=== TEST 55: existing-remote-auto-import ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-55-existing-remote-auto-import-gFLWRG/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:20084 (pid 35405)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-55-existing-remote-auto-import-gFLWRG/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:20084, bucket photosphere-smoke-test
+[0;34m[INFO][0m The database that already exists: s3:photosphere-smoke-test/existing-remote-origin
+[0;34m[INFO][0m Creating the database in the bucket with the CLI, with photos already in it
+
+📰 News:
+   Welcome to Photosphere. Thanks for trying it out!
+   Read the docs: https://github.com/ashleydavis/photosphere/wiki
+   What's new: https://github.com/ashleydavis/photosphere/releases/latest
+
+Creating a new media file database...
+
+✓  Created new media file database in s3:photosphere-smoke-test/existing-remote-origin
+⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!
+
+
+Add media files:
+    cd s3:photosphere-smoke-test/existing-remote-origin
+    psi add <file or directory>
+
+Or specify the path:
+    psi add --db s3:photosphere-smoke-test/existing-remote-origin <file or directory>
+
+Examples:
+    psi add --db s3:photosphere-smoke-test/existing-remote-origin photo.jpg   - Adds a single photo to the database
+    psi add --db s3:photosphere-smoke-test/existing-remote-origin video.mp4   - Adds a single video to the database
+    psi add --db s3:photosphere-smoke-test/existing-remote-origin directory/  - Adds all media files in a directory
+
+Added 1 files to the media database.
+
+Summary:
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       161 Bytes
+Average size:     161 Bytes
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/existing-remote-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/existing-remote-origin --dest <path>
+Added 1 files to the media database.
+
+Summary:
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       874 Bytes
+Average size:     874 Bytes
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/existing-remote-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/existing-remote-origin --dest <path>
+[0;34m[INFO][0m The database holds 7 file(s) before the mobile touches it
+[0;34m[INFO][0m App started (PID 35601, control port 51112)
+[0;34m[INFO][0m Waiting for app to be ready on port 51112...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 19)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 21)
+[0;34m[INFO][0m Found: Secret added (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 28)
+[0;34m[INFO][0m Found: Databases page loaded (line 31)
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 31)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 36)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 36)
+[0;34m[INFO][0m Found: Replication completed for (line 42)
+[0;32m[PASS][0m The app replicated the existing database down as a partial replica
+[0;32m[PASS][0m The replication registered the replica
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 42)
+[0;34m[INFO][0m Found: Open database dialog opened (line 49)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 49)
+[0;34m[INFO][0m Found: Database opened (line 55)
+[0;32m[PASS][0m The replica is open
+[0;32m[PASS][0m The photos already in the remote are showing on the mobile
+[0;34m[INFO][0m App started (PID 36392, control port 51155)
+[0;34m[INFO][0m Waiting for app to be ready on port 51155...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m The foreground service is running
+[0;32m[PASS][0m The app's replica holds 1 original(s)
+[0;32m[PASS][0m Automatic import wrote into the replica rather than making a database of its own
+[0;34m[INFO][0m The origin holds 7 file(s) before the new photo
+[0;32m[PASS][0m The app's replica holds 2 original(s)
+[0;32m[PASS][0m A photo taken on the mobile reached the existing database: the origin grew from 7 to 10 file(s)
+[0;32m[PASS][0m The database the mobile joined still holds everything it started with
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 55 passed: existing-remote-auto-import

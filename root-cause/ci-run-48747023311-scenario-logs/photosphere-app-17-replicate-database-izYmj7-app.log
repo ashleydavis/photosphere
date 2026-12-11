@@ -1,0 +1,92 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=10209, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=10209, packaged=true)
+Asset server listening on http://127.0.0.1:49653
+REST API initialized on port 49653
+[EVENT] Main window created
+MCP server initialized on port 49654
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 4] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-navigate: navigating to /databases
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db"
+[EVENT] [Worker 4] Database opened: source-db
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-mode-partial" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 4] Replication started from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-partial
+Stopped the background automatic import.
+[Worker 4] Replication completed from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-partial
+[EVENT] Replication completed for "dest-partial"
+[Frontend] Replication completed for "dest-partial"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-partial"
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-partial"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 2] Database opened: dest-partial
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-partial"
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-mode-full" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 3] Replication started from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-full
+[EVENT] [Frontend] Background job started: Replicating to dest-full
+[Worker 3] Replication completed from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-full
+[EVENT] Replication completed for "dest-full"
+[EVENT] [Frontend] Background job finished: Replicating to dest-full
+[Frontend] Replication completed for "dest-full"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-full"
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-full"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Frontend] Databases page loaded
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-17-replicate-database-izYmj7/dest-full"
+[EVENT] [Worker 3] Database opened: dest-full
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Databases page loaded
+Photosphere Desktop shutting down...

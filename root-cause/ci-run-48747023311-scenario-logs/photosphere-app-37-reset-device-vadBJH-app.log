@@ -1,0 +1,95 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=22731, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=22731, packaged=true)
+Asset server listening on http://127.0.0.1:50415
+REST API initialized on port 50415
+[EVENT] Main window created
+MCP server initialized on port 50416
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 4] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Worker 4] Database opened: test-db
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Load assets task completed: 0 assets loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db"
+[Frontend] [loadAssets] Load already in progress for database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-37-reset-device-vadBJH/test-db, skipping
+[EVENT] [Worker 2] Database opened: test-db
+[Frontend] Load assets task completed: 0 assets loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 0 assets
+Stopped the background automatic import.
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="import-button" nth=0
+[EVENT] [Frontend] Import page ready
+[Frontend] test-drop: dropping 1 path(s) onto data-id="import-drop-zone"
+[Frontend] Import: 1 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] [Frontend] Background job started: Importing photos
+[EVENT] [Frontend] Import progress shown
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Importing photos
+[EVENT] [Frontend] 1 assets imported
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-click: clicking element data-id="add-secret-button" nth=0
+[Frontend] Add secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-name-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret added
+[Frontend] Secrets page loaded: 1 secret(s)
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-configuration" nth=0
+[EVENT] [Frontend] Automatic import settings loaded
+[Frontend] test-click: clicking element data-id="reset-device-open" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-cancel" nth=0
+[Frontend] test-click: clicking element data-id="configuration-dialog-close" nth=0
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-configuration" nth=0
+[EVENT] [Frontend] Automatic import settings loaded
+[Frontend] test-click: clicking element data-id="reset-device-open" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-continue" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-final-cancel" nth=0
+[Frontend] test-click: clicking element data-id="configuration-dialog-close" nth=0
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-configuration" nth=0
+[EVENT] [Frontend] Automatic import settings loaded
+[Frontend] test-click: clicking element data-id="reset-device-open" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-continue" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-confirm" nth=0
+[Frontend] Device reset: removed 1 databases, 1 secrets, 1 settings and 2 entries from the app's storage
+[Frontend] Secrets page loaded: 0 secret(s)
+Photosphere Desktop shutting down...

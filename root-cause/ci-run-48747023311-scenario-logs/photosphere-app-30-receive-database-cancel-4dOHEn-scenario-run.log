@@ -1,0 +1,29 @@
+[0;34m[INFO][0m LAN share discovery port: 32486
+
+============================================================================
+=== TEST 30: receive-database-cancel ===
+============================================================================
+[0;34m[INFO][0m App started (PID 17585, control port 50145)
+[0;34m[INFO][0m Waiting for app to be ready on port 50145...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 19)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 24)
+[0;32m[PASS][0m The cancelled receive stopped and the dialog closed
+[0;34m[INFO][0m App started (PID 18070, control port 50170)
+[0;34m[INFO][0m Waiting for app to be ready on port 50170...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Pairing code: 1573
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 24)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 29)
+[0;34m[INFO][0m Found: Database review step (line 32)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 32)
+[0;34m[INFO][0m Found: Database imported (line 35)
+[0;32m[PASS][0m A receive started after a cancelled one paired and imported the database
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 30 passed: receive-database-cancel

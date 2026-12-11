@@ -1,0 +1,30 @@
+[0;34m[INFO][0m LAN share discovery port: 30741
+
+============================================================================
+=== TEST 64: prefetch-database ===
+============================================================================
+[0;34m[INFO][0m App started (PID 45420, control port 51611)
+[0;34m[INFO][0m Waiting for app to be ready on port 51611...
+[0;34m[INFO][0m App is ready
+Seeded database fixture 'source-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add database dialog opened (line 25)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 25)
+[0;34m[INFO][0m Found: Database entry added (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 29)
+[0;34m[INFO][0m Found: Database opened (line 35)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 35)
+[0;34m[INFO][0m Found: Databases page loaded (line 39)
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 39)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 43)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 43)
+[0;34m[INFO][0m Found: Replication completed for (line 49)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 49)
+[0;34m[INFO][0m Found: Open database dialog opened (line 56)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed (after line 56)
+[0;34m[INFO][0m Found: Load assets task completed (line 65)
+[0;32m[PASS][0m Partial database prefetched thumbnails into the local replica
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 64 passed: prefetch-database

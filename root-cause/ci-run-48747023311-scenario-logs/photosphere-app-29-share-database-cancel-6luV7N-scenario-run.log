@@ -1,0 +1,28 @@
+[0;34m[INFO][0m LAN share discovery port: 20596
+
+============================================================================
+=== TEST 29: share-database-cancel ===
+============================================================================
+[0;34m[INFO][0m App started (PID 17355, control port 50129)
+[0;34m[INFO][0m Waiting for app to be ready on port 50129...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m First pairing code: 1965
+[0;32m[PASS][0m The cancelled share stopped and the dialog closed
+[0;34m[INFO][0m App started (PID 18022, control port 50166)
+[0;34m[INFO][0m Waiting for app to be ready on port 50166...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 19)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 24)
+[0;34m[INFO][0m Second pairing code: 9287
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 24)
+[0;34m[INFO][0m Found: Database review step (line 27)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 27)
+[0;34m[INFO][0m Found: Database imported (line 30)
+[0;32m[PASS][0m A share started after a cancelled one paired and delivered the database
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 29 passed: share-database-cancel

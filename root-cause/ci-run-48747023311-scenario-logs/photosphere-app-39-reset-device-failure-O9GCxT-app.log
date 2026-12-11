@@ -1,0 +1,59 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=24836, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=24836, packaged=true)
+Asset server listening on http://127.0.0.1:50537
+REST API initialized on port 50537
+[EVENT] Main window created
+MCP server initialized on port 50538
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /databases
+Stopped the background automatic import.
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 4] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/files/dbs/test-db
+[Frontend] test-navigate: navigating to /secrets
+[EVENT] [Frontend] Databases page loaded
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/files/dbs/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 3] Database opened: test-db
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/files/dbs/test-db"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-click: clicking element data-id="add-secret-button" nth=0
+[Frontend] Add secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-name-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret added
+[Frontend] Secrets page loaded: 1 secret(s)
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-configuration" nth=0
+[EVENT] [Frontend] Automatic import settings loaded
+[Frontend] test-click: clicking element data-id="reset-device-open" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-continue" nth=0
+[Frontend] test-click: clicking element data-id="reset-device-confirm" nth=0
+[Worker 4] Error listing vault secrets
+Error: The vault file could not be read (SyntaxError)
+[Frontend] Device reset failed:
+Error: The vault file could not be read (SyntaxError)
+receive@user-script:1:412:41
+global code@ziggy-app://app/index.html:1:22
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/logs/photosphere-2026-12-11T09-01-02-24836-errors.log

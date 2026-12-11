@@ -1,0 +1,51 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=31356, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=31356, packaged=true)
+Asset server listening on http://127.0.0.1:50896
+REST API initialized on port 50896
+[EVENT] Main window created
+MCP server initialized on port 50897
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-49-background-import-jbN3PO/files/dbs/photosphere-default
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-49-background-import-jbN3PO/files/dbs/photosphere-default"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 1] Database opened: photosphere-default
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-49-background-import-jbN3PO/files/dbs/photosphere-default"
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 3 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Gallery loaded: 3 assets
+[Frontend] Starting automatic import.
+Started the background automatic import.
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-49-background-import-jbN3PO/files/dbs/photosphere-default".
+Started the background automatic import.
+[Frontend] Databases changed
+[Worker 1] Automatic import found 8 item(s) in the source, 4 of them new.
+[Frontend] Import: 0 imported, 1 already there, 0 failed, 1 recognised before opening.
+[EVENT] [Frontend] Background job started: Automatic import
+[Frontend] Import: 0 imported, 2 already there, 0 failed, 2 recognised before opening.
+[Frontend] Import: 0 imported, 3 already there, 0 failed, 3 recognised before opening.
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Import: 1 imported, 3 already there, 0 failed, 3 recognised before opening.
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Automatic import
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x131ce1100 leaked: 
+???:?:?: 0x1034d867f in _array_list.AlignedManaged(u8,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034d81e7 in _array_list.AlignedManaged(u8,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034ef813 in _array_list.AlignedManaged(u8,null).ensureUnusedCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034f285b in _array_list.AlignedManaged(u8,null).appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034f1e93 in _json.Scanner.appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034f221f in _json.Scanner.allocNextIntoArrayListMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

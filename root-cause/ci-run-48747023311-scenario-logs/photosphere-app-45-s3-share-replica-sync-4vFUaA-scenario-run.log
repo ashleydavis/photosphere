@@ -1,0 +1,89 @@
+[0;34m[INFO][0m LAN share discovery port: 26258
+
+============================================================================
+=== TEST 45: s3-share-replica-sync ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:22450 (pid 28477)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:22450, bucket photosphere-smoke-test
+[0;34m[INFO][0m Encrypted database on S3: s3:photosphere-smoke-test/shared-encrypted
+[0;34m[INFO][0m Building the encrypted S3 database on the host with the CLI
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 28918 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 28926, control port 50778)
+[0;34m[INFO][0m Waiting for app to be ready on port 50778...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 22)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 28)
+[0;34m[INFO][0m Sending the database from the host CLI...
+[0;32m[PASS][0m CLI sender reported a successful transfer.
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 28)
+[0;34m[INFO][0m Found: Database review step (line 31)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 31)
+[0;34m[INFO][0m Found: Database imported (line 34)
+[0;32m[PASS][0m The encrypted S3 database was received onto the device over the LAN
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 34)
+[0;34m[INFO][0m Found: Open database dialog opened (line 40)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 40)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 50)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 1 assets (after line 50)
+[0;34m[INFO][0m Found: Gallery loaded: 1 assets (line 52)
+[0;32m[PASS][0m The shared S3 credentials and encryption key both work from inside the app's background tasks
+[0;34m[INFO][0m Waiting for log pattern anywhere in the log: Database opened: shared-encrypted
+[0;34m[INFO][0m Found: Database opened: shared-encrypted
+[0;32m[PASS][0m The database was closed through the app's own UI
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 52)
+[0;34m[INFO][0m Found: Databases page loaded (line 60)
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 60)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 66)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 66)
+[0;34m[INFO][0m Found: Replication completed for (line 72)
+[0;32m[PASS][0m The encrypted S3 database was partially replicated onto the device
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 72)
+[0;34m[INFO][0m Found: Open database dialog opened (line 78)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 78)
+[0;34m[INFO][0m Found: Database opened (line 85)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 1 assets (after line 85)
+[0;34m[INFO][0m Found: Gallery loaded: 1 assets (line 93)
+[0;32m[PASS][0m The prefetch pulled thumbnails down out of the bucket
+[0;34m[INFO][0m Origin root hash before the edit: a4204f93f25d4eb3414cb915957e57567996fc9dc5231cbd8588b3e16c4b211b
+[0;34m[INFO][0m Waiting for log pattern: Sync started (after line 93)
+[0;34m[INFO][0m Found: Sync started (line 99)
+[0;34m[INFO][0m Waiting for log pattern: Sync completed: nothing to sync (after line 99)
+[0;34m[INFO][0m Found: Sync completed: nothing to sync (line 102)
+[0;32m[PASS][0m A sync against the encrypted S3 origin ran and correctly found nothing to do
+[0;34m[INFO][0m Waiting for log pattern: AssetView opened (after line 102)
+[0;34m[INFO][0m Found: AssetView opened (line 106)
+[0;32m[PASS][0m The description was edited on the device and is shown in the info panel
+[0;34m[INFO][0m Waiting for log pattern: Sync started (after line 106)
+[0;34m[INFO][0m Found: Sync started (line 112)
+[0;34m[INFO][0m Waiting for log pattern: Sync completed: changes synced (after line 112)
+[0;34m[INFO][0m Found: Sync completed: changes synced (line 120)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 120)
+[0;34m[INFO][0m Found: Open database dialog opened (line 127)
+[0;34m[INFO][0m Waiting for log pattern: Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica" (after line 127)
+[0;34m[INFO][0m Found: Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-45-s3-share-replica-sync-4vFUaA/files/dbs/local-replica" (line 132)
+[0;34m[INFO][0m Waiting for log pattern: Gallery items rendered (after line 132)
+[0;34m[INFO][0m Found: Gallery items rendered (line 136)
+[0;34m[INFO][0m Waiting for log pattern: AssetView opened (after line 136)
+[0;34m[INFO][0m Found: AssetView opened (line 142)
+[0;32m[PASS][0m The edit is on the device's own disk, in the replica
+[0;34m[INFO][0m Origin root hash after the sync:  f33f414614b691835b2b3ca286fea68016fbb09d3cbaa9dc2903d1d5f0d470f7
+[0;32m[PASS][0m The edit was pushed up to the encrypted S3 origin (confirmed by reading the bucket)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 142)
+[0;34m[INFO][0m Found: Open database dialog opened (line 149)
+[0;34m[INFO][0m Waiting for log pattern: Starting load for database: "s3:photosphere-smoke-test/shared-encrypted" (after line 149)
+[0;34m[INFO][0m Found: Starting load for database: "s3:photosphere-smoke-test/shared-encrypted" (line 154)
+[0;34m[INFO][0m Waiting for log pattern: Gallery items rendered (after line 154)
+[0;34m[INFO][0m Found: Gallery items rendered (line 158)
+[0;34m[INFO][0m Waiting for log pattern: AssetView opened (after line 158)
+[0;34m[INFO][0m Found: AssetView opened (line 161)
+[0;32m[PASS][0m The edit made on the device is in the encrypted S3 database and reads back decrypted
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 45 passed: s3-share-replica-sync

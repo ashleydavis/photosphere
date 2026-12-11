@@ -1,0 +1,27 @@
+[0;34m[INFO][0m LAN share discovery port: 27501
+
+============================================================================
+=== TEST 8: share-database ===
+============================================================================
+[0;34m[INFO][0m App started (PID 6727, control port 49460)
+[0;34m[INFO][0m Waiting for app to be ready on port 49460...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for pairing code...
+[0;34m[INFO][0m Pairing code: 4715
+[0;34m[INFO][0m App started (PID 7203, control port 49486)
+[0;34m[INFO][0m Waiting for app to be ready on port 49486...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 23)
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 23)
+[0;34m[INFO][0m Found: Database review step (line 26)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 26)
+[0;34m[INFO][0m Found: Database imported (line 29)
+[0;34m[INFO][0m Waiting for receiver row to appear after import (before closing dialog)...
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 8 passed: share-database

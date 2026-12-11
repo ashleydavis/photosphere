@@ -1,0 +1,69 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=45420, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=45420, packaged=true)
+Asset server listening on http://127.0.0.1:51615
+REST API initialized on port 51615
+[EVENT] Main window created
+MCP server initialized on port 51617
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: element not found data-id="page-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 4] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db
+[EVENT] [Frontend] Databases page loaded
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db"
+[EVENT] [Worker 4] Database opened: source-db
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[Frontend] test-click: element not found data-id="entity-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-mode-partial" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 2] Replication started from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/dest-partial
+[Worker 2] Replication completed from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/source-db to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/dest-partial
+[EVENT] Replication completed for "dest-partial"
+[Frontend] Replication completed for "dest-partial"
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-1" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/dest-partial
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/dest-partial"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/files/dbs/dest-partial"
+[EVENT] [Worker 2] Database opened: dest-partial
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-64-prefetch-database-paMKvC/logs/photosphere-2026-12-11T09-06-45-45420-errors.log

@@ -1,0 +1,28 @@
+[0;34m[INFO][0m LAN share discovery port: 31736
+
+============================================================================
+=== TEST 34: edit-asset-metadata ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database and importing a fixture...
+[0;34m[INFO][0m Writing databases.toml...
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 20631 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 20640, control port 50319)
+[0;34m[INFO][0m Waiting for app to be ready on port 50319...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Opening database...
+[0;34m[INFO][0m Waiting for log pattern: Gallery items rendered (after line 0)
+[0;34m[INFO][0m Found: Gallery items rendered (line 29)
+[0;32m[PASS][0m Database opened with 1 asset
+[0;34m[INFO][0m Opening the AssetView...
+[0;34m[INFO][0m Waiting for log pattern: AssetView opened (after line 29)
+[0;34m[INFO][0m Found: AssetView opened (line 31)
+[0;34m[INFO][0m Typing a description into the info panel...
+[0;32m[PASS][0m The description was typed into the info panel
+[0;34m[INFO][0m Closing the AssetView to flush the write...
+[0;34m[INFO][0m Waiting for log pattern: Database ops applied (after line 31)
+[0;34m[INFO][0m Found: Database ops applied (line 35)
+[0;34m[INFO][0m Reading the asset back out of the database with the CLI...
+[0;34m[INFO][0m Asset id: c1b0cff0-37da-401c-9a78-9fd75262e66f
+[0;32m[PASS][0m The edit reached the database on disk: 'psi info' reports the new description
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 34 passed: edit-asset-metadata

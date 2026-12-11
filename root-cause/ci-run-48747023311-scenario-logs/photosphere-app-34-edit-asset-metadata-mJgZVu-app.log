@@ -1,0 +1,38 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-34-edit-asset-metadata-mJgZVu/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=20640, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=20640, packaged=true)
+Asset server listening on http://127.0.0.1:50322
+REST API initialized on port 50322
+[EVENT] Main window created
+MCP server initialized on port 50323
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-34-edit-asset-metadata-mJgZVu/test-db"
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-34-edit-asset-metadata-mJgZVu/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-34-edit-asset-metadata-mJgZVu/test-db"
+[EVENT] [Worker 1] Database opened: test-db
+Stopped the background automatic import.
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] test-long-press-click: clicking element data-id="gallery-thumb" nth=0
+[EVENT] [Frontend] AssetView opened
+[Frontend] test-click: clicking element data-id="open-info-button" nth=0
+[Frontend] test-type: typing into element data-id="asset-description-input"
+[Frontend] test-click: clicking element data-id="asset-view-close-button" nth=0
+[Frontend] Database ops applied: 1 op(s)
+Sync debounce triggered
+Stopped the background automatic import.
+Photosphere Desktop shutting down...

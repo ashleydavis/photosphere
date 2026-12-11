@@ -1,0 +1,19 @@
+[0;34m[INFO][0m LAN share discovery port: 27183
+
+============================================================================
+=== TEST 23: developer-screen ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 12809 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 12818, control port 49789)
+[0;34m[INFO][0m Waiting for app to be ready on port 49789...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Developer mode enabled (after line 0)
+[0;34m[INFO][0m Found: Developer mode enabled (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Developer tools opened (after line 24)
+[0;34m[INFO][0m Found: Developer tools opened (line 39)
+[0;34m[INFO][0m Waiting for log pattern: Developer tools closed (after line 39)
+[0;34m[INFO][0m Found: Developer tools closed (line 41)
+[0;34m[INFO][0m Waiting for log pattern: Developer mode disabled (after line 41)
+[0;34m[INFO][0m Found: Developer mode disabled (line 43)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 23 passed: developer-screen

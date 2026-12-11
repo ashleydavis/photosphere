@@ -1,0 +1,36 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-41-receive-database-GUMEOj/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=25907, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=25907, packaged=true)
+Asset server listening on http://127.0.0.1:50618
+REST API initialized on port 50618
+[EVENT] Main window created
+MCP server initialized on port 50619
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: element not found data-id="page-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="receive-database-button" nth=0
+[EVENT] [Frontend] Receive database dialog opened
+[Frontend] test-type: typing into element data-id="receive-database-code-input"
+[Frontend] test-click: clicking element data-id="receive-database-start-button" nth=0
+[EVENT] [Frontend] Database review step
+[Frontend] test-click: clicking element data-id="receive-database-save-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Database imported
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="receive-database-close-button" nth=0
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-41-receive-database-GUMEOj/logs/photosphere-2026-12-11T09-01-20-25907-errors.log

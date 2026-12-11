@@ -1,0 +1,22 @@
+[0;34m[INFO][0m LAN share discovery port: 25192
+
+============================================================================
+=== TEST 24: sync-settings ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 12832 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 12840, control port 49792)
+[0;34m[INFO][0m Waiting for app to be ready on port 49792...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to false (after line 0)
+[0;34m[INFO][0m Found: Sync gate set to false (line 17)
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to true (after line 17)
+[0;34m[INFO][0m Found: Sync gate set to true (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to false (after line 24)
+[0;34m[INFO][0m Found: Sync gate set to false (line 30)
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to true (after line 30)
+[0;34m[INFO][0m Found: Sync gate set to true (line 34)
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to true (after line 34)
+[0;34m[INFO][0m Found: Sync gate set to true (line 40)
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/24-sync-settings/test.sh: line 41: printf: write error: Broken pipe
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 24 passed: sync-settings

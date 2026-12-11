@@ -1,0 +1,28 @@
+[0;34m[INFO][0m LAN share discovery port: 24714
+
+============================================================================
+=== TEST 18: move-file ===
+============================================================================
+[0;34m[INFO][0m Pre-creating the source database with one asset and the empty destination database...
+[0;34m[INFO][0m Writing databases.toml with both entries...
+[0;34m[INFO][0m App started (PID 10891, control port 49678)
+[0;34m[INFO][0m Waiting for app to be ready on port 49678...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Opening the source database...
+[0;34m[INFO][0m Waiting for log pattern: Gallery items rendered (after line 0)
+[0;34m[INFO][0m Found: Gallery items rendered (line 28)
+[0;34m[INFO][0m Selecting the first gallery item...
+[0;34m[INFO][0m Opening the right sidebar and moving to dest-db...
+[0;34m[INFO][0m Waiting for log pattern: Move to database completed: 1 asset moved (after line 28)
+[0;34m[INFO][0m Found: Move to database completed: 1 asset moved (line 34)
+[0;32m[PASS][0m Move to database completed
+[0;34m[INFO][0m Opening the destination database to verify it holds the asset...
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 34)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 43)
+[0;32m[PASS][0m The destination database has 1 asset
+[0;34m[INFO][0m Opening the source database to verify it is empty...
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 0 assets loaded (after line 43)
+[0;34m[INFO][0m Found: Load assets task completed: 0 assets loaded (line 52)
+[0;32m[PASS][0m The source database is empty after the move
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 18 passed: move-file

@@ -1,0 +1,31 @@
+[0;34m[INFO][0m LAN share discovery port: 25924
+
+============================================================================
+=== TEST 3: open-database ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database with the CLI...
+[0;34m[INFO][0m Writing databases.toml with one entry...
+[0;34m[INFO][0m App started (PID 4890, control port 49360)
+[0;34m[INFO][0m Waiting for app to be ready on port 49360...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Opening database: (after line 21)
+[0;34m[INFO][0m Found: Opening database: (line 23)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 23)
+[0;34m[INFO][0m Found: Database opened (line 27)
+[0;34m[INFO][0m Opening the left sidebar...
+[0;34m[INFO][0m Waiting for log pattern: Database summary loaded: (after line 27)
+[0;34m[INFO][0m Found: Database summary loaded: (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Database summary loaded: (after line 33)
+[0;34m[INFO][0m Found: Database summary loaded: (line 38)
+[0;32m[PASS][0m The navbar photo count opens the database summary and the close button dismisses it
+[0;32m[PASS][0m No errors in app.log
+[0;34m[INFO][0m App started (PID 5517, control port 49394)
+[0;34m[INFO][0m Waiting for app to be ready on port 49394...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 0)
+[0;34m[INFO][0m Found: Database opened (line 21)
+[0;32m[PASS][0m The database opened by itself after a restart
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 3 passed: open-database

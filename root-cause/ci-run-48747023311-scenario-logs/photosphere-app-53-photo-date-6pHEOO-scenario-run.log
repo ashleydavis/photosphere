@@ -1,0 +1,21 @@
+[0;34m[INFO][0m LAN share discovery port: 28713
+
+============================================================================
+=== TEST 53: photo-date ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 34429 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 34440, control port 51060)
+[0;34m[INFO][0m Waiting for app to be ready on port 51060...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Automatic import settings loaded (after line 0)
+[0;34m[INFO][0m Found: Automatic import settings loaded (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Starting automatic import. (after line 21)
+[0;34m[INFO][0m Found: Starting automatic import. (line 24)
+[0;34m[INFO][0m Waiting for log pattern: 2 recognised before opening. (after line 24)
+[0;34m[INFO][0m Found: 2 recognised before opening. (line 51)
+[0;34m[INFO][0m Both photos are in the database
+[0;34m[INFO][0m The photo's date was read from its EXIF: 2025-05-27T09:54:16.000Z
+[0;34m[INFO][0m The photo carrying no EXIF took the date the device holds for the photo: 2026-12-11T09:03:29.614Z
+[0;34m[INFO][0m Neither photo took its date from the upload
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 53 passed: photo-date

@@ -1,0 +1,57 @@
+[0;34m[INFO][0m LAN share discovery port: 28216
+
+============================================================================
+=== TEST 56: large-asset-push ===
+============================================================================
+[0;34m[INFO][0m Generated a 6649826 byte test photo, which is more than one upload part
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:20878 (pid 37450)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:20878, bucket photosphere-smoke-test
+[0;34m[INFO][0m Encrypted database on S3: s3:photosphere-smoke-test/large-asset-push
+[0;34m[INFO][0m Building the encrypted S3 database on the host with the CLI
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 37667 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 37675, control port 51212)
+[0;34m[INFO][0m Waiting for app to be ready on port 51212...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 22)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 28)
+[0;34m[INFO][0m Sending the database from the host CLI...
+[0;32m[PASS][0m CLI sender reported a successful transfer.
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 28)
+[0;34m[INFO][0m Found: Database review step (line 31)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 31)
+[0;34m[INFO][0m Found: Database imported (line 34)
+[0;32m[PASS][0m The encrypted S3 database was received onto the device over the LAN
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 34)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 39)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 39)
+[0;34m[INFO][0m Found: Replication completed for (line 49)
+[0;32m[PASS][0m The encrypted S3 database was replicated onto the device
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 49)
+[0;34m[INFO][0m Found: Open database dialog opened (line 56)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed (after line 56)
+[0;34m[INFO][0m Found: Load assets task completed (line 64)
+Seeded database fixture 'import-images' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/.import-tmp
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 0 assets (after line 64)
+[0;34m[INFO][0m Found: Gallery loaded: 0 assets (line 68)
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 68)
+[0;34m[INFO][0m Found: Import page ready (line 70)
+[0;34m[INFO][0m Waiting for log pattern: 1 assets imported (after line 70)
+[0;34m[INFO][0m Found: 1 assets imported (line 82)
+[0;32m[PASS][0m The photo was imported into the replica on the device
+[0;34m[INFO][0m Waiting for log pattern: Sync started (after line 82)
+[0;34m[INFO][0m Found: Sync started (line 86)
+[0;34m[INFO][0m Waiting for log pattern: Sync completed: changes synced (after line 86)
+[0;34m[INFO][0m Found: Sync completed: changes synced (line 96)
+[0;34m[INFO][0m A sync ran and reported that it pushed changes; reading the bucket to find out what it really pushed
+[0;34m[INFO][0m The origin holds the asset record: 01cf5158-1f26-49db-9eb7-a5258e33c2ff
+[0;32m[PASS][0m The original is in the encrypted S3 bucket, byte for byte, having been uploaded in parts from the device
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 56 passed: large-asset-push

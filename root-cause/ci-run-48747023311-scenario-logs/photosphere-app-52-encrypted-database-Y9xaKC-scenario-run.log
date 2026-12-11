@@ -1,0 +1,68 @@
+[0;34m[INFO][0m LAN share discovery port: 20660
+
+============================================================================
+=== TEST 52: encrypted-database ===
+============================================================================
+
+Creating a new media file database...
+
+✓  Created new media file database in /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db
+⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!
+
+✓  Encryption key "smoke-test-enc-db-key" stored.
+⚠️ Keep this key safe! You will need it to access your encrypted database.
+
+
+Add media files:
+    cd /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db
+    psi add <file or directory>
+
+Or specify the path:
+    psi add --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db <file or directory>
+
+When using your encrypted database, specify the key name:
+    psi add --key smoke-test-enc-db-key <file or directory>
+
+Examples:
+    psi add --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db --key smoke-test-enc-db-key photo.jpg   - Adds a single photo to the database
+    psi add --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db --key smoke-test-enc-db-key video.mp4   - Adds a single video to the database
+    psi add --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db --key smoke-test-enc-db-key directory/  - Adds all media files in a directory
+
+Added 1 files to the media database.
+
+Summary:
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       1.95 MiB
+Average size:     1.95 MiB
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/enc-db --dest <path>
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 33834 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 33842, control port 51038)
+[0;34m[INFO][0m Waiting for app to be ready on port 51038...
+[0;34m[INFO][0m App is ready
+Seeded database fixture 'enc-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-52-encrypted-database-Y9xaKC/files/dbs/enc-db
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 1 assets (after line 28)
+[0;34m[INFO][0m Found: Gallery loaded: 1 assets (line 40)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 52 passed: encrypted-database

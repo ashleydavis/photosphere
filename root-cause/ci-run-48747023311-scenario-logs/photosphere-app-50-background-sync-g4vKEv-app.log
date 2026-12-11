@@ -1,0 +1,230 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=39412, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=39412, packaged=true)
+Asset server listening on http://127.0.0.1:51300
+REST API initialized on port 51300
+[EVENT] Main window created
+MCP server initialized on port 51302
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=false
+Sync gate set to false
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db"
+[Frontend] Automatic sync decided from: syncEnabled=true, wifiOnly=false
+Sync gate set to true
+Sync debounce triggered
+[EVENT] [Worker 5] Database opened: background-sync-test-db
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Load assets task completed: 3 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 3 assets
+[Frontend] Starting automatic import.
+[Frontend] Starting background syncing.
+Started the background automatic import.
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+Started the background automatic import.
+[Worker 2] Automatic import found 4 item(s) in the source, 2 of them new.
+[Frontend] Import: 0 imported, 1 already there, 0 failed, 1 recognised before opening.
+[EVENT] [Frontend] Background job started: Automatic import
+[Frontend] Import: 0 imported, 2 already there, 0 failed, 2 recognised before opening.
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Automatic import
+Filling in "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[EVENT] [Frontend] Background job started: Filling in this database
+[EVENT] [Frontend] Background job finished: Filling in this database
+"/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" is filled in; nothing left to fetch.
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 2] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[Worker 2] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job started: Syncing database
+[EVENT] [Frontend] Background job finished: Syncing database
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 1] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 1] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job finished: Syncing database
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 5] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 5] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job finished: Syncing database
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 4] Automatic import found 6 item(s) in the source, 3 of them new.
+[Frontend] Import: 0 imported, 1 already there, 0 failed, 1 recognised before opening.
+[EVENT] [Frontend] Background job started: Automatic import
+[Frontend] Import: 0 imported, 2 already there, 0 failed, 2 recognised before opening.
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Import: 1 imported, 2 already there, 0 failed, 2 recognised before opening.
+[Frontend] test-notify-database-edited: scheduling a background sync
+Sync debounce triggered
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Automatic import
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 4] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 4] Push completed: 0 files copied, 0 left behind for the next pass, 0 deleted from target
+[Worker 4] Finding differing records using hierarchical merkle trees...
+[Worker 4] No differing records found.
+[Worker 4] Push completed: 3 files copied, 0 left behind for the next pass, 0 deleted from target
+[Worker 4] Finding differing records using hierarchical merkle trees...
+[Worker 4] Sync completed: 1 records merged.
+[Worker 4] Sync completed for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db"
+[EVENT] Sync completed: changes synced
+[EVENT] [Frontend] Background job finished: Syncing database
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 3] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[Worker 3] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job started: Syncing database
+[EVENT] [Frontend] Background job finished: Syncing database
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 2] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[Worker 2] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job started: Syncing database
+[EVENT] [Frontend] Background job finished: Syncing database
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 1] Automatic import found 6 item(s) in the source, 3 of them new.
+[Frontend] Import: 0 imported, 1 already there, 0 failed, 1 recognised before opening.
+[EVENT] [Frontend] Background job started: Automatic import
+[Frontend] Import: 0 imported, 2 already there, 0 failed, 2 recognised before opening.
+[Frontend] Import: 0 imported, 3 already there, 0 failed, 3 recognised before opening.
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Automatic import
+Syncing "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db".
+[Worker 4] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db" (origin: s3:photosphere-smoke-test/background-sync-origin)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 4] Sync skipped for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db": databases already identical
+[EVENT] Sync completed: nothing to sync
+[EVENT] [Frontend] Background job finished: Syncing database
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x133e81200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x134fc9400 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x132861200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x137001200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x130961200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x130963800 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x130964800 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1379e1200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1342e1200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1342e2f00 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x1376c1200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x133ae1200 leaked: 
+???:?:?: 0x100e7ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x100e7a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101569e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1015692e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10156904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

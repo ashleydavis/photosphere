@@ -1,0 +1,58 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=44024, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=44024, packaged=true)
+Asset server listening on http://127.0.0.1:51520
+REST API initialized on port 51520
+[EVENT] Main window created
+MCP server initialized on port 51521
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Automatic sync decided from: syncEnabled=true, wifiOnly=false
+Sync gate set to true
+Sync debounce triggered
+[Frontend] Starting background syncing.
+Started the background automatic import.
+Automatic import is switched off.
+Filling in "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/files/dbs/prefetch-enc-replica".
+[EVENT] [Frontend] Background job started: Filling in this database
+[EVENT] [Frontend] Background job finished: Filling in this database
+Not syncing: a prefetch is still filling this database in
+Filling in "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/files/dbs/prefetch-enc-replica".
+[EVENT] [Frontend] Background job started: Filling in this database
+[EVENT] [Frontend] Background job finished: Filling in this database
+"/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/files/dbs/prefetch-enc-replica" is filled in; nothing left to fetch.
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x12fb01100 leaked: 
+???:?:?: 0x10378ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e79e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e792e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e7904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x12fb02100 leaked: 
+???:?:?: 0x10378ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e79e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e792e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e7904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x12d669200 leaked: 
+???:?:?: 0x10378ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10378a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e79e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e792e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103e7904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

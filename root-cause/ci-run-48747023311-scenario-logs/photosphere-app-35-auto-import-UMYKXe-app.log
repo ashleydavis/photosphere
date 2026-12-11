@@ -1,0 +1,55 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=26365, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=26365, packaged=true)
+Asset server listening on http://127.0.0.1:50634
+REST API initialized on port 50634
+[EVENT] Main window created
+MCP server initialized on port 50635
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default"
+[Frontend] Open database dialog opened
+[EVENT] [Worker 2] Database opened: photosphere-default
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Load assets task completed: 2 assets loaded
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Gallery loaded: 2 assets
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default
+[Frontend] test-navigate: navigating to /import
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Frontend] Starting automatic import.
+[EVENT] [Frontend] Import page ready
+[Frontend] [loadAssets] Load already in progress for database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default, skipping
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default"
+Started the background automatic import.
+[EVENT] [Worker 5] Database opened: photosphere-default
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 2 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+Photosphere Desktop shutting down...
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-35-auto-import-UMYKXe/files/dbs/photosphere-default".
+error(DebugAllocator): memory address 0x130e21c00 leaked: 
+???:?:?: 0x10145c67f in _array_list.AlignedManaged(u8,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10145c1e7 in _array_list.AlignedManaged(u8,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101473813 in _array_list.AlignedManaged(u8,null).ensureUnusedCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10147685b in _array_list.AlignedManaged(u8,null).appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x101475e93 in _json.Scanner.appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10147621f in _json.Scanner.allocNextIntoArrayListMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

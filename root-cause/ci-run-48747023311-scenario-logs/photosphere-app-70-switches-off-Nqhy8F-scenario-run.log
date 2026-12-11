@@ -1,0 +1,112 @@
+[0;34m[INFO][0m LAN share discovery port: 27951
+
+============================================================================
+=== TEST 70: switches-off ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:30619 (pid 48739)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:30619, bucket photosphere-smoke-test
+[0;34m[INFO][0m Origin database on S3: s3:photosphere-smoke-test/switches-off-origin
+
+📰 News:
+   Welcome to Photosphere. Thanks for trying it out!
+   Read the docs: https://github.com/ashleydavis/photosphere/wiki
+   What's new: https://github.com/ashleydavis/photosphere/releases/latest
+
+Creating a new media file database...
+
+✓  Created new media file database in s3:photosphere-smoke-test/switches-off-origin
+⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!
+
+
+Add media files:
+    cd s3:photosphere-smoke-test/switches-off-origin
+    psi add <file or directory>
+
+Or specify the path:
+    psi add --db s3:photosphere-smoke-test/switches-off-origin <file or directory>
+
+Examples:
+    psi add --db s3:photosphere-smoke-test/switches-off-origin photo.jpg   - Adds a single photo to the database
+    psi add --db s3:photosphere-smoke-test/switches-off-origin video.mp4   - Adds a single video to the database
+    psi add --db s3:photosphere-smoke-test/switches-off-origin directory/  - Adds all media files in a directory
+
+Added 1 files to the media database.
+
+Summary:
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       161 Bytes
+Average size:     161 Bytes
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/switches-off-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/switches-off-origin --dest <path>
+
+Replicating database:
+  Source:         s3:photosphere-smoke-test/switches-off-origin
+  Destination:    /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+
+[W1:7b1596da-4b0f-49aa-981b-d210bb6993e1] Replication started from s3:photosphere-smoke-test/switches-off-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+[W1:7b1596da-4b0f-49aa-981b-d210bb6993e1] Replication completed from s3:photosphere-smoke-test/switches-off-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+📊 Replication Results
+
+Total files imported:      1
+Total files copied:        0
+
+Total records copied:      0
+
+✅ Replication completed successfully
+
+💡 Tip: You can run this command again anytime to update your replica when the source database changes.
+
+Next steps:
+    # Verify the integrity of the replicated database
+    psi verify --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+
+    # Compare source and destination databases
+    psi compare --db s3:photosphere-smoke-test/switches-off-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/switches-off-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+
+    # View summary of the replicated database
+    psi summary --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/switches-off-test-db
+[0;34m[INFO][0m The origin holds 4 file(s) before the app runs
+Seeded database fixture 'switches-off-test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/files/dbs/switches-off-test-db
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 48952 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 48960, control port 51816)
+[0;34m[INFO][0m Waiting for app to be ready on port 51816...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 23)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 23)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 27)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 27)
+[0;34m[INFO][0m Found: Secret added (line 37)
+[0;32m[PASS][0m The app's database holds 1 original(s)
+[0;32m[PASS][0m A photo was imported while syncing was off, so the database is not what is being stopped
+[0;32m[PASS][0m Nothing reached the origin while syncing was switched off
+[0;34m[INFO][0m App started (PID 51065, control port 51919)
+[0;34m[INFO][0m Waiting for app to be ready on port 51919...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m A photo copied into the watched folder stayed out while automatic import was switched off
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 70 passed: switches-off

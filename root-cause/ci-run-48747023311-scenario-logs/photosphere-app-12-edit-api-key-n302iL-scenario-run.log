@@ -1,0 +1,17 @@
+[0;34m[INFO][0m LAN share discovery port: 32057
+
+============================================================================
+=== TEST 12: edit-api-key ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53:  8413 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 8432, control port 49559)
+[0;34m[INFO][0m Waiting for app to be ready on port 49559...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Edit secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Edit secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret updated (after line 22)
+[0;34m[INFO][0m Found: Secret updated (line 24)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 12 passed: edit-api-key

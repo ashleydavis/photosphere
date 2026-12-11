@@ -1,0 +1,14 @@
+[0;34m[INFO][0m LAN share discovery port: 24537
+
+============================================================================
+=== TEST 44: stale-recent-database ===
+============================================================================
+Seeded database fixture 'test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-44-stale-recent-database-iglKYJ/files/dbs/test-db
+[0;34m[INFO][0m App started (PID 28041, control port 50722)
+[0;34m[INFO][0m Waiting for app to be ready on port 50722...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed (after line 0)
+[0;34m[INFO][0m Found: Load assets task completed (line 24)
+[0;34m[INFO][0m Value of 'database-photo-count' matched: 0 photos
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 44 passed: stale-recent-database

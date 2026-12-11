@@ -1,0 +1,14 @@
+[0;34m[INFO][0m LAN share discovery port: 26320
+
+============================================================================
+=== TEST 61: desktop-menu ===
+============================================================================
+[0;34m[INFO][0m App started (PID 43907, control port 51505)
+[0;34m[INFO][0m Waiting for app to be ready on port 51505...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m A menu action navigated the page to the about page
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 19)
+[0;32m[PASS][0m The Open Database menu item opened the Open Database dialog
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 61 passed: desktop-menu

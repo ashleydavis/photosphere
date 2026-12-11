@@ -1,0 +1,44 @@
+[0;34m[INFO][0m LAN share discovery port: 26434
+
+============================================================================
+=== TEST 17: replicate-database ===
+============================================================================
+[0;34m[INFO][0m Pre-creating the source database with one fixture...
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 10196 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 10209, control port 49647)
+[0;34m[INFO][0m Waiting for app to be ready on port 49647...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 19)
+[0;34m[INFO][0m Found: Add database dialog opened (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 24)
+[0;34m[INFO][0m Found: Database entry added (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 28)
+[0;34m[INFO][0m Found: Databases page loaded (line 30)
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 30)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 37)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 37)
+[0;34m[INFO][0m Found: Replication completed for (line 48)
+[0;32m[PASS][0m Partial replication produced expected files
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 48)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 60)
+[0;32m[PASS][0m The partial replica opened with 1 asset
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 60)
+[0;34m[INFO][0m Found: Secrets page loaded (line 64)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 64)
+[0;34m[INFO][0m Found: Databases page loaded (line 66)
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 66)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 70)
+[0;34m[INFO][0m Waiting for log pattern: Background job started: Replicating to dest-full (after line 70)
+[0;34m[INFO][0m Found: Background job started: Replicating to dest-full (line 75)
+[0;32m[PASS][0m The replication registered as a background job
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 75)
+[0;34m[INFO][0m Found: Replication completed for (line 77)
+[0;32m[PASS][0m The background job cleared when the replication completed
+[0;32m[PASS][0m Full replication produced expected files
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 77)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 89)
+[0;32m[PASS][0m The full replica opened with 1 asset
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 17 passed: replicate-database

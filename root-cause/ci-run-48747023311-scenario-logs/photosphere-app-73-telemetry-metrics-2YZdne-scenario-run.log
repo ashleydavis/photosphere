@@ -1,0 +1,17 @@
+[0;34m[INFO][0m LAN share discovery port: 32084
+
+============================================================================
+=== TEST 73: telemetry metrics ===
+============================================================================
+[0;34m[INFO][0m App started (PID 51202, control port 51930)
+[0;34m[INFO][0m Waiting for app to be ready on port 51930...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Developer mode enabled (after line 0)
+[0;34m[INFO][0m Found: Developer mode enabled (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Telemetry set to true (after line 24)
+[0;34m[INFO][0m Found: Telemetry set to true (line 28)
+[0;32m[PASS][0m Better Stack has a point from macos for each of: photosphere.cpu.usage photosphere.memory.resident photosphere.threads photosphere.file_descriptors photosphere.sockets
+[0;34m[INFO][0m Waiting for log pattern: Telemetry set to false (after line 28)
+[0;34m[INFO][0m Found: Telemetry set to false (line 31)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 73 passed: telemetry metrics

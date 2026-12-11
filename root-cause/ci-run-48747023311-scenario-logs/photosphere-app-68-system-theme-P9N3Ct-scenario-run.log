@@ -1,0 +1,5 @@
+[0;34m[INFO][0m LAN share discovery port: 30087
+[0;34m[INFO][0m App started (PID 47974, control port 51753)
+[0;34m[INFO][0m Waiting for app to be ready on port 51753...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m No errors in app.log

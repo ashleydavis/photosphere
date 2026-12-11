@@ -1,0 +1,68 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-25-s3-database-vJ64TR/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=13775, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=13775, packaged=true)
+Asset server listening on http://127.0.0.1:49863
+REST API initialized on port 49863
+[EVENT] Main window created
+MCP server initialized on port 49864
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /secrets
+Stopped the background automatic import.
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-click: clicking element data-id="add-secret-button" nth=0
+[Frontend] Add secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-name-input"
+[Frontend] test-type: typing into element data-id="secret-s3-endpoint-input"
+[Frontend] test-type: typing into element data-id="secret-s3-region-input"
+[Frontend] test-type: typing into element data-id="secret-s3-access-key-input"
+[Frontend] test-type: typing into element data-id="secret-s3-secret-key-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret added
+[Frontend] Secrets page loaded: 1 secret(s)
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-new-database" nth=0
+[Frontend] Create database dialog opened
+[Frontend] test-click: pressing select data-id="database-storage-type-select" nth=0
+[Frontend] test-click: clicking element data-id="database-storage-type-option-s3" nth=0
+[Frontend] test-click: clicking element data-id="select-s3-button" nth=0
+[Frontend] Select secret modal ready
+[Frontend] test-click: clicking element data-id="secret-select-button" nth=0
+[Frontend] test-click: clicking element data-id="database-browse-button" nth=0
+[Frontend] test-type: typing into element data-id="s3-browser-bucket-input"
+[Frontend] test-click: clicking element data-id="s3-browser-cancel" nth=0
+[Frontend] test-click: clicking element data-id="create-database-cancel" nth=0
+[Frontend] test-click: clicking element data-id="edit-secret-button" nth=0
+[Frontend] Edit secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-s3-access-key-input"
+[Frontend] test-type: typing into element data-id="secret-s3-secret-key-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret updated
+[Frontend] Secrets page loaded: 1 secret(s)
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-new-database" nth=0
+[Frontend] Create database dialog opened
+[Frontend] test-click: pressing select data-id="database-storage-type-select" nth=0
+[Frontend] test-click: clicking element data-id="database-storage-type-option-s3" nth=0
+[Frontend] test-click: clicking element data-id="select-s3-button" nth=0
+[Frontend] Select secret modal ready
+[Frontend] test-click: clicking element data-id="secret-select-button" nth=0
+[Frontend] test-click: clicking element data-id="database-browse-button" nth=0
+[Frontend] test-type: typing into element data-id="s3-browser-bucket-input"
+[Worker 4] Error listing S3 directories
+Error: Failed to list directories in photosphere-smoke-test: The Access Key Id you provided does not exist in our records.: The Access Key Id you provided does not exist in our records.
+Caused by:
+InvalidAccessKeyId: The Access Key Id you provided does not exist in our records.
+[Frontend] test-click: clicking element data-id="s3-browser-cancel" nth=0
+[Frontend] test-click: clicking element data-id="create-database-cancel" nth=0
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-25-s3-database-vJ64TR/logs/photosphere-2026-12-11T08-58-18-13775-errors.log

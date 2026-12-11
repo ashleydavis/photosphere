@@ -1,0 +1,33 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-73-telemetry-metrics-2YZdne/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=51202, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=51202, packaged=true)
+Asset server listening on http://127.0.0.1:51933
+REST API initialized on port 51933
+[EVENT] Main window created
+MCP server initialized on port 51934
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /about
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[EVENT] [Frontend] Developer mode enabled
+[Frontend] test-navigate: navigating to /developer
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="developer-tool-telemetry-toggle" nth=0 (redirected to nested <input type="checkbox">)
+Telemetry set to true
+[EVENT] [Frontend] Telemetry enabled
+[Frontend] test-click: clicking element data-id="developer-tool-telemetry-toggle" nth=0 (redirected to nested <input type="checkbox">)
+Telemetry set to false
+[EVENT] [Frontend] Telemetry disabled
+Photosphere Desktop shutting down...

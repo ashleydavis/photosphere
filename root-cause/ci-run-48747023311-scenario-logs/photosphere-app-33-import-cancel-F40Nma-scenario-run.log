@@ -1,0 +1,31 @@
+[0;34m[INFO][0m LAN share discovery port: 31785
+
+============================================================================
+=== TEST 33: import-cancel ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database with CLI...
+Seeded database fixture 'test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-33-import-cancel-F40Nma/files/dbs/test-db
+Seeded database fixture 'batch' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-33-import-cancel-F40Nma/files/dbs/.import-tmp
+[0;34m[INFO][0m App started (PID 20574, control port 50313)
+[0;34m[INFO][0m Waiting for app to be ready on port 50313...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 0 assets loaded (after line 20)
+[0;34m[INFO][0m Found: Load assets task completed: 0 assets loaded (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 28)
+[0;34m[INFO][0m Found: Import page ready (line 31)
+[0;32m[PASS][0m The cancelled import stopped
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: (after line 31)
+[0;34m[INFO][0m Found: Gallery loaded: (line 37)
+[0;34m[INFO][0m Assets imported before the cancel took effect: 0 of 60
+[0;32m[PASS][0m The cancel stopped the batch part way through
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 37)
+[0;34m[INFO][0m Found: Import page ready (line 40)
+[0;34m[INFO][0m Waiting for log pattern: 1 assets imported (after line 40)
+[0;34m[INFO][0m Found: 1 assets imported (line 47)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: (after line 47)
+[0;34m[INFO][0m Found: Gallery loaded: (line 49)
+[0;32m[PASS][0m An import started after a cancelled one ran to completion
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 33 passed: import-cancel

@@ -1,0 +1,33 @@
+[0;34m[INFO][0m LAN share discovery port: 26729
+
+============================================================================
+=== TEST 10: view-database ===
+============================================================================
+[0;34m[INFO][0m Pre-creating api-key secret with the CLI (using the same vault as the app)...
+
+[1m📰 News:[22m
+   Welcome to Photosphere. Thanks for trying it out!
+[2m   Read the docs: https://github.com/ashleydavis/photosphere/wiki[22m
+[2m   What's new: https://github.com/ashleydavis/photosphere/releases/latest[22m
+[32m✓ Secret "smoke-geocoding" added.[39m
+[0;34m[INFO][0m App started (PID 7815, control port 49530)
+[0;34m[INFO][0m Waiting for app to be ready on port 49530...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 19)
+[0;34m[INFO][0m Found: Add database dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Select secret modal ready (after line 22)
+[0;34m[INFO][0m Found: Select secret modal ready (line 27)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 27)
+[0;34m[INFO][0m Found: Database entry added (line 30)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 30)
+[0;34m[INFO][0m Found: Databases page loaded (line 32)
+[0;34m[INFO][0m Waiting for log pattern: View database dialog opened (after line 32)
+[0;34m[INFO][0m Found: View database dialog opened (line 40)
+[0;34m[INFO][0m Waiting for log pattern: View secret dialog opened (after line 40)
+[0;34m[INFO][0m Found: View secret dialog opened (line 43)
+[0;34m[INFO][0m Waiting for log pattern: Secret revealed (after line 43)
+[0;34m[INFO][0m Found: Secret revealed (line 45)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 10 passed: view-database

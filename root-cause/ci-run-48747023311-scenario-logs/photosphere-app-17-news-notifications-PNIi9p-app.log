@@ -1,0 +1,18 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=10247, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=10247, packaged=true)
+Asset server listening on http://127.0.0.1:49656
+REST API initialized on port 49656
+[EVENT] Main window created
+MCP server initialized on port 49657
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Worker 1] Showed news notification: smoke-test-003
+Photosphere Desktop shutting down...

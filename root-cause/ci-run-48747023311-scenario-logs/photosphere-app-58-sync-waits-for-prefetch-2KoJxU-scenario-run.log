@@ -1,0 +1,116 @@
+[0;34m[INFO][0m LAN share discovery port: 22469
+
+============================================================================
+=== TEST 58: sync-waits-for-prefetch ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:23755 (pid 40958)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:23755, bucket photosphere-smoke-test
+[0;34m[INFO][0m Origin database on S3: s3:photosphere-smoke-test/sync-waits-origin
+[0;34m[INFO][0m Creating the origin database with 12 photos in it
+
+📰 News:
+   Welcome to Photosphere. Thanks for trying it out!
+   Read the docs: https://github.com/ashleydavis/photosphere/wiki
+   What's new: https://github.com/ashleydavis/photosphere/releases/latest
+
+Creating a new media file database...
+
+✓  Created new media file database in s3:photosphere-smoke-test/sync-waits-origin
+⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!
+
+
+Add media files:
+    cd s3:photosphere-smoke-test/sync-waits-origin
+    psi add <file or directory>
+
+Or specify the path:
+    psi add --db s3:photosphere-smoke-test/sync-waits-origin <file or directory>
+
+Examples:
+    psi add --db s3:photosphere-smoke-test/sync-waits-origin photo.jpg   - Adds a single photo to the database
+    psi add --db s3:photosphere-smoke-test/sync-waits-origin video.mp4   - Adds a single video to the database
+    psi add --db s3:photosphere-smoke-test/sync-waits-origin directory/  - Adds all media files in a directory
+
+Added 2 files to the media database.
+
+Summary:
+Files considered: 12
+Files added:      2
+Files ignored:    0
+Files failed:     0
+Already added:    10
+Total size:       1.55 KiB
+Average size:     794 Bytes
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/sync-waits-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/sync-waits-origin --dest <path>
+
+Replicating database:
+  Source:         s3:photosphere-smoke-test/sync-waits-origin
+  Destination:    /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+
+[W1:69b4c5ea-d3aa-48ea-926e-d74c8a246d15] Replication started from s3:photosphere-smoke-test/sync-waits-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+[W1:69b4c5ea-d3aa-48ea-926e-d74c8a246d15] Replication completed from s3:photosphere-smoke-test/sync-waits-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+📊 Replication Results
+
+Total files imported:      2
+Total files copied:        0
+
+Total records copied:      0
+
+✅ Replication completed successfully
+
+💡 Tip: You can run this command again anytime to update your replica when the source database changes.
+
+Next steps:
+    # Verify the integrity of the replicated database
+    psi verify --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+
+    # Compare source and destination databases
+    psi compare --db s3:photosphere-smoke-test/sync-waits-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/sync-waits-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+
+    # View summary of the replicated database
+    psi summary --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/sync-waits-replica
+Seeded database fixture 'sync-waits-replica' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-58-sync-waits-for-prefetch-2KoJxU/files/dbs/sync-waits-replica
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 41285 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 41293, control port 51402)
+[0;34m[INFO][0m Waiting for app to be ready on port 51402...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 21)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 26)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 26)
+[0;34m[INFO][0m Found: Secret added (line 36)
+[0;34m[INFO][0m Waiting for app to be ready on port 51421...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m The foreground service is running
+[0;32m[PASS][0m The prefetch pass failed, as it must with no credentials for the origin
+[0;32m[PASS][0m Syncing was still attempted while the prefetch was stuck
+[0;32m[PASS][0m Holding syncing back for a stuck prefetch did not happen, as it should not have
+[0;34m[INFO][0m Waiting for app to be ready on port 51441...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m The foreground service is running
+[0;32m[PASS][0m Syncing was held back while the prefetch was working
+[0;32m[PASS][0m The prefetch finished filling the replica in
+[0;32m[PASS][0m Syncing ran again once the prefetch had finished
+[0;32m[PASS][0m Test 58 passed: sync-waits-for-prefetch

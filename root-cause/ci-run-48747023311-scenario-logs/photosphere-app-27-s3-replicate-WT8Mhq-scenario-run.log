@@ -1,0 +1,49 @@
+[0;34m[INFO][0m LAN share discovery port: 25176
+
+============================================================================
+=== TEST 27: s3-replicate ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:25581 (pid 15101)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:25581, bucket photosphere-smoke-test
+[0;34m[INFO][0m Replication destination: s3:photosphere-smoke-test/replica
+[0;34m[INFO][0m Pre-creating the source database with the CLI and importing a fixture...
+Seeded database fixture 'source-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 15452 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 15461, control port 49986)
+[0;34m[INFO][0m Waiting for app to be ready on port 49986...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 29)
+[0;34m[INFO][0m Found: Databases page loaded (line 32)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 32)
+[0;34m[INFO][0m Found: Add database dialog opened (line 37)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 37)
+[0;34m[INFO][0m Found: Database entry added (line 41)
+[0;34m[INFO][0m Waiting for log pattern: Database opened (after line 41)
+[0;34m[INFO][0m Found: Database opened (line 46)
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 46)
+[0;34m[INFO][0m Found: Databases page loaded (line 51)
+[0;34m[INFO][0m Waiting for log pattern anywhere in the log: Load assets task completed
+[0;34m[INFO][0m Found: Load assets task completed
+[0;34m[INFO][0m Waiting for log pattern: Replicate database dialog opened (after line 51)
+[0;34m[INFO][0m Found: Replicate database dialog opened (line 55)
+[0;34m[INFO][0m Waiting for log pattern: Replication completed for (after line 55)
+[0;34m[INFO][0m Found: Replication completed for (line 68)
+[0;32m[PASS][0m Replication to the S3 destination completed
+[0;32m[PASS][0m The replica wrote 15 objects into the bucket
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 68)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 80)
+[0;32m[PASS][0m The S3 replica opened with the source's one asset
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 27 passed: s3-replicate

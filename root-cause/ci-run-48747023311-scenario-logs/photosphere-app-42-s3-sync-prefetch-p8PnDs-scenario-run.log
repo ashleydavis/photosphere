@@ -1,0 +1,114 @@
+[0;34m[INFO][0m LAN share discovery port: 25899
+
+============================================================================
+=== TEST 42: s3-sync-prefetch ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:21298 (pid 26602)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:21298, bucket photosphere-smoke-test
+[0;34m[INFO][0m Origin database on S3: s3:photosphere-smoke-test/mobile-origin
+[0;34m[INFO][0m Creating the origin database in the bucket with the CLI
+
+[1m📰 News:[22m
+   Welcome to Photosphere. Thanks for trying it out!
+[2m   Read the docs: https://github.com/ashleydavis/photosphere/wiki[22m
+[2m   What's new: https://github.com/ashleydavis/photosphere/releases/latest[22m
+
+[34mCreating a new media file database...[39m
+
+[32m✓  Created new media file database in s3:photosphere-smoke-test/mobile-origin[39m
+[33m⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app![39m
+
+
+[1mAdd media files:[22m
+    [36mcd s3:photosphere-smoke-test/mobile-origin[39m
+    [36mpsi add <file or directory>[39m
+
+Or specify the path:
+    [36mpsi add --db s3:photosphere-smoke-test/mobile-origin <file or directory>[39m
+
+[1mExamples:[22m
+    [36mpsi add --db s3:photosphere-smoke-test/mobile-origin photo.jpg[39m   - Adds a single photo to the database
+    [36mpsi add --db s3:photosphere-smoke-test/mobile-origin video.mp4[39m   - Adds a single video to the database
+    [36mpsi add --db s3:photosphere-smoke-test/mobile-origin directory/[39m  - Adds all media files in a directory
+
+[32mAdded 1 files to the media database.
+[39m
+[1mSummary:[22m
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       715 Bytes
+Average size:     715 Bytes
+
+[1mNext steps:[22m
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/mobile-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/mobile-origin --dest <path>
+
+Replicating database:
+  Source:         [36ms3:photosphere-smoke-test/mobile-origin[39m
+  Destination:    [36m/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica[39m
+
+[W1:213cccda-078b-45e0-9c79-15c4e9ef116e] Replication started from s3:photosphere-smoke-test/mobile-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+[W1:213cccda-078b-45e0-9c79-15c4e9ef116e] Replication completed from s3:photosphere-smoke-test/mobile-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+[1m[34m📊 Replication Results[39m[22m
+
+Total files imported:      [36m1[39m
+Total files copied:        0
+
+Total records copied:      0
+
+[32m✅ Replication completed successfully[39m
+
+[34m💡 Tip: You can run this command again anytime to update your replica when the source database changes.[39m
+
+[1mNext steps:[22m
+    # Verify the integrity of the replicated database
+    psi verify --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+
+    # Compare source and destination databases
+    psi compare --db s3:photosphere-smoke-test/mobile-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/mobile-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+
+    # View summary of the replicated database
+    psi summary --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/s3-replica
+[0;34m[INFO][0m App started (PID 26970, control port 50677)
+[0;34m[INFO][0m Waiting for app to be ready on port 50677...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 23)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 23)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 25)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 25)
+[0;34m[INFO][0m Found: Secret added (line 32)
+Seeded database fixture 's3-replica' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-42-s3-sync-prefetch-p8PnDs/files/dbs/s3-replica
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 32)
+[0;34m[INFO][0m Found: Open database dialog opened (line 36)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed (after line 36)
+[0;34m[INFO][0m Found: Load assets task completed (line 44)
+[0;32m[PASS][0m Prefetch pulled thumbnails down from the S3 origin
+[0;34m[INFO][0m Waiting for log pattern: Sync started (after line 44)
+[0;34m[INFO][0m Found: Sync started (line 56)
+[0;34m[INFO][0m Waiting for log pattern: Sync completed (after line 56)
+[0;34m[INFO][0m Found: Sync completed (line 60)
+[0;32m[PASS][0m A sync against the S3 origin ran start to finish
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 42 passed: s3-sync-prefetch

@@ -1,0 +1,18 @@
+[0;34m[INFO][0m LAN share discovery port: 20184
+
+============================================================================
+=== TEST 46: export-asset ===
+============================================================================
+Seeded database fixture 'test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-46-export-asset-jcBkBT/files/dbs/test-db
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 28723 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 28734, control port 50754)
+[0;34m[INFO][0m Waiting for app to be ready on port 50754...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Gallery items rendered (after line 0)
+[0;34m[INFO][0m Found: Gallery items rendered (line 29)
+[0;34m[INFO][0m Waiting for log pattern: AssetView opened (after line 29)
+[0;34m[INFO][0m Found: AssetView opened (line 31)
+[0;34m[INFO][0m Waiting for log pattern: Download cancelled: test-1.jpeg (after line 31)
+[0;34m[INFO][0m Found: Download cancelled: test-1.jpeg (line 34)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 46 passed: export-asset

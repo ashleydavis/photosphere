@@ -1,0 +1,140 @@
+Format test images and videos are in /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak/test/formats
+test
++- print the total time
+   +- unit tests
+      +- unit tests of the packages
+         +- run test unit-tests 53 pass (53 total); 1 leaks
+error: 'macos-native-calls.src.test.native_calls.test.test.root cause experiment: macos_native_calls.call does not leak a background report holding an escape' leaked 1 allocations:
+       Telemetry: CPU time could not be read: FileNotFound
+       Telemetry: memory and threads could not be read: FileNotFound
+       Telemetry: descriptors could not be read: FileNotFound
+       Telemetry: the battery could not be read: UnexpectedCapacity
+       Telemetry: the battery could not be read: UnexpectedCapacity
+       Telemetry: the sampler could not start: FileNotFound
+       [DebugAllocator] (err): memory address 0x7b3a52e20000 leaked: 
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/array_list.zig:110:58: 0x12dc77a in toOwnedSlice (std.zig)
+                   const new_memory = try allocator.alignedAlloc(T, alignment, self.items.len);
+                                                                ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/json/Scanner.zig:154:75: 0x12ec395 in nextAllocMax (std.zig)
+                           Token{ .allocated_string = try value_list.toOwnedSlice() };
+                                                                                 ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/json/static.zig:497:64: 0x12dbe93 in innerParse__anon_43546 (std.zig)
+                                       switch (try source.nextAllocMax(allocator, options.allocate.?, options.max_value_len.?)) {
+                                                                      ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/json/static.zig:370:63: 0x12f6851 in innerParse__anon_45970 (std.zig)
+                               @field(r, field.name) = try innerParse(field.type, allocator, source, options);
+                                                                     ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/json/static.zig:149:33: 0x12f5c0f in parseFromTokenSourceLeaky__anon_45969 (std.zig)
+           const value = try innerParse(T, allocator, scanner_or_reader, resolved_options);
+                                       ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/json/static.zig:97:37: 0x12f59f8 in parseFromSliceLeaky__anon_45963 (std.zig)
+           return parseFromTokenSourceLeaky(T, allocator, &scanner, options);
+                                           ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak/apps/photosphere/native/macos/src/native_calls.zig:102:52: 0x12f5559 in call (native_calls.zig)
+               const parsed = std.json.parseFromSliceLeaky(IBackgroundLog, allocator, request_json, .{}) catch {
+                                                          ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak/.zig-cache/o/c49a2a79923ee98c368c79678944b536/macos-native-calls/src/test/native_calls.test.zig:45:48: 0x12f73ef in test.root cause experiment: macos_native_calls.call does not leak a background report holding an escape (all-tests.zig)
+           const result = (try macos_native_calls.call(std.testing.allocator, "backgroundLog", request)).?;
+                                                      ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/compiler/test_runner.zig:140:68: 0x127d15b in mainServer (test_runner.zig)
+                       const status: TestResults.Status = if (test_fn.func()) |v| s: {
+                                                                          ^
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/compiler/test_runner.zig:71:26: 0x127dfbe in main (test_runner.zig)
+               return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+                                ^
+       (additional stack frames may have been skipped...)
+failed command: cd /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak/packages-zig && PATH=/home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak/.zig-cache/o/7445f3d32b10f8fb37b897ea1f6cf6bb:/home/ash/.local/share/mise/installs/bun/1.3.14/bin:/home/ash/.local/share/mise/installs/node/24.15.0/bin:/home/ash/.local/share/mise/installs/jq/1.7.1:/home/ash/.local/share/mise/installs/github-ashleydavis-what-changed/0.0.6:/home/ash/.local/share/mise/installs/zig/0.16.0/bin:/home/ash/.local/share/mise/installs/go/1.25.5/bin:/home/ash/.local/share/mise/installs/terraform/1.14.0:/home/ash/.local/share/mise/installs/aws/2.32.21/.mise-bins:/home/ash/.local/share/mise/installs/kubectl/1.36.1:/home/ash/.local/share/mise/installs/helm/4.0.4/linux-amd64:/home/ash/.local/share/mise/installs/tf-summarize/0.3.14:/home/ash/.local/share/mise/installs/istioctl/1.28.1:/home/ash/.local/share/mise/installs/kind/0.31.0:/home/ash/.local/share/mise/installs/minikube/1.37.0:/home/ash/.local/share/mise/installs/argocd/3.2.2:/home/ash/.local/share/mise/installs/k9s/0.50.18:/home/ash/Android/Sdk/platform-tools:/home/ash/bin:/home/ash/.local/bin:/usr/local/bin:/home/ash/.magnitude/bin:/home/ash/.local/bin:/home/ash/bin:/home/ash/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/snap/bin:/home/ash/.local/bin ./../.zig-cache/o/822e219778622c681709a68e549585c0/unit-tests --cache-dir=./../.zig-cache --seed=0x82f1aff6 --listen=-
+
+Build Summary: 46/51 steps succeeded (1 failed); 611/612 tests passed (1 skipped)
+test transitive failure
++- unit tests of the packages transitive failure
+|  +- run test unit-tests 53 pass (53 total); 1 leaks
+|  |  +- compile test unit-tests Debug native-native cached 15ms MaxRSS:39M
+|  |  |  +- WriteFile utils-zig/src success
+|  |  |  +- options cached
+|  |  |  +- WriteFile curl cached
+|  |  |  +- compile lib curl Debug native-native cached 10ms MaxRSS:38M
+|  |  |  |  +- WriteFile mbedtls cached
+|  |  |  |  +- compile lib mbedtls Debug native-native cached 7ms MaxRSS:35M
+|  |  |  |  +- WriteFile zlib.h cached
+|  |  |  |  +- compile lib z Debug native-native cached 9ms MaxRSS:37M
+|  |  |  |  +- compile lib mbedtls Debug native-native (reused)
+|  |  |  |  +- compile lib z Debug native-native (reused)
+|  |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+|  |  |  +- translate-c cached 6ms MaxRSS:36M
+|  |  |  |  +- WriteFile openssl.h cached
+|  |  |  +- options cached
+|  |  |  +- options cached
+|  |  |  +- translate-c cached 6ms MaxRSS:37M
+|  |  |  +- translate-c cached 7ms MaxRSS:36M
+|  |  |  |  +- WriteFile openssl.h cached
+|  |  |  +- options cached
+|  |  |  +- WriteFile ui-files.zig cached
+|  |  |  +- options cached
+|  |  +- run bash success 20ms
+|  |  +- put the vault stand-ins on the PATH success
+|  |     +- WriteFile which cached
+|  |        +- compile exe vault-stand-in Debug native-native cached 4ms MaxRSS:38M
+|  |        +- compile exe vault-stand-in Debug native-native (reused)
+|  |        +- compile exe vault-stand-in Debug native-native (reused)
+|  |        +- compile exe vault-stand-in Debug native-native (reused)
+|  +- run test apple-sdk 5 pass (5 total) 5ms MaxRSS:18M
+|  |  +- compile test apple-sdk Debug native-native cached 4ms MaxRSS:35M
+|  +- run test translate-target 2 pass (2 total) 5ms MaxRSS:18M
+|  |  +- compile test translate-target Debug native-native cached 4ms MaxRSS:38M
+|  +- run test termination-test 14 pass (14 total) 63ms MaxRSS:18M
+|  |  +- compile test termination-test Debug native-native cached 10ms MaxRSS:38M
+|  |     +- options cached
+|  |     |  +- compile exe termination-child Debug native-native cached 10ms MaxRSS:38M
+|  |     |     +- options (reused)
+|  |     |     +- options (reused)
+|  |     +- options (reused)
+|  |     +- options (reused)
+|  +- run exe console-stdout cached
+|  |  +- compile exe console-stdout Debug native-native cached 9ms MaxRSS:38M
+|  |     +- options (reused)
+|  |     +- options (reused)
+|  +- run test 1 pass (1 total) 18ms MaxRSS:18M
+|  |  +- compile test Debug native-native cached 10ms MaxRSS:38M
+|  |  |  +- options (reused)
+|  |  |  +- options (reused)
+|  |  +- put the vault stand-ins on the PATH success
+|  |     +- WriteFile which (+4 more reused dependencies)
+|  +- run test 1 pass (1 total) 21ms MaxRSS:17M
+|     +- compile test Debug native-native cached 9ms MaxRSS:35M
+|     |  +- options (reused)
+|     |  +- options (reused)
+|     +- put the vault stand-ins on the PATH success
+|        +- WriteFile which (+4 more reused dependencies)
++- tests of the CLI success
+|  +- run test cli-tests 535 pass, 1 skip (536 total) 1m MaxRSS:105M
+|     +- compile test cli-tests Debug native-native cached 14ms MaxRSS:39M
+|        +- WriteFile sync-watch.test.zig cached
+|        +- options cached
+|        |  +- compile exe psi Debug native-native cached 14ms MaxRSS:39M
+|        |  |  +- translate-c (+1 more reused dependencies)
+|        |  |  +- options (reused)
+|        |  |  +- WriteFile curl (reused)
+|        |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+|        |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+|        |  |  +- translate-c (+1 more reused dependencies)
+|        |  |  +- options (reused)
+|        |  |  +- options (reused)
+|        |  |  +- translate-c (reused)
+|        |  +- compile exe opener-recorder Debug native-native cached 4ms MaxRSS:34M
+|        +- translate-c (+1 more reused dependencies)
+|        +- options (reused)
+|        +- WriteFile curl (reused)
+|        +- compile lib curl Debug native-native (+6 more reused dependencies)
+|        +- compile lib curl Debug native-native (+6 more reused dependencies)
+|        +- translate-c (+1 more reused dependencies)
+|        +- options (reused)
+|        +- options (reused)
+|        +- translate-c (reused)
++- print the total time transitive failure
+   +- unit tests transitive failure
+      +- unit tests of the packages (+7 more reused dependencies)
+      +- tests of the CLI (+1 more reused dependencies)
+
+error: the following build command failed with exit code 1:
+.zig-cache/o/e6cbe7c646fe92a97d220d74425a2720/build /home/ash/.local/share/mise/installs/zig/0.16.0/zig /home/ash/.local/share/mise/installs/zig/0.16.0/lib /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-macos-smoke-leak .zig-cache /home/ash/.cache/zig --seed 0x82f1aff6 -Z3cb4040b3c04b980 test -Dtest-file=__native_calls_only__ --summary all

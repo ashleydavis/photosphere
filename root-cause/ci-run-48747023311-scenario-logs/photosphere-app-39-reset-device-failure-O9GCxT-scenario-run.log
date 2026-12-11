@@ -1,0 +1,31 @@
+[0;34m[INFO][0m LAN share discovery port: 23402
+
+============================================================================
+=== TEST 39: reset-device-failure ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database with the CLI...
+Seeded database fixture 'test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-39-reset-device-failure-O9GCxT/files/dbs/test-db
+[0;34m[INFO][0m App started (PID 24836, control port 50534)
+[0;34m[INFO][0m Waiting for app to be ready on port 50534...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add database dialog opened (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 24)
+[0;34m[INFO][0m Found: Database entry added (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 28)
+[0;34m[INFO][0m Found: Secrets page loaded (line 37)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 37)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 39)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 39)
+[0;34m[INFO][0m Found: Secret added (line 42)
+[0;34m[INFO][0m Replaced the vault with something that cannot be read
+[0;32m[PASS][0m The failure is on screen, in a toast that does not dismiss itself
+[0;34m[INFO][0m Waiting for log pattern: Device reset failed: (after line 42)
+[0;34m[INFO][0m Found: Device reset failed: (line 53)
+[0;32m[PASS][0m The failure is in the log
+[0;32m[PASS][0m No completion was reported for the reset that failed
+[0;32m[PASS][0m The reset stopped at the failure instead of carrying on
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 39 passed: reset-device-failure

@@ -1,0 +1,18 @@
+[0;34m[INFO][0m LAN share discovery port: 24299
+
+============================================================================
+=== TEST 69: shortcut-keys ===
+============================================================================
+[0;34m[INFO][0m App started (PID 48158, control port 51766)
+[0;34m[INFO][0m Waiting for app to be ready on port 51766...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Create database dialog opened (line 19)
+[0;32m[PASS][0m No errors in app.log
+[0;34m[INFO][0m App started (PID 48553, control port 51779)
+[0;34m[INFO][0m Waiting for app to be ready on port 51779...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 19)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 69 passed: shortcut-keys

@@ -1,0 +1,19 @@
+[0;34m[INFO][0m LAN share discovery port: 22998
+
+============================================================================
+=== TEST 65: lan-share-timeout ===
+============================================================================
+[0;34m[INFO][0m App started (PID 45646, control port 51629)
+[0;34m[INFO][0m Waiting for app to be ready on port 51629...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 25)
+[0;34m[INFO][0m Waiting for the pairing code that marks the start of the search...
+[0;34m[INFO][0m Search started with pairing code 4068. Waiting for it to give up...
+[0;34m[INFO][0m Search gave up after 61s (expected close to 60s).
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 65 passed: lan-share-timeout (the 60s window lasts a real ~60s on device)

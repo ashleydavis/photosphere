@@ -1,0 +1,21 @@
+[0;34m[INFO][0m LAN share discovery port: 30680
+
+============================================================================
+=== TEST 72: telemetry ===
+============================================================================
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 50408 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 50429, control port 51888)
+[0;34m[INFO][0m Waiting for app to be ready on port 51888...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Developer mode enabled (after line 0)
+[0;34m[INFO][0m Found: Developer mode enabled (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Telemetry set to true (after line 24)
+[0;34m[INFO][0m Found: Telemetry set to true (line 27)
+[0;34m[INFO][0m Waiting for log pattern: telemetry-smoke-2cf197d28de2c629f1f72cc682d6243f (after line 27)
+[0;34m[INFO][0m Found: telemetry-smoke-2cf197d28de2c629f1f72cc682d6243f (line 30)
+[0;34m[INFO][0m app.log has 1 line(s) carrying telemetry-smoke-2cf197d28de2c629f1f72cc682d6243f
+[0;32m[PASS][0m Better Stack has the 1 row(s) carrying telemetry-smoke-2cf197d28de2c629f1f72cc682d6243f
+[0;34m[INFO][0m Waiting for log pattern: Telemetry set to false (after line 30)
+[0;34m[INFO][0m Found: Telemetry set to false (line 32)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 72 passed: telemetry

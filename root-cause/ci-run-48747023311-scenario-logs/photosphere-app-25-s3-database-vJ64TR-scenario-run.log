@@ -1,0 +1,40 @@
+[0;34m[INFO][0m LAN share discovery port: 30441
+
+============================================================================
+=== TEST 25: s3-database ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-25-s3-database-vJ64TR/s3"
+[s3-emulator] Downloading MinIO RELEASE.2025-09-07T16-13-09Z for darwin-arm64 (cached at /Users/runner/work/photosphere/photosphere/.s3-emulator-cache/minio-darwin-arm64-RELEASE.2025-09-07T16-13-09Z)...
+[s3-emulator] MinIO listening on http://127.0.0.1:24332 (pid 13676)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-25-s3-database-vJ64TR/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:24332, bucket photosphere-smoke-test
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 13766 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 13775, control port 49855)
+[0;34m[INFO][0m Waiting for app to be ready on port 49855...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 29)
+[0;34m[INFO][0m Found: Create database dialog opened (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Select secret modal ready (after line 33)
+[0;34m[INFO][0m Found: Select secret modal ready (line 37)
+[0;32m[PASS][0m Seeded directories listed from the bucket root
+[0;34m[INFO][0m Waiting for log pattern: Edit secret dialog opened (after line 37)
+[0;34m[INFO][0m Found: Edit secret dialog opened (line 44)
+[0;34m[INFO][0m Waiting for log pattern: Secret updated (after line 44)
+[0;34m[INFO][0m Found: Secret updated (line 48)
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 48)
+[0;34m[INFO][0m Found: Create database dialog opened (line 52)
+[0;34m[INFO][0m Waiting for log pattern: Select secret modal ready (after line 52)
+[0;34m[INFO][0m Found: Select secret modal ready (line 56)
+[0;32m[PASS][0m Bad credentials surfaced an error rather than an empty list
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 25 passed: s3-database

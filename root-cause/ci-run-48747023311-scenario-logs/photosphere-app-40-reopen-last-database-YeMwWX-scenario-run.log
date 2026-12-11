@@ -1,0 +1,14 @@
+[0;34m[INFO][0m LAN share discovery port: 22155
+
+============================================================================
+=== TEST 40: reopen-last-database ===
+============================================================================
+[0;34m[INFO][0m Pre-creating a second database with the CLI...
+[0;34m[INFO][0m Writing databases.toml and a state.json naming the fixture as the last database...
+[0;34m[INFO][0m App started (PID 25426, control port 50565)
+[0;34m[INFO][0m Waiting for app to be ready on port 50565...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 50 assets (after line 0)
+[0;34m[INFO][0m Found: Gallery loaded: 50 assets (line 29)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 40 passed: reopen-last-database

@@ -1,0 +1,45 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-23-developer-screen-60Mj72/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=12818, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=12818, packaged=true)
+Asset server listening on http://127.0.0.1:49795
+REST API initialized on port 49795
+[EVENT] Main window created
+MCP server initialized on port 49796
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /about
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[Frontend] test-click: clicking element data-id="about-version" nth=0
+[EVENT] [Frontend] Developer mode enabled
+[Frontend] test-navigate: navigating to /developer
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="developer-tool-stories" nth=0
+[Frontend] test-click: clicking element data-id="stories-back-link" nth=0
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-navigate: navigating to /developer
+[Frontend] test-click: clicking element data-id="developer-tool-fps-toggle" nth=0 (redirected to nested <input type="checkbox">)
+[EVENT] [Frontend] FPS indicator enabled
+[Frontend] test-click: clicking element data-id="developer-tool-fps-toggle" nth=0 (redirected to nested <input type="checkbox">)
+[EVENT] [Frontend] FPS indicator disabled
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="developer-tool-devtools" nth=0 (redirected to nested <input type="checkbox">)
+[EVENT] [Frontend] Developer tools opened
+[Frontend] test-click: clicking element data-id="developer-tool-devtools" nth=0 (redirected to nested <input type="checkbox">)
+[EVENT] [Frontend] Developer tools closed
+[Frontend] test-click: clicking element data-id="developer-exit" nth=0
+[EVENT] [Frontend] Developer mode disabled
+Stopped the background automatic import.
+Photosphere Desktop shutting down...

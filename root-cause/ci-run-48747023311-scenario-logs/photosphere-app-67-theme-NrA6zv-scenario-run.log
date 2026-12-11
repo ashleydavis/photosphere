@@ -1,0 +1,12 @@
+[0;34m[INFO][0m LAN share discovery port: 21067
+[0;34m[INFO][0m App started (PID 47374, control port 51722)
+[0;34m[INFO][0m Waiting for app to be ready on port 51722...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m The dark theme reached the page before it drew
+[0;32m[PASS][0m The theme toggle changed the page's colours while it ran
+[0;32m[PASS][0m The setting was written to the config file
+[0;34m[INFO][0m App started (PID 47800, control port 51740)
+[0;34m[INFO][0m Waiting for app to be ready on port 51740...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m The restart read the light setting from the config file
+[0;32m[PASS][0m No errors in app.log

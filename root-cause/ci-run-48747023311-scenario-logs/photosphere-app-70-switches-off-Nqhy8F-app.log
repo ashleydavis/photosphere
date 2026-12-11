@@ -1,0 +1,32 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=51065, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=51065, packaged=true)
+Asset server listening on http://127.0.0.1:51927
+REST API initialized on port 51927
+[EVENT] Main window created
+MCP server initialized on port 51928
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/files/dbs/switches-off-test-db
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=false
+Sync gate set to false
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/files/dbs/switches-off-test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-70-switches-off-Nqhy8F/files/dbs/switches-off-test-db"
+[EVENT] [Worker 1] Database opened: switches-off-test-db
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[Frontend] Gallery loaded: 1 assets
+Stopped the background automatic import.
+Stopped the background automatic import.
+Photosphere Desktop shutting down...

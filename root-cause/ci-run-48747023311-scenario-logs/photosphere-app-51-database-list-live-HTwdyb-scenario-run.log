@@ -1,0 +1,16 @@
+[0;34m[INFO][0m LAN share discovery port: 20747
+
+============================================================================
+=== TEST 51: database-list-live ===
+============================================================================
+[0;34m[INFO][0m App started (PID 33137, control port 51005)
+[0;34m[INFO][0m Waiting for app to be ready on port 51005...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 0)
+[0;34m[INFO][0m Found: Open database dialog opened (line 21)
+[0;34m[INFO][0m Waiting for log pattern: Starting automatic import. (after line 21)
+[0;34m[INFO][0m Found: Starting automatic import. (line 27)
+[0;34m[INFO][0m Waiting for log pattern anywhere in the log: Databases changed
+[0;34m[INFO][0m Found: Databases changed
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 51 passed: database-list-live

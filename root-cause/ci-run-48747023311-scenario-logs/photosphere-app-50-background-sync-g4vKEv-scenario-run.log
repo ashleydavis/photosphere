@@ -1,0 +1,139 @@
+[0;34m[INFO][0m LAN share discovery port: 32218
+
+============================================================================
+=== TEST 50: background-sync ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:20300 (pid 31949)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:20300, bucket photosphere-smoke-test
+[0;34m[INFO][0m Origin database on S3: s3:photosphere-smoke-test/background-sync-origin
+[0;34m[INFO][0m Creating the origin database in the bucket with the CLI
+
+📰 News:
+   Welcome to Photosphere. Thanks for trying it out!
+   Read the docs: https://github.com/ashleydavis/photosphere/wiki
+   What's new: https://github.com/ashleydavis/photosphere/releases/latest
+
+Creating a new media file database...
+
+✓  Created new media file database in s3:photosphere-smoke-test/background-sync-origin
+⚠️ Important: Never modify database files manually - always use the psi CLI tool, desktop app or mobile app!
+
+
+Add media files:
+    cd s3:photosphere-smoke-test/background-sync-origin
+    psi add <file or directory>
+
+Or specify the path:
+    psi add --db s3:photosphere-smoke-test/background-sync-origin <file or directory>
+
+Examples:
+    psi add --db s3:photosphere-smoke-test/background-sync-origin photo.jpg   - Adds a single photo to the database
+    psi add --db s3:photosphere-smoke-test/background-sync-origin video.mp4   - Adds a single video to the database
+    psi add --db s3:photosphere-smoke-test/background-sync-origin directory/  - Adds all media files in a directory
+
+Added 1 files to the media database.
+
+Summary:
+Files considered: 1
+Files added:      1
+Files ignored:    0
+Files failed:     0
+Already added:    0
+Total size:       161 Bytes
+Average size:     161 Bytes
+
+Next steps:
+    # Verify the integrity of all files in the database
+    psi verify
+
+    # View database summary and tree hash
+    psi summary
+
+    # Replicate the database to another location
+    psi replicate --db s3:photosphere-smoke-test/background-sync-origin --dest <path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/background-sync-origin --dest <path>
+
+Replicating database:
+  Source:         s3:photosphere-smoke-test/background-sync-origin
+  Destination:    /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+
+[W1:ca46b35d-5b4b-49b3-a109-66daed6bf3d6] Replication started from s3:photosphere-smoke-test/background-sync-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+[W1:ca46b35d-5b4b-49b3-a109-66daed6bf3d6] Replication completed from s3:photosphere-smoke-test/background-sync-origin to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+📊 Replication Results
+
+Total files imported:      1
+Total files copied:        0
+
+Total records copied:      0
+
+✅ Replication completed successfully
+
+💡 Tip: You can run this command again anytime to update your replica when the source database changes.
+
+Next steps:
+    # Verify the integrity of the replicated database
+    psi verify --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+
+    # Compare source and destination databases
+    psi compare --db s3:photosphere-smoke-test/background-sync-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db s3:photosphere-smoke-test/background-sync-origin --dest /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+
+    # View summary of the replicated database
+    psi summary --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/background-sync-test-db
+[0;34m[INFO][0m The origin holds 4 file(s) before the mobile touches it
+Seeded database fixture 'background-sync-test-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-50-background-sync-g4vKEv/files/dbs/background-sync-test-db
+[0;34m[INFO][0m App started (PID 32199, control port 50938)
+[0;34m[INFO][0m Waiting for app to be ready on port 50938...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 26)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 26)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 28)
+[0;34m[INFO][0m Found: Secret added (line 35)
+[0;34m[INFO][0m App started (PID 32906, control port 50984)
+[0;34m[INFO][0m Waiting for app to be ready on port 50984...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m The foreground service is running
+[0;32m[PASS][0m The app's database holds 1 original(s)
+[0;34m[INFO][0m Sending the app to the background
+A desktop has no background state: the core runs its work whether or not the window is showing.
+[0;32m[PASS][0m The app's database holds 2 original(s)
+[0;32m[PASS][0m A photo taken while the app was backgrounded was imported
+[0;34m[INFO][0m Watching the origin for 60s to confirm nothing is pushed while syncing is off
+[0;32m[PASS][0m Nothing reached the origin while syncing was switched off
+[0;32m[PASS][0m The app and its service are still running with syncing switched off
+[0;34m[INFO][0m App started (PID 37583, control port 51202)
+[0;34m[INFO][0m Waiting for app to be ready on port 51202...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m The photo imported while the app was backgrounded reached the origin: the origin grew from 4 to 10 file(s)
+[0;34m[INFO][0m App started (PID 38751, control port 51257)
+[0;34m[INFO][0m Waiting for app to be ready on port 51257...
+[0;34m[INFO][0m App is ready
+A desktop has no background state: the core runs its work whether or not the window is showing.
+[0;32m[PASS][0m Syncing carries on in the background with automatic import switched off
+[0;34m[INFO][0m App started (PID 39412, control port 51297)
+[0;34m[INFO][0m Waiting for app to be ready on port 51297...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Starting automatic import. (after line 0)
+[0;34m[INFO][0m Found: Starting automatic import. (line 33)
+[0;34m[INFO][0m Turning the screen off
+A desktop has no screen to turn off: the core runs its work whatever the display is doing.
+[0;32m[PASS][0m The app's database holds 3 original(s)
+[0;32m[PASS][0m The photo taken with the screen off reached the origin: the origin grew from 10 to 13 file(s)
+[0;34m[INFO][0m Turning the screen back on
+A desktop's window was never taken off screen, so there is nothing to bring back.
+[0;34m[INFO][0m Waiting for app to be ready on port 51297...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 50 passed: background-sync

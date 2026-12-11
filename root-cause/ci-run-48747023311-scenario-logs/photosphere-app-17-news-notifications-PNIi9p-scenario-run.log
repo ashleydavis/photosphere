@@ -1,0 +1,34 @@
+[0;34m[INFO][0m LAN share discovery port: 29237
+
+============================================================================
+=== TEST 17: news-notifications ===
+============================================================================
+[0;34m[INFO][0m Writing a test news.yaml with two items...
+[0;34m[INFO][0m First startup...
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53:  9549 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 9562, control port 49613)
+[0;34m[INFO][0m Waiting for app to be ready on port 49613...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Showed news notification: smoke-test-001 (after line 0)
+[0;34m[INFO][0m Found: Showed news notification: smoke-test-001 (line 18)
+[0;34m[INFO][0m Dismissing the news toast...
+[0;34m[INFO][0m Waiting for log pattern: Marked news notification as shown: smoke-test-001 (after line 18)
+[0;34m[INFO][0m Found: Marked news notification as shown: smoke-test-001 (line 21)
+[0;34m[INFO][0m Second startup...
+[0;34m[INFO][0m App started (PID 9942, control port 49629)
+[0;34m[INFO][0m Waiting for app to be ready on port 49629...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Showed news notification: smoke-test-002 (after line 0)
+[0;34m[INFO][0m Found: Showed news notification: smoke-test-002 (line 17)
+[0;34m[INFO][0m Dismissing the news toast...
+[0;34m[INFO][0m Waiting for log pattern: Marked news notification as shown: smoke-test-002 (after line 17)
+[0;34m[INFO][0m Found: Marked news notification as shown: smoke-test-002 (line 19)
+[0;34m[INFO][0m Third startup, with a third item in the feed...
+[0;34m[INFO][0m App started (PID 10247, control port 49650)
+[0;34m[INFO][0m Waiting for app to be ready on port 49650...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Showed news notification: smoke-test-003 (after line 0)
+[0;34m[INFO][0m Found: Showed news notification: smoke-test-003 (line 17)
+[0;32m[PASS][0m Only the item not yet seen was announced on the third startup
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 17 passed: news-notifications

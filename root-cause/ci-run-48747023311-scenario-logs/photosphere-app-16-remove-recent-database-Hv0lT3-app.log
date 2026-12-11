@@ -1,0 +1,21 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=9588, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=9588, packaged=true)
+Asset server listening on http://127.0.0.1:49622
+REST API initialized on port 49622
+[EVENT] Main window created
+MCP server initialized on port 49623
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="remove-recent-database-button-0" nth=0
+[EVENT] [Worker 3] Recent database removed: test-db-a
+Photosphere Desktop shutting down...

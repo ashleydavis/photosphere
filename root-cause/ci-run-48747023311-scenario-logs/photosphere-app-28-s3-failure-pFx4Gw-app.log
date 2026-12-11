@@ -1,0 +1,29 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=17232, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=17232, packaged=true)
+Asset server listening on http://127.0.0.1:50126
+REST API initialized on port 50126
+[EVENT] Main window created
+MCP server initialized on port 50127
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Opening database: s3:photosphere-smoke-test/failure
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] Could not reach the database at s3:photosphere-smoke-test/failure
+Error: check-database-exists task did not succeed: Failed to check if file exists: socket connection refused.: socket connection refused.
+Le@ziggy-app://app/assets/index-Ctrz_SB7.js:130:20413
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+Stopped the background automatic import.
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: s3:photosphere-smoke-test/failure
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-28-s3-failure-pFx4Gw/logs/photosphere-2026-12-11T08-59-03-17232-errors.log

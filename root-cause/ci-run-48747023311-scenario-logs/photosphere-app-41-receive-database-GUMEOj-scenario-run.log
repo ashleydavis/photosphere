@@ -1,0 +1,21 @@
+[0;34m[INFO][0m LAN share discovery port: 31764
+
+============================================================================
+=== TEST 41: receive-database ===
+============================================================================
+[0;34m[INFO][0m Seeding the host CLI with the database to send...
+[0;34m[INFO][0m App started (PID 25907, control port 50613)
+[0;34m[INFO][0m Waiting for app to be ready on port 50613...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 25)
+[0;34m[INFO][0m Sending the database from the host CLI...
+[0;32m[PASS][0m CLI sender reported a successful transfer.
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 25)
+[0;34m[INFO][0m Found: Database review step (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 28)
+[0;34m[INFO][0m Found: Database imported (line 31)
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 41 passed: receive-database (real CLI sender, real receive UI)

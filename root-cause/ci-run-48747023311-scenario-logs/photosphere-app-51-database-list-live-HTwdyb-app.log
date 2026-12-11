@@ -1,0 +1,50 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-51-database-list-live-HTwdyb/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=33137, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=33137, packaged=true)
+Asset server listening on http://127.0.0.1:51013
+REST API initialized on port 51013
+[EVENT] Main window created
+MCP server initialized on port 51014
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+Stopped the background automatic import.
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-configuration" nth=0
+[EVENT] [Frontend] Automatic import settings loaded
+[Frontend] test-click: clicking element data-id="auto-import-toggle" nth=0 (redirected to nested <input type="checkbox">)
+[EVENT] [Frontend] Automatic import enabled
+[Frontend] Starting automatic import.
+Started the background automatic import.
+[Frontend] test-click: clicking element data-id="configuration-dialog-close" nth=0
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-51-database-list-live-HTwdyb/files/dbs/photosphere-default".
+Started the background automatic import.
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-51-database-list-live-HTwdyb/files/dbs/photosphere-default
+[Frontend] Databases changed
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-51-database-list-live-HTwdyb/files/dbs/photosphere-default"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 5] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-51-database-list-live-HTwdyb/files/dbs/photosphere-default"
+[EVENT] [Worker 2] Database opened: photosphere-default
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x12ed4cc00 leaked: 
+???:?:?: 0x104d2ab93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x104d2d8d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x104d2a7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x105419e27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1054192e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10541904b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

@@ -1,0 +1,42 @@
+[0;34m[INFO][0m LAN share discovery port: 22454
+
+============================================================================
+=== TEST 49: background-import ===
+============================================================================
+[0;34m[INFO][0m App started (PID 29838, control port 50813)
+[0;34m[INFO][0m Waiting for app to be ready on port 50813...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Automatic import settings loaded (after line 0)
+[0;34m[INFO][0m Found: Automatic import settings loaded (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Starting automatic import. (after line 24)
+[0;34m[INFO][0m Found: Starting automatic import. (line 27)
+[0;34m[INFO][0m Waiting for log pattern: Import: 1 imported (after line 27)
+[0;34m[INFO][0m Found: Import: 1 imported (line 45)
+[0;34m[INFO][0m The foreground service is running
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 45)
+[0;34m[INFO][0m Found: Open database dialog opened (line 51)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 1 assets loaded (after line 51)
+[0;34m[INFO][0m Found: Load assets task completed: 1 assets loaded (line 60)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 1 assets (after line 60)
+[0;34m[INFO][0m Found: Gallery loaded: 1 assets (line 62)
+[0;34m[INFO][0m Sending the app to the background
+A desktop has no background state: the core runs its work whether or not the window is showing.
+[0;32m[PASS][0m The app's database holds 2 original(s)
+[0;34m[INFO][0m The foreground service is still running with the app off screen
+[0;32m[PASS][0m The app's database holds 3 original(s)
+A desktop's window was never taken off screen, so there is nothing to bring back.
+[0;34m[INFO][0m Waiting for app to be ready on port 50813...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Stopping automatic import. (after line 62)
+[0;34m[INFO][0m Found: Stopping automatic import. (line 88)
+[0;34m[INFO][0m The foreground service is still running for syncing, with automatic import switched off
+[0;34m[INFO][0m Waiting for log pattern: Sync gate set to false (after line 88)
+[0;34m[INFO][0m Found: Sync gate set to false (line 94)
+[0;34m[INFO][0m The foreground service stopped once neither automatic import nor syncing was on
+[0;34m[INFO][0m App started (PID 31356, control port 50893)
+[0;34m[INFO][0m Waiting for app to be ready on port 50893...
+[0;34m[INFO][0m App is ready
+[0;32m[PASS][0m The app's database holds 4 original(s)
+[0;32m[PASS][0m A photo that arrived while the app was closed was imported when it reopened
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 49 passed: background-import

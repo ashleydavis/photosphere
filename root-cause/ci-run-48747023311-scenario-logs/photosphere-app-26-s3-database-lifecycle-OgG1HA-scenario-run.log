@@ -1,0 +1,67 @@
+[0;34m[INFO][0m LAN share discovery port: 22457
+
+============================================================================
+=== TEST 26: s3-database-lifecycle ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-26-s3-database-lifecycle-OgG1HA/s3"
+[s3-emulator] Downloading MinIO RELEASE.2025-09-07T16-13-09Z for darwin-arm64 (cached at /Users/runner/work/photosphere/photosphere/.s3-emulator-cache/minio-darwin-arm64-RELEASE.2025-09-07T16-13-09Z)...
+[s3-emulator] MinIO listening on http://127.0.0.1:20099 (pid 13706)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-26-s3-database-lifecycle-OgG1HA/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:20099, bucket photosphere-smoke-test
+[0;34m[INFO][0m Database path: s3:photosphere-smoke-test/lifecycle
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53: 13850 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 13858, control port 49866)
+[0;34m[INFO][0m Waiting for app to be ready on port 49866...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 29)
+[0;34m[INFO][0m Found: Create database dialog opened (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Select secret modal ready (after line 33)
+[0;34m[INFO][0m Found: Select secret modal ready (line 38)
+[0;34m[INFO][0m Waiting for log pattern: Database created (after line 38)
+[0;34m[INFO][0m Found: Database created (line 44)
+[0;32m[PASS][0m The database was created on S3 through the app
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 44)
+[0;34m[INFO][0m Found: Open database dialog opened (line 51)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 0 assets loaded (after line 51)
+[0;34m[INFO][0m Found: Load assets task completed: 0 assets loaded (line 60)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 0 assets (after line 60)
+[0;34m[INFO][0m Found: Gallery loaded: 0 assets (line 62)
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 62)
+[0;34m[INFO][0m Found: Import page ready (line 64)
+[0;34m[INFO][0m Waiting for log pattern: 2 assets imported (after line 64)
+[0;34m[INFO][0m Found: 2 assets imported (line 72)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 2 assets (after line 72)
+[0;34m[INFO][0m Found: Gallery loaded: 2 assets (line 74)
+[0;32m[PASS][0m The imported assets are shown in the gallery
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 74)
+[0;34m[INFO][0m Found: Databases page loaded (line 77)
+[0;34m[INFO][0m Waiting for log pattern: View database dialog opened (after line 77)
+[0;34m[INFO][0m Found: View database dialog opened (line 80)
+[0;32m[PASS][0m The database details loaded for an S3 database
+[0;34m[INFO][0m Restarting the app; the gallery below can only come from the bucket
+[0;34m[INFO][0m App started (PID 15128, control port 49972)
+[0;34m[INFO][0m Waiting for app to be ready on port 49972...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 2 assets loaded (after line 0)
+[0;34m[INFO][0m Found: Load assets task completed: 2 assets loaded (line 25)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 25)
+[0;34m[INFO][0m Found: Open database dialog opened (line 31)
+[0;34m[INFO][0m Waiting for log pattern: Opening database (after line 31)
+[0;34m[INFO][0m Found: Opening database (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 2 assets loaded (after line 33)
+[0;34m[INFO][0m Found: Load assets task completed: 2 assets loaded (line 42)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 2 assets (after line 42)
+[0;34m[INFO][0m Found: Gallery loaded: 2 assets (line 44)
+[0;32m[PASS][0m The assets came back out of the bucket after a restart
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 26 passed: s3-database-lifecycle

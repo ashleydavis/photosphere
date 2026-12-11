@@ -1,0 +1,6 @@
+[0;34m[INFO][0m LAN share discovery port: 28919
+
+============================================================================
+=== TEST 48: auto-import-no-permission ===
+============================================================================
+[0;34m[INFO][0m SKIP: this scenario refuses the photo permission, which only a mobile asks for.

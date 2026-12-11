@@ -1,0 +1,19 @@
+[0;34m[INFO][0m LAN share discovery port: 21064
+
+============================================================================
+=== TEST 6: add-database-entry ===
+============================================================================
+[0;34m[INFO][0m Pre-creating database with the CLI...
+/Users/runner/work/photosphere/photosphere/apps/photosphere-smoke-tests/lib/macos.sh: line 53:  6310 Terminated: 15          sleep 60
+[0;34m[INFO][0m App started (PID 6330, control port 49432)
+[0;34m[INFO][0m Waiting for app to be ready on port 49432...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Add database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Add database dialog opened (line 24)
+[0;34m[INFO][0m Waiting for log pattern: Database entry added (after line 24)
+[0;34m[INFO][0m Found: Database entry added (line 28)
+[0;32m[PASS][0m The database entry is in databases.toml
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 6 passed: add-database-entry

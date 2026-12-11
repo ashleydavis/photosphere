@@ -1,0 +1,49 @@
+[0;34m[INFO][0m LAN share discovery port: 20782
+
+============================================================================
+=== TEST 38: reset-device-s3 ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-38-reset-device-s3-QczrA3/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:26096 (pid 23755)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-38-reset-device-s3-QczrA3/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:26096, bucket photosphere-smoke-test
+[0;34m[INFO][0m Database path: s3:photosphere-smoke-test/reset-device
+[0;34m[INFO][0m App started (PID 23857, control port 50477)
+[0;34m[INFO][0m Waiting for app to be ready on port 50477...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Secrets page loaded (after line 0)
+[0;34m[INFO][0m Found: Secrets page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Add secret dialog opened (after line 19)
+[0;34m[INFO][0m Found: Add secret dialog opened (line 22)
+[0;34m[INFO][0m Waiting for log pattern: Secret added (after line 22)
+[0;34m[INFO][0m Found: Secret added (line 29)
+[0;34m[INFO][0m Waiting for log pattern: Create database dialog opened (after line 29)
+[0;34m[INFO][0m Found: Create database dialog opened (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Select secret modal ready (after line 33)
+[0;34m[INFO][0m Found: Select secret modal ready (line 38)
+[0;34m[INFO][0m Waiting for log pattern: Database created (after line 38)
+[0;34m[INFO][0m Found: Database created (line 44)
+[0;34m[INFO][0m Waiting for log pattern: Open database dialog opened (after line 44)
+[0;34m[INFO][0m Found: Open database dialog opened (line 51)
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed: 0 assets loaded (after line 51)
+[0;34m[INFO][0m Found: Load assets task completed: 0 assets loaded (line 60)
+[0;34m[INFO][0m Waiting for log pattern: Gallery loaded: 0 assets (after line 60)
+[0;34m[INFO][0m Found: Gallery loaded: 0 assets (line 62)
+[0;34m[INFO][0m Waiting for log pattern: Import page ready (after line 62)
+[0;34m[INFO][0m Found: Import page ready (line 64)
+[0;34m[INFO][0m Waiting for log pattern: 1 assets imported (after line 64)
+[0;34m[INFO][0m Found: 1 assets imported (line 72)
+[0;32m[PASS][0m The database in the bucket holds the imported photo
+[0;32m[PASS][0m The database in the bucket reads back before the reset
+[0;32m[PASS][0m The S3 credentials are in the vault before the reset
+[0;34m[INFO][0m Waiting for log pattern: Device reset: (after line 72)
+[0;34m[INFO][0m Found: Device reset: (line 79)
+[0;32m[PASS][0m The S3 database entry is gone from the configured list
+[0;32m[PASS][0m The S3 credentials are gone from the vault
+[0;32m[PASS][0m The database in the bucket, and the photo in it, survived the reset
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 38 passed: reset-device-s3

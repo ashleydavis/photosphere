@@ -1,0 +1,85 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=15461, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=15461, packaged=true)
+Asset server listening on http://127.0.0.1:49989
+REST API initialized on port 49989
+[EVENT] Main window created
+MCP server initialized on port 49990
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /secrets
+[Frontend] Secrets page loaded: 0 secret(s)
+[Frontend] test-click: clicking element data-id="add-secret-button" nth=0
+[Frontend] Add secret dialog opened
+[Frontend] test-type: typing into element data-id="secret-name-input"
+[Frontend] test-type: typing into element data-id="secret-s3-endpoint-input"
+[Frontend] test-type: typing into element data-id="secret-s3-region-input"
+[Frontend] test-type: typing into element data-id="secret-s3-access-key-input"
+[Frontend] test-type: typing into element data-id="secret-s3-secret-key-input"
+[Frontend] test-click: clicking element data-id="add-secret-confirm" nth=0
+[Frontend] Secret added
+[Frontend] Secrets page loaded: 1 secret(s)
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: element not found data-id="page-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 4] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db
+[EVENT] [Frontend] Databases page loaded
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 2] Database opened: source-db
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db"
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[Frontend] test-click: element not found data-id="entity-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[Frontend] test-click: pressing select data-id="replicate-dest-type-select" nth=0
+[Frontend] test-click: clicking element data-id="replicate-dest-type-option-s3" nth=0
+[Frontend] test-click: clicking element data-id="replicate-configure-secrets-button" nth=0
+[Frontend] test-click: pressing select data-id="configure-secrets-s3-select" nth=0
+[Frontend] test-click: clicking element data-id="configure-secrets-s3-option-smoke-test-s3" nth=0
+[Frontend] test-click: clicking element data-id="configure-secrets-save" nth=0
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-mode-full" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 3] Replication started from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db to s3:photosphere-smoke-test/replica
+[EVENT] [Frontend] Background job started: Replicating to replica
+[Worker 3] Replication completed from /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/files/dbs/source-db to s3:photosphere-smoke-test/replica
+[EVENT] Replication completed for "replica"
+[EVENT] [Frontend] Background job finished: Replicating to replica
+[Frontend] Replication completed for "replica"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[Frontend] test-open-database: opening database "s3:photosphere-smoke-test/replica"
+[Frontend] [loadAssets] Starting load for database: "s3:photosphere-smoke-test/replica"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 1] Loading assets from database "s3:photosphere-smoke-test/replica"
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Worker 3] Database opened: replica
+[EVENT] [Frontend] Background job started: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[EVENT] [Frontend] Databases page loaded
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-27-s3-replicate-WT8Mhq/logs/photosphere-2026-12-11T08-58-39-15461-errors.log

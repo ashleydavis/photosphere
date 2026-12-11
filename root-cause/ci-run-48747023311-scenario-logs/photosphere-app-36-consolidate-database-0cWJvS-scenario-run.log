@@ -1,0 +1,73 @@
+[0;34m[INFO][0m LAN share discovery port: 30965
+
+============================================================================
+=== TEST 36: consolidate-database ===
+============================================================================
+[0;34m[INFO][0m Pre-creating the databases with the CLI...
+Seeded database fixture 'local-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/local-db
+Seeded database fixture 'remote-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/remote-db
+Seeded database fixture 'second-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/second-db
+[0;34m[INFO][0m App started (PID 21984, control port 50388)
+[0;34m[INFO][0m Waiting for app to be ready on port 50388...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 19)
+[0;34m[INFO][0m Waiting for log pattern: Default database set (after line 19)
+[0;34m[INFO][0m Found: Default database set (line 23)
+[0;32m[PASS][0m The first database is the default
+[0;34m[INFO][0m Waiting for log pattern: Default database set (after line 23)
+[0;34m[INFO][0m Found: Default database set (line 26)
+[0;32m[PASS][0m Making a second database the default cleared the first
+[0;34m[INFO][0m Waiting for log pattern: Consolidate into remote dialog opened (after line 26)
+[0;34m[INFO][0m Found: Consolidate into remote dialog opened (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Consolidated into remote (after line 28)
+[0;34m[INFO][0m Found: Consolidated into remote (line 35)
+[0;32m[PASS][0m One photo was uploaded and the shared one was recognised
+[0;32m[PASS][0m The remote holds three originals, with the shared photo only once
+
+📰 News:
+   Welcome to Photosphere. Thanks for trying it out!
+   Read the docs: https://github.com/ashleydavis/photosphere/wiki
+   What's new: https://github.com/ashleydavis/photosphere/releases/latest
+Asset files verified.
+
+Files imported:    3
+Total files:       10
+Total size:        2.63 MiB
+Files processed:   10
+Nodes processed:   19
+Unmodified:        10
+Modified:          0
+New:               0
+Removed:           0
+Failures:          0
+Record mismatches: 0
+
+Database files:
+  Total files:    12
+  Total size:     19.9 KiB
+  Valid files:    12
+  Invalid files:  0
+
+✅ Database verification passed - all files are intact
+
+Next steps:
+    # Create a backup copy of your database
+    psi replicate --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/fetched-remote --dest <other-db-path>
+
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/fetched-remote --dest <other-db-path>
+
+    # Compare this database with another location
+    psi compare --db /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/fetched-remote --dest <other-db-path>
+
+    # View database summary and tree hash
+    psi summary
+Starting database sync operation...
+  Source:    /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/fetched-local
+  Target:    /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/fetched-remote
+
+Sync completed successfully!
+[0;32m[PASS][0m Ordinary sync works after consolidating
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 36 passed: consolidate-database

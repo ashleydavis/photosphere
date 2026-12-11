@@ -1,0 +1,41 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=21984, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=21984, packaged=true)
+Asset server listening on http://127.0.0.1:50391
+REST API initialized on port 50391
+[EVENT] Main window created
+MCP server initialized on port 50392
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="set-default-database-button" nth=0
+[EVENT] [Frontend] Default database set
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="set-default-database-button" nth=1
+[EVENT] [Frontend] Default database set
+[Frontend] test-click: clicking element data-id="consolidate-database-button" nth=0
+[Frontend] Consolidate into remote dialog opened
+Stopped the background automatic import.
+[Frontend] test-type: typing into element data-id="consolidate-remote-path-input"
+[Frontend] test-click: clicking element data-id="consolidate-database-confirm" nth=0
+[Worker 2] Consolidating "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/local-db" into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/remote-db".
+[Worker 2] Failed to acquire write lock after 3 attempts. Lock is currently held by "93694f6e-3acb-4a1c-afd2-5fb8397575a5" since 3s ago (acquired at 2026-12-11T09:00:27.423Z).
+[Worker 2] Consolidated "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/local-db" into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/files/dbs/remote-db": 1 pushed, 1 already there.
+[EVENT] [Frontend] Consolidated into remote
+[Frontend] test-click: clicking element data-id="consolidate-database-close" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+Photosphere Desktop shutting down...
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-36-consolidate-database-0cWJvS/logs/photosphere-2026-12-11T09-00-22-21984-errors.log

@@ -1,0 +1,6 @@
+[0;34m[INFO][0m LAN share discovery port: 23446
+
+============================================================================
+=== TEST 54: auto-import-partial-permission ===
+============================================================================
+[0;34m[INFO][0m SKIP: partial photo access is an Android answer. Xcode 14.2's simctl cannot set limited photo access, and the iOS app counts limited access as granted.

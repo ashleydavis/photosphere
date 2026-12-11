@@ -1,0 +1,48 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-71-background-jobs-SsPH04/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=49706, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=49706, packaged=true)
+Asset server listening on http://127.0.0.1:51854
+REST API initialized on port 51854
+[EVENT] Main window created
+MCP server initialized on port 51855
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Starting automatic import.
+Started the background automatic import.
+Automatic import running into "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-71-background-jobs-SsPH04/files/dbs/photosphere-default".
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-71-background-jobs-SsPH04/files/dbs/photosphere-default
+[Frontend] Databases changed
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-71-background-jobs-SsPH04/files/dbs/photosphere-default"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-71-background-jobs-SsPH04/files/dbs/photosphere-default"
+[EVENT] [Worker 5] Database opened: photosphere-default
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+[Worker 4] Automatic import found 4 item(s) in the source, 4 of them new.
+[Frontend] Import: 0 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] [Frontend] Background job started: Automatic import
+Started the background automatic import.
+[EVENT] [Frontend] Gallery items rendered
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Import: 4 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Automatic import
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x1228e1100 leaked: 
+???:?:?: 0x10134467f in _array_list.AlignedManaged(u8,null).ensureTotalCapacityPrecise (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1013441e7 in _array_list.AlignedManaged(u8,null).ensureTotalCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10135b813 in _array_list.AlignedManaged(u8,null).ensureUnusedCapacity (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10135e85b in _array_list.AlignedManaged(u8,null).appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10135de93 in _json.Scanner.appendSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x10135e21f in _json.Scanner.allocNextIntoArrayListMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+

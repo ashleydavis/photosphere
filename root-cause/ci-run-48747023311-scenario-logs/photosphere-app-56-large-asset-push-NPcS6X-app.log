@@ -1,0 +1,118 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=37675, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=37675, packaged=true)
+Asset server listening on http://127.0.0.1:51215
+REST API initialized on port 51215
+[EVENT] Main window created
+MCP server initialized on port 51216
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] Automatic sync decided from: syncEnabled=true, wifiOnly=true
+Sync gate set to true
+Sync debounce triggered
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+Stopped the background automatic import.
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: element not found data-id="page-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="receive-database-button" nth=0
+[EVENT] [Frontend] Receive database dialog opened
+[Frontend] test-type: typing into element data-id="receive-database-code-input"
+[Frontend] test-click: clicking element data-id="receive-database-start-button" nth=0
+[EVENT] [Frontend] Database review step
+[Frontend] test-click: clicking element data-id="receive-database-save-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Database imported
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="receive-database-close-button" nth=0
+[Frontend] test-click: element not found data-id="entity-actions-menu" nth=0
+[Frontend] test-click: clicking element data-id="replicate-database-button" nth=0
+[Frontend] Replicate database dialog opened
+[Frontend] test-type: typing into element data-id="replicate-dest-path-input"
+[Frontend] test-click: clicking element data-id="replicate-configure-secrets-button" nth=0
+[Frontend] test-click: pressing select data-id="configure-secrets-encryption-select" nth=0
+[Frontend] test-click: clicking element data-id="configure-secrets-encryption-option-shared-enc-key" nth=0
+[Frontend] test-click: clicking element data-id="configure-secrets-save" nth=0
+[Frontend] test-click: clicking element data-id="replicate-mode-partial" nth=0 (redirected to nested <input type="radio">)
+[Frontend] test-click: clicking element data-id="replicate-start-button" nth=0
+[Worker 2] Replication started from s3:photosphere-smoke-test/large-asset-push to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica
+[Worker 2] Replication completed from s3:photosphere-smoke-test/large-asset-push to /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica
+[EVENT] Replication completed for "local-replica"
+[Frontend] Replication completed for "local-replica"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="replicate-close-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-1" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 4] Database opened: local-replica
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica"
+[EVENT] [Frontend] Databases page loaded
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Starting background syncing.
+Started the background automatic import.
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 0 assets
+[Frontend] test-click: clicking element data-id="import-button" nth=0
+[EVENT] [Frontend] Import page ready
+Automatic import is switched off.
+[Frontend] test-click: clicking element data-id="import-files-button" nth=0
+Filling in "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica".
+[EVENT] [Frontend] Background job started: Filling in this database
+[EVENT] [Frontend] Background job finished: Filling in this database
+"/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica" is filled in; nothing left to fetch.
+[Frontend] Import: 1 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] [Frontend] Import progress shown
+[EVENT] [Frontend] Background job started: Importing photos
+[EVENT] Import task completed
+[EVENT] [Frontend] Background job finished: Importing photos
+[EVENT] [Frontend] 1 assets imported
+[Frontend] test-notify-database-edited: scheduling a background sync
+Sync debounce triggered
+Queuing sync task for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica"
+[Worker 3] Sync started for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica" (origin: s3:photosphere-smoke-test/large-asset-push)
+[EVENT] Sync started
+[EVENT] [Frontend] Background job started: Syncing database
+[Worker 3] Push completed: 0 files copied, 0 left behind for the next pass, 0 deleted from target
+[Worker 3] Finding differing records using hierarchical merkle trees...
+[Worker 3] No differing records found.
+[Worker 3] Push completed: 3 files copied, 0 left behind for the next pass, 0 deleted from target
+[Worker 3] Finding differing records using hierarchical merkle trees...
+[Worker 3] Sync completed: 1 records merged.
+[Worker 3] Sync completed for "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/files/dbs/local-replica"
+[EVENT] Sync completed: changes synced
+[EVENT] [Frontend] Background job finished: Syncing database
+Photosphere Desktop shutting down...
+error(DebugAllocator): memory address 0x133341100 leaked: 
+???:?:?: 0x1034eeb93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034f18d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034ee7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdde27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdd2e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdd04b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+error(DebugAllocator): memory address 0x133342100 leaked: 
+???:?:?: 0x1034eeb93 in _array_list.AlignedManaged(u8,null).toOwnedSlice (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034f18d3 in _json.Scanner.nextAllocMax (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x1034ee7db in _json.static.innerParse__anon_58534 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdde27 in _json.static.innerParse__anon_524366 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdd2e3 in _json.static.parseFromTokenSourceLeaky__anon_524364 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+???:?:?: 0x103bdd04b in _json.static.parseFromSliceLeaky__anon_524168 (/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-run-wRR2xP/app/Photosphere.app/Contents/MacOS/Photosphere)
+(additional stack frames may have been skipped...)
+
+
+Errors, warnings and exceptions were logged to: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-56-large-asset-push-NPcS6X/logs/photosphere-2026-12-11T09-04-31-37675-errors.log

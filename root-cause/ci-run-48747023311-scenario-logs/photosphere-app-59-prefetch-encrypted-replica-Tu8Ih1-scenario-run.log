@@ -1,0 +1,40 @@
+[0;34m[INFO][0m LAN share discovery port: 29789
+
+============================================================================
+=== TEST 59: prefetch-encrypted-replica ===
+============================================================================
+$ bash ./scripts/s3-emulator.sh start "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/s3"
+[s3-emulator] MinIO listening on http://127.0.0.1:22394 (pid 42408)
+[s3-emulator] Seeding bucket photosphere-smoke-test with prefixes alpha-dir,beta-dir...
+Created bucket photosphere-smoke-test.
+Seeded photosphere-smoke-test/alpha-dir/seeded.txt.
+Seeded photosphere-smoke-test/beta-dir/seeded.txt.
+[s3-emulator] Emulator ready. Source /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/s3/env for its settings.
+[0;34m[INFO][0m S3 emulator at http://127.0.0.1:22394, bucket photosphere-smoke-test
+[0;34m[INFO][0m Encrypted origin database on S3: s3:photosphere-smoke-test/prefetch-enc-origin
+[0;34m[INFO][0m The replica's merkle tree is encrypted, so reading it needs the key from the device keychain
+[0;34m[INFO][0m The partial replica holds no thumbnails, which is what the background loop has to fix
+[0;34m[INFO][0m App started (PID 43095, control port 51466)
+[0;34m[INFO][0m Waiting for app to be ready on port 51466...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m Waiting for log pattern: Databases page loaded (after line 0)
+[0;34m[INFO][0m Found: Databases page loaded (line 20)
+[0;34m[INFO][0m Waiting for log pattern: Receive database dialog opened (after line 20)
+[0;34m[INFO][0m Found: Receive database dialog opened (line 25)
+[0;34m[INFO][0m Sending the origin's entry, credentials and encryption key from the host CLI...
+[0;32m[PASS][0m CLI sender reported a successful transfer.
+[0;34m[INFO][0m Waiting for log pattern: Database review step (after line 25)
+[0;34m[INFO][0m Found: Database review step (line 28)
+[0;34m[INFO][0m Waiting for log pattern: Database imported (after line 28)
+[0;34m[INFO][0m Found: Database imported (line 31)
+[0;32m[PASS][0m The device keychain now holds the bucket's credentials and the database's encryption key
+Seeded database fixture 'prefetch-enc-replica' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-59-prefetch-encrypted-replica-Tu8Ih1/files/dbs/prefetch-enc-replica
+[0;34m[INFO][0m Waiting for app to be ready on port 51517...
+[0;34m[INFO][0m App is ready
+[0;34m[INFO][0m The foreground service is running
+[0;32m[PASS][0m The background prefetch loop asked for a pass against the encrypted replica
+[0;32m[PASS][0m The background loop filled the encrypted replica in, with nothing having opened the database
+[0;32m[PASS][0m The loop stopped once the encrypted replica was complete
+[0;32m[PASS][0m No database was opened, so only the background loop can have fetched the files
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 59 passed: prefetch-encrypted-replica

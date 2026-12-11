@@ -1,0 +1,54 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=10891, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=10891, packaged=true)
+Asset server listening on http://127.0.0.1:49686
+REST API initialized on port 49686
+[EVENT] Main window created
+MCP server initialized on port 49687
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[EVENT] [Worker 3] Database opened: source-db
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Gallery loaded: 1 assets
+Stopped the background automatic import.
+[Frontend] test-long-press: long pressing element data-id="gallery-thumb" nth=0
+[Frontend] test-click: clicking element data-id="right-sidebar-button" nth=0
+[Frontend] test-click: clicking element data-id="move-to-database-dest-db" nth=0
+[EVENT] [Frontend] Move to database completed: 1 asset moved
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/dest-db"
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/dest-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/dest-db"
+[EVENT] [Worker 3] Database opened: dest-db
+[EVENT] [Frontend] Background job started: Loading assets
+[EVENT] [Frontend] Gallery items rendered
+[Frontend] Load assets task completed: 1 assets loaded
+[EVENT] [Frontend] Background job finished: Loading assets
+[Frontend] Gallery loaded: 1 assets
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[Frontend] Gallery loaded: 1 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 1] Database opened: source-db
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-18-move-file-TYfijo/source-db"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+Photosphere Desktop shutting down...

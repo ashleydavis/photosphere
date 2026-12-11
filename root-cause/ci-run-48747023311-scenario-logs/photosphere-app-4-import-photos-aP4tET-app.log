@@ -1,0 +1,44 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-4-import-photos-aP4tET/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=5480, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=5480, packaged=true)
+Asset server listening on http://127.0.0.1:49397
+REST API initialized on port 49397
+[EVENT] Main window created
+MCP server initialized on port 49398
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-open-database" nth=0
+Stopped the background automatic import.
+[Frontend] Open database dialog opened
+[Frontend] test-click: clicking element data-id="database-list-item-0" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-4-import-photos-aP4tET/test-db
+[EVENT] [Worker 3] Database opened: test-db
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-4-import-photos-aP4tET/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 3] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-4-import-photos-aP4tET/test-db"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+[Frontend] test-click: clicking element data-id="import-button" nth=0
+[EVENT] [Frontend] Import page ready
+Stopped the background automatic import.
+[Frontend] test-drop: dropping 2 path(s) onto data-id="import-drop-zone"
+[EVENT] Import task completed
+[Frontend] Import: 2 imported, 0 already there, 0 failed, 0 recognised before opening.
+[EVENT] [Frontend] Background job started: Importing photos
+[EVENT] [Frontend] Background job finished: Importing photos
+[EVENT] [Frontend] Import progress shown
+[EVENT] [Frontend] 2 assets imported
+[Frontend] test-navigate: navigating to /
+[Frontend] Gallery loaded: 2 assets
+[EVENT] [Frontend] Gallery items rendered
+Photosphere Desktop shutting down...

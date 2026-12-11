@@ -1,0 +1,51 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=29042, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=29042, packaged=true)
+Asset server listening on http://127.0.0.1:50787
+REST API initialized on port 50787
+[EVENT] Main window created
+MCP server initialized on port 50788
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="sidebar-new-database" nth=0
+[Frontend] Create database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-click: clicking element data-id="database-browse-button" nth=0
+[Frontend] test-click: clicking element data-id="create-database-confirm" nth=0
+[EVENT] [Worker 3] Database entry added
+[EVENT] [Worker 4] Database opened: db-one
+[Frontend] Database created: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-one
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-one"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 2] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-one"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+[Frontend] test-click: clicking element data-id="sidebar-new-database" nth=0
+[Frontend] Create database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-click: clicking element data-id="database-browse-button" nth=0
+[Frontend] test-click: clicking element data-id="create-database-confirm" nth=0
+[EVENT] [Worker 1] Database entry added
+[EVENT] [Worker 4] Database opened: db-two
+[Frontend] Database created: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-two
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-two"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 4] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-47-create-database-no-collision-jXCGaG/files/dbs/db-two"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+Stopped the background automatic import.
+Photosphere Desktop shutting down...

@@ -1,0 +1,45 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+The state file /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-22-edit-database-origin-Ajv56h/config/state.json does not exist yet, so the app starts with an empty state.
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=12276, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=12276, packaged=true)
+Asset server listening on http://127.0.0.1:49771
+REST API initialized on port 49771
+[EVENT] Main window created
+MCP server initialized on port 49772
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+Stopped the background automatic import.
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-click: clicking element data-id="add-database-button" nth=0
+[Frontend] Add database dialog opened
+[Frontend] test-type: typing into element data-id="database-name-input"
+[Frontend] test-type: typing into element data-id="database-path-input"
+[Frontend] test-click: clicking element data-id="add-database-confirm" nth=0
+[EVENT] [Worker 3] Database entry added
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-22-edit-database-origin-Ajv56h/test-db
+[Frontend] test-navigate: navigating to /databases
+[EVENT] [Frontend] Databases page loaded
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-22-edit-database-origin-Ajv56h/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[EVENT] [Worker 3] Database opened: test-db
+[Frontend] test-click: clicking element data-id="edit-database-button" nth=0
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-22-edit-database-origin-Ajv56h/test-db"
+[Frontend] Edit database dialog opened
+[Frontend] Load assets task completed: 0 assets loaded
+[EVENT] [Frontend] Databases page loaded
+[Frontend] test-type: typing into element data-id="database-origin-input"
+[Frontend] test-click: clicking element data-id="save-database-button" nth=0
+[EVENT] [Frontend] Databases page loaded
+[EVENT] [Worker 2] Database origin updated for test-db
+[EVENT] [Frontend] Database entry updated
+Photosphere Desktop shutting down...

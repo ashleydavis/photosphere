@@ -1,0 +1,30 @@
+/Users/runner/work/photosphere/photosphere/scripts/lib/process-control.sh: line 457: BASHPID: unbound variable
+Photosphere Desktop starting...
+[EVENT] Instance started (pid=28041, packaged=true)
+--- Tool Versions ---
+ImageMagick: 7.1.2-33
+FFmpeg: 9.0.2
+FFprobe: 9.0.2
+Worker pool initialized
+[EVENT] Single instance lock acquired (pid=28041, packaged=true)
+Asset server listening on http://127.0.0.1:50725
+REST API initialized on port 50725
+[EVENT] Main window created
+MCP server initialized on port 50726
+[Frontend] Form factor: desktop (viewport width 900px, breakpoint 768px)
+[Frontend] Automatic sync decided from: syncEnabled=false, wifiOnly=true
+Sync gate set to false
+[Frontend] test-open-database: opening database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-44-stale-recent-database-iglKYJ/files/dbs/test-db"
+Stopped the background automatic import.
+[EVENT] [Worker 3] Database opened: test-db
+[Frontend] Gallery loaded: 0 assets
+[Frontend] [loadAssets] Starting load for database: "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-44-stale-recent-database-iglKYJ/files/dbs/test-db"
+[Frontend] [loadAssets] Clearing loadedAssets.current
+[Worker 1] Loading assets from database "/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-44-stale-recent-database-iglKYJ/files/dbs/test-db"
+[Frontend] Load assets task completed: 0 assets loaded
+[Frontend] Gallery loaded: 0 assets
+[Frontend] test-click: clicking element data-id="sidebar-toggle-button" nth=0
+Stopped the background automatic import.
+[Frontend] test-click: clicking element data-id="open-recent-database-button-1" nth=0
+[Frontend] Opening database: /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-44-stale-recent-database-iglKYJ/files/dbs/stale-db
+Photosphere Desktop shutting down...

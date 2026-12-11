@@ -1,0 +1,18 @@
+[0;34m[INFO][0m LAN share discovery port: 30527
+
+============================================================================
+=== TEST 63: database-summary ===
+============================================================================
+[0;34m[INFO][0m App started (PID 44924, control port 51595)
+[0;34m[INFO][0m Waiting for app to be ready on port 51595...
+[0;34m[INFO][0m App is ready
+Seeded database fixture 'source-db' into /var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/photosphere-tests/photosphere-app-63-database-summary-jKPSt6/files/dbs/source-db
+[0;34m[INFO][0m Waiting for log pattern: Load assets task completed (after line 0)
+[0;34m[INFO][0m Found: Load assets task completed (line 26)
+[0;34m[INFO][0m Waiting for log pattern: Database summary loaded: (after line 26)
+[0;34m[INFO][0m Found: Database summary loaded: (line 33)
+[0;34m[INFO][0m Waiting for log pattern: Database summary loaded: (after line 33)
+[0;34m[INFO][0m Found: Database summary loaded: (line 38)
+[0;32m[PASS][0m The navbar photo count opens the database summary and the close button dismisses it
+[0;32m[PASS][0m No errors in app.log
+[0;32m[PASS][0m Test 63 passed: database-summary
