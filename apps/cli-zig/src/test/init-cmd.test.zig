@@ -921,7 +921,7 @@ test "initContext uses the given session ID and keeps the temporary files on fai
     defer allocator.free(expectedDir);
     try std.testing.expectEqualStrings(expectedDir, context.sessionTempDir);
     const pool: *ziggy.worker_pool.WorkerPool = @ptrCast(@alignCast(context.workerPool.ptr));
-    try std.testing.expectEqual(@as(?u64, 2400000), pool.options.task_timeout_ms);
+    try std.testing.expectEqual(@as(?u64, null), pool.options.task_timeout_ms);
     try std.testing.expectEqual(@as(u32, @intCast(try init_cmd.cpuCount(allocator, io))), pool.options.max_workers);
 
     try node_utils.termination.invokeTerminationCallbacks(io, allocator, memory.log, 1);

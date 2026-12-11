@@ -1120,7 +1120,7 @@ pub const IBaseCommandOptions = struct {
     //
     // Task timeout in milliseconds.
     // Supported by commands that use the task queue (e.g., verify).
-    // Defaults to 40 minutes (2400000ms).
+    // With no value here, a task has no timeout.
     // (Held as text, because that is what the command line gives.)
     //
     timeout: ?[]const u8 = null,
@@ -1377,7 +1377,11 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
     // TODO: the import-assets task waits for its child tasks in the same pool, so with one worker (--workers 1, or a
     // machine with one CPU) the only worker waits on tasks nothing is left to run and the import never ends.
     const workers: f64 = if (options.workers) |workersText| jsNumber(workersText) else @floatFromInt(try cpuCount(allocator, io));
-    const timeout: f64 = if (options.timeout) |timeoutText| jsNumber(timeoutText) else 2400000;
+    // A task with no timeout runs to completion. A long import outlives any fixed limit set here.
+    var taskTimeoutMs: ?u64 = null;
+    if (options.timeout) |timeoutText| {
+        taskTimeoutMs = utils.sleep.setTimeoutDelay(jsNumber(timeoutText));
+    }
     const config_file_path = try ziggy.config_path.desktopAppConfigPath(allocator);
     const state_file_path = try ziggy.state_path.desktopAppStatePath(allocator);
     const workerPool = try WorkerPool.create(allocator, .{
@@ -1394,7 +1398,7 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
         },
         .on_worker_end = forgetWorkerThreadHashCaches,
         .on_log = try worker_log.logHandler(allocator, log, options.tools orelse false),
-        .task_timeout_ms = utils.sleep.setTimeoutDelay(timeout),
+        .task_timeout_ms = taskTimeoutMs,
     });
     setQueueBackend(workerPool.queueBackend());
     _ = try workerPool.queueBackend().onTaskComplete(allocator, .{
