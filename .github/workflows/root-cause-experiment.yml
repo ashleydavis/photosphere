@@ -1,0 +1,163 @@
+# The root-cause experiment for the app-smoke-tests memory leak. See root-cause/README.md.
+#
+# Two jobs run the same scenario on the same runner image, differing only in the commit checked out: one where the macOS
+# backgroundLog native call parses with parseFromSliceLeaky and never frees the result, and one where it frees it. The first must
+# fail with the leak report and the second must pass. This branch is temporary and is never merged.
+
+name: Root cause experiment
+
+# The Better Stack tokens: the ingestion token is built into the app.
+env:
+  BETTERSTACK_SOURCE_TOKEN: ${{ secrets.BETTERSTACK_SOURCE_TOKEN }}
+  BETTERSTACK_TEAM_TOKEN: ${{ secrets.BETTERSTACK_TEAM_TOKEN }}
+  BETTERSTACK_SOURCE_URL: ${{ secrets.BETTERSTACK_SOURCE_URL }}
+  BETTERSTACK_SOURCE_ID: ${{ secrets.BETTERSTACK_SOURCE_ID }}
+
+on:
+  push:
+    branches:
+      - "tmp-root-cause-macos-smoke-leak"
+    # The evidence commit touches only root-cause/ and must not start another run.
+    paths-ignore:
+      - "root-cause/**"
+
+  workflow_dispatch:
+
+jobs:
+  cause-present:
+    # 3fa92e814 is the failing code, which parses the background report with parseFromSliceLeaky and never frees it.
+    timeout-minutes: 90
+    runs-on: macos-26
+    steps:
+      - name: Checkout the code with the leak present
+        uses: actions/checkout@v4
+        with:
+          ref: 3fa92e814ddf1bf8a6a9232927fb16c3903af441
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: bun
+
+      - name: Setup Node.js (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: node
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: zig jq
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Set config
+        shell: bash
+        run: |
+          VERSION="$(bash ./scripts/set-build-config.sh --commit "${{ github.sha }}")"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Build the app in Debug
+        shell: bash
+        run: bun run --filter=ziggy build:macos -- --configuration Release --optimize Debug --minify --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      # Scenario 62 does not run the CLI, so PHOTOSPHERE_SMOKE_PSI names an executable that is never used, which skips the CLI
+      # build the runner would otherwise do.
+      - name: Run scenario 62-sync
+        shell: bash
+        run: PHOTOSPHERE_SMOKE_SCENARIO=62-sync PHOTOSPHERE_SMOKE_BUILD="$PWD/out/app" PHOTOSPHERE_SMOKE_PSI=/usr/bin/true bun run test:ziggy
+
+  cause-removed:
+    # ec2aa2360 is the same code with the background report freed, and nothing else changed.
+    timeout-minutes: 90
+    runs-on: macos-26
+    steps:
+      - name: Checkout the code with the leak removed
+        uses: actions/checkout@v4
+        with:
+          ref: ec2aa23609174fa37e3601847b57967bf2ddbd22
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: bun
+
+      - name: Setup Node.js (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: node
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@v2
+        with:
+          install_args: zig jq
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Set config
+        shell: bash
+        run: |
+          VERSION="$(bash ./scripts/set-build-config.sh --commit "${{ github.sha }}")"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Build the app in Debug
+        shell: bash
+        run: bun run --filter=ziggy build:macos -- --configuration Release --optimize Debug --minify --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      # Scenario 62 does not run the CLI, so PHOTOSPHERE_SMOKE_PSI names an executable that is never used, which skips the CLI
+      # build the runner would otherwise do.
+      - name: Run scenario 62-sync
+        shell: bash
+        run: PHOTOSPHERE_SMOKE_SCENARIO=62-sync PHOTOSPHERE_SMOKE_BUILD="$PWD/out/app" PHOTOSPHERE_SMOKE_PSI=/usr/bin/true bun run test:ziggy
