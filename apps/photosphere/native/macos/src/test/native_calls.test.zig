@@ -32,6 +32,21 @@ test "macos_native_calls.call writes what the background work reports to standar
     try std.testing.expectEqualStrings("", console_out.written());
 }
 
+test "macos_native_calls.call writes a background report holding an escape without leaking it" {
+    var console_out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer console_out.deinit();
+    var console_err = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer console_err.deinit();
+    utils.console.setCapture(&console_out.writer, &console_err.writer);
+    defer utils.console.setCapture(null, null);
+    // The background work stringifies the message, so a quoted path arrives escaped. The scanner then copies the message out of
+    // the request rather than borrowing it, and an unfreed copy failed the macOS app smoke tests with a DebugAllocator leak report.
+    const result = (try macos_native_calls.call(std.testing.allocator, "backgroundLog", "{\"error\":false,\"message\":\"No database to fill in: \\\"/tmp/x\\\" is not a partial replica\"}")).?;
+    try std.testing.expectEqualStrings("null", result);
+    try std.testing.expectEqualStrings("No database to fill in: \"/tmp/x\" is not a partial replica\n", console_err.written());
+    try std.testing.expectEqualStrings("", console_out.written());
+}
+
 test "macos_native_calls.call refuses a background report it cannot read" {
     try std.testing.expectError(error.Thrown, macos_native_calls.call(std.testing.allocator, "backgroundLog", "{\"message\":3}"));
     try std.testing.expectEqualStrings("backgroundLog needs {\"error\": true or false, \"message\": text}, and was given {\"message\":3}.", utils.errors.lastErrorMessage());
