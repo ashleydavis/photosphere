@@ -143,10 +143,11 @@ pub fn call(allocator: std.mem.Allocator, method: []const u8, request_json: []co
         }
     }
     if (std.mem.eql(u8, method, "backgroundLog")) {
-        const parsed = std.json.parseFromSliceLeaky(IBackgroundLog, allocator, request_json, .{}) catch {
+        var parsed = std.json.parseFromSlice(IBackgroundLog, allocator, request_json, .{}) catch {
             return utils.errors.throwError("backgroundLog needs {{\"error\": true or false, \"message\": text}}, and was given {s}.", .{request_json});
         };
-        utils.console.@"error"(parsed.message);
+        defer parsed.deinit();
+        utils.console.@"error"(parsed.value.message);
         return "null";
     }
     return null;
