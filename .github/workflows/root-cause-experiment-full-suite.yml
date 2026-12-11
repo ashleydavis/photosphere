@@ -12,8 +12,15 @@ env:
   BETTERSTACK_SOURCE_URL: ${{ secrets.BETTERSTACK_SOURCE_URL }}
   BETTERSTACK_SOURCE_ID: ${{ secrets.BETTERSTACK_SOURCE_ID }}
 
+# A dispatch of a workflow that is not on the default branch cannot be found by the API, so this experiment starts on a push to the
+# temporary branch. The evidence commit touches only root-cause/ and must not start it again.
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - "tmp-root-cause-macos-smoke-leak"
+    paths-ignore:
+      - "root-cause/**"
+
 
 jobs:
   full-suite-cause-removed:
