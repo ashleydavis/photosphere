@@ -39,7 +39,14 @@ runs:
         gh release download "v$version" --repo ashleydavis/what-changed \
             --pattern "$asset" --dir "$RUNNER_TEMP"
         case "$asset" in
-            *.zip) unzip -o -q "$RUNNER_TEMP/$asset" -d "$install_dir";;
+            # PowerShell rather than unzip, which the Windows runner images stopped carrying in December 2026. Only the
+            # Windows asset is a zip, so PowerShell is always there when this branch runs.
+            *.zip)
+                WHAT_CHANGED_ZIP="$(cygpath -w "$RUNNER_TEMP/$asset")" \
+                WHAT_CHANGED_DIR="$(cygpath -w "$install_dir")" \
+                    powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
+                    'Expand-Archive -LiteralPath $env:WHAT_CHANGED_ZIP -DestinationPath $env:WHAT_CHANGED_DIR -Force'
+                ;;
             *) tar -xzf "$RUNNER_TEMP/$asset" -C "$install_dir";;
         esac
         chmod +x "$install_dir"/what-changed*

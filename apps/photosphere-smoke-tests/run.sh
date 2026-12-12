@@ -149,7 +149,10 @@ print_scenario_leaks() {
     for log in "$test_dir/scenario-run.log" "$test_dir/app.log" "$test_dir"/logcat-*.log "$test_dir"/background-*.log; do
         [ -f "$log" ] || continue
         local leaks
-        leaks="$(grep -E 'error\(DebugAllocator\): memory address .* leaked:' "$log" || true)"
+
+        # The lines after each report are the stack trace of the allocation that leaked (6 frames of 3 lines each), which is what
+        # finds the leak, and the log itself may only be in an artifact.
+        leaks="$(grep -E -A 20 'error\(DebugAllocator\): memory address .* leaked:' "$log" || true)"
         if [ -n "$leaks" ]; then
             echo "LEAK REPORT in $(basename "$log"):"
             echo "$leaks"

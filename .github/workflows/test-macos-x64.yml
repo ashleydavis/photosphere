@@ -92,17 +92,17 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig jq
 
@@ -198,7 +198,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
 
@@ -295,21 +295,24 @@ jobs:
     # compiled once and both this job and the release use it.
     # Setup takes about 5 minutes and the smoke suites about 15.
     timeout-minutes: 75
+    # Run by hand only. Homebrew no longer builds packages for Intel Macs, so the ImageMagick and ffmpeg this job
+    # installs compile from source, and the job ran past its time limit on every push since December 10.
+    if: github.event_name == 'workflow_dispatch'
     needs: [cli-build]
     runs-on: macos-15-intel
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
       - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
@@ -327,6 +330,9 @@ jobs:
           run: bun install
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
+        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
+        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
+        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -411,6 +417,9 @@ jobs:
     # This workflow had no app smoke tests when the macOS workflow was split by
     # architecture, so it released an Intel app that had never been run.
     timeout-minutes: 75
+    # Run by hand only. Homebrew no longer builds packages for Intel Macs, so the ImageMagick and ffmpeg this job
+    # installs compile from source, and the job ran past its time limit on every push since December 10.
+    if: github.event_name == 'workflow_dispatch'
     needs: [app-build, cli-build]
     runs-on: macos-15-intel
     steps:
@@ -418,17 +427,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig jq
 
@@ -454,6 +463,9 @@ jobs:
       # The scenarios build their database fixtures with the CLI from source, which needs ImageMagick and ffmpeg.
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
+        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
+        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
+        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -527,7 +539,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
@@ -561,7 +573,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
@@ -600,6 +612,9 @@ jobs:
   # and the Zig build cache cli-build saved.
   zig-unit-tests:
     timeout-minutes: 50
+    # Run by hand only. Homebrew no longer builds packages for Intel Macs, so the ImageMagick and ffmpeg this job
+    # installs compile from source, and the job ran past its time limit on every push since December 10.
+    if: github.event_name == 'workflow_dispatch'
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, cli-build]
     runs-on: macos-15-intel
     steps:
@@ -607,12 +622,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
 
@@ -634,6 +649,9 @@ jobs:
 
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
+        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
+        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
+        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -686,7 +704,9 @@ jobs:
         run: bash scripts/make-format-test-images.sh
 
       # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
+      # Each test gets 3 minutes. On Linux the whole suite runs in under 15, so a test that takes longer here is stuck, and
+      # Zig names it when it stops it. With 20 minutes, two stuck tests used up the step's 40 and the log named neither.
       - name: Run the Zig unit tests
         timeout-minutes: 40
         shell: bash
-        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 3m

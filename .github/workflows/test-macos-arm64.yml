@@ -94,17 +94,17 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig jq
 
@@ -200,7 +200,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
 
@@ -303,15 +303,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
       - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
@@ -418,17 +418,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig jq
 
@@ -527,7 +527,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
@@ -561,7 +561,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
@@ -607,12 +607,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: bun
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: zig
 
@@ -686,7 +686,9 @@ jobs:
         run: bash scripts/make-format-test-images.sh
 
       # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
+      # Each test gets 3 minutes. On Linux the whole suite runs in under 15, so a test that takes longer here is stuck, and
+      # Zig names it when it stops it. With 20 minutes, two stuck tests used up the step's 40 and the log named neither.
       - name: Run the Zig unit tests
         timeout-minutes: 40
         shell: bash
-        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 3m
