@@ -84,6 +84,7 @@ jobs:
   # and this job restores them from their artifacts. The app, the Zig build cache
   # and the libraries are saved under photosphere-app-macos-arm64-<commit>-<run>, which app-smoke-tests restores.
   app-build:
+    if: false # Diagnostic branch
     timeout-minutes: 120
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
     runs-on: macos-26
@@ -291,6 +292,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-zig-build-${{ github.sha }}
 
   cli-smoke-tests:
+    if: false # Diagnostic branch
     # The Zig CLI smoke suites, because the byte-identical output (gzip OS byte, paths, file times) differs between
     # platforms. The unit tests are in the Zig CI workflow, so a failure in one is not reported as a failure of the other.
     # The binary is not built here: cli-build builds it and this job restores it from the cache, so the Zig CLI is
@@ -408,6 +410,7 @@ jobs:
           retention-days: 5
 
   app-smoke-tests:
+    if: false # Diagnostic branch
     # The Photosphere App's smoke tests on macOS, in a real window on the runner's own display, on the app app-build built,
     # which PHOTOSPHERE_SMOKE_BUILD names. The CLI that makes the scenarios' fixtures is the one cli-build built.
     timeout-minutes: 75
@@ -520,6 +523,7 @@ jobs:
 
   # Compiles the TypeScript, which is the only check of its types: the unit tests run it without checking them.
   typescript-compile:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -554,6 +558,7 @@ jobs:
 
   # The TypeScript unit tests.
   typescript-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -586,6 +591,7 @@ jobs:
 
   # The Swift unit tests of the macOS and iOS native apps' system metrics sampler, a Swift package of its own.
   swift-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: macos-26
     steps:
@@ -599,7 +605,7 @@ jobs:
   # The unit tests of the Zig CLI and of every Zig package, on this workflow's runner, over the libraries the library jobs built for it
   # and the Zig build cache cli-build saved.
   zig-unit-tests:
-    timeout-minutes: 50
+    timeout-minutes: 150
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, cli-build]
     runs-on: macos-26
     steps:
@@ -685,8 +691,316 @@ jobs:
         shell: bash
         run: bash scripts/make-format-test-images.sh
 
+      # Diagnostic (branch diag-unit-memory): who sends the SIGKILL that ends the unit test program on this runner. Two programs, built
+      # in ReleaseSafe as the run that was killed built them: one with the bdb-zig sort-index and scenarios tests alone, and one with
+      # every test. Each runs directly, with a sampler beside it that records the program's memory and the system's every 5 seconds.
+      - name: Compile the bdb-zig sort-index and scenarios unit tests in ReleaseSafe
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          echo "Compile started at $(date -u +%H:%M:%S)"
+          if ! zig build print-unit-tests-binary -Doptimize=ReleaseSafe -Dcpu=baseline -Dtest-file=bdb-zig/sort-index.test.zig -Dtest-file=bdb-zig/scenarios.test.zig 2> "$RUNNER_TEMP/unit-tests-bdb-path.txt"; then
+              cat "$RUNNER_TEMP/unit-tests-bdb-path.txt"
+              echo "Compiling the unit tests failed at $(date -u +%H:%M:%S)"
+              exit 1
+          fi
+          cat "$RUNNER_TEMP/unit-tests-bdb-path.txt"
+          echo "Compile finished at $(date -u +%H:%M:%S)"
+          binary="$(tail -n 1 "$RUNNER_TEMP/unit-tests-bdb-path.txt")"
+          if [ ! -x "$binary" ]; then
+              echo "No unit test program at '$binary'"
+              exit 1
+          fi
+          echo "UNIT_TESTS_BINARY_BDB=$binary" >> "$GITHUB_ENV"
+
+      - name: Compile all the Zig unit tests in ReleaseSafe
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          echo "Compile started at $(date -u +%H:%M:%S)"
+          if ! zig build print-unit-tests-binary -Doptimize=ReleaseSafe -Dcpu=baseline 2> "$RUNNER_TEMP/unit-tests-all-path.txt"; then
+              cat "$RUNNER_TEMP/unit-tests-all-path.txt"
+              echo "Compiling the unit tests failed at $(date -u +%H:%M:%S)"
+              exit 1
+          fi
+          cat "$RUNNER_TEMP/unit-tests-all-path.txt"
+          echo "Compile finished at $(date -u +%H:%M:%S)"
+          binary="$(tail -n 1 "$RUNNER_TEMP/unit-tests-all-path.txt")"
+          if [ ! -x "$binary" ]; then
+              echo "No unit test program at '$binary'"
+              exit 1
+          fi
+          echo "UNIT_TESTS_BINARY_ALL=$binary" >> "$GITHUB_ENV"
+
+      # The vault stand-ins build.zig puts first on the PATH of the unit tests, built the same way (one program copied under each
+      # tool's name), for the direct runs below.
+      - name: Build the vault stand-ins for the direct run of the unit tests
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/stand-ins"
+          zig build-exe packages-zig/vault-zig/src/test/stand-in/stand-in.zig -O ReleaseSafe -mcpu=baseline -femit-bin="$RUNNER_TEMP/vault-stand-in"
+          for name in which secret-tool powershell photosphere-stand-in-output; do
+              cp "$RUNNER_TEMP/vault-stand-in" "$RUNNER_TEMP/stand-ins/$name"
+          done
+          ls -l "$RUNNER_TEMP/stand-ins"
+
+      # Runs each unit test program itself, from packages-zig as build.zig does, with each output line stamped with when the current
+      # test started and how long it has run, and a "[memory ...]" line every 5 seconds with the program's RSS and the swap in use.
+      # The full readings (ps, vm_stat, the swap, memory_pressure and the processes using the most memory) go to a file per run,
+      # printed by the step after this one.
+      - name: Run the Zig unit tests directly with memory samples (ReleaseSafe)
+        timeout-minutes: 90
+        shell: bash
+        working-directory: packages-zig
+        run: |
+          export TZ=UTC
+          echo "bash $BASH_VERSION"
+          source "$GITHUB_WORKSPACE/scripts/lib/process-control.sh"
+          export PATH="$RUNNER_TEMP/stand-ins:$PATH"
+          echo "hw.memsize: $(sysctl -n hw.memsize 2>&1)"
+          echo "ulimit -a:"
+          ulimit -a
+          if command -v memory_pressure > /dev/null 2>&1; then
+              have_memory_pressure=yes
+              echo "memory_pressure is present at $(command -v memory_pressure)"
+          else
+              have_memory_pressure=no
+              echo "memory_pressure is not present on this runner"
+          fi
+          date '+%Y-%m-%d %H:%M:%S' > "$RUNNER_TEMP/memory-run-started-local.txt"
+          echo "Run started (local time of the runner): $(cat "$RUNNER_TEMP/memory-run-started-local.txt")"
+          now_ms() {
+              if [ -n "${EPOCHREALTIME:-}" ]; then
+                  now=$(( ${EPOCHREALTIME//[.,]/} / 1000 ))
+              else
+                  now=$(( $(date +%s) * 1000 ))
+              fi
+          }
+          clock_of() {
+              if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+                  printf -v clock '%(%H:%M:%S)T.%03d' $(( $1 / 1000 )) $(( $1 % 1000 ))
+              else
+                  clock="$(date -u +%H:%M:%S)"
+              fi
+          }
+          stamp_lines() {
+              local durations="$1"
+              local test_line_pattern='^[0-9]+/[0-9]+ '
+              local run_start test_start test_name pending line status
+              : > "$durations"
+              now_ms
+              run_start=$now
+              test_start=$now
+              test_name=""
+              pending=""
+              while true; do
+                  status=0
+                  if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+                      IFS= read -r -t 60 line || status=$?
+                  else
+                      IFS= read -r line || status=$?
+                  fi
+                  now_ms
+                  if [ "$status" -gt 128 ]; then
+                      pending="$pending$line"
+                      clock_of "$test_start"
+                      echo "[test started $clock, still running after $(( (now - test_start) / 1000 )) s] $pending"
+                      continue
+                  fi
+                  line="$pending$line"
+                  pending=""
+                  if [ "$status" -ne 0 ] && [ -z "$line" ]; then
+                      break
+                  fi
+                  if [[ $line =~ $test_line_pattern ]]; then
+                      test_name="${line%%...*}"
+                  fi
+                  clock_of "$test_start"
+                  echo "[test started $clock, +$(( now - test_start )) ms] $line"
+                  if [[ "$line" == *OK || "$line" == *SKIP || "$line" == *"FAIL ("* ]]; then
+                      printf '%s\t%s\n' "$(( now - test_start ))" "$test_name" >> "$durations"
+                      test_start=$now
+                  fi
+                  if [ "$status" -ne 0 ]; then
+                      break
+                  fi
+              done
+              sort -t "$(printf '\t')" -k1,1nr "$durations" > "$durations.sorted"
+              echo "The run took $(( (now - run_start) / 1000 )) s. The 40 slowest tests (milliseconds, test):"
+              head -n 40 "$durations.sorted"
+          }
+          # Runs a command and stops it, with what it started, if it is still running after the given number of seconds, so a tool
+          # that waits for something can never hold up the sampler.
+          run_capped() {
+              local seconds="$1"
+              shift
+              "$@" &
+              local capped_pid=$!
+              local waited=0
+              while kill -0 "$capped_pid" 2> /dev/null && [ "$waited" -lt "$seconds" ]; do
+                  sleep 1
+                  waited=$(( waited + 1 ))
+              done
+              if kill -0 "$capped_pid" 2> /dev/null; then
+                  echo "'$*' was still running after $seconds s and was stopped"
+                  kill_process_tree "$capped_pid"
+              fi
+              wait "$capped_pid" || echo "'$*' exited with status $?"
+          }
+          # Every 5 seconds while the test program runs: a one-line summary to the log, beside the test lines, and the full
+          # readings to the samples file.
+          sample_memory() {
+              local test_pid="$1"
+              local samples="$2"
+              local rss_kb vsz_kb swap level
+              # The readings are allowed to fail (a process gone between two of them): each failure is printed in the sample instead.
+              set +e
+              while kill -0 "$test_pid" 2> /dev/null; do
+                  rss_kb="$(ps -o rss= -p "$test_pid" 2>&1 | tr -d ' ')"
+                  vsz_kb="$(ps -o vsz= -p "$test_pid" 2>&1 | tr -d ' ')"
+                  swap="$(sysctl -n vm.swapusage 2>&1)"
+                  level="$(sysctl -n kern.memorystatus_level 2>&1)"
+                  echo "[memory $(date -u +%H:%M:%S)] pid $test_pid rss ${rss_kb} KB, vsz ${vsz_kb} KB, memorystatus_level ${level}, swap: ${swap}"
+                  {
+                      echo "=== sample $(date -u +%H:%M:%S) ==="
+                      ps -o pid,rss,vsz,etime,command -p "$test_pid" 2>&1 || echo "ps exited with status $?"
+                      echo "vm.swapusage: $swap"
+                      echo "kern.memorystatus_level: $level"
+                      echo "kern.memorystatus_vm_pressure_level: $(sysctl -n kern.memorystatus_vm_pressure_level 2>&1)"
+                      echo "--- vm_stat"
+                      vm_stat 2>&1 || echo "vm_stat exited with status $?"
+                      if [ "$have_memory_pressure" = "yes" ]; then
+                          echo "--- memory_pressure"
+                          run_capped 10 memory_pressure 2>&1
+                      fi
+                      echo "--- the 6 processes using the most memory"
+                      ps -A -m -o pid,rss,vsz,comm 2>&1 | head -n 7
+                  } >> "$samples" 2>&1
+                  sleep 5
+              done
+              echo "[memory $(date -u +%H:%M:%S)] pid $test_pid has gone"
+          }
+          # Runs one unit test program with the sampler beside it, and reports how it ended.
+          run_with_samples() {
+              local binary="$1"
+              local label="$2"
+              local fifo="$RUNNER_TEMP/unit-tests-$label.fifo"
+              local samples="$RUNNER_TEMP/memory-samples-$label.txt"
+              local test_pid sampler_pid test_status
+              echo "=== $label: $binary"
+              : > "$samples"
+              mkfifo "$fifo"
+              "$binary" > "$fifo" 2>&1 &
+              test_pid=$!
+              echo "$test_pid" > "$RUNNER_TEMP/unit-tests-pid-$label.txt"
+              echo "=== $label: test program pid $test_pid"
+              sample_memory "$test_pid" "$samples" &
+              sampler_pid=$!
+              echo "=== $label: sampler pid $sampler_pid"
+              stamp_lines "$RUNNER_TEMP/unit-test-durations-$label.tsv" < "$fifo"
+              test_status=0
+              wait "$test_pid" || test_status=$?
+              if [ "$test_status" -gt 128 ]; then
+                  echo "=== $label: the test program ended with status $test_status, killed by signal $(( test_status - 128 )) ($(kill -l $(( test_status - 128 ))))"
+              else
+                  echo "=== $label: the test program exited with status $test_status"
+              fi
+              kill_process_tree "$sampler_pid"
+              wait "$sampler_pid" || echo "=== $label: the sampler ended with status $?"
+              rm -f "$fifo"
+              return "$test_status"
+          }
+          overall=0
+          run_with_samples "$UNIT_TESTS_BINARY_BDB" bdb || overall=1
+          run_with_samples "$UNIT_TESTS_BINARY_ALL" all || overall=1
+          exit "$overall"
+
+      # Always, so a killed or timed out run still shows its samples, and what the system log says about the kill.
+      - name: Print the memory samples and what the system log says killed the test program
+        if: always()
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          export TZ=UTC
+          # Prints the lines of a file that match, at most the given number, or "(none)".
+          show_matches() {
+              local limit="$1"
+              local file="$2"
+              shift 2
+              local matches
+              matches="$(grep -n "$@" "$file" || true)"
+              if [ -z "$matches" ]; then
+                  echo "(none)"
+              else
+                  printf '%s\n' "$matches" | head -n "$limit"
+              fi
+          }
+          echo "hw.memsize: $(sysctl -n hw.memsize 2>&1)"
+          echo "vm.swapusage now: $(sysctl -n vm.swapusage 2>&1)"
+          for label in bdb all; do
+              samples="$RUNNER_TEMP/memory-samples-$label.txt"
+              echo "=================== memory samples of the $label run ==================="
+              if [ -f "$samples" ]; then
+                  cat "$samples"
+              else
+                  echo "No samples file at $samples: that run never started"
+              fi
+              pid_file="$RUNNER_TEMP/unit-tests-pid-$label.txt"
+              if [ -f "$pid_file" ]; then
+                  echo "The $label run's test program was pid $(cat "$pid_file")"
+              fi
+          done
+          started_file="$RUNNER_TEMP/memory-run-started-local.txt"
+          if [ -f "$started_file" ]; then
+              log_start="$(cat "$started_file")"
+          else
+              log_start="$(date -v-90M '+%Y-%m-%d %H:%M:%S' 2>&1)"
+          fi
+          echo "=================== system log since $log_start ==================="
+          log_file="$RUNNER_TEMP/kill-log.txt"
+          log_predicate='eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "memorystatus" OR eventMessage CONTAINS[c] "killed" OR eventMessage CONTAINS[c] "unit-tests"'
+          log_status=0
+          sudo -n log show --start "$log_start" --style compact --predicate "$log_predicate" > "$log_file" 2>&1 || log_status=$?
+          echo "sudo log show exited with status $log_status and wrote $(wc -l < "$log_file") lines"
+          if [ "$log_status" -ne 0 ]; then
+              log_status=0
+              log show --start "$log_start" --style compact --predicate "$log_predicate" > "$log_file" 2>&1 || log_status=$?
+              echo "log show without sudo exited with status $log_status and wrote $(wc -l < "$log_file") lines"
+          fi
+          for label in bdb all; do
+              pid_file="$RUNNER_TEMP/unit-tests-pid-$label.txt"
+              if [ -f "$pid_file" ]; then
+                  test_pid="$(cat "$pid_file")"
+                  echo "--- lines naming pid $test_pid (the $label run), at most 100"
+                  show_matches 100 "$log_file" -w -e "$test_pid"
+              fi
+          done
+          echo "--- lines with memorystatus, jetsam or kill in them, at most 300"
+          show_matches 300 "$log_file" -i -e 'memorystatus' -e 'jetsam' -e 'kill'
+          echo "--- the first 100 lines of the log"
+          head -n 100 "$log_file"
+          echo "--- the last 200 lines of the log"
+          tail -n 200 "$log_file"
+          echo "=================== diagnostic reports ==================="
+          for report_dir in /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports"; do
+              echo "--- $report_dir"
+              if [ -d "$report_dir" ]; then
+                  ls -lt "$report_dir" | head -n 30 || true
+                  for report in "$report_dir"/JetsamEvent*; do
+                      if [ -f "$report" ]; then
+                          echo "--- $report: lines naming unit-tests, largestProcess or reason, with context, at most 200"
+                          show_matches 200 "$report" -i -B 3 -A 12 -e 'unit-tests' -e 'largestProcess' -e '"reason"'
+                      fi
+                  done
+              else
+                  echo "No such directory"
+              fi
+          done
+
       # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
       - name: Run the Zig unit tests
+        if: false # Diagnostic branch
         timeout-minutes: 40
         shell: bash
         run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
