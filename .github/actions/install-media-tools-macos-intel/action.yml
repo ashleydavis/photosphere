@@ -1,0 +1,51 @@
+name: Install media processing tools (macOS Intel)
+description: >
+  Puts ImageMagick (magick), ffmpeg and ffprobe on PATH on an Intel macOS runner, from conda-forge's
+  ready-made osx-64 packages. The tests use them to make their sample photos and videos; the app itself
+  has both built in.
+
+  Homebrew is not used here because it no longer builds bottles for Intel Macs: on macos-15-intel
+  `brew install imagemagick ffmpeg` built 27 formulae from source and ran the jobs past their time
+  limits. conda-forge publishes ready-made osx-64 builds of both, and micromamba only ever installs
+  ready-made packages.
+
+runs:
+  using: composite
+  steps:
+    # With no .condarc given, setup-micromamba uses conda-forge as the only channel.
+    - name: Install ImageMagick and ffmpeg from conda-forge
+      id: micromamba
+      uses: mamba-org/setup-micromamba@v3
+      with:
+        environment-name: media-tools
+        create-args: imagemagick ffmpeg
+        init-shell: none
+
+    # Only the tools themselves go on PATH, through a directory of links, rather than the environment's whole bin
+    # directory, whose other programs (the dependencies' own) would otherwise come before the runner's.
+    - name: Put the tools on PATH
+      shell: bash
+      env:
+        MEDIA_TOOLS_ENV: ${{ steps.micromamba.outputs.environment-path }}
+      run: |
+        set -euo pipefail
+
+        tools_dir="$RUNNER_TEMP/media-tools-bin"
+        mkdir -p "$tools_dir"
+        for tool_name in magick convert identify ffmpeg ffprobe; do
+            if [ -x "$MEDIA_TOOLS_ENV/bin/$tool_name" ]; then
+                ln -sf "$MEDIA_TOOLS_ENV/bin/$tool_name" "$tools_dir/$tool_name"
+            fi
+        done
+        for tool_name in magick ffmpeg ffprobe; do
+            if [ ! -x "$tools_dir/$tool_name" ]; then
+                echo "::error::conda-forge's imagemagick and ffmpeg packages left no $tool_name in $MEDIA_TOOLS_ENV/bin."
+                exit 1
+            fi
+        done
+        echo "$tools_dir" >> "$GITHUB_PATH"
+
+        "$tools_dir/magick" -version | head -1
+        "$tools_dir/ffmpeg" -version | head -1
+        "$tools_dir/ffprobe" -version | head -1
+        file -L "$tools_dir/magick" "$tools_dir/ffmpeg" "$tools_dir/ffprobe"

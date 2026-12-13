@@ -325,11 +325,8 @@ jobs:
         uses: ./.github/actions/retry-install
         with:
           run: bun install
-      - name: Install media processing tools (macOS)
-        uses: ./.github/actions/retry-install
-        with:
-          run: brew install imagemagick ffmpeg tree
-          verify: magick|convert ffmpeg ffprobe
+      - name: Install media processing tools (macOS Intel)
+        uses: ./.github/actions/install-media-tools-macos-intel
       - name: Show the disk space the Zig builds use (each package that builds the AWS SDK for C has its own zig-pkg and .zig-cache)
         if: always()
         shell: bash
@@ -452,11 +449,8 @@ jobs:
           run: bun install
 
       # The scenarios build their database fixtures with the CLI from source, which needs ImageMagick and ffmpeg.
-      - name: Install media processing tools (macOS)
-        uses: ./.github/actions/retry-install
-        with:
-          run: brew install imagemagick ffmpeg tree
-          verify: magick|convert ffmpeg ffprobe
+      - name: Install media processing tools (macOS Intel)
+        uses: ./.github/actions/install-media-tools-macos-intel
 
       - name: Restore the Photosphere App build
         uses: actions/cache/restore@v4
@@ -632,11 +626,8 @@ jobs:
         with:
           run: bun install
 
-      - name: Install media processing tools (macOS)
-        uses: ./.github/actions/retry-install
-        with:
-          run: brew install imagemagick ffmpeg tree
-          verify: magick|convert ffmpeg ffprobe
+      - name: Install media processing tools (macOS Intel)
+        uses: ./.github/actions/install-media-tools-macos-intel
 
       # The libraries for the runner, which the tests build for, restored from their artifacts.
       - name: Restore the third-party libraries
