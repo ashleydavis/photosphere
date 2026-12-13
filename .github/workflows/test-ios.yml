@@ -233,6 +233,7 @@ jobs:
           key: photosphere-app-ios-${{ github.sha }}-${{ github.run_id }}
 
   app-smoke-tests:
+    if: false # Diagnostic branch: only zig-unit-tests and the jobs it needs run.
     # The Photosphere App's smoke tests on an iOS simulator, on the simulator build app-build made, which
     # PHOTOSPHERE_SMOKE_BUILD names. run.sh picks the first available iPhone simulator and boots it, and installs the app on it.
     # The runner's default Xcode is used, because apple-common.sh only requires one that works and setup-ios.sh checks for 14.2
@@ -335,6 +336,7 @@ jobs:
 
   # Compiles the TypeScript, which is the only check of its types: the unit tests run it without checking them.
   typescript-compile:
+    if: false # Diagnostic branch: only zig-unit-tests and the jobs it needs run.
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -369,6 +371,7 @@ jobs:
 
   # The TypeScript unit tests.
   typescript-unit-tests:
+    if: false # Diagnostic branch: only zig-unit-tests and the jobs it needs run.
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -402,7 +405,7 @@ jobs:
   # The unit tests of the Zig CLI and of every Zig package, on this workflow's runner, over the libraries the library jobs built for it
   # and the Zig build cache app-build saved.
   zig-unit-tests:
-    timeout-minutes: 50
+    timeout-minutes: 80
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, app-build]
     runs-on: macos-26
     steps:
@@ -494,8 +497,98 @@ jobs:
         shell: bash
         run: bash scripts/make-format-test-images.sh
 
+      # Diagnostic for the Debug unit tests running past the step timeout: the build runner restarts a test that times out and
+      # prints nothing until the step ends, so this builds the unit test program and runs it directly instead, with a time on
+      # every test. The stand-ins build.zig puts first on that program's PATH are built from the same source here, since the
+      # build names no step that gives their directory.
       # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
-      - name: Run the Zig unit tests
-        timeout-minutes: 40
+      - name: Build the Zig unit test program (Debug)
+        timeout-minutes: 30
         shell: bash
-        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+        run: |
+          # Builds the unit test program in Debug, as zig-2's default is, and prints its path, then builds the vault stand-in tools that
+          # build.zig puts first on the PATH of that program (the same source, under the same four names).
+          zig build print-unit-tests-binary -Dcpu=baseline 2>&1 | tee "$RUNNER_TEMP/unit-tests-build.log"
+          binary="$(grep '/unit-tests$' "$RUNNER_TEMP/unit-tests-build.log" | tail -n 1 || true)"
+          if [ -z "$binary" ] || [ ! -x "$binary" ]; then
+              echo "The build printed no unit test program path"
+              exit 1
+          fi
+          stand_ins="$RUNNER_TEMP/unit-test-stand-ins"
+          mkdir -p "$stand_ins"
+          zig build-exe -O Debug -mcpu=baseline packages-zig/vault-zig/src/test/stand-in/stand-in.zig -femit-bin="$stand_ins/vault-stand-in"
+          for stand_in_name in which secret-tool powershell photosphere-stand-in-output; do
+              cp "$stand_ins/vault-stand-in" "$stand_ins/$stand_in_name"
+          done
+          echo "UNIT_TESTS_BINARY=$binary" >> "$GITHUB_ENV"
+          echo "UNIT_TEST_STAND_INS=$stand_ins" >> "$GITHUB_ENV"
+
+      - name: Run the Zig unit tests one at a time with a time for each
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          # Runs the unit test program directly, without --listen, so its own runner prints "N/TOTAL name..." as each test starts and
+          # "OK", "SKIP" or "FAIL" when it ends (stderr is not a terminal here). Each finished line is stamped with the clock time it ended
+          # and the milliseconds since the line before, which is that test's duration when the test printed nothing of its own. The time
+          # on the line before a test is its start time. A watchdog stops the program after the minutes given, leaving the step time to
+          # print the slowest tests; the unfinished "N/TOTAL name..." line of a test still running then is printed with its time so far.
+          source scripts/lib/process-control.sh
+          watchdog_minutes=30
+          stamped_log="$RUNNER_TEMP/unit-tests-timed.log"
+          output_fifo="$RUNNER_TEMP/unit-tests-output.fifo"
+          mkfifo "$output_fifo"
+
+          now_ms() {
+              if [ -n "${EPOCHREALTIME:-}" ]; then
+                  local microseconds="${EPOCHREALTIME//[!0-9]/}"
+                  echo $(( microseconds / 1000 ))
+              else
+                  echo $(( $(date +%s) * 1000 ))
+              fi
+          }
+
+          stamp_lines() {
+              local previous_ms now line
+              previous_ms="$(now_ms)"
+              while IFS= read -r line || [ -n "$line" ]; do
+                  now="$(now_ms)"
+                  printf '%s %9dms %s\n' "$(date -u +%H:%M:%S)" "$(( now - previous_ms ))" "$line"
+                  previous_ms="$now"
+              done
+          }
+
+          stamp_lines < "$output_fifo" | tee "$stamped_log" &
+          stamp_pid=$!
+          if [ -n "${EPOCHREALTIME:-}" ]; then
+              clock_note="milliseconds"
+          else
+              clock_note="whole seconds only, this bash has no EPOCHREALTIME"
+          fi
+          echo "$(date -u +%H:%M:%S) starting $UNIT_TESTS_BINARY under bash $BASH_VERSION, timing in $clock_note"
+          (cd packages-zig && PATH="$UNIT_TEST_STAND_INS:$PATH" exec "$UNIT_TESTS_BINARY") > "$output_fifo" 2>&1 &
+          test_pid=$!
+          (
+              sleep $(( watchdog_minutes * 60 ))
+              echo "$(date -u +%H:%M:%S) WATCHDOG: the unit tests ran past ${watchdog_minutes} minutes, stopping them"
+              kill_process_tree "$test_pid"
+          ) &
+          watchdog_pid=$!
+          # From here on a failure is reported rather than ending the step, so the summary always prints.
+          set +e
+          wait "$test_pid"
+          test_status=$?
+          kill_process_tree "$watchdog_pid"
+          wait "$stamp_pid"
+          echo "$(date -u +%H:%M:%S) the unit test program exited with status $test_status"
+          echo "The 40 longest gaps between lines (the test named on the line ran that long when it printed nothing else):"
+          sort -k2 -n -r "$stamped_log" | head -n 40
+          exit "$test_status"
+
+      - name: Upload the timed unit test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zig-unit-tests-timed-ios
+          path: ${{ runner.temp }}/unit-tests-timed.log
+          if-no-files-found: warn
+          retention-days: 5
