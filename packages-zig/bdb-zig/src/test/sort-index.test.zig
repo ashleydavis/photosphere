@@ -349,23 +349,23 @@ fn makeFieldsRecord(allocator: std.mem.Allocator, number: u32, fields: []const b
 
 test "should initialize the sort index with records" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
-    const collection = try fixture.collection(log, "test_collection", &try testRecords(std.testing.allocator));
+    const collection = try fixture.collection(log, "test_collection", &try testRecords(std.heap.smp_allocator));
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
     try index.build(io, log, collection);
     try std.testing.expect(fixture.storage.getFile("db/indexes/test_collection/score_asc/tree.dat") != null);
     // The build checkpoint is deleted when the build completes.
     try std.testing.expect(fixture.storage.getFile("db/indexes/test_collection/score_asc/build.checkpoint") == null);
     try index.commit(io, log);
-    const values = try scores(log, std.testing.allocator, index, "score");
-    defer std.testing.allocator.free(values);
+    const values = try scores(log, std.heap.smp_allocator, index, "score");
+    defer std.heap.smp_allocator.free(values);
     try std.testing.expectEqualSlices(f64, &.{ 65, 72, 85, 85, 90 }, values);
 }
 
 test "should retrieve a page of sorted records" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -427,18 +427,18 @@ test "should retrieve a page of sorted records" {
 
 test "should find records by exact value" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
-    const collection = try fixture.collection(log, "test_collection", &try testRecords(std.testing.allocator));
+    const collection = try fixture.collection(log, "test_collection", &try testRecords(std.heap.smp_allocator));
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
     try index.build(io, log, collection);
 
     const result = try index.findByValue(io, log, .{ .number = 85 }, null);
     defer {
         for (result) |*record| {
-            record.deinitFields(std.testing.allocator);
+            record.deinitFields(std.heap.smp_allocator);
         }
-        std.testing.allocator.free(result);
+        std.heap.smp_allocator.free(result);
     }
     try std.testing.expectEqual(@as(usize, 2), result.len);
     for (result) |record| {
@@ -448,24 +448,24 @@ test "should find records by exact value" {
     const result2 = try index.findByValue(io, log, .{ .number = 90 }, null);
     defer {
         for (result2) |*record| {
-            record.deinitFields(std.testing.allocator);
+            record.deinitFields(std.heap.smp_allocator);
         }
-        std.testing.allocator.free(result2);
+        std.heap.smp_allocator.free(result2);
     }
     try std.testing.expectEqual(@as(usize, 1), result2.len);
     const result3 = try index.findByValue(io, log, .{ .number = 100 }, null);
     defer {
         for (result3) |*record| {
-            record.deinitFields(std.testing.allocator);
+            record.deinitFields(std.heap.smp_allocator);
         }
-        std.testing.allocator.free(result3);
+        std.heap.smp_allocator.free(result3);
     }
     try std.testing.expectEqual(@as(usize, 0), result3.len);
 }
 
 test "should update and delete records in the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -512,7 +512,7 @@ test "should update and delete records in the index" {
 
 test "should add a new record to the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -531,7 +531,7 @@ test "should add a new record to the index" {
 
 test "should delete the entire index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -550,7 +550,7 @@ test "should delete the entire index" {
 
 test "should return empty result when calling getPage on non-existent index" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
     const result = try index.getPage(io, log, null);
@@ -560,7 +560,7 @@ test "should return empty result when calling getPage on non-existent index" {
 
 test "should return empty array when calling findByValue on non-existent index" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
     try std.testing.expectEqual(@as(usize, 0), (try index.findByValue(io, log, .{ .number = 85 }, null)).len);
@@ -568,15 +568,15 @@ test "should return empty array when calling findByValue on non-existent index" 
 
 test "should no-op when calling updateRecord without loading" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
-    const records = try testRecords(std.testing.allocator);
+    const records = try testRecords(std.heap.smp_allocator);
     defer {
         for (&records) |*record| {
-            std.testing.allocator.free(record._id);
+            std.heap.smp_allocator.free(record._id);
             var ownedRecord = record.*;
-            ownedRecord.fields.deinitFields(std.testing.allocator);
+            ownedRecord.fields.deinitFields(std.heap.smp_allocator);
         }
     }
     try index.updateRecord(io, log, records[0], null);
@@ -586,15 +586,15 @@ test "should no-op when calling updateRecord without loading" {
 
 test "should no-op when calling deleteRecord without loading" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
-    const records = try testRecords(std.testing.allocator);
+    const records = try testRecords(std.heap.smp_allocator);
     defer {
         for (&records) |*record| {
-            std.testing.allocator.free(record._id);
+            std.heap.smp_allocator.free(record._id);
             var ownedRecord = record.*;
-            ownedRecord.fields.deinitFields(std.testing.allocator);
+            ownedRecord.fields.deinitFields(std.heap.smp_allocator);
         }
     }
     try index.deleteRecord(io, log, records[0]._id, records[0]);
@@ -603,7 +603,7 @@ test "should no-op when calling deleteRecord without loading" {
 
 test "should batch saves according to buildBatchSize" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     var records: std.ArrayList(IInternalRecord) = .empty;
@@ -647,7 +647,7 @@ test "should batch saves according to buildBatchSize" {
 
 test "should handle empty collection" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{});
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
@@ -660,7 +660,7 @@ test "should handle empty collection" {
 
 test "should handle single record collection" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{try makeTestRecord(allocator, 1, "Record 1", 85, "A")});
@@ -675,7 +675,7 @@ test "should handle single record collection" {
 
 test "should handle collection with all same values" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{
@@ -701,7 +701,7 @@ test "should handle collection with all same values" {
 
 test "should handle records with undefined indexed field" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{
@@ -719,7 +719,7 @@ test "should handle records with undefined indexed field" {
 
 test "should load index from disk" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -738,7 +738,7 @@ test "should load index from disk" {
 
 test "should return false when loading non-existent index" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("nonexistent", "score", .asc, null, null);
     try std.testing.expect(!try index.load(io, log));
@@ -746,7 +746,7 @@ test "should return false when loading non-existent index" {
 
 test "should clear treeNodes when building after load" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -793,7 +793,7 @@ test "should clear treeNodes when building after load" {
 
 test "should not rebuild if already loaded" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -807,7 +807,7 @@ test "should not rebuild if already loaded" {
 
 test "should reset state properly when building" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -849,7 +849,7 @@ test "should reset state properly when building" {
 
 test "addRecord then commit persists the record" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -888,7 +888,7 @@ test "addRecord then commit persists the record" {
 
 test "addRecord then commit persists all records" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -960,7 +960,7 @@ test "addRecord then commit persists all records" {
 
 test "updateRecord then commit persists update" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1006,7 +1006,7 @@ test "updateRecord then commit persists update" {
 
 test "deleteRecord then commit persists delete" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1036,7 +1036,7 @@ test "deleteRecord then commit persists delete" {
 
 test "mix of add, update, delete then commit" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1082,7 +1082,7 @@ test "mix of add, update, delete then commit" {
 
 test "commit when idle is no-op" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1102,7 +1102,7 @@ test "commit when idle is no-op" {
 
 test "commit throws when the index was never built" {
     const log = utils.mute_log.MuteLog.init();
-    var fixture = try Fixture.init(std.testing.allocator);
+    var fixture = try Fixture.init(std.heap.smp_allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
     try std.testing.expectError(error.Thrown, index.commit(io, log));
@@ -1111,7 +1111,7 @@ test "commit throws when the index was never built" {
 
 test "multiple commit cycles" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1165,7 +1165,7 @@ test "multiple commit cycles" {
 
 test "hasDirtyData() returns false on a fresh index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1185,7 +1185,7 @@ test "hasDirtyData() returns false on a fresh index" {
 
 test "hasDirtyData() returns true after addRecord" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1212,7 +1212,7 @@ test "hasDirtyData() returns true after addRecord" {
 
 test "hasDirtyData() returns false after commit()" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1240,7 +1240,7 @@ test "hasDirtyData() returns false after commit()" {
 
 test "onDirty callback fires on first dirty transition" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1268,7 +1268,7 @@ test "onDirty callback fires on first dirty transition" {
 
 test "onDirty callback does not fire again until commit" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1303,7 +1303,7 @@ test "onDirty callback does not fire again until commit" {
 
 test "onDirty callback fires again after commit then addRecord" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1339,7 +1339,7 @@ test "onDirty callback fires again after commit then addRecord" {
 
 test "should infer string type when no type is specified" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "fruits", &.{
@@ -1358,7 +1358,7 @@ test "should infer string type when no type is specified" {
 
 test "should infer number type when no type is specified" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "scores", &.{
@@ -1375,7 +1375,7 @@ test "should infer number type when no type is specified" {
 
 test "should infer date type when no type is specified" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const date1: i64 = 1704067200000; // 2024-01-01
@@ -1397,7 +1397,7 @@ test "should infer date type when no type is specified" {
 
 test "should throw error when comparing incompatible types" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "mixed", &.{
@@ -1412,7 +1412,7 @@ test "should throw error when comparing incompatible types" {
 
 test "should work correctly when all values are the same inferred type" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "consistent", &.{
@@ -1431,7 +1431,7 @@ test "should work correctly when all values are the same inferred type" {
 
 test "should handle collection with records missing the indexed field" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{
@@ -1459,7 +1459,7 @@ test "should handle collection with records missing the indexed field" {
 
 test "should handle large dataset with multiple pages" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     var records: std.ArrayList(IInternalRecord) = .empty;
@@ -1486,7 +1486,7 @@ test "should handle large dataset with multiple pages" {
 
 test "should handle records with duplicate values" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{
@@ -1504,7 +1504,7 @@ test "should handle records with duplicate values" {
 
 test "should handle descending sort" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     var records: std.ArrayList(IInternalRecord) = .empty;
@@ -1525,7 +1525,7 @@ test "should handle descending sort" {
 
 test "should handle string type sorting" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &.{
@@ -1552,7 +1552,7 @@ test "should handle string type sorting" {
 
 test "should handle date type sorting" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     // ISO strings in a 'date' index are compared as dates; a Date value compares with them too.
@@ -1572,7 +1572,7 @@ test "should handle date type sorting" {
 
 test "should handle mixed case string comparisons correctly" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "strings", &.{
@@ -1594,7 +1594,7 @@ test "should handle mixed case string comparisons correctly" {
 
 test "should handle numeric strings as strings, not numbers" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "strings", &.{
@@ -1613,7 +1613,7 @@ test "should handle numeric strings as strings, not numbers" {
 
 test "should handle string numbers correctly when type is number" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "numbers", &.{
@@ -1632,7 +1632,7 @@ test "should handle string numbers correctly when type is number" {
 
 test "should handle NaN values correctly" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "numbers", &.{
@@ -1652,7 +1652,7 @@ test "should handle NaN values correctly" {
 
 test "should handle zero and negative numbers correctly" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "numbers", &.{
@@ -1669,7 +1669,7 @@ test "should handle zero and negative numbers correctly" {
 
 test "build resumes from a checkpoint and skips completed shards" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -1692,7 +1692,7 @@ test "build resumes from a checkpoint and skips completed shards" {
 
 test "build deletes a stale checkpoint when the index does not exist" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -1705,7 +1705,7 @@ test "build deletes a stale checkpoint when the index does not exist" {
 
 test "ensure builds a missing index once and loads an existing one" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -1723,7 +1723,7 @@ test "ensure builds a missing index once and loads an existing one" {
 
 test "commit() keeps leafCache populated" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try testRecords(allocator);
@@ -1808,7 +1808,7 @@ fn dateTestRecords(allocator: std.mem.Allocator) ![5]IInternalRecord {
 
 test "should initialize the date sort indexes with records" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -1833,7 +1833,7 @@ test "should initialize the date sort indexes with records" {
 
 test "should retrieve records in ascending date order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -1879,7 +1879,7 @@ test "should retrieve records in ascending date order" {
 
 test "should retrieve records in descending date order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -1925,7 +1925,7 @@ test "should retrieve records in descending date order" {
 
 test "should find records by exact date value" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -1973,7 +1973,7 @@ test "should find records by exact date value" {
 
 test "should update records with new dates in the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -2045,7 +2045,7 @@ test "should update records with new dates in the index" {
 
 test "should add a new record with a date to the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try dateTestRecords(allocator);
@@ -2150,7 +2150,7 @@ fn numberTestRecords(allocator: std.mem.Allocator) ![6]IInternalRecord {
 
 test "should initialize the number sort indexes with records" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2168,7 +2168,7 @@ test "should initialize the number sort indexes with records" {
 
 test "should retrieve records in ascending numeric order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2206,7 +2206,7 @@ test "should retrieve records in ascending numeric order" {
 
 test "should retrieve records in descending numeric order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2244,7 +2244,7 @@ test "should retrieve records in descending numeric order" {
 
 test "should find records by exact numeric value" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2284,7 +2284,7 @@ test "should find records by exact numeric value" {
 
 test "should update records with new numeric values in the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try numberTestRecords(allocator);
@@ -2358,7 +2358,7 @@ test "should update records with new numeric values in the index" {
 
 test "should add a new record with a numeric value to the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2423,7 +2423,7 @@ test "should add a new record with a numeric value to the index" {
 
 test "should handle integer and floating point numbers correctly" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try numberTestRecords(allocator));
@@ -2505,7 +2505,7 @@ fn stringTestRecords(allocator: std.mem.Allocator) ![7]IInternalRecord {
 
 test "should initialize the string sort indexes with records" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try stringTestRecords(allocator));
@@ -2523,7 +2523,7 @@ test "should initialize the string sort indexes with records" {
 
 test "should retrieve records in ascending string order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try stringTestRecords(allocator));
@@ -2574,7 +2574,7 @@ test "should retrieve records in ascending string order" {
 
 test "should retrieve records in descending string order" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try stringTestRecords(allocator));
@@ -2608,7 +2608,7 @@ test "should retrieve records in descending string order" {
 
 test "should find records by exact string value" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try stringTestRecords(allocator));
@@ -2664,7 +2664,7 @@ test "should find records by exact string value" {
 
 test "should update records with new string values in the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try stringTestRecords(allocator);
@@ -2738,7 +2738,7 @@ test "should update records with new string values in the index" {
 
 test "should add a new record with a string value to the index" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try stringTestRecords(allocator));
@@ -2828,7 +2828,7 @@ fn sortScores(allocator: std.mem.Allocator, records: []const ISortIndexRecord) !
 
 test "should verify logical sort order is maintained after page split" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try pageSplitTestRecords(allocator));
@@ -2896,7 +2896,7 @@ test "should verify logical sort order is maintained after page split" {
 
 test "should maintain correct page ordering when multiple pages are split" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try pageSplitTestRecords(allocator));
@@ -2994,7 +2994,7 @@ test "should maintain correct page ordering when multiple pages are split" {
 //
 test "a count that goes below zero is refused at commit like writeUInt32 refuses it" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const record = try makeTestRecord(allocator, 1, "Record 1", 85, "A");
@@ -3082,7 +3082,7 @@ fn internalRecordOf(allocator: std.mem.Allocator, record: ISortIndexRecord, scor
 
 test "deleteRecord removes a page whose records are all deleted, from either end of the page chain" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     const records = try multiPageRecords(allocator, false);
     // The fixtures adopt the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3187,7 +3187,7 @@ test "deleteRecord removes a page whose records are all deleted, from either end
 
 test "updateRecord removes a page whose records all move to another value" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     const records = try multiPageRecords(allocator, false);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3243,7 +3243,7 @@ test "updateRecord removes a page whose records all move to another value" {
 
 test "deleteRecord finds the records of a value that spans pages outside the leaf the value leads to" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     const records = try multiPageRecords(allocator, true);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3297,7 +3297,7 @@ test "deleteRecord finds the records of a value that spans pages outside the lea
 
 test "updateRecord finds the records of a value that spans pages outside the leaf the value leads to" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     const records = try multiPageRecords(allocator, true);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3394,7 +3394,7 @@ test "updateRecord finds the records of a value that spans pages outside the lea
 
 test "should throw when a Date is compared with a value that is neither a Date nor a string" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "dated", &.{
@@ -3412,7 +3412,7 @@ test "should throw when a Date is compared with a value that is neither a Date n
 
 test "should throw when a string is compared with a value that is not a string" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "named", &.{
@@ -3430,7 +3430,7 @@ test "should throw when a string is compared with a value that is not a string" 
 
 test "should put NaN before every number and keep NaNs together" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "scores", &.{
@@ -3459,7 +3459,7 @@ test "should put NaN before every number and keep NaNs together" {
 
 test "a record whose indexed field is undefined is left out of the index, as a missing field is" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "undefined_values", &.{
@@ -3488,7 +3488,7 @@ test "a record whose indexed field is undefined is left out of the index, as a m
 
 test "an index of several pages is loaded from disk with its internal keys, and a page whose file is gone reads as empty" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try multiPageRecords(allocator, false);
@@ -3543,7 +3543,7 @@ test "an index of several pages is loaded from disk with its internal keys, and 
 
 test "build starts afresh from a checkpoint that cannot be read" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -3560,7 +3560,7 @@ test "build starts afresh from a checkpoint that cannot be read" {
 
 test "build resumes a shard from the record the checkpoint stopped at" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
@@ -3580,7 +3580,7 @@ test "build resumes a shard from the record the checkpoint stopped at" {
 
 test "NaN sorts before a number whichever side of the comparison it is on, in either direction" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "nan_values", &.{});
@@ -3618,7 +3618,7 @@ test "NaN sorts before a number whichever side of the comparison it is on, in ei
 
 test "values that are neither numbers, strings nor dates are compared as the < operator compares them" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "flags", &.{
@@ -3643,7 +3643,7 @@ test "values that are neither numbers, strings nor dates are compared as the < o
 
 test "should no-op when calling addRecord without loading" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
@@ -3724,7 +3724,7 @@ fn expectLinkedPages(log: ILog, allocator: std.mem.Allocator, index: *SortIndex,
 
 test "updateRecord removes a page emptied in the middle of the page chain, linking its neighbours" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3787,7 +3787,7 @@ test "updateRecord removes a page emptied in the middle of the page chain, linki
 
 test "deleteRecord removes a page emptied in the middle of the page chain, linking its neighbours" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3823,7 +3823,7 @@ test "deleteRecord removes a page emptied in the middle of the page chain, linki
 
 test "updateRecord and deleteRecord of a record the index does not hold look through every page and change nothing" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3849,7 +3849,7 @@ test "updateRecord and deleteRecord of a record the index does not hold look thr
 
 test "findByValue of a value on a later page looks back at the page before it" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3866,7 +3866,7 @@ test "findByValue of a value on a later page looks back at the page before it" {
 
 test "an internal node below the root splits too, once enough pages are added under it" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "deep", &.{});
@@ -3921,7 +3921,7 @@ test "an internal node below the root splits too, once enough pages are added un
 
 test "updateRecord removes a page in the middle of the page chain emptied from its last record to its first" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3971,7 +3971,7 @@ test "updateRecord removes a page in the middle of the page chain emptied from i
 
 test "ensure does nothing for an index that is already loaded" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = std.heap.smp_allocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "test_collection", &try testRecords(allocator));
