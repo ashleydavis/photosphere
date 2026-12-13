@@ -148,17 +148,17 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig jq
 
@@ -260,7 +260,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
 
@@ -369,15 +369,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
       - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
@@ -395,9 +395,6 @@ jobs:
           run: bun install
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
-        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
-        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
-        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -489,17 +486,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig jq
 
@@ -525,9 +522,6 @@ jobs:
       # The scenarios build their database fixtures with the CLI from source, which needs ImageMagick and ffmpeg.
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
-        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
-        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
-        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -603,7 +597,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
@@ -639,7 +633,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
@@ -673,12 +667,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
 
@@ -700,9 +694,6 @@ jobs:
 
       - name: Install media processing tools (macOS)
         uses: ./.github/actions/retry-install
-        # Homebrew builds no packages for Intel Macs any more (Tier 3 since September 2026), so it compiles
-        # ImageMagick and ffmpeg from source. Without a limit, its retries used up the whole job.
-        timeout-minutes: 20
         with:
           run: brew install imagemagick ffmpeg tree
           verify: magick|convert ffmpeg ffprobe
@@ -772,17 +763,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig jq
 

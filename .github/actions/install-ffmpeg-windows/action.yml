@@ -58,13 +58,7 @@ runs:
 
         gh release download "$FFMPEG_RELEASE_TAG" --repo BtbN/FFmpeg-Builds \
             --pattern "$FFMPEG_ASSET" --dir "$RUNNER_TEMP"
-        # PowerShell's Expand-Archive rather than unzip: the Windows runner images stopped carrying unzip in December 2026,
-        # and PowerShell is on every Windows image. The paths go through the environment, in Windows form, so no quoting
-        # can break the command.
-        FFMPEG_ZIP="$(cygpath -w "$RUNNER_TEMP/$FFMPEG_ASSET")" \
-        FFMPEG_EXTRACT_DIR="$(cygpath -w "$RUNNER_TEMP/ffmpeg-extracted")" \
-            powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
-            'Expand-Archive -LiteralPath $env:FFMPEG_ZIP -DestinationPath $env:FFMPEG_EXTRACT_DIR -Force'
+        unzip -q "$RUNNER_TEMP/$FFMPEG_ASSET" -d "$RUNNER_TEMP/ffmpeg-extracted"
 
         # The zip holds one top-level directory whose name carries the build hash, so the binaries are
         # found rather than named.

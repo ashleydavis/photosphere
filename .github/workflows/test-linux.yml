@@ -86,17 +86,17 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig jq
 
@@ -201,7 +201,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
 
@@ -304,15 +304,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
       - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
@@ -419,17 +419,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Node.js (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: node
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig jq
 
@@ -524,7 +524,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
@@ -558,7 +558,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
@@ -591,12 +591,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: bun
 
       - name: Setup Zig (version from mise.toml)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@v2
         with:
           install_args: zig
 
