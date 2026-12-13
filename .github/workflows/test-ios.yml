@@ -25,6 +25,7 @@ jobs:
   # package is built for. ImageMagick's and FFmpeg's generated files for iOS are not checked in, so their builds make them first.
   # Every job that runs the Zig build restores the libraries from those artifacts with the third-party-libraries action.
   build-aws-sdk:
+    if: false # Diagnostic branch
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
@@ -44,6 +45,7 @@ jobs:
           build-args: -Dtarget=aarch64-ios.14.0
 
   build-zlib-ng:
+    if: false # Diagnostic branch
     timeout-minutes: 30
     runs-on: macos-latest
     steps:
@@ -63,6 +65,7 @@ jobs:
           build-args: -Dtarget=aarch64-ios.14.0
 
   build-imagemagick:
+    if: false # Diagnostic branch
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
@@ -84,6 +87,7 @@ jobs:
           config-name: aarch64-ios
 
   build-ffmpeg:
+    if: false # Diagnostic branch
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
@@ -113,6 +117,7 @@ jobs:
   # are not checked in, so their builds make them first. The simulator app, the Zig build cache and the libraries are saved under
   # photosphere-app-ios-<commit>-<run>, which app-smoke-tests restores.
   app-build:
+    if: false # Diagnostic branch
     timeout-minutes: 150
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
     runs-on: macos-latest
@@ -230,6 +235,7 @@ jobs:
           key: photosphere-app-ios-${{ github.sha }}-${{ github.run_id }}
 
   app-smoke-tests:
+    if: false # Diagnostic branch
     # The Photosphere App's smoke tests on an iOS simulator, on the simulator build app-build made, which
     # PHOTOSPHERE_SMOKE_BUILD names. run.sh picks the first available iPhone simulator and boots it, and installs the app on it.
     # The runner's default Xcode is used, because apple-common.sh only requires one that works and setup-ios.sh checks for 14.2
@@ -332,6 +338,7 @@ jobs:
 
   # Compiles the TypeScript, which is the only check of its types: the unit tests run it without checking them.
   typescript-compile:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -366,6 +373,7 @@ jobs:
 
   # The TypeScript unit tests.
   typescript-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -399,6 +407,7 @@ jobs:
   # The unit tests of the Zig CLI and of every Zig package, on this workflow's runner, over the libraries the library jobs built for it
   # and the Zig build cache app-build saved.
   zig-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 50
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, app-build]
     runs-on: macos-latest

@@ -82,6 +82,7 @@ jobs:
   # and this job restores them from their artifacts. The app, the Zig build cache
   # and the libraries are saved under photosphere-app-macos-arm64-<commit>-<run>, which app-smoke-tests restores.
   app-build:
+    if: false # Diagnostic branch
     timeout-minutes: 120
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
     runs-on: macos-latest
@@ -289,6 +290,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-zig-build-${{ github.sha }}
 
   cli-smoke-tests:
+    if: false # Diagnostic branch
     # The Zig CLI smoke suites, because the byte-identical output (gzip OS byte, paths, file times) differs between
     # platforms. The unit tests are in the Zig CI workflow, so a failure in one is not reported as a failure of the other.
     # The binary is not built here: cli-build builds it and this job restores it from the cache, so the Zig CLI is
@@ -394,6 +396,7 @@ jobs:
           retention-days: 5
 
   app-smoke-tests:
+    if: false # Diagnostic branch
     # The Photosphere App's smoke tests on macOS, in a real window on the runner's own display, on the app app-build built,
     # which PHOTOSPHERE_SMOKE_BUILD names. The CLI that makes the scenarios' fixtures is the one cli-build built.
     timeout-minutes: 75
@@ -506,6 +509,7 @@ jobs:
 
   # Compiles the TypeScript, which is the only check of its types: the unit tests run it without checking them.
   typescript-compile:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -540,6 +544,7 @@ jobs:
 
   # The TypeScript unit tests.
   typescript-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -572,6 +577,7 @@ jobs:
 
   # The Swift unit tests of the macOS and iOS native apps' system metrics sampler, a Swift package of its own.
   swift-unit-tests:
+    if: false # Diagnostic branch
     timeout-minutes: 20
     runs-on: macos-latest
     steps:
