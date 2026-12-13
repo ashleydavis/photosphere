@@ -27,8 +27,9 @@ const task_entries = test_environment.task_entries;
 // task found a database there.
 //
 fn databaseExistsInTask(allocator: std.mem.Allocator, io: std.Io, log: ILog, data_dir: []const u8, databasePath: []const u8) !bool {
-    const outputs = try runDatabaseTask(allocator, io, log, data_dir, "check-database-exists", databasePath);
-    const parsed = try std.json.parseFromValue(node_api.check_database_exists_worker.ICheckDatabaseExistsResult, allocator, outputs.?, .{});
+    const result = try runDatabaseTask(allocator, io, log, data_dir, "check-database-exists", databasePath);
+    defer result.deinit();
+    const parsed = try std.json.parseFromValue(node_api.check_database_exists_worker.ICheckDatabaseExistsResult, allocator, result.value.outputs.?, .{});
     defer parsed.deinit();
     return parsed.value.exists;
 }
@@ -50,9 +51,9 @@ fn copyTestDatabaseToDataDir(allocator: std.mem.Allocator, io: std.Io, name: []c
 
 //
 // Runs a task of the given type, given a database path, on a pool whose workers have the given data directory, and returns the
-// task's outputs. The pool is the test thread's queue backend while the task runs.
+// task's result, which the caller frees. The pool is the test thread's queue backend while the task runs.
 //
-fn runDatabaseTask(allocator: std.mem.Allocator, io: std.Io, log: ILog, data_dir: []const u8, taskType: []const u8, databasePath: []const u8) !?std.json.Value {
+fn runDatabaseTask(allocator: std.mem.Allocator, io: std.Io, log: ILog, data_dir: []const u8, taskType: []const u8, databasePath: []const u8) !std.json.Parsed(ziggy.task_queue.types.ITaskResult) {
     const pool = try test_environment.createPool(allocator, 1, &task_entries);
     // A worker takes its options when it starts, which is when the first task is added, so this is the data directory its tasks get.
     pool.options.worker_options.dataDir = data_dir;
@@ -77,13 +78,13 @@ fn runDatabaseTask(allocator: std.mem.Allocator, io: std.Io, log: ILog, data_dir
     var result_parsed = (try queue.awaitTask(io, allocator, test_timers.timers(), log, taskId)) orelse {
         return error.TaskNotTracked;
     };
-    defer result_parsed.deinit();
+    errdefer result_parsed.deinit();
     const result = result_parsed.value;
     if (result.errorMessage) |message| {
         std.debug.print("{s} failed: {s}\n", .{ taskType, message });
         return error.TaskFailed;
     }
-    return result.outputs;
+    return result_parsed;
 }
 
 test "a task finds a database by its short name in the dbs directory of the app's data directory" {
@@ -126,7 +127,8 @@ test "a task creates a database named by a short name in the dbs directory of th
     defer allocator.free(dataDir);
     defer temp_dirs.removeTempDir(io, dataDir);
 
-    _ = try runDatabaseTask(allocator, io, log, dataDir, "create-database", "my-photos");
+    const created = try runDatabaseTask(allocator, io, log, dataDir, "create-database", "my-photos");
+    created.deinit();
 
     try std.testing.expect(try databaseExistsInTask(allocator, io, log, dataDir, "my-photos"));
     const dbPath = try std.fs.path.join(allocator, &.{ dataDir, "dbs", "my-photos", ".db" });
