@@ -53,11 +53,12 @@ fn deinitRecord(allocator: std.mem.Allocator, storedRecord: IInternalRecord) voi
 }
 
 //
-// Frees the documents mergeRecords built in its result: the metadata and the field documents at keys both records
-// carry are new, while the keys and primitive values are borrowed from the records the test frees separately.
+// Frees the documents mergeRecords built in its result: the metadata and the whole fields tree are new, values
+// included, while the keys are borrowed from the records the test frees separately.
 //
 fn deinitMergedRecord(allocator: std.mem.Allocator, storedRecord: IInternalRecord) void {
-    deinitDocumentTree(allocator, storedRecord.fields);
+    var fields = storedRecord.fields;
+    fields.deinit(allocator);
     deinitDocumentTree(allocator, storedRecord.metadata);
 }
 

@@ -61,6 +61,15 @@ fn makeOriginDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, worki
         },
     });
     defer originRecord.deinitFields(allocator);
+    // A nested document, as real assets carry, so the sync merges it recursively and the merged record must free it.
+    var nestedProperties = try BsonDocument.fromFields(allocator, &.{
+        .{
+            .key = "camera",
+            .value = .{ .string = "x100" },
+        },
+    });
+    defer nestedProperties.deinitFields(allocator);
+    try originRecord.put(allocator, "properties", .{ .document = nestedProperties });
     if (originDescription) |description| {
         try originRecord.put(allocator, "description", .{ .string = description });
     }

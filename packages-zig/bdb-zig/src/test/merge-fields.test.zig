@@ -46,11 +46,18 @@ fn withFields(value: BsonValue, timestamp: f64, fields: BsonDocument) MergeValue
 
 //
 // Frees the documents a test built for a merge value: the value's document tree and its metadata tree, both with
-// borrowed keys and leaf values.
+// borrowed keys and leaf values. A value mergeFields built owns its leaf values as well, so its whole value tree is
+// freed.
 //
 fn deinitMergeValue(allocator: std.mem.Allocator, mergeValue: MergeValue) void {
     if (mergeValue.value == .document) {
-        js_object_builders.deinitDocumentTree(allocator, mergeValue.value.document);
+        if (mergeValue.metadata.fields_owned) {
+            var document = mergeValue.value.document;
+            document.deinit(allocator);
+        }
+        else {
+            js_object_builders.deinitDocumentTree(allocator, mergeValue.value.document);
+        }
     }
     if (mergeValue.metadata.fields) |fields| {
         js_object_builders.deinitDocumentTree(allocator, fields);

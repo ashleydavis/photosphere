@@ -159,9 +159,9 @@ pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
     }
 
     var mergeResultValue: BsonDocument = .empty;
-    // Values put into the merged document are borrowed from the inputs or owned by the recursion, so free only the
-    // field list on an error.
-    errdefer mergeResultValue.deinitFields(allocator);
+    // Every value put into the merged document is this function's own, with its nested documents, so free the whole
+    // tree on an error. The field names are borrowed from the inputs.
+    errdefer mergeResultValue.deinit(allocator);
     var mergeResultFields: BsonDocument = .empty;
     // Each metadata document here is this function's own, with its nested documents, so free the whole tree on an
     // error. The field names are borrowed from the inputs.
@@ -185,7 +185,13 @@ pub fn mergeFields(allocator: std.mem.Allocator, value1: MergeValue, value2: Mer
             },
         };
         const merged = try mergeValues(allocator, field1, field2);
-        try mergeResultValue.put(allocator, key, merged.value);
+        // A value that came from an input is borrowed, which this result cannot own or free. Copy it, as its metadata
+        // is copied below, so the merged value tree is this function's to free.
+        var mergedValue = if (merged.metadata.fields_owned) merged.value else try js_value.cloneValue(allocator, merged.value);
+        mergeResultValue.put(allocator, key, mergedValue) catch |err| {
+            mergedValue.deinit(allocator);
+            return err;
+        };
         var mergedMetadata = merged.metadata;
         // A value that came from an input borrows its nested metadata, which this result cannot own or free. Copy it so
         // the merged metadata tree is this function's to free.
@@ -354,6 +360,11 @@ pub fn mergeRecords(allocator: std.mem.Allocator, record1: IInternalRecord, reco
 
     // Merge fields recursively.
     const result = try mergeFields(allocator, value1, value2);
+    // The merged value tree is this function's own until the record below takes it, so free it on an error.
+    errdefer {
+        var fields = result.value.document;
+        fields.deinit(allocator);
+    }
 
     // Clean up empty fields in metadata.
     var metadataDocument = metadataToDocument(allocator, result.metadata) catch |err| {
@@ -382,6 +393,9 @@ pub fn mergeRecords(allocator: std.mem.Allocator, record1: IInternalRecord, reco
         // The cleaned metadata is a document tree this function built, so the record that stores it owns the whole
         // tree and frees it with deinit. The field names stay borrowed.
         .ownsMetadataTree = true,
+        // mergeFields built or copied every value in the fields tree, so the record owns the whole tree and frees it
+        // with deinit. The field names stay borrowed.
+        .ownsFieldsTree = true,
     };
 
     return merged;

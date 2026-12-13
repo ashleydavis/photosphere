@@ -387,7 +387,12 @@ pub const BsonShard = struct {
                 removedRecord.metadata.deinit(self.allocator);
             }
             else if (removedRecord.ownsDocumentArrays) {
-                removedRecord.fields.fields.deinit(self.allocator);
+                if (removedRecord.ownsFieldsTree) {
+                    removedRecord.fields.deinit(self.allocator);
+                }
+                else {
+                    removedRecord.fields.fields.deinit(self.allocator);
+                }
                 if (removedRecord.ownsMetadataTree) {
                     removedRecord.metadata.deinit(self.allocator);
                 }

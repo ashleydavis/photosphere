@@ -145,6 +145,41 @@ test "should delete a record" {
     try std.testing.expect((try collection.getOne(io, log, user._id)) == null);
 }
 
+//
+// Builds a record whose fields are `{ properties: { <key>: <value> } }`, stamped with the given timestamp.
+//
+fn nestedRecord(allocator: std.mem.Allocator, id: []const u8, key: []const u8, value: []const u8, timestamp: f64) !IInternalRecord {
+    const nested = try js_object_builders.objectValue(allocator, &.{js_object_builders.property(key, js_object_builders.stringValue(value))});
+    return .{
+        ._id = id,
+        .fields = (try js_object_builders.objectValue(allocator, &.{js_object_builders.property("properties", nested)})).document,
+        .metadata = (try js_object_builders.objectValue(allocator, &.{js_object_builders.property("timestamp", js_object_builders.numberValue(timestamp))})).document,
+    };
+}
+
+test "should free a merged record with a nested document when it is deleted" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+
+    // Both records hold a nested document, so the merge builds a new one for the merged record to own.
+    const record1 = try nestedRecord(allocator, id, "camera", "x100", 1000);
+    defer js_object_builders.deinitDocumentTree(allocator, record1.fields);
+    defer js_object_builders.deinitDocumentTree(allocator, record1.metadata);
+    const record2 = try nestedRecord(allocator, id, "lens", "23mm", 2000);
+    defer js_object_builders.deinitDocumentTree(allocator, record2.fields);
+    defer js_object_builders.deinitDocumentTree(allocator, record2.metadata);
+
+    try collection.setInternalRecord(io, log, try bdb.merge_records.mergeRecords(allocator, record1, record2));
+
+    try std.testing.expect(try collection.deleteOne(io, log, id));
+    try std.testing.expect((try collection.getOne(io, log, id)) == null);
+}
+
 test "should return false when deleting non-existent record" {
     const log = utils.mute_log.MuteLog.init();
     var storage = MemoryStorage.init(std.testing.allocator);
