@@ -84,6 +84,7 @@ jobs:
   # and this job restores them from their artifacts. The app, the Zig build cache
   # and the libraries are saved under photosphere-app-macos-arm64-<commit>-<run>, which app-smoke-tests restores.
   app-build:
+    if: false
     timeout-minutes: 120
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
     runs-on: macos-26
@@ -291,6 +292,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-zig-build-${{ github.sha }}
 
   cli-smoke-tests:
+    if: false
     # The Zig CLI smoke suites, because the byte-identical output (gzip OS byte, paths, file times) differs between
     # platforms. The unit tests are in the Zig CI workflow, so a failure in one is not reported as a failure of the other.
     # The binary is not built here: cli-build builds it and this job restores it from the cache, so the Zig CLI is
@@ -408,6 +410,7 @@ jobs:
           retention-days: 5
 
   app-smoke-tests:
+    if: false
     # The Photosphere App's smoke tests on macOS, in a real window on the runner's own display, on the app app-build built,
     # which PHOTOSPHERE_SMOKE_BUILD names. The CLI that makes the scenarios' fixtures is the one cli-build built.
     timeout-minutes: 75
@@ -520,6 +523,7 @@ jobs:
 
   # Compiles the TypeScript, which is the only check of its types: the unit tests run it without checking them.
   typescript-compile:
+    if: false
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -554,6 +558,7 @@ jobs:
 
   # The TypeScript unit tests.
   typescript-unit-tests:
+    if: false
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -586,6 +591,7 @@ jobs:
 
   # The Swift unit tests of the macOS and iOS native apps' system metrics sampler, a Swift package of its own.
   swift-unit-tests:
+    if: false
     timeout-minutes: 20
     runs-on: macos-26
     steps:
@@ -599,7 +605,7 @@ jobs:
   # The unit tests of the Zig CLI and of every Zig package, on this workflow's runner, over the libraries the library jobs built for it
   # and the Zig build cache cli-build saved.
   zig-unit-tests:
-    timeout-minutes: 50
+    timeout-minutes: 130
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, cli-build]
     runs-on: macos-26
     steps:
@@ -685,8 +691,117 @@ jobs:
         shell: bash
         run: bash scripts/make-format-test-images.sh
 
-      # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
-      - name: Run the Zig unit tests
+      # Diagnostic (branch diag-unit-timing-releasesafe): the unit test program built in ReleaseSafe, as the last passing run built it,
+      # to tell a slow Debug build apart from a change in the code. Built on its own here so the compile and the run are timed apart.
+      - name: Compile the Zig unit tests in ReleaseSafe
         timeout-minutes: 40
         shell: bash
-        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+        run: |
+          echo "Compile started at $(date -u +%H:%M:%S)"
+          if ! zig build print-unit-tests-binary -Doptimize=ReleaseSafe -Dcpu=baseline 2> "$RUNNER_TEMP/unit-tests-path.txt"; then
+              cat "$RUNNER_TEMP/unit-tests-path.txt"
+              echo "Compiling the unit tests failed at $(date -u +%H:%M:%S)"
+              exit 1
+          fi
+          cat "$RUNNER_TEMP/unit-tests-path.txt"
+          echo "Compile finished at $(date -u +%H:%M:%S)"
+          binary="$(tail -n 1 "$RUNNER_TEMP/unit-tests-path.txt")"
+          if [ ! -x "$binary" ]; then
+              echo "No unit test program at '$binary'"
+              exit 1
+          fi
+          echo "UNIT_TESTS_BINARY=$binary" >> "$GITHUB_ENV"
+
+      # The vault stand-ins build.zig puts first on the PATH of the unit tests, built the same way (one program copied under each
+      # tool's name), for the direct run below.
+      - name: Build the vault stand-ins for the direct run of the unit tests
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/stand-ins"
+          zig build-exe packages-zig/vault-zig/src/test/stand-in/stand-in.zig -O ReleaseSafe -mcpu=baseline -femit-bin="$RUNNER_TEMP/vault-stand-in"
+          for name in which secret-tool powershell photosphere-stand-in-output; do
+              cp "$RUNNER_TEMP/vault-stand-in" "$RUNNER_TEMP/stand-ins/$name"
+          done
+          ls -l "$RUNNER_TEMP/stand-ins"
+
+      # Runs the unit test program itself, from packages-zig as build.zig does. With its stderr not a terminal, Zig's test runner
+      # prints "N/TOTAL name..." as a test starts and "OK", "SKIP" or "FAIL (error)" when it ends. Each line is stamped with when
+      # the current test started and how long it has run; a test still running after a minute is reported every minute.
+      - name: Run the Zig unit tests directly, with a start time and duration for each test (ReleaseSafe)
+        timeout-minutes: 40
+        shell: bash
+        working-directory: packages-zig
+        run: |
+          export TZ=UTC
+          echo "bash $BASH_VERSION"
+          export PATH="$RUNNER_TEMP/stand-ins:$PATH"
+          now_ms() {
+              if [ -n "${EPOCHREALTIME:-}" ]; then
+                  now=$(( ${EPOCHREALTIME//[.,]/} / 1000 ))
+              else
+                  now=$(( $(date +%s) * 1000 ))
+              fi
+          }
+          clock_of() {
+              if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+                  printf -v clock '%(%H:%M:%S)T.%03d' $(( $1 / 1000 )) $(( $1 % 1000 ))
+              else
+                  clock="$(date -u +%H:%M:%S)"
+              fi
+          }
+          stamp_lines() {
+              local durations="$1"
+              local test_line_pattern='^[0-9]+/[0-9]+ '
+              local run_start test_start test_name pending line status
+              : > "$durations"
+              now_ms
+              run_start=$now
+              test_start=$now
+              test_name=""
+              pending=""
+              while true; do
+                  status=0
+                  if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+                      IFS= read -r -t 60 line || status=$?
+                  else
+                      IFS= read -r line || status=$?
+                  fi
+                  now_ms
+                  if [ "$status" -gt 128 ]; then
+                      pending="$pending$line"
+                      clock_of "$test_start"
+                      echo "[test started $clock, still running after $(( (now - test_start) / 1000 )) s] $pending"
+                      continue
+                  fi
+                  line="$pending$line"
+                  pending=""
+                  if [ "$status" -ne 0 ] && [ -z "$line" ]; then
+                      break
+                  fi
+                  if [[ $line =~ $test_line_pattern ]]; then
+                      test_name="${line%%...*}"
+                  fi
+                  clock_of "$test_start"
+                  echo "[test started $clock, +$(( now - test_start )) ms] $line"
+                  if [[ "$line" == *OK || "$line" == *SKIP || "$line" == *"FAIL ("* ]]; then
+                      printf '%s\t%s\n' "$(( now - test_start ))" "$test_name" >> "$durations"
+                      test_start=$now
+                  fi
+                  if [ "$status" -ne 0 ]; then
+                      break
+                  fi
+              done
+              sort -t "$(printf '\t')" -k1,1nr "$durations" > "$durations.sorted"
+              echo "The run took $(( (now - run_start) / 1000 )) s. The 40 slowest tests (milliseconds, test):"
+              head -n 40 "$durations.sorted"
+          }
+          "$UNIT_TESTS_BINARY" 2>&1 | stamp_lines "$RUNNER_TEMP/unit-test-durations.tsv"
+
+      # Built for any CPU of the architecture, so the compile steps match the restored build caches whatever CPU the runner has.
+      # In ReleaseSafe for this diagnostic, and run even when the direct run above failed, so the log has both.
+      - name: Run the Zig unit tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        shell: bash
+        run: zig build test -Doptimize=ReleaseSafe -Dcpu=baseline --summary all --test-timeout 20m
