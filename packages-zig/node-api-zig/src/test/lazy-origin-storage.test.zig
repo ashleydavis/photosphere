@@ -11,6 +11,7 @@ const IStorage = storage_zig.storage.IStorage;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IListResult = storage_zig.storage.IListResult;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IWriteLockInfo = storage_zig.storage.IWriteLockInfo;
 
 const io = std.testing.io;
@@ -166,6 +167,11 @@ const MockStorage = struct {
     }
 
     pub fn listDirs(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
+        _ = .{ self, allocator, storageIo, path, max, next };
+        return error.NotImplemented;
+    }
+
+    pub fn listInfo(self: *MockStorage, allocator: std.mem.Allocator, storageIo: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
         _ = .{ self, allocator, storageIo, path, max, next };
         return error.NotImplemented;
     }

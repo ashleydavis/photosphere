@@ -10,6 +10,7 @@ const storage_factory = @import("storage-factory.zig");
 const errors = utils.errors;
 const IFileInfo = @import("storage.zig").IFileInfo;
 const IListResult = @import("storage.zig").IListResult;
+const IListInfoResult = @import("storage.zig").IListInfoResult;
 const IStorage = @import("storage.zig").IStorage;
 const IReadStream = @import("storage.zig").IReadStream;
 const IWriteLockInfo = @import("storage.zig").IWriteLockInfo;
@@ -86,6 +87,15 @@ pub const StoragePrefixWrapper = struct {
         const fullPath = try self.makeFullPath(allocator, path);
         defer allocator.free(fullPath);
         return self.wrappedStorage.listDirs(allocator, io, fullPath, max, next);
+    }
+
+    //
+    // Lists every file at or below path with the length and modified time the wrapped store reports.
+    //
+    pub fn listInfo(self: *StoragePrefixWrapper, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        const fullPath = try self.makeFullPath(allocator, path);
+        defer allocator.free(fullPath);
+        return self.wrappedStorage.listInfo(allocator, io, fullPath, max, next);
     }
 
     //

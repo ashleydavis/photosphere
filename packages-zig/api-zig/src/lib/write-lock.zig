@@ -93,9 +93,6 @@ pub fn acquireWriteLock(allocator: std.mem.Allocator, io: std.Io, log: ILog, raw
 // Refreshes the write lock.
 //
 const RefreshWriteLockOperation = struct {
-    // The text of the operation (read by retryOnce for its timeout message).
-    pub const source = "() => rawStorage.refreshWriteLock(\".db/write.lock\", sessionId)";
-
     // The storage holding the lock.
     rawStorage: IStorage,
 
@@ -122,9 +119,6 @@ pub fn refreshWriteLock(allocator: std.mem.Allocator, io: std.Io, log: ILog, raw
 // Releases the write lock for the database.
 //
 const ReleaseWriteLockOperation = struct {
-    // The text of the operation (read by retryOnce for its timeout message).
-    pub const source = "() => rawStorage.releaseWriteLock(\".db/write.lock\")";
-
     // The storage holding the lock.
     rawStorage: IStorage,
 

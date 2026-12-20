@@ -203,7 +203,7 @@ const FetchFileTask = struct {
         // sync.zig and replicate.zig pass it at exactly this point in their own copy loops and
         // sync.zig carries a comment about having been bitten by it on a mobile. This is the same
         // mistake in a third place.
-        var copyOperation: retry_operations.CopyStreamOperation("async () => {\n        const stream = await originStorage.readStream(filePath);\n        await localStorage.writeStream(filePath, undefined, stream);\n      }") = .{
+        var copyOperation: retry_operations.CopyStreamOperation() = .{
             .sourceStorage = self.originStorage,
             .destStorage = self.localStorage,
             .fileName = self.filePath,

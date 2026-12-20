@@ -19,17 +19,9 @@ const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const THUMB_PATH = "thumb/89171cd9-a652-4047-b869-1154bf2c95a1";
 
 //
-// Runs the handler for the tree leaf of a file of a database, as a quick verify does.
+// Runs the handler for the tree leaf of a file of a database.
 //
 fn runHandler(allocator: std.mem.Allocator, io: std.Io, log: ILog, databaseDir: []const u8, fileName: []const u8, adjust: *const fn (*SortNode) void) !std.json.Parsed(verify_worker.IVerifyFileResult) {
-    return runHandlerWithFull(allocator, io, log, databaseDir, fileName, adjust, false);
-}
-
-//
-// Runs the handler for the tree leaf of a file of a database, with the task's full option set to
-// `full`, so tests can compare a quick verify of a file with a full one.
-//
-fn runHandlerWithFull(allocator: std.mem.Allocator, io: std.Io, log: ILog, databaseDir: []const u8, fileName: []const u8, adjust: *const fn (*SortNode) void, full: bool) !std.json.Parsed(verify_worker.IVerifyFileResult) {
     var created = try test_files.directoryStorage(allocator, io, databaseDir);
     defer created.deinit(allocator);
     const storage = created.storage;
@@ -41,7 +33,7 @@ fn runHandlerWithFull(allocator: std.mem.Allocator, io: std.Io, log: ILog, datab
     var context: RecordingTaskContext = undefined;
     try context.init(allocator, null, null);
     defer context.deinit();
-    var data = try verify_worker.verifyFileDataToJson(allocator, .{ .node = node, .storageDescriptor = .{ .databasePath = databaseDir }, .options = .{ .full = full } });
+    var data = try verify_worker.verifyFileDataToJson(allocator, .{ .node = node, .storageDescriptor = .{ .databasePath = databaseDir } });
     defer node_utils.fs.deinitJsonValue(allocator, &data);
     const resultJson = try verify_worker.verifyFileHandler(context.services(log), test_timers.timers(), io, allocator, context.context(), data) orelse return error.MissingVerifyResult;
     defer allocator.free(resultJson);
@@ -134,7 +126,12 @@ test "verifyFileHandler fails like Buffer.compare in Bun for a changed file whos
     try std.testing.expectEqualStrings("The \"buf2\" argument must be of type Buffer or Uint8Array. Received undefined", utils.errors.lastErrorMessage());
 }
 
-test "verifyFileHandler does not hash a file whose size and timestamp are unchanged" {
+//
+// Checks that the handler hashes a file whose size and timestamp match the tree, so it finds a
+// change to the content that kept both. The file is corrupted without changing its size, and the
+// tree's leaf is given the file's new timestamp, so only a hash can notice the change.
+//
+test "verifyFileHandler hashes a file whose size and timestamp match the tree" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
@@ -147,7 +144,6 @@ test "verifyFileHandler does not hash a file whose size and timestamp are unchan
     defer created.deinit(allocator);
     const storage = created.storage;
 
-    // Corrupt the content but keep the size, and give the tree the new timestamp: only a hash would notice.
     const original = (try storage.read(allocator, io, log, THUMB_PATH)).?;
     defer allocator.free(original);
     const corrupted = try allocator.dupe(u8, original);
@@ -167,56 +163,15 @@ test "verifyFileHandler does not hash a file whose size and timestamp are unchan
     const result_parsed = try runHandler(allocator, io, log, databaseDir, THUMB_PATH, Adjust.call);
     defer result_parsed.deinit();
     const result = result_parsed.value;
-    try std.testing.expectEqual(verify_worker.VerifyFileStatus.unmodified, result.status);
-}
-
-//
-// Checks that a full verify hashes a file whose size and timestamp match the tree, so it finds a
-// change to the content that kept both. The file is corrupted without changing its size, and the
-// tree's leaf is given the file's new timestamp, so only a hash can notice the change.
-//
-test "verifyFileHandler hashes a file whose size and timestamp are unchanged when full is set" {
-    const log = utils.mute_log.MuteLog.init();
-    const test_env = try test_environment.setupEnvironment(std.testing.io);
-    defer test_env.deinit(log);
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer allocator.free(databaseDir);
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    var created = try test_files.directoryStorage(allocator, io, databaseDir);
-    defer created.deinit(allocator);
-    const storage = created.storage;
-
-    const original = (try storage.read(allocator, io, log, THUMB_PATH)).?;
-    defer allocator.free(original);
-    const corrupted = try allocator.dupe(u8, original);
-    defer allocator.free(corrupted);
-    corrupted[0] ^= 0xff;
-    const thumbPath = try std.fs.path.join(allocator, &.{ databaseDir, THUMB_PATH });
-    defer allocator.free(thumbPath);
-    try test_files.writeFile(io, thumbPath, corrupted);
-    const info = (try storage.info(allocator, io, THUMB_PATH)).?;
-    const Adjust = struct {
-        var lastModified: i64 = 0;
-        fn call(node: *SortNode) void {
-            node.lastModified = lastModified;
-        }
-    };
-    Adjust.lastModified = info.lastModified;
-    const result_parsed = try runHandlerWithFull(allocator, io, log, databaseDir, THUMB_PATH, Adjust.call, true);
-    defer result_parsed.deinit();
-    const result = result_parsed.value;
     try std.testing.expectEqual(verify_worker.VerifyFileStatus.modified, result.status);
     try std.testing.expectEqual(@as(usize, 1), result.reasons.?.len);
     try std.testing.expectEqualStrings("content hash changed", result.reasons.?[0]);
 }
 
 //
-// Checks that a full verify of an unchanged file reports it unmodified, so hashing every file
-// raises no false change.
+// Checks that hashing every file reports an unchanged one unmodified, so no false change is raised.
 //
-test "verifyFileHandler reports an unchanged file unmodified when full is set" {
+test "verifyFileHandler reports an unchanged file unmodified" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
@@ -237,7 +192,7 @@ test "verifyFileHandler reports an unchanged file unmodified when full is set" {
         }
     };
     Adjust.lastModified = info.lastModified;
-    const result_parsed = try runHandlerWithFull(allocator, io, log, databaseDir, THUMB_PATH, Adjust.call, true);
+    const result_parsed = try runHandler(allocator, io, log, databaseDir, THUMB_PATH, Adjust.call);
     defer result_parsed.deinit();
     const result = result_parsed.value;
     try std.testing.expectEqual(verify_worker.VerifyFileStatus.unmodified, result.status);
@@ -252,7 +207,6 @@ test "verifyFileDataToJson and verifyFileDataFromJson round trip a leaf" {
     const data: verify_worker.IVerifyFileData = .{
         .node = .{ .contentHash = &hash, .name = "asset/x", .nodeCount = 1, .leafCount = 1, .size = 42, .lastModified = 1234, .minName = "asset/x" },
         .storageDescriptor = .{ .databasePath = "/db", .encryptionKey = "key" },
-        .options = .{ .full = true },
     };
     var value = try verify_worker.verifyFileDataToJson(allocator, data);
     defer node_utils.fs.deinitJsonValue(allocator, &value);
@@ -270,7 +224,6 @@ test "verifyFileDataToJson and verifyFileDataFromJson round trip a leaf" {
     try std.testing.expectEqual(@as(?i64, 1234), back.node.lastModified);
     try std.testing.expectEqualStrings("/db", back.storageDescriptor.databasePath);
     try std.testing.expectEqualStrings("key", back.storageDescriptor.encryptionKey.?);
-    try std.testing.expectEqual(@as(?bool, true), back.options.?.full);
 }
 
 test "toLocaleString formats dates like Date.toLocaleString in en-US" {
@@ -308,47 +261,6 @@ test "reports removed when the file no longer exists in storage" {
 
     try std.testing.expectEqualStrings(THUMB_PATH, result.fileName);
     try std.testing.expectEqual(verify_worker.VerifyFileStatus.removed, result.status);
-    try std.testing.expect(result.reasons == null);
-}
-
-test "reports unmodified when size and timestamp are unchanged" {
-    const log = utils.mute_log.MuteLog.init();
-    const test_env = try test_environment.setupEnvironment(std.testing.io);
-    defer test_env.deinit(log);
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
-    defer allocator.free(databaseDir);
-    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
-    var created = try test_files.directoryStorage(allocator, io, databaseDir);
-    defer created.deinit(allocator);
-    const storage = created.storage;
-
-    // The content is corrupted but keeps its size, so only a hash would notice: no content hash is needed when the
-    // metadata matches.
-    const original = (try storage.read(allocator, io, log, THUMB_PATH)).?;
-    defer allocator.free(original);
-    const corrupted = try allocator.dupe(u8, original);
-    defer allocator.free(corrupted);
-    corrupted[0] ^= 0xff;
-    const thumbPath = try std.fs.path.join(allocator, &.{ databaseDir, THUMB_PATH });
-    defer allocator.free(thumbPath);
-    try test_files.writeFile(io, thumbPath, corrupted);
-    const info = (try storage.info(allocator, io, THUMB_PATH)).?;
-    const Adjust = struct {
-        var lastModified: i64 = 0;
-        fn call(node: *SortNode) void {
-            node.lastModified = lastModified;
-        }
-    };
-    Adjust.lastModified = info.lastModified;
-
-    const result_parsed = try runHandler(allocator, io, log, databaseDir, THUMB_PATH, Adjust.call);
-    defer result_parsed.deinit();
-    const result = result_parsed.value;
-
-    try std.testing.expectEqualStrings(THUMB_PATH, result.fileName);
-    try std.testing.expectEqual(verify_worker.VerifyFileStatus.unmodified, result.status);
     try std.testing.expect(result.reasons == null);
 }
 
@@ -414,7 +326,6 @@ test "verifyFileDataFromJson reads a value with no node and no storage descripto
     try std.testing.expectEqual(@as(u64, 0), data.node.size);
     try std.testing.expectEqualStrings("", data.storageDescriptor.databasePath);
     try std.testing.expect(data.storageDescriptor.encryptionKey == null);
-    try std.testing.expect(data.options == null);
 }
 
 //

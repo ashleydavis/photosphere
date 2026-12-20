@@ -54,12 +54,9 @@ pub const IMoveAssetsResult = struct {
 };
 
 //
-// `() => sourceDb.metadataCollection.getOne(assetId)`.
+// Gets a record from the source database's metadata collection.
 //
 const GetMetadataOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
-    pub const source = "() => sourceDb.metadataCollection.getOne(assetId)";
-
     // The metadata collection of the source database.
     metadataCollection: *IBsonCollection,
 
@@ -75,12 +72,9 @@ const GetMetadataOperation = struct {
 };
 
 //
-// `() => destDb.metadataCollection.updateOne(newAssetId, { ...metadata, _id: newAssetId }, { upsert: true })`.
+// Writes a record to the destination database's metadata collection, creating it when it does not exist.
 //
 const UpsertMetadataOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
-    pub const source = "() => destDb.metadataCollection.updateOne(newAssetId, { ...metadata, _id: newAssetId }, { upsert: true })";
-
     // The metadata collection of the destination database.
     metadataCollection: *IBsonCollection,
 
@@ -176,7 +170,7 @@ pub fn moveAssetsHandler(
             defer allocator.free(assetPath);
             const exists = try sourceStorage.fileExists(allocator, io, assetPath);
             if (exists) {
-                var infoOperation: retry_operations.InfoOperation("() => sourceStorage.info(assetPath)") = .{
+                var infoOperation: retry_operations.InfoOperation() = .{
                     .storage = sourceStorage,
                     .fileName = assetPath,
                 };

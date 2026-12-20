@@ -26,6 +26,37 @@ const updateItem = merkle_tree.updateItem;
 const LARGE_FILE_TIMEOUT = api.constants.LARGE_FILE_TIMEOUT;
 
 //
+// Copies a file from one storage to another by streaming it, giving the destination the content length.
+//
+fn CopyStreamWithLengthOperation() type {
+    return struct {
+        // The storage to copy the file from.
+        sourceStorage: IStorage,
+
+        // The storage to copy the file to.
+        destStorage: IStorage,
+
+        // The file to copy (the same path in both storages).
+        fileName: []const u8,
+
+        // The content type passed to writeStream.
+        contentType: ?[]const u8,
+
+        // The content length passed to writeStream.
+        contentLength: u64,
+
+        //
+        // Streams the file from the source storage to the destination storage.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+            const readStream = try self.sourceStorage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
+            try self.destStorage.writeStream(allocator, io, self.fileName, self.contentType, readStream.reader(), self.contentLength);
+        }
+    };
+}
+
+//
 // Callback invoked periodically during decrypt to report progress.
 //
 pub const IDecryptProgress = struct {
@@ -69,7 +100,7 @@ pub fn decryptFile(
     rawReadStorage: IStorage,
     merkleTree: *IMerkleTree,
 ) !bool {
-    var srcInfoOperation: retry_operations.InfoOperation("() => readStorage.info(fileName)") = .{
+    var srcInfoOperation: retry_operations.InfoOperation() = .{
         .storage = readStorage,
         .fileName = fileName,
     };
@@ -89,7 +120,7 @@ pub fn decryptFile(
         defer allocator.free(decryptLog);
         log.verbose(decryptLog);
 
-        var copyOperation: retry_operations.CopyStreamWithLengthOperation("async () => {\n      const stream = await readStorage.readStream(fileName);\n      await writeStorage.writeStream(fileName, srcFileInfo.contentType, stream, srcFileInfo.length);\n    }") = .{
+        var copyOperation: CopyStreamWithLengthOperation() = .{
             .sourceStorage = readStorage,
             .destStorage = writeStorage,
             .fileName = fileName,
@@ -101,7 +132,7 @@ pub fn decryptFile(
         if (!std.mem.startsWith(u8, fileName, ".db/")) {
             const existing = try getItemInfo(merkleTree, fileName);
             if (existing) |existingInfo| {
-                var updatedInfoOperation: retry_operations.InfoOperation("() => writeStorage.info(fileName)") = .{
+                var updatedInfoOperation: retry_operations.InfoOperation() = .{
                     .storage = writeStorage,
                     .fileName = fileName,
                 };
@@ -178,7 +209,7 @@ pub fn decrypt(
     progressCallback: IDecryptProgress,
     rawReadStorage: IStorage,
 ) !IDecryptResult {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(readStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = readStorage,
     };
     var merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -219,7 +250,7 @@ pub fn decrypt(
         progressCallback.call(log, progressMessage);
     }
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, writeStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = writeStorage,
     };

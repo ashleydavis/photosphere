@@ -74,13 +74,10 @@ pub const IUpgradeCommandOptions = struct {
 const FIRST_VERSION_WITH_ENCRYPTED_DOT_DB = 6;
 
 //
-// `() => loadTree(filePath, assetStorage)`.
+// Loads a tree from a storage.
 //
-fn LoadTreeOperation(comptime sourceText: []const u8) type {
+fn LoadTreeOperation() type {
     return struct {
-        // The text describing the operation (read by retryOnce for its timeout message).
-        pub const source = sourceText;
-
         // The path of the tree file.
         filePath: []const u8,
 
@@ -97,12 +94,9 @@ fn LoadTreeOperation(comptime sourceText: []const u8) type {
 }
 
 //
-// `() => saveTree(".db/files.dat", merkleTree!, assetStorage)`.
+// Saves the tree to a storage.
 //
 const SaveTreeOperation = struct {
-    // The text describing the operation (read by retryOnce for its timeout message).
-    pub const source = "() => saveTree(\".db/files.dat\", merkleTree, assetStorage)";
-
     // The tree to save.
     merkleTree: *const IMerkleTree,
 
@@ -229,13 +223,13 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     }
 
     // Load from .db/files.dat (v6) or .db/tree.dat (legacy). Upgrade will write .db/files.dat and remove .db/tree.dat.
-    var loadFilesOperation: LoadTreeOperation("() => loadTree(\".db/files.dat\", assetStorage)") = .{
+    var loadFilesOperation: LoadTreeOperation() = .{
         .filePath = ".db/files.dat",
         .storage = assetStorage,
     };
     var loadedTree = try retry(allocator, io, log, &loadFilesOperation, 3, 1_000, 2, 30_000, null);
     if (loadedTree == null) {
-        var loadLegacyOperation: LoadTreeOperation("() => loadTree(\".db/tree.dat\", assetStorage)") = .{
+        var loadLegacyOperation: LoadTreeOperation() = .{
             .filePath = ".db/tree.dat",
             .storage = assetStorage,
         };
@@ -436,7 +430,7 @@ fn upgradeLocked(
     }
 
     // Create README.md if it doesn't exist
-    var readmeInfoOperation: node_api.retry_operations.InfoOperation("() => assetStorage.info('README.md')") = .{
+    var readmeInfoOperation: node_api.retry_operations.InfoOperation() = .{
         .storage = assetStorage,
         .fileName = "README.md",
     };

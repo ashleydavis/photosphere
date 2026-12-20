@@ -5,6 +5,7 @@ const storage = storage_zig.storage;
 const IStorage = storage.IStorage;
 const IReadStream = storage.IReadStream;
 const IFileInfo = storage.IFileInfo;
+const IListInfoResult = storage.IListInfoResult;
 const IListResult = storage.IListResult;
 
 //
@@ -85,6 +86,7 @@ pub const MemoryStorage = struct {
         .isEmpty = isEmpty,
         .listFiles = listFiles,
         .listDirs = listDirs,
+        .listInfo = listInfo,
         .fileExists = fileExists,
         .dirExists = dirExists,
         .info = info,
@@ -166,6 +168,19 @@ pub const MemoryStorage = struct {
     // Not implemented.
     //
     fn listDirs(pointer: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult {
+        _ = pointer;
+        _ = allocator;
+        _ = io;
+        _ = path;
+        _ = max;
+        _ = next;
+        return error.NotImplemented;
+    }
+
+    //
+    // Not implemented.
+    //
+    fn listInfo(pointer: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListInfoResult {
         _ = pointer;
         _ = allocator;
         _ = io;

@@ -9,6 +9,7 @@ const ICreateStorageResult = storage_zig.storage_factory.ICreateStorageResult;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IListResult = storage_zig.storage.IListResult;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IWriteLockInfo = storage_zig.storage.IWriteLockInfo;
 const IStorageOptions = encryption.encryption_types.IStorageOptions;
 const IEncryptionKeyPem = encryption.key_utils.IEncryptionKeyPem;
@@ -147,6 +148,13 @@ pub const LazyOriginStorage = struct {
     //
     pub fn listDirs(self: *LazyOriginStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         return self.local.listDirs(allocator, io, path, max, next);
+    }
+
+    //
+    // Lists every file at or below path with the length and modified time the local store reports.
+    //
+    pub fn listInfo(self: *LazyOriginStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        return self.local.listInfo(allocator, io, path, max, next);
     }
 
     //

@@ -50,9 +50,6 @@ const ReadFirstBytesOperation = struct {
     // The path of the file to read.
     filePath: []const u8,
 
-    // The text that names this operation in the retry timeout message.
-    pub const source = "() => readFirstBytes(rawStorage, filePath, NEW_FORMAT_HEADER_LENGTH)";
-
     //
     // Reads the first bytes of the file.
     //

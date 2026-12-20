@@ -7,6 +7,7 @@ const database_config = api_zig.database_config;
 const IDatabaseConfig = database_config.IDatabaseConfig;
 const IStorage = storage_zig.storage.IStorage;
 const IListResult = storage_zig.storage.IListResult;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IReadStream = storage_zig.storage.IReadStream;
 const errors = utils.errors;
@@ -72,6 +73,7 @@ const MemoryStorage = struct {
         .isEmpty = isEmpty,
         .listFiles = listFiles,
         .listDirs = listDirs,
+        .listInfo = listInfo,
         .fileExists = fileExists,
         .dirExists = dirExists,
         .info = info,
@@ -153,6 +155,19 @@ const MemoryStorage = struct {
     // Not used by the tests.
     //
     fn listDirs(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult {
+        _ = ptr;
+        _ = allocator;
+        _ = io;
+        _ = path;
+        _ = max;
+        _ = next;
+        return error.NotImplemented;
+    }
+
+    //
+    // Not used by the tests.
+    //
+    fn listInfo(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListInfoResult {
         _ = ptr;
         _ = allocator;
         _ = io;

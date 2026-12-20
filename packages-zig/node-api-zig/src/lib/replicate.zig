@@ -42,6 +42,23 @@ const loadDatabaseMerkleTree = bdb.merkle_tree.loadDatabaseMerkleTree;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 //
+// Checks whether a storage holds a merkle tree.
+//
+fn MerkleTreeExistsOperation() type {
+    return struct {
+        // The database storage.
+        storage: IStorage,
+
+        //
+        // Checks whether the files tree exists.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !bool {
+            return tree.merkleTreeExists(allocator, io, self.storage);
+        }
+    };
+}
+
+//
 // Result of the replication process.
 //
 pub const IReplicationResult = struct {
@@ -163,219 +180,225 @@ fn throwIfCancelled(io: std.Io, allocator: std.mem.Allocator, isCancelled: ?IsCa
 }
 
 //
-// The state that copyAsset and processFile share within replicateFiles.
+// Copies an asset from the source storage to the destination storage.
+// But only when necessary.
 //
-const ReplicateFilesState = struct {
-    // Allocates everything replicateFiles creates.
+fn copyAsset(
     allocator: std.mem.Allocator,
-
-    // Used for the storage calls.
     io: std.Io,
+    log: ILog,
+    destMerkleTree: *IMerkleTree,
+    destAssetStorage: IStorage,
+    sourceAssetStorage: IStorage,
+    sourceIsPartial: bool,
+    missingFromSource: *std.ArrayList([]const u8),
+    progressCallback: ?ProgressCallback,
+    result: *IReplicationResult,
+    fileName: []const u8,
+    sourceHash: []const u8,
+) !void {
+    // Check if file already exists in destination tree with matching hash.
+    const destFileInfo = try getItemInfo(destMerkleTree, fileName);
+    if (destFileInfo != null and std.mem.eql(u8, destFileInfo.?.hash, sourceHash)) {
+        const message = try std.fmt.allocPrint(allocator, "File already exists with correct hash, skipping copy: {s}", .{fileName});
+        defer allocator.free(message);
+        log.verbose(message);
 
-    // The source files tree.
+        // File already exists with correct hash, skip copying.
+        // This assumes the file is non-corrupted. To find corrupted files, a verify would be needed.
+        reportProgress(io, log, progressCallback, "Copied {d}", .{result.copiedFiles});
+        return;
+    }
+
+    const copyMessage = try std.fmt.allocPrint(allocator, "Copying file: {s}", .{fileName});
+    defer allocator.free(copyMessage);
+    log.verbose(copyMessage);
+    var srcInfoOperation: retry_operations.InfoOperation() = .{ .storage = sourceAssetStorage, .fileName = fileName };
+    const srcFileInfo = try retry(allocator, io, log, &srcInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+        // A partial replica's merkle tree is the whole origin's, so it describes files the
+        // replica does not hold: that is what makes it partial, and it is what every mobile has.
+        // Treating the first of those as fatal made a partial replica impossible to replicate or
+        // consolidate from at all, which is the one copy of a database that exists when the
+        // origin has been lost.
+        //
+        // So a file the source does not hold is left out and recorded, the way sync.zig already
+        // leaves a file it cannot copy rather than ending the pass. A file missing from a source
+        // that is NOT partial is still fatal: there the tree and the files should agree, and a
+        // gap between them is damage rather than design.
+        if (sourceIsPartial) {
+            const missingMessage = try std.fmt.allocPrint(allocator, "Source file \"{s}\" is not in this partial replica, leaving it out.", .{fileName});
+            defer allocator.free(missingMessage);
+            log.verbose(missingMessage);
+            try missingFromSource.append(allocator, fileName);
+            return;
+        }
+        return errors.throwError("Source file \"{s}\" does not exist in the source database.", .{fileName});
+    };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer srcFileInfo.deinit(allocator);
+
+    //
+    // Copy the file from source to dest.
+    //
+    var copyOperation: retry_operations.CopyStreamOperation() = .{
+        .sourceStorage = sourceAssetStorage,
+        .destStorage = destAssetStorage,
+        .fileName = fileName,
+        .contentType = srcFileInfo.contentType,
+    };
+    try retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+
+    const copiedMessage = try std.fmt.allocPrint(allocator, "Copied file: {s}", .{fileName});
+    defer allocator.free(copiedMessage);
+    log.verbose(copiedMessage);
+
+    //
+    // Compute hash for the copied file.
+    //
+    var hashOperation: retry_operations.ComputeStorageHashOperation() = .{ .storage = destAssetStorage, .fileName = fileName };
+    const copiedHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
+    if (!std.mem.eql(u8, &copiedHash, sourceHash)) {
+        return errors.throwError(
+            "Copied file \"{s}\" hash does not match the source hash.\nSource hash: {x}\nCopied hash: {x}\n",
+            .{ fileName, sourceHash, &copiedHash },
+        );
+    }
+
+    const matchMessage = try std.fmt.allocPrint(allocator, "Destination file {s} matches source hash {x}", .{ fileName, sourceHash });
+    defer allocator.free(matchMessage);
+    log.verbose(matchMessage);
+
+    //
+    // Get the info for the copied file.
+    //
+    var copiedInfoOperation: retry_operations.InfoOperation() = .{ .storage = destAssetStorage, .fileName = fileName };
+    const copiedFileInfo = try retry(allocator, io, log, &copiedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
+        return errors.throwError("Failed to read dest info for file: {s}", .{fileName});
+    };
+    // The store allocated the content type for the caller, which this function frees on return.
+    defer copiedFileInfo.deinit(allocator);
+
+    //
+    // Add or update the file in the destination merkle tree.
+    //
+    destMerkleTree.* = try upsertItem(allocator, destMerkleTree, .{
+        .name = fileName,
+        .hash = try allocator.dupe(u8, &copiedHash),
+        .length = copiedFileInfo.length,
+        .lastModified = copiedFileInfo.lastModified,
+        // The hash above is a fresh allocation, so the tree takes it and frees it when the leaf is replaced or the
+        // tree is freed. The name is the caller's slice, which the tree does not own.
+        .ownsHash = true,
+    });
+
+    result.copiedFiles += 1;
+
+    const addedMessage = try std.fmt.allocPrint(allocator, "Added file to destination merkle tree: {s}", .{fileName});
+    defer allocator.free(addedMessage);
+    log.verbose(addedMessage);
+
+    reportProgress(io, log, progressCallback, "Copied {d}", .{result.copiedFiles});
+}
+
+//
+// Copies one of the files the comparison named.
+//
+fn processFile(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    log: ILog,
     merkleTree: *IMerkleTree,
+    destMerkleTree: *IMerkleTree,
+    destAssetStorage: IStorage,
+    destMetadataStorage: IStorage,
+    sourceAssetStorage: IStorage,
+    options: ?IReplicateOptions,
+    progressCallback: ?ProgressCallback,
+    result: *IReplicationResult,
+    missingFromSource: *std.ArrayList([]const u8),
+    sourceIsPartial: bool,
+    copiedFilesAtLastSave: *u64,
+    fileName: []const u8,
+) !void {
+    try throwIfCancelled(io, allocator, if (options) |replicateOptions| replicateOptions.isCancelled else null);
 
-    // The destination files tree, which copyAsset and processFile replace as they update it.
+    // Skip files that don't match the path filter
+    if (options != null and options.?.pathFilter != null and options.?.pathFilter.?.len > 0) {
+        const pathFilter = try allocator.dupe(u8, options.?.pathFilter.?);
+        defer allocator.free(pathFilter);
+        std.mem.replaceScalar(u8, pathFilter, '\\', '/'); // Normalize path separators
+        const normalizedFileName = try allocator.dupe(u8, fileName);
+        defer allocator.free(normalizedFileName);
+        std.mem.replaceScalar(u8, normalizedFileName, '\\', '/');
+
+        // Check if the file matches the filter (exact match or starts with filter + '/')
+        const filterPrefix = try std.mem.concat(allocator, u8, &.{ pathFilter, "/" });
+        defer allocator.free(filterPrefix);
+        if (!std.mem.eql(u8, normalizedFileName, pathFilter) and !std.mem.startsWith(u8, normalizedFileName, filterPrefix)) {
+            return;
+        }
+    }
+
+    const sourceFileInfo = try getItemInfo(merkleTree, fileName) orelse {
+        return errors.throwError("The source tree compared as holding {s} and then did not have it.", .{fileName});
+    };
+
+    // The long timeout is the one the copy inside copyAsset already asks for, and it has
+    // to be repeated here or it counts for nothing: this wrapper starts a 30 second
+    // timer around the whole of copyAsset, so the generous allowances inside it can
+    // never be reached. Replicating a real library from S3 failed on the first file
+    // that took longer than 30 seconds to move, retried it twice and gave up, and the
+    // copy ended there. sync.zig already passes the long timeout at exactly this point,
+    // for the same reason.
+    var copyAssetOperation: CopyAssetOperation = .{
+        .destMerkleTree = destMerkleTree,
+        .destAssetStorage = destAssetStorage,
+        .sourceAssetStorage = sourceAssetStorage,
+        .sourceIsPartial = sourceIsPartial,
+        .missingFromSource = missingFromSource,
+        .progressCallback = progressCallback,
+        .result = result,
+        .fileName = fileName,
+        .sourceHash = sourceFileInfo.hash,
+    };
+    // retry borrows the context and never frees it, so this call's message is freed here.
+    const copyFailedMessage = try std.fmt.allocPrint(allocator, "Failed to copy file {s}", .{fileName});
+    defer allocator.free(copyFailedMessage);
+    try retry(allocator, io, log, &copyAssetOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, copyFailedMessage);
+
+    if (result.copiedFiles % 100 == 0 and result.copiedFiles != copiedFilesAtLastSave.*) {
+        // Save the destination merkle tree periodically. The tree of a large database is
+        // itself a large file, so it gets the same allowance as one.
+        copiedFilesAtLastSave.* = result.copiedFiles;
+        var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{ .merkleTree = destMerkleTree, .storage = destMetadataStorage };
+        try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, "Failed to save the destination merkle tree part way through a replication");
+    }
+}
+
+//
+// Copies one asset from the source to the destination.
+//
+const CopyAssetOperation = struct {
+    // The destination files tree, which copyAsset replaces as it updates it.
     destMerkleTree: *IMerkleTree,
 
     // The storage the files are copied to.
     destAssetStorage: IStorage,
 
-    // The storage the destination files tree is saved to.
-    destMetadataStorage: IStorage,
-
     // The storage the files are copied from.
     sourceAssetStorage: IStorage,
 
-    // The replication options.
-    options: ?IReplicateOptions,
+    // Whether the source holds every file its tree describes.
+    sourceIsPartial: bool,
+
+    // The names of the files the source does not hold.
+    missingFromSource: *std.ArrayList([]const u8),
 
     // Reports progress.
     progressCallback: ?ProgressCallback,
 
     // The replication result being accumulated.
     result: *IReplicationResult,
-
-    // The names of the files the source does not hold (result.missingFromSource takes the list's buffer when the pass ends).
-    missingFromSource: *std.ArrayList([]const u8),
-
-    // Whether the source holds every file its tree describes.
-    sourceIsPartial: bool,
-
-    // What the copied count stood at when the destination tree was last saved part way through.
-    copiedFilesAtLastSave: u64,
-
-    //
-    // Copies an asset from the source storage to the destination storage.
-    // But only when necessary.
-    //
-    fn copyAsset(self: *ReplicateFilesState, log: ILog, fileName: []const u8, sourceHash: []const u8) !void {
-        const allocator = self.allocator;
-        const io = self.io;
-
-        // Check if file already exists in destination tree with matching hash.
-        const destFileInfo = try getItemInfo(self.destMerkleTree, fileName);
-        if (destFileInfo != null and std.mem.eql(u8, destFileInfo.?.hash, sourceHash)) {
-            const message = try std.fmt.allocPrint(allocator, "File already exists with correct hash, skipping copy: {s}", .{fileName});
-            defer allocator.free(message);
-            log.verbose(message);
-
-            // File already exists with correct hash, skip copying.
-            // This assumes the file is non-corrupted. To find corrupted files, a verify would be needed.
-            reportProgress(self.io, log, self.progressCallback, "Copied {d}", .{self.result.copiedFiles});
-            return;
-        }
-
-        const copyMessage = try std.fmt.allocPrint(allocator, "Copying file: {s}", .{fileName});
-        defer allocator.free(copyMessage);
-        log.verbose(copyMessage);
-        const assetStorage = self.sourceAssetStorage;
-        var srcInfoOperation: retry_operations.InfoOperation("() => assetStorage.info(fileName)") = .{ .storage = assetStorage, .fileName = fileName };
-        const srcFileInfo = try retry(allocator, io, log, &srcInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
-            // A partial replica's merkle tree is the whole origin's, so it describes files the
-            // replica does not hold: that is what makes it partial, and it is what every mobile has.
-            // Treating the first of those as fatal made a partial replica impossible to replicate or
-            // consolidate from at all, which is the one copy of a database that exists when the
-            // origin has been lost.
-            //
-            // So a file the source does not hold is left out and recorded, the way sync.zig already
-            // leaves a file it cannot copy rather than ending the pass. A file missing from a source
-            // that is NOT partial is still fatal: there the tree and the files should agree, and a
-            // gap between them is damage rather than design.
-            if (self.sourceIsPartial) {
-                const missingMessage = try std.fmt.allocPrint(allocator, "Source file \"{s}\" is not in this partial replica, leaving it out.", .{fileName});
-                defer allocator.free(missingMessage);
-                log.verbose(missingMessage);
-                try self.missingFromSource.append(allocator, fileName);
-                return;
-            }
-            return errors.throwError("Source file \"{s}\" does not exist in the source database.", .{fileName});
-        };
-        // The store allocated the content type for the caller, which this function frees on return.
-        defer srcFileInfo.deinit(allocator);
-
-        //
-        // Copy the file from source to dest.
-        //
-        var copyOperation: retry_operations.CopyStreamOperation("async () => {\n      const readStream = await assetStorage.readStream(fileName);\n      await destAssetStorage.writeStream(fileName, srcFileInfo.contentType, readStream);\n    }") = .{
-            .sourceStorage = assetStorage,
-            .destStorage = self.destAssetStorage,
-            .fileName = fileName,
-            .contentType = srcFileInfo.contentType,
-        };
-        try retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
-
-        const copiedMessage = try std.fmt.allocPrint(allocator, "Copied file: {s}", .{fileName});
-        defer allocator.free(copiedMessage);
-        log.verbose(copiedMessage);
-
-        //
-        // Compute hash for the copied file.
-        //
-        var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await destAssetStorage.readStream(fileName))") = .{ .storage = self.destAssetStorage, .fileName = fileName };
-        const copiedHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
-        if (!std.mem.eql(u8, &copiedHash, sourceHash)) {
-            return errors.throwError(
-                "Copied file \"{s}\" hash does not match the source hash.\nSource hash: {x}\nCopied hash: {x}\n",
-                .{ fileName, sourceHash, &copiedHash },
-            );
-        }
-
-        const matchMessage = try std.fmt.allocPrint(allocator, "Destination file {s} matches source hash {x}", .{ fileName, sourceHash });
-        defer allocator.free(matchMessage);
-        log.verbose(matchMessage);
-
-        //
-        // Get the info for the copied file.
-        //
-        var copiedInfoOperation: retry_operations.InfoOperation("() => destAssetStorage.info(fileName)") = .{ .storage = self.destAssetStorage, .fileName = fileName };
-        const copiedFileInfo = try retry(allocator, io, log, &copiedInfoOperation, 3, 1_000, 2, 30_000, null) orelse {
-            return errors.throwError("Failed to read dest info for file: {s}", .{fileName});
-        };
-        // The store allocated the content type for the caller, which this function frees on return.
-        defer copiedFileInfo.deinit(allocator);
-
-        //
-        // Add or update the file in the destination merkle tree.
-        //
-        self.destMerkleTree.* = try upsertItem(allocator, self.destMerkleTree, .{
-            .name = fileName,
-            .hash = try allocator.dupe(u8, &copiedHash),
-            .length = copiedFileInfo.length,
-            .lastModified = copiedFileInfo.lastModified,
-            // The hash above is a fresh allocation, so the tree takes it and frees it when the leaf is replaced or the
-            // tree is freed. The name is the caller's slice, which the tree does not own.
-            .ownsHash = true,
-        });
-
-        self.result.copiedFiles += 1;
-
-        const addedMessage = try std.fmt.allocPrint(allocator, "Added file to destination merkle tree: {s}", .{fileName});
-        defer allocator.free(addedMessage);
-        log.verbose(addedMessage);
-
-        reportProgress(self.io, log, self.progressCallback, "Copied {d}", .{self.result.copiedFiles});
-    }
-
-    //
-    // Copies one of the files the comparison named.
-    //
-    fn processFile(self: *ReplicateFilesState, log: ILog, fileName: []const u8) !void {
-        try throwIfCancelled(self.io, self.allocator, if (self.options) |options| options.isCancelled else null);
-
-        // Skip files that don't match the path filter
-        if (self.options != null and self.options.?.pathFilter != null and self.options.?.pathFilter.?.len > 0) {
-            const pathFilter = try self.allocator.dupe(u8, self.options.?.pathFilter.?);
-            defer self.allocator.free(pathFilter);
-            std.mem.replaceScalar(u8, pathFilter, '\\', '/'); // Normalize path separators
-            const normalizedFileName = try self.allocator.dupe(u8, fileName);
-            defer self.allocator.free(normalizedFileName);
-            std.mem.replaceScalar(u8, normalizedFileName, '\\', '/');
-
-            // Check if the file matches the filter (exact match or starts with filter + '/')
-            const filterPrefix = try std.mem.concat(self.allocator, u8, &.{ pathFilter, "/" });
-            defer self.allocator.free(filterPrefix);
-            if (!std.mem.eql(u8, normalizedFileName, pathFilter) and !std.mem.startsWith(u8, normalizedFileName, filterPrefix)) {
-                return;
-            }
-        }
-
-        const sourceFileInfo = try getItemInfo(self.merkleTree, fileName) orelse {
-            return errors.throwError("The source tree compared as holding {s} and then did not have it.", .{fileName});
-        };
-
-        // The long timeout is the one the copy inside copyAsset already asks for, and it has
-        // to be repeated here or it counts for nothing: this wrapper starts a 30 second
-        // timer around the whole of copyAsset, so the generous allowances inside it can
-        // never be reached. Replicating a real library from S3 failed on the first file
-        // that took longer than 30 seconds to move, retried it twice and gave up, and the
-        // copy ended there. sync.zig already passes the long timeout at exactly this point,
-        // for the same reason.
-        var copyAssetOperation: CopyAssetOperation = .{ .state = self, .fileName = fileName, .sourceHash = sourceFileInfo.hash };
-        // retry borrows the context and never frees it, so this call's message is freed here.
-        const copyFailedMessage = try std.fmt.allocPrint(self.allocator, "Failed to copy file {s}", .{fileName});
-        defer self.allocator.free(copyFailedMessage);
-        try retry(self.allocator, self.io, log, &copyAssetOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, copyFailedMessage);
-
-        if (self.result.copiedFiles % 100 == 0 and self.result.copiedFiles != self.copiedFilesAtLastSave) {
-            // Save the destination merkle tree periodically. The tree of a large database is
-            // itself a large file, so it gets the same allowance as one.
-            self.copiedFilesAtLastSave = self.result.copiedFiles;
-            var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(destMerkleTree, destMetadataStorage)") = .{ .merkleTree = self.destMerkleTree, .storage = self.destMetadataStorage };
-            try retry(self.allocator, self.io, log, &saveOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, "Failed to save the destination merkle tree part way through a replication");
-        }
-    }
-};
-
-//
-// Copies one asset from the source to the destination.
-//
-const CopyAssetOperation = struct {
-    // The text retryOnce puts in its timeout message.
-    pub const source = "() => copyAsset(fileName, sourceFileInfo.hash)";
-
-    // The replicateFiles state that copyAsset uses.
-    state: *ReplicateFilesState,
 
     // The file to copy.
     fileName: []const u8,
@@ -386,9 +409,8 @@ const CopyAssetOperation = struct {
     //
     // Copies the asset.
     //
-    pub fn run(self: *CopyAssetOperation, _: std.mem.Allocator, io: std.Io, log: ILog) !void {
-        _ = io;
-        return self.state.copyAsset(log, self.fileName, self.sourceHash);
+    pub fn run(self: *CopyAssetOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+        return copyAsset(allocator, io, log, self.destMerkleTree, self.destAssetStorage, self.sourceAssetStorage, self.sourceIsPartial, self.missingFromSource, self.progressCallback, self.result, self.fileName, self.sourceHash);
     }
 };
 
@@ -421,7 +443,7 @@ fn replicateFiles(
     // one of those leaves, and at zero it did so from the first leaf of a pass that had copied
     // nothing yet. The sync's push had the same fault, measured on a Pixel 6 at a megabyte of
     // merkle tree written back per leaf.
-    const copiedFilesAtLastSave: u64 = 0;
+    var copiedFilesAtLastSave: u64 = 0;
 
     //
     // What differs between the source's tree and the destination's, by name: the names to copy
@@ -448,29 +470,13 @@ fn replicateFiles(
     var missingFromSource: std.ArrayList([]const u8) = .empty;
     defer missingFromSource.deinit(allocator);
 
-    var state: ReplicateFilesState = .{
-        .allocator = allocator,
-        .io = io,
-        .merkleTree = merkleTree,
-        .destMerkleTree = destMerkleTree,
-        .destAssetStorage = destAssetStorage,
-        .destMetadataStorage = destMetadataStorage,
-        .sourceAssetStorage = sourceAssetStorage,
-        .options = options,
-        .progressCallback = progressCallback,
-        .result = result,
-        .missingFromSource = &missingFromSource,
-        .sourceIsPartial = sourceIsPartial,
-        .copiedFilesAtLastSave = copiedFilesAtLastSave,
-    };
-
     if (namesToCopy.len > 0 or comparison.onlyInB.len > 0) {
         //
         // Process only the files that differ.
         //
 
         for (namesToCopy) |fileName| {
-            try state.processFile(log, fileName);
+            try processFile(allocator, io, log, merkleTree, destMerkleTree, destAssetStorage, destMetadataStorage, sourceAssetStorage, options, progressCallback, result, &missingFromSource, sourceIsPartial, &copiedFilesAtLastSave, fileName);
         }
 
         //
@@ -483,7 +489,7 @@ fn replicateFiles(
         //
         // Saves the dest database.
         //
-        var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(destMerkleTree, destMetadataStorage)") = .{ .merkleTree = destMerkleTree, .storage = destMetadataStorage };
+        var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{ .merkleTree = destMerkleTree, .storage = destMetadataStorage };
         try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     }
 
@@ -595,13 +601,10 @@ pub const ICollectionRecord = struct {
 };
 
 //
-// `() => loadShardMerkleTree(storage, collectionName, shardId)`.
+// Loads one shard's merkle tree from a storage.
 //
-fn LoadShardMerkleTreeOperation(comptime sourceText: []const u8) type {
+fn LoadShardMerkleTreeOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage holding the database.
         storage: IStorage,
 
@@ -621,13 +624,10 @@ fn LoadShardMerkleTreeOperation(comptime sourceText: []const u8) type {
 }
 
 //
-// `() => loadCollectionMerkleTree(storage, collectionName)`.
+// Loads one collection's merkle tree from a storage.
 //
-fn LoadCollectionMerkleTreeOperation(comptime sourceText: []const u8) type {
+fn LoadCollectionMerkleTreeOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage holding the database.
         storage: IStorage,
 
@@ -644,13 +644,10 @@ fn LoadCollectionMerkleTreeOperation(comptime sourceText: []const u8) type {
 }
 
 //
-// `() => loadDatabaseMerkleTree(storage, ".db/bson")`.
+// Loads the database's merkle tree from the BSON tree.
 //
-fn LoadDatabaseMerkleTreeOperation(comptime sourceText: []const u8) type {
+fn LoadDatabaseMerkleTreeOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage holding the database.
         storage: IStorage,
 
@@ -684,7 +681,7 @@ pub fn iterateShardDifferences(
         .collectionName = collectionName,
         .recordIds = iterateLeaves(allocator, &.{}),
     };
-    var tree1Operation: LoadShardMerkleTreeOperation("() => loadShardMerkleTree(tree1Storage, collectionName, shardId)") = .{ .storage = tree1Storage, .collectionName = collectionName, .shardId = shardId };
+    var tree1Operation: LoadShardMerkleTreeOperation() = .{ .storage = tree1Storage, .collectionName = collectionName, .shardId = shardId };
     const tree1 = try retry(allocator, io, log, &tree1Operation, 3, 1_000, 2, 30_000, null);
     if (tree1 == null or tree1.?.merkle == null) {
         // If primary tree doesn't exist, no records to process.
@@ -693,7 +690,7 @@ pub fn iterateShardDifferences(
     iterator.tree1 = tree1.?;
     errdefer iterator.deinit();
 
-    var tree2Operation: LoadShardMerkleTreeOperation("() => loadShardMerkleTree(tree2Storage, collectionName, shardId)") = .{ .storage = tree2Storage, .collectionName = collectionName, .shardId = shardId };
+    var tree2Operation: LoadShardMerkleTreeOperation() = .{ .storage = tree2Storage, .collectionName = collectionName, .shardId = shardId };
     const tree2 = try retry(allocator, io, log, &tree2Operation, 3, 1_000, 2, 30_000, null);
     if (tree2 == null or tree2.?.merkle == null) {
         // If comparison tree doesn't exist, all records in primary tree need to be processed
@@ -787,7 +784,7 @@ pub fn iterateCollectionDifferences(
         .current = null,
     };
 
-    var tree1Operation: LoadCollectionMerkleTreeOperation("() => loadCollectionMerkleTree(tree1Storage, collectionName)") = .{ .storage = tree1Storage, .collectionName = collectionName };
+    var tree1Operation: LoadCollectionMerkleTreeOperation() = .{ .storage = tree1Storage, .collectionName = collectionName };
     const tree1 = try retry(allocator, io, log, &tree1Operation, 3, 1_000, 2, 30_000, null);
     if (tree1 == null or tree1.?.merkle == null) {
         // If primary collection tree doesn't exist, no records to process.
@@ -796,7 +793,7 @@ pub fn iterateCollectionDifferences(
     iterator.tree1 = tree1.?;
     errdefer iterator.deinit();
 
-    var tree2Operation: LoadCollectionMerkleTreeOperation("() => loadCollectionMerkleTree(tree2Storage, collectionName)") = .{ .storage = tree2Storage, .collectionName = collectionName };
+    var tree2Operation: LoadCollectionMerkleTreeOperation() = .{ .storage = tree2Storage, .collectionName = collectionName };
     const tree2 = try retry(allocator, io, log, &tree2Operation, 3, 1_000, 2, 30_000, null);
     if (tree2 == null or tree2.?.merkle == null) {
         // If comparison collection tree doesn't exist, process all shards in primary tree
@@ -903,7 +900,7 @@ pub fn iterateDatabaseDifferences(allocator: std.mem.Allocator, io: std.Io, log:
         .current = null,
     };
 
-    var tree1Operation: LoadDatabaseMerkleTreeOperation("() => loadDatabaseMerkleTree(tree1Storage, \".db/bson\")") = .{ .storage = tree1Storage };
+    var tree1Operation: LoadDatabaseMerkleTreeOperation() = .{ .storage = tree1Storage };
     const tree1 = try retry(allocator, io, log, &tree1Operation, 3, 1_000, 2, 30_000, null);
     if (tree1 == null or tree1.?.merkle == null) {
         // If primary database tree doesn't exist, no records to process.
@@ -912,7 +909,7 @@ pub fn iterateDatabaseDifferences(allocator: std.mem.Allocator, io: std.Io, log:
     iterator.tree1 = tree1.?;
     errdefer iterator.deinit();
 
-    var tree2Operation: LoadDatabaseMerkleTreeOperation("() => loadDatabaseMerkleTree(tree2Storage, \".db/bson\")") = .{ .storage = tree2Storage };
+    var tree2Operation: LoadDatabaseMerkleTreeOperation() = .{ .storage = tree2Storage };
     const tree2 = try retry(allocator, io, log, &tree2Operation, 3, 1_000, 2, 30_000, null);
     if (tree2 == null or tree2.?.merkle == null) {
         // If comparison database tree doesn't exist, process all collections in primary tree
@@ -1012,9 +1009,6 @@ const RecordIdSetsByCollection = std.StringArrayHashMapUnmanaged(RecordIdSet);
 // Sets a source record on the destination collection.
 //
 const SetInternalRecordOperation = struct {
-    // The text retryOnce puts in its timeout message.
-    pub const source = "() => destColl.setInternalRecord(sourceRecord)";
-
     // The destination collection.
     collection: *IBsonCollection,
 
@@ -1033,9 +1027,6 @@ const SetInternalRecordOperation = struct {
 // Deletes a record from the destination collection.
 //
 const DeleteOneOperation = struct {
-    // The text retryOnce puts in its timeout message.
-    pub const source = "() => destColl.deleteOne(recordId)";
-
     // The destination collection.
     collection: *IBsonCollection,
 
@@ -1188,13 +1179,13 @@ fn copyFileIfExists(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileNam
     if (!try sourceStorage.fileExists(allocator, io, fileName)) {
         return;
     }
-    var infoOperation: retry_operations.InfoOperation("() => sourceStorage.info(fileName)") = .{ .storage = sourceStorage, .fileName = fileName };
+    var infoOperation: retry_operations.InfoOperation() = .{ .storage = sourceStorage, .fileName = fileName };
     const info = try retry(allocator, io, log, &infoOperation, 3, 1_000, 2, 30_000, null) orelse {
         return;
     };
     // The store allocated the content type for the caller, which this function frees on return.
     defer info.deinit(allocator);
-    var copyOperation: retry_operations.CopyStreamOperation("async () => {\n    const readStream = await sourceStorage.readStream(fileName);\n    await destStorage.writeStream(fileName, info.contentType, readStream);\n  }") = .{
+    var copyOperation: retry_operations.CopyStreamOperation() = .{
         .sourceStorage = sourceStorage,
         .destStorage = destStorage,
         .fileName = fileName,
@@ -1238,7 +1229,7 @@ pub fn replicate(
     progressCallback: ?ProgressCallback,
 ) !IReplicationResult {
 
-    var loadSourceOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(sourceAssetStorage)") = .{ .storage = sourceAssetStorage };
+    var loadSourceOperation: retry_operations.LoadMerkleTreeOperation() = .{ .storage = sourceAssetStorage };
     var merkleTree = try retry(allocator, io, log, &loadSourceOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load merkle tree", .{});
     };
@@ -1272,7 +1263,7 @@ pub fn replicate(
     // The caches the database and its collections hold are on the page allocator and nothing else frees them.
     defer destDb.deinit();
 
-    var existsOperation: retry_operations.MerkleTreeExistsOperation("() => merkleTreeExists(destAssetStorage)") = .{ .storage = destAssetStorage };
+    var existsOperation: MerkleTreeExistsOperation() = .{ .storage = destAssetStorage };
     const treeExists = try retry(allocator, io, log, &existsOperation, 3, 1_000, 2, 30_000, null);
     if (treeExists) {
         log.verbose("Loading existing destination database...");
@@ -1289,7 +1280,7 @@ pub fn replicate(
     //
     // Load the destination database that might have been just created.
     //
-    var loadDestOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(destAssetStorage)") = .{ .storage = destAssetStorage };
+    var loadDestOperation: retry_operations.LoadMerkleTreeOperation() = .{ .storage = destAssetStorage };
     var destMerkleTree = try retry(allocator, io, log, &loadDestOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwFatalError("Failed to load merkle tree from destination database.", .{});
     };
@@ -1336,7 +1327,7 @@ pub fn replicate(
         // The reloaded tree replaces this one, so free it first. Its names are not yet in the result (partial mode
         // does not build one), so nothing still borrows them.
         destMerkleTree.deinit(allocator);
-        var reloadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(destAssetStorage)") = .{ .storage = destAssetStorage };
+        var reloadOperation: retry_operations.LoadMerkleTreeOperation() = .{ .storage = destAssetStorage };
         destMerkleTree = try retry(allocator, io, log, &reloadOperation, 3, 1_000, 2, 30_000, null) orelse {
             return errors.throwFatalError("Failed to load merkle tree from destination database after partial copy.", .{});
         };
@@ -1359,7 +1350,7 @@ pub fn replicate(
             }
             destMerkleTree.databaseMetadata = partialMetadata;
         }
-        var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(destMerkleTree, destAssetStorage)") = .{ .merkleTree = &destMerkleTree, .storage = destAssetStorage };
+        var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{ .merkleTree = &destMerkleTree, .storage = destAssetStorage };
         try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
     }
     else {

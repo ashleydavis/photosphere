@@ -20,6 +20,8 @@ const retry = utils.retry.retry;
 const retryOnce = utils.retry.retryOnce;
 const DATABASE_REACHABLE_TIMEOUT = api.constants.DATABASE_REACHABLE_TIMEOUT;
 const IStorage = storage_zig.storage.IStorage;
+const IFileInfo = storage_zig.storage.IFileInfo;
+const hash = @import("hash.zig");
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const ITimestampProvider = utils.timestamp_provider.ITimestampProvider;
 const IMerkleTree = merkle_tree.IMerkleTree;
@@ -32,6 +34,90 @@ const tools = @import("tools-zig");
 const Image = tools.Image;
 const InProcessRunner = @import("node-utils-zig").in_process_tools.InProcessRunner;
 const ILocation = utils.reverse_geocode.ILocation;
+
+//
+// Writes a file to a storage.
+//
+fn WriteOperation() type {
+    return struct {
+        // The storage to write to.
+        storage: IStorage,
+
+        // The file to write.
+        fileName: []const u8,
+
+        // The content type of the file.
+        contentType: ?[]const u8,
+
+        // The contents of the file.
+        data: []const u8,
+
+        //
+        // Writes the file.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
+            return self.storage.write(allocator, io, self.fileName, self.contentType, self.data);
+        }
+    };
+}
+
+//
+// Writes a file to a storage from a stream.
+//
+fn WriteStreamOperation() type {
+    return struct {
+        // The storage to write to.
+        storage: IStorage,
+
+        // The file to write.
+        fileName: []const u8,
+
+        // The content type of the file.
+        contentType: ?[]const u8,
+
+        // The stream to write from.
+        inputStream: *std.Io.Reader,
+
+        // The number of bytes the stream will hold, when known.
+        contentLength: ?u64,
+
+        //
+        // Writes the stream to the file.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
+            return self.storage.writeStream(allocator, io, self.fileName, self.contentType, self.inputStream, self.contentLength);
+        }
+    };
+}
+
+//
+// Computes the hash of an asset by streaming it from a storage.
+//
+fn ComputeAssetHashOperation() type {
+    return struct {
+        // The storage holding the file.
+        storage: IStorage,
+
+        // The file to hash.
+        fileName: []const u8,
+
+        // The information about the file.
+        fileInfo: IFileInfo,
+
+        //
+        // Streams the file and hashes it.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !merkle_tree_zig.merkle_tree.IHashedData {
+            const readStream = try self.storage.readStream(allocator, io, log, self.fileName);
+            defer readStream.destroy(allocator, io);
+            return hash.computeAssetHash(allocator, readStream.reader(), .{
+                .contentType = self.fileInfo.contentType,
+                .length = self.fileInfo.length,
+                .lastModified = self.fileInfo.lastModified,
+            });
+        }
+    };
+}
 
 //
 // Extract dominant color from thumbnail buffer using ImageMagick
@@ -364,9 +450,9 @@ pub const IAssetDetails = struct {
 };
 
 //
-// `() => rawStorage.write('README.md', 'text/markdown', Buffer.from(DATABASE_README_CONTENT, 'utf8'))`.
+// Writes the database README.md file to a storage.
 //
-const WriteReadmeOperation = retry_operations.WriteOperation("() => rawStorage.write(\"README.md\", \"text/markdown\", Buffer.from(DATABASE_README_CONTENT, \"utf8\"))");
+const WriteReadmeOperation = WriteOperation();
 
 //
 // Creates the README.md file in the database.
@@ -388,7 +474,7 @@ pub fn createReadme(
     };
     try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
-    var infoOperation: retry_operations.InfoOperation("() => rawStorage.info(\"README.md\")") = .{
+    var infoOperation: retry_operations.InfoOperation() = .{
         .storage = rawStorage,
         .fileName = "README.md",
     };
@@ -398,7 +484,7 @@ pub fn createReadme(
     // The store allocated the content type for the caller, which this function frees on return.
     defer readmeInfo.deinit(allocator);
 
-    var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await rawStorage.readStream(\"README.md\"))") = .{
+    var hashOperation: retry_operations.ComputeStorageHashOperation() = .{
         .storage = rawStorage,
         .fileName = "README.md",
     };
@@ -486,7 +572,7 @@ pub fn createDatabase(
 
     merkleTree = try createReadme(allocator, io, log, rawStorage, merkleTree);
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
@@ -513,13 +599,10 @@ pub fn loadSortIndexes(
 }
 
 //
-// `() => metadataCollection.sortIndex(fieldName, direction).ensure(metadataCollection, sortDataType)`.
+// Ensures the sort index for a field exists.
 //
-fn EnsureSortIndexOperation(comptime sourceText: []const u8) type {
+fn EnsureSortIndexOperation() type {
     return struct {
-        // The text that stands for this operation in the timeout message of retryOnce.
-        pub const source = sourceText;
-
         // The collection that owns the sort index.
         metadataCollection: *IBsonCollection,
 
@@ -546,14 +629,14 @@ fn EnsureSortIndexOperation(comptime sourceText: []const u8) type {
 // Ensures the sort index exists.
 //
 pub fn ensureSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, metadataCollection: *IBsonCollection) !void {
-    var hashOperation: EnsureSortIndexOperation("() => metadataCollection.sortIndex(\"hash\", \"asc\").ensure(metadataCollection, \"string\")") = .{
+    var hashOperation: EnsureSortIndexOperation() = .{
         .metadataCollection = metadataCollection,
         .fieldName = "hash",
         .direction = .asc,
         .sortDataType = .string,
     };
     try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, 30_000, null);
-    var photoDateOperation: EnsureSortIndexOperation("() => metadataCollection.sortIndex(\"photoDate\", \"desc\").ensure(metadataCollection, \"date\")") = .{
+    var photoDateOperation: EnsureSortIndexOperation() = .{
         .metadataCollection = metadataCollection,
         .fieldName = "photoDate",
         .direction = .desc,
@@ -563,12 +646,9 @@ pub fn ensureSortIndex(allocator: std.mem.Allocator, io: std.Io, log: ILog, meta
 }
 
 //
-// `() => getDatabaseRootHash(assetStorage, ".db/bson")`.
+// Gets the root hash of the database's BSON tree.
 //
 const GetDatabaseRootHashOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
-    pub const source = "() => getDatabaseRootHash(assetStorage, \".db/bson\")";
-
     // The database storage.
     assetStorage: IStorage,
 
@@ -584,7 +664,7 @@ const GetDatabaseRootHashOperation = struct {
 // Gets a summary of the entire media file database.
 //
 pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage) !IDatabaseSummary {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = assetStorage,
     };
     var merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -601,7 +681,7 @@ pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, a
     };
     const databaseRootHash = try retry(allocator, io, log, &rootHashOperation, 3, 1_000, 2, 30_000, null);
     // The operation returns an owned copy of the root hash; the summary holds its own text copies of it.
-    defer if (databaseRootHash) |hash| allocator.free(hash);
+    defer if (databaseRootHash) |rootHash| allocator.free(rootHash);
 
     // Compute aggregate root hash
     var fullHash: []const u8 = undefined;
@@ -609,11 +689,11 @@ pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, a
         const aggregateHash = merkle_tree.combineHashes(filesRootHash.?, databaseRootHash.?);
         fullHash = try std.fmt.allocPrint(allocator, "{x}", .{&aggregateHash});
     }
-    else if (filesRootHash) |hash| {
-        fullHash = try std.fmt.allocPrint(allocator, "{x}", .{hash});
+    else if (filesRootHash) |filesHash| {
+        fullHash = try std.fmt.allocPrint(allocator, "{x}", .{filesHash});
     }
-    else if (databaseRootHash) |hash| {
-        fullHash = try std.fmt.allocPrint(allocator, "{x}", .{hash});
+    else if (databaseRootHash) |databaseHash| {
+        fullHash = try std.fmt.allocPrint(allocator, "{x}", .{databaseHash});
     }
     else {
         fullHash = "empty";
@@ -626,8 +706,8 @@ pub fn getDatabaseSummary(allocator: std.mem.Allocator, io: std.Io, log: ILog, a
         .totalSize = if (merkleTree.sort) |sort| sort.size else 0,
         .totalNodes = if (merkleTree.sort) |sort| sort.nodeCount else 0,
         .fullHash = fullHash,
-        .filesHash = if (filesRootHash) |hash| try std.fmt.allocPrint(allocator, "{x}", .{hash}) else null,
-        .databaseHash = if (databaseRootHash) |hash| try std.fmt.allocPrint(allocator, "{x}", .{hash}) else null,
+        .filesHash = if (filesRootHash) |filesHash| try std.fmt.allocPrint(allocator, "{x}", .{filesHash}) else null,
+        .databaseHash = if (databaseRootHash) |databaseHash| try std.fmt.allocPrint(allocator, "{x}", .{databaseHash}) else null,
         .databaseVersion = merkleTree.version,
     };
 }
@@ -639,11 +719,11 @@ pub fn deinitDatabaseSummary(allocator: std.mem.Allocator, summary: *const IData
     if (!std.mem.eql(u8, summary.fullHash, "empty")) {
         allocator.free(summary.fullHash);
     }
-    if (summary.filesHash) |hash| {
-        allocator.free(hash);
+    if (summary.filesHash) |filesHash| {
+        allocator.free(filesHash);
     }
-    if (summary.databaseHash) |hash| {
-        allocator.free(hash);
+    if (summary.databaseHash) |databaseHash| {
+        allocator.free(databaseHash);
     }
 }
 
@@ -709,7 +789,7 @@ fn writeAssetUnderLock(
         const message = try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from buffer", .{assetPath});
         defer allocator.free(message);
         log.exception(message, err);
-        var deleteOperation: retry_operations.DeleteFileOperation("() => assetStorage.deleteFile(assetPath)") = .{
+        var deleteOperation: retry_operations.DeleteFileOperation() = .{
             .storage = assetStorage,
             .filePath = assetPath,
         };
@@ -733,7 +813,7 @@ fn writeAssetTry(
     contentType: ?[]const u8,
     buffer: []const u8,
 ) !void {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = assetStorage,
     };
     var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -741,7 +821,7 @@ fn writeAssetTry(
     };
     defer merkleTree.deinit(allocator);
 
-    var writeOperation: retry_operations.WriteOperation("() => assetStorage.write(assetPath, contentType, buffer)") = .{
+    var writeOperation: WriteOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
         .contentType = contentType,
@@ -749,7 +829,7 @@ fn writeAssetTry(
     };
     try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
-    var infoOperation: retry_operations.InfoOperation("() => assetStorage.info(assetPath)") = .{
+    var infoOperation: retry_operations.InfoOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
     };
@@ -759,7 +839,7 @@ fn writeAssetTry(
     // The store allocated the content type for the caller, which this function frees on return.
     defer assetInfo.deinit(allocator);
 
-    var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
+    var hashOperation: ComputeAssetHashOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
         .fileInfo = assetInfo,
@@ -787,7 +867,7 @@ fn writeAssetTry(
         merkleTree.databaseMetadata = databaseMetadata;
     }
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
@@ -845,7 +925,7 @@ fn writeAssetStreamUnderLock(
         const message = try std.fmt.allocPrint(allocator, "Failed to add asset \"{s}\" from stream", .{assetPath});
         defer allocator.free(message);
         log.exception(message, err);
-        var deleteOperation: retry_operations.DeleteFileOperation("() => assetStorage.deleteFile(assetPath)") = .{
+        var deleteOperation: retry_operations.DeleteFileOperation() = .{
             .storage = assetStorage,
             .filePath = assetPath,
         };
@@ -870,7 +950,7 @@ fn writeAssetStreamTry(
     inputStream: *std.Io.Reader,
     contentLength: ?u64,
 ) !void {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = assetStorage,
     };
     var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -878,7 +958,7 @@ fn writeAssetStreamTry(
     };
     defer merkleTree.deinit(allocator);
 
-    var writeOperation: retry_operations.WriteStreamOperation("() => assetStorage.writeStream(assetPath, contentType, inputStream, contentLength)") = .{
+    var writeOperation: WriteStreamOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
         .contentType = contentType,
@@ -887,7 +967,7 @@ fn writeAssetStreamTry(
     };
     try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, 30_000, null);
 
-    var infoOperation: retry_operations.InfoOperation("() => assetStorage.info(assetPath)") = .{
+    var infoOperation: retry_operations.InfoOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
     };
@@ -898,7 +978,7 @@ fn writeAssetStreamTry(
     // The store allocated the content type for the caller, which this function frees on return.
     defer assetInfo.?.deinit(allocator);
 
-    var hashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await assetStorage.readStream(assetPath), assetInfo)") = .{
+    var hashOperation: ComputeAssetHashOperation() = .{
         .storage = assetStorage,
         .fileName = assetPath,
         .fileInfo = assetInfo.?,
@@ -926,7 +1006,7 @@ fn writeAssetStreamTry(
         merkleTree.databaseMetadata = databaseMetadata;
     }
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
@@ -962,7 +1042,7 @@ pub fn writeAssetStreamVerified(
     const destAssetPath = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ assetType, destAssetId });
     defer allocator.free(destAssetPath);
 
-    var sourceInfoOperation: retry_operations.InfoOperation("() => sourceStorage.info(sourceAssetPath)") = .{
+    var sourceInfoOperation: retry_operations.InfoOperation() = .{
         .storage = sourceStorage,
         .fileName = sourceAssetPath,
     };
@@ -972,7 +1052,7 @@ pub fn writeAssetStreamVerified(
     // The store allocated the content type for the caller, which this function frees on return.
     defer sourceInfo.deinit(allocator);
 
-    var destInfoOperation: retry_operations.InfoOperation("() => destStorage.info(destAssetPath)") = .{
+    var destInfoOperation: retry_operations.InfoOperation() = .{
         .storage = destStorage,
         .fileName = destAssetPath,
     };
@@ -982,7 +1062,7 @@ pub fn writeAssetStreamVerified(
     // The store allocated the content type for the caller, which this function frees on return.
     defer destInfo.deinit(allocator);
 
-    var sourceHashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await sourceStorage.readStream(sourceAssetPath), sourceInfo)") = .{
+    var sourceHashOperation: ComputeAssetHashOperation() = .{
         .storage = sourceStorage,
         .fileName = sourceAssetPath,
         .fileInfo = sourceInfo,
@@ -990,7 +1070,7 @@ pub fn writeAssetStreamVerified(
     const sourceHash = try retry(allocator, io, log, &sourceHashOperation, 3, 1_000, 2, 30_000, null);
     defer allocator.free(sourceHash.hash);
 
-    var destHashOperation: retry_operations.ComputeAssetHashOperation("async () => computeAssetHash(await destStorage.readStream(destAssetPath), destInfo)") = .{
+    var destHashOperation: ComputeAssetHashOperation() = .{
         .storage = destStorage,
         .fileName = destAssetPath,
         .fileInfo = destInfo,
@@ -1043,7 +1123,7 @@ fn removeAssetUnderLock(
     assetId: []const u8,
     recordDeleted: bool,
 ) !void {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(assetStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = assetStorage,
     };
     var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -1122,7 +1202,7 @@ fn removeAssetUnderLock(
     try bsonDatabase.commit(io, log);
 
     // Merkle tree has to be saved after all modifications to it are made.
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, assetStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = assetStorage,
     };
@@ -1340,7 +1420,7 @@ fn configOrigin(config: ?std.json.Parsed(std.json.Value)) ?[]const u8 {
 // merkle tree exists.
 //
 const OpenAndCheckMerkleTreeOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
+    // The text that stands for this operation in the timeout error checkDatabaseExists reports.
     pub const source =
         \\async () => {
         \\        const { storage } = await openStorage(databasePath);

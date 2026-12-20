@@ -72,6 +72,27 @@ test "parseListObjectsV2 leaves an entity it does not know as it is, like the SD
     try std.testing.expectEqualStrings("tA", output.NextContinuationToken.?);
 }
 
+test "parseListObjectsV2 reads the size and modified time of each object" {
+    const allocator = std.testing.allocator;
+
+    var output = try storage_zig.s3_client.parseListObjectsV2(allocator, "<ListBucketResult><Contents><Key>a</Key><LastModified>2024-01-02T03:04:05.000Z</LastModified><ETag>\"e\"</ETag><Size>42</Size></Contents><Contents><Key>b</Key><LastModified>2024-01-02T03:04:06.500Z</LastModified><Size>7</Size></Contents><IsTruncated>false</IsTruncated></ListBucketResult>");
+    defer output.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), output.Contents.?.len);
+    try std.testing.expectEqualStrings("a", output.Contents.?[0].Key);
+    try std.testing.expectEqual(@as(?u64, 42), output.Contents.?[0].Size);
+    try std.testing.expectEqual(@as(?i64, 1704164645000), output.Contents.?[0].LastModified);
+    try std.testing.expectEqualStrings("b", output.Contents.?[1].Key);
+    try std.testing.expectEqual(@as(?u64, 7), output.Contents.?[1].Size);
+    // The SDK's ISO 8601 reader keeps whole seconds, so .500 is dropped here too.
+    try std.testing.expectEqual(@as(?i64, 1704164646000), output.Contents.?[1].LastModified);
+}
+
+test "parseIsoDate reads an S3 timestamp, and gives null for text that is not one" {
+    try std.testing.expectEqual(@as(?i64, 1704164645000), storage_zig.s3_client.parseIsoDate("2024-01-02T03:04:05.000Z"));
+    try std.testing.expectEqual(@as(?i64, 1704164646000), storage_zig.s3_client.parseIsoDate("2024-01-02T03:04:06.500Z"));
+    try std.testing.expectEqual(@as(?i64, null), storage_zig.s3_client.parseIsoDate("not a date"));
+}
+
 test "appendXmlEscaped escapes the text of an element as the SDK's XML serializer does, line breaks included" {
     const allocator = std.testing.allocator;
     var output: std.ArrayList(u8) = .empty;

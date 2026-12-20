@@ -1366,9 +1366,6 @@ fn WriteOperation(comptime StorageT: type) type {
         // The data to write.
         data: []const u8,
 
-        // The text that names this operation in the retry timeout message.
-        pub const source = "() => storage.write(filePath, void 0, finalBuffer)";
-
         //
         // Writes the file.
         //
@@ -1388,9 +1385,6 @@ fn ReadOperation(comptime StorageT: type) type {
 
         // The path of the file to read.
         filePath: []const u8,
-
-        // The text that names this operation in the retry timeout message.
-        pub const source = "() => storage.read(filePath)";
 
         //
         // Reads the file (null when it does not exist).

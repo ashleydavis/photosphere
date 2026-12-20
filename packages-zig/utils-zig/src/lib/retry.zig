@@ -18,14 +18,6 @@ pub fn OperationResult(comptime OperationT: type) type {
 }
 
 //
-// Waits the given number of milliseconds, then fails with a timeout error.
-//
-pub fn rejectAfter(comptime ReturnT: type, io: std.Io, ms: u64) anyerror!ReturnT {
-    try sleep.sleep(io, ms);
-    return errors.throwError("Operation timed out after {d}ms", .{ms});
-}
-
-//
 // Attempts an operation once. In TypeScript the operation is raced against a timer, which rejects after timeoutMS while the operation
 // goes on in the background. A thread cannot go on with something else while an operation it started is still running without a
 // second thread to run one of them, and a task runs only on its own thread, so here the operation runs to its end and gives its own

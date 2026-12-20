@@ -17,6 +17,7 @@ const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const ProgressCallback = media_file_database.ProgressCallback;
 const SortNode = merkle_tree_zig.merkle_tree.SortNode;
 const IStorage = storage_zig.storage.IStorage;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const TaskStatus = task_queue_zig.types.TaskStatus;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
@@ -39,7 +40,6 @@ pub const IVerifyOptions = struct {
     // Path filter to only verify files matching this path (file or directory).
     //
     pathFilter: ?[]const u8 = null,
-
 };
 
 //
@@ -77,7 +77,7 @@ pub const IVerifyResult = struct {
     modified: []const []const u8,
 
     //
-    // The list of new files that were added to the database.
+    // The orphaned files: present in storage but not described by the merkle tree.
     //
     new: []const []const u8,
 
@@ -139,27 +139,18 @@ fn reportProgress(allocator: std.mem.Allocator, io: std.Io, log: ILog, progressC
 }
 
 //
-// The state of a verification that the task completion callback and the tree traversal callback update.
-// The lists grow here and are copied to the IVerifyResult at the end.
+// What the task completion callback needs to integrate results as verify-file tasks complete.
+// Runs on the thread blocked in awaitAllTasks.
 //
-const VerifyState = struct {
-    // Allocates the lists and the file names copied from task results.
-    allocator: std.mem.Allocator,
-
-    // The counters of the result (the lists are kept below).
-    result: IVerifyResult,
+const VerifyTaskResults = struct {
+    // The running result.
+    result: *IVerifyResult,
 
     // The files that were modified.
-    modified: std.ArrayList([]const u8),
+    modified: *std.ArrayList([]const u8),
 
     // The files that were removed.
-    removed: std.ArrayList([]const u8),
-
-    // Asset paths without a matching database record.
-    recordMismatches: std.ArrayList([]const u8),
-
-    // The number of files in the tree.
-    totalFiles: u64,
+    removed: *std.ArrayList([]const u8),
 
     // True when the database is a partial replica.
     isPartial: bool,
@@ -167,28 +158,14 @@ const VerifyState = struct {
     // Reports progress.
     progressCallback: ?ProgressCallback,
 
-    // The queue the verify-file tasks are added to.
-    queue: *TaskQueue,
-
-    // The normalized path filter.
-    pathFilter: ?[]const u8,
-
-    // Identifies the database for the tasks.
-    storageDescriptor: IDatabaseDescriptor,
-
-    // The verification options.
-    options: ?IVerifyOptions,
-
-    // Hash of each database record by record ID.
-    recordIdToHash: *std.StringHashMapUnmanaged([]const u8),
+    // The number of files in the tree.
+    totalFiles: u64,
 
     //
-    // Registers a callback to integrate results as tasks complete.
-    // Runs on the thread blocked in awaitAllTasks.
+    // Integrates one completed verify-file task.
     //
-    fn onTaskComplete(context: ?*anyopaque, io: std.Io, _: std.mem.Allocator, _: Timers, log: ILog, taskResult: ITaskResult) anyerror!void {
-        const self: *VerifyState = @ptrCast(@alignCast(context.?));
-        const allocator = self.allocator;
+    fn onTaskComplete(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator, _: Timers, log: ILog, taskResult: ITaskResult) anyerror!void {
+        const self: *VerifyTaskResults = @ptrCast(@alignCast(context.?));
 
         self.result.filesProcessed += 1;
 
@@ -207,8 +184,7 @@ const VerifyState = struct {
                     const message = try std.fmt.allocPrint(allocator, "File {s} is missing.", .{fileResult.fileName});
                     defer allocator.free(message);
                     log.verbose(message);
-                }
-                else {
+                } else {
                     // Count as unmodified since missing files are expected in partial databases
                     self.result.numUnmodified += 1;
 
@@ -216,15 +192,13 @@ const VerifyState = struct {
                     defer allocator.free(message);
                     log.verbose(message);
                 }
-            }
-            else if (fileResult.status == .modified) {
+            } else if (fileResult.status == .modified) {
                 try self.modified.append(allocator, try allocator.dupe(u8, fileResult.fileName));
 
                 const message = try std.fmt.allocPrint(allocator, "File {s} is modified.", .{fileResult.fileName});
                 defer allocator.free(message);
                 log.verbose(message);
-            }
-            else {
+            } else {
                 self.result.numUnmodified += 1;
 
                 //
@@ -232,8 +206,7 @@ const VerifyState = struct {
                 //
                 // log.verbose(`File ${fileResult.fileName} is not modified.`)
             }
-        }
-        else if (taskResult.status == TaskStatus.Failed) {
+        } else if (taskResult.status == TaskStatus.Failed) {
             const inputs = try verify_worker.verifyFileDataFromJson(allocator, taskResult.inputs);
             defer if (inputs.node.contentHash) |contentHash| {
                 allocator.free(contentHash);
@@ -245,94 +218,184 @@ const VerifyState = struct {
             if (taskResult.@"error") |taskError| {
                 errors.recordError(taskError.name, "{s}", .{taskError.message});
                 log.exception(message, error.Thrown);
-            }
-            else {
+            } else {
                 log.err(message);
             }
             self.result.numFailures += 1;
         }
     }
+};
 
-    //
-    // Queues the verification of a node and checks asset records.
-    //
-    fn visitNode(self: *VerifyState, io: std.Io, log: ILog, node: *SortNode) !void {
-        const allocator = self.allocator;
-        self.result.nodesProcessed += 1;
-
-        if (node.name) |nodeName| {
-            // Apply path filter before queuing the task
-            if (self.pathFilter != null and !std.mem.startsWith(u8, nodeName, self.pathFilter.?)) {
-                return; // Skip this node
+//
+// Checks an asset node's database record has the correct id and hash.
+//
+fn checkRecord(allocator: std.mem.Allocator, log: ILog, node: *SortNode, isPartial: bool, recordIdToHash: *std.StringHashMapUnmanaged([]const u8), recordMismatches: *std.ArrayList([]const u8)) !void {
+    const nodeName = node.name orelse {
+        return;
+    };
+    if (std.mem.startsWith(u8, nodeName, "asset/") and node.contentHash != null) {
+        const assetId = nodeName["asset/".len..];
+        // A SHA-256 content hash is 32 bytes, so its hex form is 64 characters.
+        var expectedHashHexBuffer: [64]u8 = undefined;
+        const expectedHashHex = try std.fmt.bufPrint(&expectedHashHexBuffer, "{x}", .{node.contentHash.?});
+        const dbHash = recordIdToHash.get(assetId);
+        if (dbHash == null) {
+            // Record is absent. For partial databases this is expected: BSON shard
+            // data may not have been copied yet. For full databases it is an error.
+            if (!isPartial) {
+                try recordMismatches.append(allocator, try allocator.dupe(u8, nodeName));
+                const message = try std.fmt.allocPrint(allocator, "Record missing for {s}.", .{nodeName});
+                defer allocator.free(message);
+                log.verbose(message);
+            } else {
+                const message = try std.fmt.allocPrint(allocator, "Record missing for {s}, but not an issue because this is a partial database.", .{nodeName});
+                defer allocator.free(message);
+                log.verbose(message);
             }
+        } else if (!std.mem.eql(u8, dbHash.?, expectedHashHex)) {
+            // Record exists but its hash is wrong: always an error, even for partial databases.
+            try recordMismatches.append(allocator, try allocator.dupe(u8, nodeName));
+            const message = try std.fmt.allocPrint(allocator, "Record mismatch for {s}. Expected hash {s}, found hash {s}.", .{ nodeName, expectedHashHex, dbHash.? });
+            defer allocator.free(message);
+            log.verbose(message);
+        }
+    }
+}
 
-            var taskData = try verify_worker.verifyFileDataToJson(allocator, .{
-                .node = node.*,
-                .storageDescriptor = self.storageDescriptor,
-                .options = .{
-                    .full = if (self.options) |options| options.full else null,
-                },
-            });
-            defer node_utils.fs.deinitJsonValue(allocator, &taskData);
-            const taskId = try self.queue.addTask(io, allocator, log, "verify-file", taskData, null, null);
-            allocator.free(taskId);
+//
+// Accounts for a leaf that the listing did not report.
+//
+fn recordMissingLeaf(allocator: std.mem.Allocator, node: *SortNode, isPartial: bool, removed: *std.ArrayList([]const u8), result: *IVerifyResult) !void {
+    const nodeName = node.name orelse {
+        return;
+    };
+    if (isPartial) {
+        // Missing files are expected in a partial database.
+        result.numUnmodified += 1;
+    } else {
+        try removed.append(allocator, try allocator.dupe(u8, nodeName));
+    }
+    result.filesProcessed += 1;
+}
 
-            // Check asset nodes have a database record with the correct id and hash.
-            if (std.mem.startsWith(u8, nodeName, "asset/") and node.contentHash != null) {
-                const assetId = nodeName["asset/".len..];
-                const expectedHashHex = try std.fmt.allocPrint(allocator, "{x}", .{node.contentHash.?});
-                defer allocator.free(expectedHashHex);
-                const dbHash = self.recordIdToHash.get(assetId);
-                if (dbHash == null) {
-                    // Record is absent. For partial databases this is expected: BSON shard
-                    // data may not have been copied yet. For full databases it is an error.
-                    if (!self.isPartial) {
-                        try self.recordMismatches.append(allocator, try allocator.dupe(u8, nodeName));
-                        const message = try std.fmt.allocPrint(allocator, "Record missing for {s}.", .{nodeName});
-                        defer allocator.free(message);
-                        log.verbose(message);
-                    }
-                    else {
-                        const message = try std.fmt.allocPrint(allocator, "Record missing for {s}, but not an issue because this is a partial database.", .{nodeName});
-                        defer allocator.free(message);
-                        log.verbose(message);
-                    }
-                }
-                else if (!std.mem.eql(u8, dbHash.?, expectedHashHex)) {
-                    // Record exists but its hash is wrong: always an error, even for partial databases.
-                    try self.recordMismatches.append(allocator, try allocator.dupe(u8, nodeName));
-                    const message = try std.fmt.allocPrint(allocator, "Record mismatch for {s}. Expected hash {s}, found hash {s}.", .{ nodeName, expectedHashHex, dbHash.? });
-                    defer allocator.free(message);
-                    log.verbose(message);
-                }
+//
+// Walks the tree after the listing: counts every node, checks each matching leaf's record,
+// reports matching leaves the listing did not mention as missing, and clears each leaf's listed mark.
+//
+fn finishTreeWalk(
+    allocator: std.mem.Allocator,
+    log: ILog,
+    node: ?*SortNode,
+    pathFilter: ?[]const u8,
+    isPartial: bool,
+    recordIdToHash: *std.StringHashMapUnmanaged([]const u8),
+    recordMismatches: *std.ArrayList([]const u8),
+    removed: *std.ArrayList([]const u8),
+    result: *IVerifyResult,
+) !void {
+    const current = node orelse {
+        return;
+    };
+    result.nodesProcessed += 1;
+    if (current.name) |nodeName| {
+        const listed = current.listed;
+        current.listed = false;
+        if (pathFilter == null or std.mem.startsWith(u8, nodeName, pathFilter.?)) {
+            try checkRecord(allocator, log, current, isPartial, recordIdToHash, recordMismatches);
+            if (!listed) {
+                try recordMissingLeaf(allocator, current, isPartial, removed, result);
             }
         }
+    }
+    try finishTreeWalk(allocator, log, current.left, pathFilter, isPartial, recordIdToHash, recordMismatches, removed, result);
+    try finishTreeWalk(allocator, log, current.right, pathFilter, isPartial, recordIdToHash, recordMismatches, removed, result);
+}
+
+//
+// Queues one verify-file task for a leaf that needs its content checked.
+//
+fn queueVerifyFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, queue: *TaskQueue, storageDescriptor: IDatabaseDescriptor, node: *SortNode) !void {
+    var taskData = try verify_worker.verifyFileDataToJson(allocator, .{
+        .node = node.*,
+        .storageDescriptor = storageDescriptor,
+    });
+    defer node_utils.fs.deinitJsonValue(allocator, &taskData);
+    const taskId = try queue.addTask(io, allocator, log, "verify-file", taskData, null, null);
+    allocator.free(taskId);
+}
+
+//
+// Finds a leaf by name, descending the tree's compareNames order. Distinct names that collate equal
+// can sit on either side, so that rare case falls back to the full scan.
+//
+fn findLeafInTree(node: ?*SortNode, targetName: []const u8) ?*SortNode {
+    var current = node orelse {
+        return null;
+    };
+    while (current.nodeCount != 1) {
+        const right = current.right orelse {
+            return null;
+        };
+        if (merkle_tree_zig.merkle_tree.compareNames(targetName, right.minName) < 0) {
+            current = current.left orelse {
+                return null;
+            };
+        } else {
+            current = right;
+        }
+    }
+    if (current.name) |name| {
+        if (std.mem.eql(u8, name, targetName)) {
+            return current;
+        }
+        if (merkle_tree_zig.merkle_tree.compareNames(name, targetName) == 0) {
+            return merkle_tree_zig.merkle_tree.findItemInTree(node, targetName);
+        }
+    }
+    return null;
+}
+
+//
+// True for the database's own storage files that are not media files: the .db metadata, the
+// metadata directory, and macOS .DS_Store files. These are what find-orphans ignores too.
+//
+fn isIgnoredStoragePath(filePath: []const u8) bool {
+    const relative = if (std.mem.startsWith(u8, filePath, "/")) filePath[1..] else filePath;
+    if (std.mem.startsWith(u8, relative, ".db")) {
+        return true;
+    }
+    if (std.mem.startsWith(u8, relative, "metadata")) {
+        return true;
+    }
+    return std.mem.indexOf(u8, filePath, ".DS_Store") != null;
+}
+
+//
+// The retried call that lists one page of the database files.
+//
+const ListInfoOperation = struct {
+    // The storage to list.
+    storage: IStorage,
+
+    // The continuation token from the previous page, or null for the first page.
+    next: ?[]const u8,
+
+    //
+    // Lists one page.
+    //
+    pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !IListInfoResult {
+        return self.storage.listInfo(allocator, io, "", 1000, self.next);
     }
 };
 
 //
-// Adds the node and every node below it to the list, each node before its left side and its left side before its right, the order
-// traverseTreeAsync visits them in. (Zig: verify visits the nodes after gathering them rather than in traverseTreeAsync's callback,
-// because visiting one queues a task, which takes the thread's Io, and the callback is given none.)
-//
-fn gatherNodes(allocator: std.mem.Allocator, node: ?*SortNode, nodes: *std.ArrayList(*SortNode)) !void {
-    const current = node orelse {
-        return;
-    };
-    try nodes.append(allocator, current);
-    try gatherNodes(allocator, current.left, nodes);
-    try gatherNodes(allocator, current.right, nodes);
-}
-
-//
 // Verifies the media file database.
-// Checks for missing files, modified files, and new files.
-// If any files are corrupted, this will pick them up as modified.
+// Checks for missing files and modified files against a listing of the storage.
+// With full verification, reads and hashes every listed file too.
 // Also checks each asset in the merkle tree has a database record with the correct id and hash.
-// A caller with nothing to supply for an optional parameter passes null.
+// A caller with nothing to supply for an optional parameter passes null.What's the difference between it and this function? @packages-zig/node-api-zig/src/lib/verify.zig#408
 //
 pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timers, storageDescriptor: IDatabaseDescriptor, databaseStorage: IStorage, uuidGenerator: IUuidGenerator, metadataCollection: *IBsonCollection, options: ?IVerifyOptions, progressCallback: ?ProgressCallback) !IVerifyResult {
-
     var pathFilter: ?[]const u8 = null;
     if (options != null and options.?.pathFilter != null and options.?.pathFilter.?.len > 0) {
         const normalized = try allocator.dupe(u8, options.?.pathFilter.?);
@@ -342,7 +405,7 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     defer if (pathFilter) |text| allocator.free(text);
 
     // Load the merkle tree once and reuse it throughout the verification process
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(databaseStorage)") = .{ .storage = databaseStorage };
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{ .storage = databaseStorage };
     const merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
         return errors.throwError("Failed to load merkle tree", .{});
     };
@@ -352,32 +415,31 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     const totalFiles: u64 = if (merkleTree.sort) |sort| sort.leafCount else 0;
     var recordIdToHash: std.StringHashMapUnmanaged([]const u8) = .empty;
     defer recordIdToHash.deinit(allocator);
-    var state: VerifyState = .{
-        .allocator = allocator,
-        .result = .{
-            .totalImports = media_file_database.getFilesImported(merkleTree.databaseMetadata),
-            .totalFiles = totalFiles,
-            .totalSize = if (merkleTree.sort) |sort| sort.size else 0,
-            .numUnmodified = 0,
-            .numFailures = 0,
-            .modified = &.{},
-            .new = &.{},
-            .removed = &.{},
-            .filesProcessed = 0,
-            .nodesProcessed = 0,
-            .recordMismatches = &.{},
-        },
-        .modified = .empty,
-        .removed = .empty,
-        .recordMismatches = .empty,
+    var result: IVerifyResult = .{
+        .totalImports = media_file_database.getFilesImported(merkleTree.databaseMetadata),
         .totalFiles = totalFiles,
-        .isPartial = false,
+        .totalSize = if (merkleTree.sort) |sort| sort.size else 0,
+        .numUnmodified = 0,
+        .numFailures = 0,
+        .modified = &.{},
+        .new = &.{},
+        .removed = &.{},
+        .filesProcessed = 0,
+        .nodesProcessed = 0,
+        .recordMismatches = &.{},
+    };
+    var modified: std.ArrayList([]const u8) = .empty;
+    var new: std.ArrayList([]const u8) = .empty;
+    var removed: std.ArrayList([]const u8) = .empty;
+    var recordMismatches: std.ArrayList([]const u8) = .empty;
+    const isPartial = media_file_database.isPartialDatabase(merkleTree.databaseMetadata);
+    var taskResults: VerifyTaskResults = .{
+        .result = &result,
+        .modified = &modified,
+        .removed = &removed,
+        .isPartial = isPartial,
         .progressCallback = progressCallback,
-        .queue = undefined,
-        .pathFilter = pathFilter,
-        .storageDescriptor = storageDescriptor,
-        .options = options,
-        .recordIdToHash = &recordIdToHash,
+        .totalFiles = totalFiles,
     };
 
     //
@@ -386,8 +448,7 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     if (progressCallback) |callback| {
         if (options != null and options.?.pathFilter != null and options.?.pathFilter.?.len > 0) {
             try reportProgress(allocator, io, log, callback, "Verifying files matching: {s}", .{options.?.pathFilter.?});
-        }
-        else {
+        } else {
             callback.call(io, log, "Verifying files...");
         }
     }
@@ -399,7 +460,6 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     //
     const queue = try TaskQueue.init(allocator, uuidGenerator, storageDescriptor.databasePath);
     defer queue.deinit(io, allocator, log);
-    state.queue = queue;
 
     //
     // Load details of database records so we can check them against the merkle tree.
@@ -419,34 +479,75 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     //
     // Registers a callback to integrate results as tasks complete.
     //
-    _ = try queue.onTaskComplete(allocator, .{ .context = &state, .function = VerifyState.onTaskComplete });
+    _ = try queue.onTaskComplete(allocator, .{ .context = &taskResults, .function = VerifyTaskResults.onTaskComplete });
 
     //
-    // Check if database is partial - missing files should be ignored for partial databases
+    // Stream the storage listing and decide every file it describes. A listed path is looked up in the
+    // merkle tree. A leaf that is found is marked and handled; a path with no leaf is an orphan. Under
+    // --full every listed leaf is queued for a content check; otherwise the metadata decides whether
+    // one is needed.
     //
-    state.isPartial = media_file_database.isPartialDatabase(merkleTree.databaseMetadata);
+    const full = if (options) |verifyOptions| verifyOptions.full orelse false else false;
+    var nextToken: ?[]const u8 = null;
+    defer if (nextToken) |token| allocator.free(token);
+    while (true) {
+        var listOperation: ListInfoOperation = .{
+            .storage = databaseStorage,
+            .next = nextToken,
+        };
+        const page = try retry(allocator, io, log, &listOperation, 3, 1_000, 2, 30_000, "Failed to list the database files");
+        defer page.deinit(allocator);
 
-    //
-    // Queue up all verification tasks and check asset records against the database in a single traversal.
-    // Pass the storage descriptor instead of the storage object (which can't be serialized).
-    // Filter nodes by pathFilter before queuing tasks.
-    //
-    var nodes: std.ArrayList(*SortNode) = .empty;
-    defer nodes.deinit(allocator);
-    try gatherNodes(allocator, merkleTree.sort, &nodes);
-    for (nodes.items) |node| {
-        try state.visitNode(io, log, node);
+        for (page.files) |file| {
+            if (isIgnoredStoragePath(file.path)) {
+                continue;
+            }
+            if (pathFilter != null and !std.mem.startsWith(u8, file.path, pathFilter.?)) {
+                continue;
+            }
+            const node = findLeafInTree(merkleTree.sort, file.path) orelse {
+                // The storage holds a file the tree does not describe.
+                try new.append(allocator, try allocator.dupe(u8, file.path));
+                continue;
+            };
+            node.listed = true;
+
+            if (full) {
+                try queueVerifyFile(allocator, io, log, queue, storageDescriptor, node);
+            } else if (node.size == file.length and node.lastModified != null and node.lastModified.? == file.lastModified) {
+                result.numUnmodified += 1;
+                result.filesProcessed += 1;
+            } else {
+                // The metadata differs, so only the content can say whether the file changed.
+                try queueVerifyFile(allocator, io, log, queue, storageDescriptor, node);
+            }
+        }
+
+        const nextCopy = if (page.next) |token| try allocator.dupe(u8, token) else null;
+        if (nextToken) |token| {
+            allocator.free(token);
+        }
+        nextToken = nextCopy;
+        if (nextToken == null) {
+            break;
+        }
     }
+
+    //
+    // Walk the tree once: check asset records and report every matching leaf the listing did not mention.
+    //
+    try finishTreeWalk(allocator, log, merkleTree.sort, pathFilter, isPartial, &recordIdToHash, &recordMismatches, &removed, &result);
 
     //
     // Wait for all tasks to complete.
     //
     try queue.awaitAllTasks(io, allocator, timers, log);
 
-    state.result.modified = try state.modified.toOwnedSlice(allocator);
-    state.result.removed = try state.removed.toOwnedSlice(allocator);
-    state.result.recordMismatches = try state.recordMismatches.toOwnedSlice(allocator);
-    return state.result;
+    result.modified = try modified.toOwnedSlice(allocator);
+    result.new = try new.toOwnedSlice(allocator);
+    result.removed = try removed.toOwnedSlice(allocator);
+    result.recordMismatches = try recordMismatches.toOwnedSlice(allocator);
+    return result;
 }
 
 //
@@ -495,51 +596,20 @@ pub const IDatabaseFileVerifyResult = struct {
 };
 
 //
-// The state of verifyDatabaseFiles that its helper functions update.
+// Adds a failed database file and its error to the result lists.
 //
-const DatabaseFileVerifyState = struct {
-    // Allocates the lists.
-    allocator: std.mem.Allocator,
-
-    // The counters of the result.
-    result: IDatabaseFileVerifyResult,
-
-    // The files that failed verification.
-    invalidFiles: std.ArrayList([]const u8),
-
-    // The errors of the files that failed verification.
-    errors: std.ArrayList(IDatabaseFileVerifyError),
-
-    // The number of files verified so far.
-    filesVerified: u64,
-
-    // The number of files to verify.
-    expectedTotal: u64,
-
-    // Reports progress.
-    progressCallback: ?ProgressCallback,
-
-    //
-    // Helper to add an error
-    //
-    fn addError(self: *DatabaseFileVerifyState, file: []const u8, fileError: []const u8) !void {
-        try self.invalidFiles.append(self.allocator, file);
-        try self.errors.append(self.allocator, .{ .file = file, .@"error" = try self.allocator.dupe(u8, fileError) });
-    }
-
-    //
-    // Helper to report progress
-    //
-    fn reportProgress(self: *DatabaseFileVerifyState, io: std.Io, log: ILog) !void {
-        self.filesVerified += 1;
-        try verify_reportProgress(self.allocator, io, log, self.progressCallback, "Verified database file {d} of {d}", .{ self.filesVerified, self.expectedTotal });
-    }
-};
+fn addDatabaseFileError(allocator: std.mem.Allocator, invalidFiles: *std.ArrayList([]const u8), fileErrors: *std.ArrayList(IDatabaseFileVerifyError), file: []const u8, fileError: []const u8) !void {
+    try invalidFiles.append(allocator, file);
+    try fileErrors.append(allocator, .{ .file = file, .@"error" = try allocator.dupe(u8, fileError) });
+}
 
 //
-// The module level reportProgress, named so that DatabaseFileVerifyState.reportProgress can call it.
+// Counts one verified database file and reports it.
 //
-const verify_reportProgress = reportProgress;
+fn reportDatabaseFileProgress(allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ProgressCallback, filesVerified: *u64, expectedTotal: u64) !void {
+    filesVerified.* += 1;
+    try reportProgress(allocator, io, log, progressCallback, "Verified database file {d} of {d}", .{ filesVerified.*, expectedTotal });
+}
 
 //
 // Verifies all database files (merkle trees, metadata collection, sort indexes).
@@ -547,22 +617,19 @@ const verify_reportProgress = reportProgress;
 //
 // @param assetStorage - Storage rooted at the asset storage root (database files live under .db/)
 //
+// TODO: This function is a bit confusing. It makes it seem like there are two entry points to this code file `verify` and this one. Simplify it to subsume both functions and make only one.
+//
 pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, progressCallback: ?ProgressCallback) !IDatabaseFileVerifyResult {
-    var state: DatabaseFileVerifyState = .{
-        .allocator = allocator,
-        .result = .{
-            .totalFiles = 0,
-            .totalSize = 0,
-            .validFiles = 0,
-            .invalidFiles = &.{},
-            .errors = &.{},
-        },
-        .invalidFiles = .empty,
-        .errors = .empty,
-        .filesVerified = 0,
-        .expectedTotal = 0,
-        .progressCallback = progressCallback,
+    var result: IDatabaseFileVerifyResult = .{
+        .totalFiles = 0,
+        .totalSize = 0,
+        .validFiles = 0,
+        .invalidFiles = &.{},
+        .errors = &.{},
     };
+    var invalidFiles: std.ArrayList([]const u8) = .empty;
+    var fileErrors: std.ArrayList(IDatabaseFileVerifyError) = .empty;
+    var filesVerified: u64 = 0;
 
     //
     // Phase 1: Count all files to verify
@@ -626,9 +693,6 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
         }
     }
 
-    // Helper to report progress
-    state.expectedTotal = expectedTotal;
-
     //
     // Phase 2: Verify all files
     //
@@ -636,19 +700,18 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
     // 1. Verify files.dat (database merkle tree)
     if (try assetStorage.fileExists(allocator, io, ".db/files.dat")) {
         log.verbose("Verifying .db/files.dat");
-        state.result.totalFiles += 1;
+        result.totalFiles += 1;
         const verifyResult = try verifySerializedFile(allocator, io, log, assetStorage, ".db/files.dat");
-        state.result.totalSize += verifyResult.size;
+        result.totalSize += verifyResult.size;
         if (verifyResult.valid) {
-            state.result.validFiles += 1;
-        }
-        else {
-            try state.addError(try allocator.dupe(u8, ".db/files.dat"), verifyResult.@"error" orelse "Unknown error");
+            result.validFiles += 1;
+        } else {
+            try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, try allocator.dupe(u8, ".db/files.dat"), verifyResult.@"error" orelse "Unknown error");
             if (verifyResult.@"error") |errorText| {
                 allocator.free(errorText);
             }
         }
-        try state.reportProgress(io, log);
+        try reportDatabaseFileProgress(allocator, io, log, progressCallback, &filesVerified, expectedTotal);
     }
 
     // 2. For each collection, verify all files
@@ -667,20 +730,19 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
             const message = try std.fmt.allocPrint(allocator, "Verifying {s}", .{collectionDatPath});
             log.verbose(message);
             allocator.free(message);
-            state.result.totalFiles += 1;
+            result.totalFiles += 1;
             const verifyResult = try verifySerializedFile(allocator, io, log, assetStorage, collectionDatPath);
-            state.result.totalSize += verifyResult.size;
+            result.totalSize += verifyResult.size;
             if (verifyResult.valid) {
-                state.result.validFiles += 1;
-            }
-            else {
+                result.validFiles += 1;
+            } else {
                 collectionDatPathOwned = false;
-                try state.addError(collectionDatPath, verifyResult.@"error" orelse "Unknown error");
+                try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, collectionDatPath, verifyResult.@"error" orelse "Unknown error");
                 if (verifyResult.@"error") |errorText| {
                     allocator.free(errorText);
                 }
             }
-            try state.reportProgress(io, log);
+            try reportDatabaseFileProgress(allocator, io, log, progressCallback, &filesVerified, expectedTotal);
         }
         // 3b. Get all files in the collection directory (v6: shards/ subdir)
         const shardsDir = try storage_zig.storage_factory.pathJoin(allocator, &.{ collectionDir, "shards" });
@@ -694,51 +756,48 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
             defer if (filePathOwned) {
                 allocator.free(filePath);
             };
-            state.result.totalFiles += 1;
+            result.totalFiles += 1;
             if (std.mem.endsWith(u8, fileName, ".dat")) {
                 // Shard merkle tree file (no checksum)
                 const message = try std.fmt.allocPrint(allocator, "Verifying {s}", .{filePath});
-                    log.verbose(message);
-                    allocator.free(message);
+                log.verbose(message);
+                allocator.free(message);
                 const verifyResult = try verifySerializedFile(allocator, io, log, assetStorage, filePath);
-                state.result.totalSize += verifyResult.size;
+                result.totalSize += verifyResult.size;
                 if (verifyResult.valid) {
-                    state.result.validFiles += 1;
-                }
-                else {
+                    result.validFiles += 1;
+                } else {
                     filePathOwned = false;
-                    try state.addError(filePath, verifyResult.@"error" orelse "Unknown error");
+                    try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, filePath, verifyResult.@"error" orelse "Unknown error");
                     if (verifyResult.@"error") |errorText| {
                         allocator.free(errorText);
                     }
                 }
-                try state.reportProgress(io, log);
-            }
-            else {
+                try reportDatabaseFileProgress(allocator, io, log, progressCallback, &filesVerified, expectedTotal);
+            } else {
                 // Shard data file (with checksum)
                 const message = try std.fmt.allocPrint(allocator, "Verifying {s}", .{filePath});
-                    log.verbose(message);
-                    allocator.free(message);
+                log.verbose(message);
+                allocator.free(message);
                 // A labeled block whose error is caught.
                 verifyShard: {
                     const verifyResult = verifySerializedFile(allocator, io, log, assetStorage, filePath) catch |err| {
                         filePathOwned = false;
-                        try state.addError(filePath, errors.errorMessage(err));
+                        try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, filePath, errors.errorMessage(err));
                         break :verifyShard;
                     };
-                    state.result.totalSize += verifyResult.size;
+                    result.totalSize += verifyResult.size;
                     if (verifyResult.valid) {
-                        state.result.validFiles += 1;
-                    }
-                    else {
+                        result.validFiles += 1;
+                    } else {
                         filePathOwned = false;
-                        try state.addError(filePath, verifyResult.@"error" orelse "Unknown error");
+                        try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, filePath, verifyResult.@"error" orelse "Unknown error");
                         if (verifyResult.@"error") |errorText| {
                             allocator.free(errorText);
                         }
                     }
                 }
-                try state.reportProgress(io, log);
+                try reportDatabaseFileProgress(allocator, io, log, progressCallback, &filesVerified, expectedTotal);
             }
         }
     }
@@ -774,7 +833,7 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
                     defer if (filePathOwned) {
                         allocator.free(filePath);
                     };
-                    state.result.totalFiles += 1;
+                    result.totalFiles += 1;
 
                     // files.dat and page files (all have checksum)
                     const message = try std.fmt.allocPrint(allocator, "Verifying {s}", .{filePath});
@@ -784,31 +843,30 @@ pub fn verifyDatabaseFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
                     verifyIndexFile: {
                         const verifyResult = verifySerializedFile(allocator, io, log, assetStorage, filePath) catch |err| {
                             filePathOwned = false;
-                            try state.addError(filePath, errors.errorMessage(err));
+                            try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, filePath, errors.errorMessage(err));
                             break :verifyIndexFile;
                         };
-                        state.result.totalSize += verifyResult.size;
+                        result.totalSize += verifyResult.size;
                         if (verifyResult.valid) {
-                            state.result.validFiles += 1;
-                        }
-                        else {
+                            result.validFiles += 1;
+                        } else {
                             filePathOwned = false;
-                            try state.addError(filePath, verifyResult.@"error" orelse "Unknown error");
+                            try addDatabaseFileError(allocator, &invalidFiles, &fileErrors, filePath, verifyResult.@"error" orelse "Unknown error");
                             if (verifyResult.@"error") |errorText| {
                                 allocator.free(errorText);
                             }
                         }
                     }
-                    try state.reportProgress(io, log);
+                    try reportDatabaseFileProgress(allocator, io, log, progressCallback, &filesVerified, expectedTotal);
                 }
             }
         }
     }
 
     // Ensure totalFiles reflects the expected total
-    state.result.totalFiles = expectedTotal;
+    result.totalFiles = expectedTotal;
 
-    state.result.invalidFiles = try state.invalidFiles.toOwnedSlice(allocator);
-    state.result.errors = try state.errors.toOwnedSlice(allocator);
-    return state.result;
+    result.invalidFiles = try invalidFiles.toOwnedSlice(allocator);
+    result.errors = try fileErrors.toOwnedSlice(allocator);
+    return result;
 }

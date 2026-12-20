@@ -31,9 +31,6 @@ pub const IDatabaseConfig = struct {
 // Reads .db/config.json for retry.
 //
 const ReadConfigOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
-    pub const source = "() => rawStorage.read(\".db/config.json\")";
-
     // The storage to read from.
     rawStorage: IStorage,
 
@@ -49,9 +46,6 @@ const ReadConfigOperation = struct {
 // Writes .db/config.json for retry.
 //
 const WriteConfigOperation = struct {
-    // The text that stands for this operation in the timeout message of retryOnce.
-    pub const source = "() => rawStorage.write(\".db/config.json\", \"application/json\", Buffer.from(text, \"utf8\"))";
-
     // The storage to write to.
     rawStorage: IStorage,
 

@@ -171,9 +171,6 @@ pub const S3RangeReadableStream = struct {
     // One attempt at fetching the next chunk (the function passed to retry).
     //
     const ChunkAttempt = struct {
-        // The text that names this operation in the retry timeout message (read by retryOnce).
-        pub const source = "async () => {\n        successfulChunkIndex = nextChunkIndex;\n        nextChunkIndex = Math.min(nextChunkIndex + 1, CHUNK_SIZES.length - 1);\n        const chunkSize = CHUNK_SIZES[successfulChunkIndex];\n        requestedChunkSize = chunkSize;\n        const rangeStart = this.offset, rangeEnd = rangeStart + chunkSize - 1, response = await this.s3.send(new GetObjectCommand({\n          Bucket: this.bucket,\n          Key: this.key,\n          Range: `bytes=${rangeStart}-${rangeEnd}`\n        }));\n        if (this.fileSize === void 0 && response.ContentRange) {\n          const match = response.ContentRange.match(/\\/(\\d+)$/);\n          if (match)\n            this.fileSize = parseInt(match[1], 10);\n        }\n        if (!response.Body)\n          return;\n        return await response.Body.transformToByteArray();\n      }";
-
         // The stream.
         stream: *S3RangeReadableStream,
 

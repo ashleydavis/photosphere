@@ -883,7 +883,7 @@ const ImportRun = struct {
         defer writeDatabase.deinit();
         const writeCollection = try writeDatabase.collection("metadata");
 
-        var loadOperation: LoadMerkleTreeOperation("() => loadMerkleTree(storage)") = .{
+        var loadOperation: LoadMerkleTreeOperation() = .{
             .storage = self.storage,
         };
         var merkleTree: IMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -1028,7 +1028,7 @@ const ImportRun = struct {
         merkleTree.databaseMetadata = databaseMetadata;
 
         if (!self.data.dryRun) {
-            var saveOperation: SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, storage)") = .{
+            var saveOperation: SaveMerkleTreeOperation() = .{
                 .merkleTree = &merkleTree,
                 .storage = self.storage,
             };

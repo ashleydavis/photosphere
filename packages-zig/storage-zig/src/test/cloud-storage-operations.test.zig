@@ -1051,6 +1051,56 @@ test "listDirs drops the trailing slash of each prefix and skips an empty one" {
     try std.testing.expect(dirs.next == null);
 }
 
+test "listInfo lists every object below the prefix with its size and modified time at second precision" {
+    const fixture = try Fixture.init(struct {
+        fn handler(command: S3Command) anyerror!S3CommandOutput {
+            _ = command;
+            return S3CommandOutput{ .ListObjectsV2 = .{
+                .Contents = &.{
+                    .{ .Key = "dir/a.txt", .Size = 42, .LastModified = 1704164646500 },
+                    .{ .Key = "dir/sub/b.txt", .Size = 7, .LastModified = 1704164646000 },
+                },
+                .CommonPrefixes = null,
+                .NextContinuationToken = "page2",
+                .IsTruncated = true,
+            } };
+        }
+    }.handler);
+    defer fixture.deinit();
+
+    const page = try fixture.storage.listInfo(fixture.allocator, std.testing.io, "bucket/dir", 10, null);
+    defer page.deinit(fixture.allocator);
+    try std.testing.expectEqual(@as(usize, 2), page.files.len);
+    try std.testing.expectEqualStrings("a.txt", page.files[0].path);
+    try std.testing.expectEqual(@as(u64, 42), page.files[0].length);
+    try std.testing.expectEqual(@as(i64, 1704164646000), page.files[0].lastModified);
+    try std.testing.expectEqualStrings("sub/b.txt", page.files[1].path);
+    try std.testing.expectEqualStrings("page2", page.next.?);
+
+    const command = fixture.client.firstOf(.ListObjectsV2Command).ListObjectsV2Command;
+    try std.testing.expectEqualStrings("dir/", command.Prefix);
+    try std.testing.expect(command.Delimiter == null);
+    try std.testing.expectEqual(@as(?u32, 10), command.MaxKeys);
+}
+
+test "listInfo reports an object the listing left without a size" {
+    const fixture = try Fixture.init(struct {
+        fn handler(command: S3Command) anyerror!S3CommandOutput {
+            _ = command;
+            return S3CommandOutput{ .ListObjectsV2 = .{
+                .Contents = &.{.{ .Key = "dir/a.txt" }},
+                .CommonPrefixes = null,
+                .NextContinuationToken = null,
+                .IsTruncated = false,
+            } };
+        }
+    }.handler);
+    defer fixture.deinit();
+
+    try std.testing.expectError(error.Thrown, fixture.storage.listInfo(fixture.allocator, std.testing.io, "bucket/dir", 10, null));
+    try std.testing.expectEqualStrings("Listing dir/a.txt returned an object without a size.", utils.errors.lastErrorMessage());
+}
+
 test "listFiles and listDirs report an error of the server, each naming what it was listing" {
     const fixture = try Fixture.init(slowDown);
     defer fixture.deinit();

@@ -222,6 +222,12 @@ pub const ListObjectsV2Input = struct {
 pub const S3Object = struct {
     // The object key.
     Key: []const u8,
+
+    // The object's size in bytes (null when the response left it out).
+    Size: ?u64 = null,
+
+    // The object's last modified time in milliseconds since the epoch (null when the response left it out).
+    LastModified: ?i64 = null,
 };
 
 //
@@ -2227,6 +2233,19 @@ pub fn parseHttpDate(text: []const u8) ?i64 {
 }
 
 //
+// Parses a date in the ISO 8601 form S3 uses in a listing, such as 2024-01-02T03:04:05.000Z, into
+// milliseconds since the Unix epoch. Returns null for any other text.
+//
+pub fn parseIsoDate(text: []const u8) ?i64 {
+    var dateTime: aws.aws_date_time = undefined;
+    var textCursor = cursorOf(text);
+    if (aws.aws_date_time_init_from_str_cursor(&dateTime, &textCursor, aws.AWS_DATE_FORMAT_AUTO_DETECT) != aws.AWS_OP_SUCCESS) {
+        return null;
+    }
+    return @intCast(aws.aws_date_time_as_millis(&dateTime));
+}
+
+//
 // What the XML parser callbacks of parseListObjectsV2 collect.
 //
 const ListObjectsV2Parse = struct {
@@ -2315,13 +2334,38 @@ const ListObjectsV2Parse = struct {
     //
     fn onContentsChild(node: ?*aws.aws_xml_node, user_data: ?*anyopaque) callconv(.c) c_int {
         const self = fromUserData(user_data);
-        if (std.mem.eql(u8, sliceOf(aws.aws_xml_node_get_name(node)), "Key")) {
+        const name = sliceOf(aws.aws_xml_node_get_name(node));
+        if (std.mem.eql(u8, name, "Key")) {
             const key = self.text(node) catch |err| {
                 return self.fail(err);
             };
             self.contents.append(self.allocator, .{ .Key = key }) catch |err| {
                 return self.fail(err);
             };
+        }
+        else if (std.mem.eql(u8, name, "Size")) {
+            const value = self.text(node) catch |err| {
+                return self.fail(err);
+            };
+            defer self.allocator.free(value);
+            const size = std.fmt.parseInt(u64, value, 10) catch |err| {
+                return self.fail(err);
+            };
+            if (self.contents.items.len > 0) {
+                self.contents.items[self.contents.items.len - 1].Size = size;
+            }
+        }
+        else if (std.mem.eql(u8, name, "LastModified")) {
+            const value = self.text(node) catch |err| {
+                return self.fail(err);
+            };
+            defer self.allocator.free(value);
+            const lastModified = parseIsoDate(value) orelse {
+                return self.fail(error.InvalidDate);
+            };
+            if (self.contents.items.len > 0) {
+                self.contents.items[self.contents.items.len - 1].LastModified = lastModified;
+            }
         }
         return aws.AWS_OP_SUCCESS;
     }

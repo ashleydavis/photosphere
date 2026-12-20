@@ -199,7 +199,7 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     defer allocator.free(message_148_2);
     const message_148_3 = try pc.green(allocator, "0");
     defer allocator.free(message_148_3);
-    const message_148_4 = try std.fmt.allocPrint(allocator, "New:               {s}", .{if (result.new.len > 0) message_148_2 else message_148_3});
+    const message_148_4 = try std.fmt.allocPrint(allocator, "Orphans:           {s}", .{if (result.new.len > 0) message_148_2 else message_148_3});
     defer allocator.free(message_148_4);
     log.info(message_148_4);
     const message_149_1 = try countText(allocator, result.removed.len);
@@ -247,7 +247,7 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
 
     if (result.new.len > 0) {
         log.info("");
-        const message_164_1 = try pc.yellow(allocator, "New files:");
+        const message_164_1 = try pc.yellow(allocator, "Orphaned files:");
         defer allocator.free(message_164_1);
         log.info(message_164_1);
         for (result.new) |file| {
@@ -391,6 +391,18 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     log.info(message_233_1);
     const hasProblems = verifyFoundProblems(result, dbFileResult);
     if (hasProblems) {
+        if (result.new.len > 0) {
+            log.info("    # Find the orphaned files that exist in storage but are not tracked in the database");
+            const findOrphansMessage = try std.fmt.allocPrint(allocator, "    psi find-orphans --db {s}", .{databaseDir});
+            defer allocator.free(findOrphansMessage);
+            log.info(findOrphansMessage);
+            log.info("");
+            log.info("    # Remove the orphaned files");
+            const removeOrphansMessage = try std.fmt.allocPrint(allocator, "    psi remove-orphans --db {s}", .{databaseDir});
+            defer allocator.free(removeOrphansMessage);
+            log.info(removeOrphansMessage);
+            log.info("");
+        }
         log.info("    # Fix database issues by restoring from source");
         log.info("    psi repair --source <backup-db-path>");
         log.info("");

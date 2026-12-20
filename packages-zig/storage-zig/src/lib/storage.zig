@@ -49,6 +49,68 @@ pub const IListResult = struct {
 };
 
 //
+// A file in a listing, with the length and modified time info would report for it.
+//
+pub const IListedFile = struct {
+    //
+    // The path of the file, relative to the path that was listed.
+    //
+    path: []const u8,
+
+    //
+    // The length of the file in bytes.
+    //
+    length: u64,
+
+    //
+    // The last modified date of the file (milliseconds since the Unix epoch, like a JS Date).
+    //
+    lastModified: i64,
+};
+
+//
+// One page of file info.
+//
+pub const IListInfoResult = struct {
+    //
+    // The files in this page.
+    //
+    files: []IListedFile,
+
+    //
+    // If there are more files to read the continuation token is set.
+    //
+    next: ?[]const u8,
+
+    //
+    // True when files and each path in it were allocated for the caller, which frees them with the list.
+    //
+    ownsFiles: bool = false,
+
+    //
+    // True when next was allocated for the caller, which frees it with the list.
+    //
+    ownsNext: bool = false,
+
+    //
+    // Frees the files and the continuation token when this result owns them.
+    //
+    pub fn deinit(self: IListInfoResult, allocator: std.mem.Allocator) void {
+        if (self.ownsFiles) {
+            for (self.files) |file| {
+                allocator.free(file.path);
+            }
+            allocator.free(self.files);
+        }
+        if (self.ownsNext) {
+            if (self.next) |next| {
+                allocator.free(next);
+            }
+        }
+    }
+};
+
+//
 // Information about a file.
 //
 pub const IFileInfo = struct {
@@ -267,6 +329,11 @@ pub const IStorage = struct {
         // allocates for the caller, which releases it with IListResult.deinit.
         listDirs: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult,
 
+        // Lists every file at or below path with the length and modified time info would report for it.
+        // A store that pages returns at most max files and a next token; a store that cannot page
+        // returns every file as one page with next null.
+        listInfo: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListInfoResult,
+
         // Returns true if the specified file exists.
         fileExists: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) anyerror!bool,
 
@@ -344,6 +411,14 @@ pub const IStorage = struct {
     //
     pub fn listDirs(self: IStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListResult {
         return self.vtable.listDirs(self.ptr, allocator, io, path, max, next);
+    }
+
+    //
+    // Lists every file at or below path with the length and modified time info would report for it.
+    // Release the result with IListInfoResult.deinit.
+    //
+    pub fn listInfo(self: IStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListInfoResult {
+        return self.vtable.listInfo(self.ptr, allocator, io, path, max, next);
     }
 
     //
@@ -548,6 +623,13 @@ pub fn implement(comptime Implementation: type) *const IStorage.VTable {
         }
 
         //
+        // Forwards listInfo.
+        //
+        fn listInfo(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) anyerror!IListInfoResult {
+            return cast(ptr).listInfo(allocator, io, path, max, next);
+        }
+
+        //
         // Forwards fileExists.
         //
         fn fileExists(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) anyerror!bool {
@@ -673,6 +755,7 @@ pub fn implement(comptime Implementation: type) *const IStorage.VTable {
             .isEmpty = isEmpty,
             .listFiles = listFiles,
             .listDirs = listDirs,
+            .listInfo = listInfo,
             .fileExists = fileExists,
             .dirExists = dirExists,
             .info = info,

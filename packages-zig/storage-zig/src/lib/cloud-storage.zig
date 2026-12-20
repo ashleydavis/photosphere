@@ -9,7 +9,9 @@ const storage_factory = @import("storage-factory.zig");
 
 const errors = utils.errors;
 const IFileInfo = @import("storage.zig").IFileInfo;
+const IListInfoResult = @import("storage.zig").IListInfoResult;
 const IListResult = @import("storage.zig").IListResult;
+const IListedFile = @import("storage.zig").IListedFile;
 const IStorage = @import("storage.zig").IStorage;
 const IReadStream = @import("storage.zig").IReadStream;
 const S3Client = s3_client.S3Client;
@@ -452,6 +454,88 @@ pub const CloudStorage = struct {
             .names = try names.toOwnedSlice(allocator),
             .next = ownedNext,
             .ownsNames = true,
+            .ownsNext = true,
+        };
+    }
+
+    //
+    // Lists every file at or below path with the length and modified time info reports for it.
+    //
+    pub fn listInfo(self: *CloudStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        const parsed = try parseS3ListPath(path);
+        const bucket = parsed.bucket;
+        var key = parsed.key;
+        var allocatedKey: ?[]const u8 = null;
+        defer if (allocatedKey) |allocated| allocator.free(allocated);
+
+        if (key.len == 0) {
+            // Empty path is ok.
+        }
+        else if (std.mem.eql(u8, key, "/")) {
+            key = ""; // The root directory is empty.
+        }
+        else {
+            if (std.mem.startsWith(u8, key, "/")) {
+                key = key[1..]; // Remove leading slash.
+            }
+
+            if (!std.mem.endsWith(u8, key, "/")) {
+                key = try std.mem.concat(allocator, u8, &.{ key, "/" }); // Ensure the path ends with a slash.
+                allocatedKey = key;
+            }
+        }
+
+        const response = self.s3.listObjectsV2(allocator, io, .{
+            .Bucket = bucket,
+            .Prefix = key,
+            .Delimiter = null,
+            .MaxKeys = max,
+            .ContinuationToken = next,
+        }) catch |err| {
+            const message = try causeMessage(allocator, err);
+            defer allocator.free(message);
+            return errors.throwWrappedError("Failed to list files in {s}: {s}", .{ path, message });
+        };
+        // The parser allocated the response's keys and token; they are copied out below. A client whose send is
+        // replaced answers with memory the test owns, which is not freed here.
+        defer if (self.s3.send == null) response.deinit(allocator);
+
+        var files: std.ArrayList(IListedFile) = .empty;
+        errdefer {
+            for (files.items) |file| {
+                allocator.free(file.path);
+            }
+            files.deinit(allocator);
+        }
+        if (response.Contents) |contents| {
+            for (contents) |item| {
+                const relativePath = if (key.len > 0 and std.mem.startsWith(u8, item.Key, key)) item.Key[key.len..] else item.Key;
+                if (relativePath.len == 0) {
+                    continue; // Remove empty paths.
+                }
+                const length = item.Size orelse {
+                    return errors.throwError("Listing {s} returned an object without a size.", .{item.Key});
+                };
+                const modifiedTime = item.LastModified orelse {
+                    return errors.throwError("Listing {s} returned an object without a modified time.", .{item.Key});
+                };
+                const ownedPath = try allocator.dupe(u8, relativePath);
+                errdefer allocator.free(ownedPath);
+                try files.append(allocator, .{
+                    .path = ownedPath,
+                    .length = length,
+                    // HEAD reports Last-Modified at second precision, and the tree's times came from it.
+                    .lastModified = @divFloor(modifiedTime, 1000) * 1000,
+                });
+            }
+        }
+
+        const ownedNext = if (response.NextContinuationToken) |token| try allocator.dupe(u8, token) else null;
+        errdefer if (ownedNext) |token| allocator.free(token);
+        return .{
+            .files = try files.toOwnedSlice(allocator),
+            .next = ownedNext,
+            .ownsFiles = true,
             .ownsNext = true,
         };
     }

@@ -6,6 +6,7 @@ test "IStorage exposes the storage method names" {
     try std.testing.expect(@hasDecl(IStorage, "isEmpty"));
     try std.testing.expect(@hasDecl(IStorage, "listFiles"));
     try std.testing.expect(@hasDecl(IStorage, "listDirs"));
+    try std.testing.expect(@hasDecl(IStorage, "listInfo"));
     try std.testing.expect(@hasDecl(IStorage, "fileExists"));
     try std.testing.expect(@hasDecl(IStorage, "dirExists"));
     try std.testing.expect(@hasDecl(IStorage, "info"));

@@ -77,7 +77,7 @@ pub fn encryptFile(
     publicKeyHash: []const u8,
     merkleTree: *IMerkleTree,
 ) !bool {
-    var srcInfoOperation: retry_operations.InfoOperation("() => readStorage.info(fileName)") = .{
+    var srcInfoOperation: retry_operations.InfoOperation() = .{
         .storage = readStorage,
         .fileName = fileName,
     };
@@ -94,7 +94,7 @@ pub fn encryptFile(
         defer allocator.free(encryptLog);
         log.verbose(encryptLog);
 
-        var copyOperation: retry_operations.CopyStreamOperation("async () => {\n      await writeStorage.writeStream(fileName, srcFileInfo.contentType, await readStorage.readStream(fileName));\n    }") = .{
+        var copyOperation: retry_operations.CopyStreamOperation() = .{
             .sourceStorage = readStorage,
             .destStorage = writeStorage,
             .fileName = fileName,
@@ -105,7 +105,7 @@ pub fn encryptFile(
         if (!std.mem.startsWith(u8, fileName, ".db/")) {
             const existing = try getItemInfo(merkleTree, fileName);
             if (existing) |existingInfo| {
-                var updatedInfoOperation: retry_operations.InfoOperation("() => writeStorage.info(fileName)") = .{
+                var updatedInfoOperation: retry_operations.InfoOperation() = .{
                     .storage = writeStorage,
                     .fileName = fileName,
                 };
@@ -188,7 +188,7 @@ pub fn encrypt(
     encryptionPublicKey: *const PublicKey,
     rawReadStorage: IStorage,
 ) !IEncryptResult {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(readStorage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = readStorage,
     };
     var merkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -232,7 +232,7 @@ pub fn encrypt(
         progressCallback.call(log, progressMessage);
     }
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, writeStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = writeStorage,
     };

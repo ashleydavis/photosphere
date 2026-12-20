@@ -33,9 +33,6 @@ pub const AddPathsProgressCallback = struct {
 // What the callbacks addPaths registers share.
 //
 const AddPathsState = struct {
-    // Allocates the copy of the path being scanned.
-    allocator: std.mem.Allocator,
-
     // The running summary.
     summary: IAddSummary,
 
@@ -51,7 +48,7 @@ const AddPathsState = struct {
     //
     // Counts one task event.
     //
-    fn onAnyTaskEvent(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, log: ILog, data: ITaskEventData) anyerror!void {
+    fn onAnyTaskEvent(context: ?*anyopaque, _: std.Io, allocator: std.mem.Allocator, _: Timers, log: ILog, data: ITaskEventData) anyerror!void {
         const self: *AddPathsState = @ptrCast(@alignCast(context.?));
         // A message that is not an object has no type.
         const message: std.json.ObjectMap = if (data.event == .object) data.event.object else .empty;
@@ -87,10 +84,10 @@ const AddPathsState = struct {
         else if (std.mem.eql(u8, messageType, "scan-progress")) {
             const currentPath = message.get("currentPath") orelse std.json.Value.null;
             if (self.currentlyScanning) |previousPath| {
-                self.allocator.free(previousPath);
+                allocator.free(previousPath);
                 self.currentlyScanning = null;
             }
-            self.currentlyScanning = if (currentPath == .string) try self.allocator.dupe(u8, currentPath.string) else null;
+            self.currentlyScanning = if (currentPath == .string) try allocator.dupe(u8, currentPath.string) else null;
         }
         else if (std.mem.eql(u8, messageType, "import-pending")) {
             // no-op: pending messages are informational only
@@ -98,17 +95,17 @@ const AddPathsState = struct {
         }
 
         if (self.onProgress) |onProgress| {
-            onProgress.function(onProgress.context, self.allocator, log, self.currentlyScanning, &self.summary);
+            onProgress.function(onProgress.context, allocator, log, self.currentlyScanning, &self.summary);
         }
     }
 
     //
     // Ctrl-C has to reach the task, not just this process.
     //
-    fn shutdownOnTermination(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
+    fn shutdownOnTermination(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
         _ = exitCode;
         const self: *AddPathsState = @ptrCast(@alignCast(context.?));
-        self.queue.shutdown(io, self.allocator, log);
+        self.queue.shutdown(io, allocator, log);
     }
 };
 
@@ -144,7 +141,6 @@ pub fn addPaths(
     const state = try allocator.create(AddPathsState);
     defer allocator.destroy(state);
     state.* = .{
-        .allocator = allocator,
         .summary = .{
             .filesAdded = 0,
             .filesAlreadyAdded = 0,

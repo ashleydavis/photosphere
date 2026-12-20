@@ -136,6 +136,51 @@ test "listFiles lists only files, sorted like localeCompare with numeric orderin
     try std.testing.expect(result.next == null);
 }
 
+test "listInfo walks every file below the path with its length and modified time" {
+    var fixture: Fixture = undefined;
+    try fixture.init("file-storage-list-info");
+    defer fixture.deinit();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    try test_files.writeFile(io, try fixture.path("a.txt"), "hello");
+    try test_files.writeFile(io, try fixture.path("sub/b.txt"), "x");
+    try std.Io.Dir.cwd().createDirPath(io, try fixture.path("empty"));
+
+    const page = try fixture.fileStorage.listInfo(allocator, io, fixture.tempDir, 10, null);
+    defer page.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), page.files.len);
+    try std.testing.expect(page.next == null);
+
+    var sawA = false;
+    var sawB = false;
+    for (page.files) |file| {
+        if (std.mem.eql(u8, file.path, "a.txt")) {
+            sawA = true;
+            try std.testing.expectEqual(@as(u64, 5), file.length);
+            const info = (try fixture.fileStorage.info(allocator, io, try fixture.path("a.txt"))).?;
+            defer info.deinit(allocator);
+            try std.testing.expectEqual(info.lastModified, file.lastModified);
+        }
+        if (std.mem.eql(u8, file.path, "sub/b.txt")) {
+            sawB = true;
+            try std.testing.expectEqual(@as(u64, 1), file.length);
+        }
+    }
+    try std.testing.expect(sawA);
+    try std.testing.expect(sawB);
+}
+
+test "listInfo returns no files for a missing directory" {
+    var fixture: Fixture = undefined;
+    try fixture.init("file-storage-list-info-missing");
+    defer fixture.deinit();
+    const page = try fixture.fileStorage.listInfo(std.testing.allocator, std.testing.io, try fixture.path("missing"), 10, null);
+    defer page.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), page.files.len);
+    try std.testing.expect(page.next == null);
+}
+
 test "listFiles returns no names for a missing directory" {
     var fixture: Fixture = undefined;
     try fixture.init("file-storage-list-files-missing");

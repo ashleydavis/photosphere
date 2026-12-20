@@ -262,7 +262,7 @@ const IReadAndHashResult = struct {
 // Gets a file's info and hashes it.
 //
 fn readAndHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: IStorage, fileName: []const u8) !IReadAndHashResult {
-    var infoOperation: retry_operations.InfoOperation("() => storage.info(fileName)") = .{
+    var infoOperation: retry_operations.InfoOperation() = .{
         .storage = storage,
         .fileName = fileName,
     };
@@ -271,7 +271,7 @@ fn readAndHash(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: ISt
     };
     // The store allocated the content type for the caller, which this function frees on return.
     defer info.deinit(allocator);
-    var hashOperation: retry_operations.ComputeStorageHashOperation("async () => computeHash(await storage.readStream(fileName))") = .{
+    var hashOperation: retry_operations.ComputeStorageHashOperation() = .{
         .storage = storage,
         .fileName = fileName,
     };
@@ -336,7 +336,7 @@ pub fn buildFilesTree(
     progressCallback: IBuildFilesTreeProgress,
     uuidGenerator: IUuidGenerator,
 ) !IBuildFilesTreeResult {
-    var loadOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(storage)") = .{
+    var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = storage,
     };
     var existingTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, 30_000, null);
@@ -414,7 +414,7 @@ pub fn buildFilesTree(
     }
 
     try databaseMetadata.put(allocator, "filesImported", .{ .number = @floatFromInt(filesImported) });
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(merkleTree, storage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = &merkleTree,
         .storage = storage,
     };

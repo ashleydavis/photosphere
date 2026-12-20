@@ -234,11 +234,8 @@ fn toISOString(allocator: std.mem.Allocator, time: i64) ![]const u8 {
 //
 // Writes a local file to a storage as a stream.
 //
-fn WriteFileStreamOperation(comptime sourceText: []const u8) type {
+fn WriteFileStreamOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage to write to.
         storage: IStorage,
 
@@ -275,11 +272,8 @@ fn WriteFileStreamOperation(comptime sourceText: []const u8) type {
 //
 // Hashes a local file with the native hasher.
 //
-fn ComputeFileHashOperation(comptime sourceText: []const u8) type {
+fn ComputeFileHashOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The file to hash.
         localPath: []const u8,
 
@@ -296,9 +290,6 @@ fn ComputeFileHashOperation(comptime sourceText: []const u8) type {
 // Reverse geocodes the coordinates of an asset.
 //
 const ReverseGeocodeOperation = struct {
-    // The text retryOnce puts in its timeout message.
-    pub const source = "() => reverseGeocode(assetDetails.coordinates, googleApiKey)";
-
     // Where the asset was taken.
     coordinates: ILocation,
 
@@ -317,9 +308,6 @@ const ReverseGeocodeOperation = struct {
 // Reads the micro thumbnail of an asset.
 //
 const ReadMicroOperation = struct {
-    // The text retryOnce puts in its timeout message.
-    pub const source = "() => fs.readFile(assetDetails.microPath)";
-
     // The file to read.
     localPath: []const u8,
 
@@ -519,17 +507,17 @@ pub fn uploadAssetHandler(services: ziggy.task_runner.TaskServices, timers: Time
         try services.sendEvent(io, allocator, std.json.Value{ .object = failedMessage });
 
         // Clean up uploaded files on error, then let exception propagate to task queue
-        var deleteAssetOperation: DeleteFileOperation("() => storage.deleteFile(assetPath)") = .{
+        var deleteAssetOperation: DeleteFileOperation() = .{
             .storage = storage,
             .filePath = assetPath,
         };
         try retry(allocator, io, log, &deleteAssetOperation, 3, 1_000, 2, 30_000, null);
-        var deleteThumbOperation: DeleteFileOperation("() => storage.deleteFile(thumbPath)") = .{
+        var deleteThumbOperation: DeleteFileOperation() = .{
             .storage = storage,
             .filePath = thumbPath,
         };
         try retry(allocator, io, log, &deleteThumbOperation, 3, 1_000, 2, 30_000, null);
-        var deleteDisplayOperation: DeleteFileOperation("() => storage.deleteFile(displayPath)") = .{
+        var deleteDisplayOperation: DeleteFileOperation() = .{
             .storage = storage,
             .filePath = displayPath,
         };
@@ -614,7 +602,7 @@ pub fn uploadAndDescribe(
     }
     else {
         const assetUploadStartedAt = dateNow(io);
-        var writeOperation: WriteFileStreamOperation("() => storage.writeStream(assetPath, contentType, createReadStream(filePath), fileStat.length)") = .{
+        var writeOperation: WriteFileStreamOperation() = .{
             .storage = storage,
             .filePath = assetPath,
             .contentType = contentType,
@@ -624,7 +612,7 @@ pub fn uploadAndDescribe(
         try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
         uploadMs.* += dateNow(io) - assetUploadStartedAt;
 
-        var infoOperation: InfoOperation("() => storage.info(assetPath)") = .{
+        var infoOperation: InfoOperation() = .{
             .storage = storage,
             .fileName = assetPath,
         };
@@ -676,7 +664,7 @@ pub fn uploadAndDescribe(
         }
         else {
             const thumbUploadStartedAt = dateNow(io);
-            var writeOperation: WriteFileStreamOperation("() => storage.writeStream(thumbPath, assetDetails.thumbnailContentType, createReadStream(assetDetails.thumbnailPath))") = .{
+            var writeOperation: WriteFileStreamOperation() = .{
                 .storage = storage,
                 .filePath = thumbPath,
                 .contentType = details.thumbnailContentType,
@@ -686,7 +674,7 @@ pub fn uploadAndDescribe(
             try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
             uploadMs.* += dateNow(io) - thumbUploadStartedAt;
 
-            var infoOperation: InfoOperation("() => storage.info(thumbPath)") = .{
+            var infoOperation: InfoOperation() = .{
                 .storage = storage,
                 .fileName = thumbPath,
             };
@@ -698,7 +686,7 @@ pub fn uploadAndDescribe(
             defer thumbInfo.deinit(allocator);
             // Hashed from the file it was made into, natively where there is a native
             // hasher, rather than read back out of the store: see the asset above.
-            var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.thumbnailPath, getNativeFileHasher())") = .{
+            var hashOperation: ComputeFileHashOperation() = .{
                 .localPath = details.thumbnailPath,
             };
             thumbHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
@@ -728,7 +716,7 @@ pub fn uploadAndDescribe(
         }
         else {
             const displayUploadStartedAt = dateNow(io);
-            var writeOperation: WriteFileStreamOperation("() => storage.writeStream(displayPath, assetDetails.displayContentType, createReadStream(assetDetails.displayPath))") = .{
+            var writeOperation: WriteFileStreamOperation() = .{
                 .storage = storage,
                 .filePath = displayPath,
                 .contentType = details.displayContentType,
@@ -738,7 +726,7 @@ pub fn uploadAndDescribe(
             try retry(allocator, io, log, &writeOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);
             uploadMs.* += dateNow(io) - displayUploadStartedAt;
 
-            var infoOperation: InfoOperation("() => storage.info(displayPath)") = .{
+            var infoOperation: InfoOperation() = .{
                 .storage = storage,
                 .fileName = displayPath,
             };
@@ -749,7 +737,7 @@ pub fn uploadAndDescribe(
             // the length has been read.
             defer displayInfo.deinit(allocator);
             // Hashed from the file it was made into, for the same reason as the thumbnail.
-            var hashOperation: ComputeFileHashOperation("() => computeFileHash(assetDetails.displayPath, getNativeFileHasher())") = .{
+            var hashOperation: ComputeFileHashOperation() = .{
                 .localPath = details.displayPath.?,
             };
             displayHash = try retry(allocator, io, log, &hashOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, null);

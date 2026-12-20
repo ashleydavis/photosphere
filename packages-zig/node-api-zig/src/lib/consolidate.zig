@@ -206,7 +206,7 @@ fn copyAssetFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileName: 
         return false;
     }
 
-    var infoOperation: retry_operations.InfoOperation("() => sourceStorage.info(fileName)") = .{
+    var infoOperation: retry_operations.InfoOperation() = .{
         .storage = sourceStorage,
         .fileName = fileName,
     };
@@ -216,7 +216,7 @@ fn copyAssetFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, fileName: 
     // The store allocated the content type for the caller, which this function frees on return.
     defer info.deinit(allocator);
 
-    var copyOperation: retry_operations.CopyStreamOperation("async () => {\n    const readStream = await sourceStorage.readStream(fileName);\n    await destStorage.writeStream(fileName, info.contentType, readStream);\n  }") = .{
+    var copyOperation: retry_operations.CopyStreamOperation() = .{
         .sourceStorage = sourceStorage,
         .destStorage = destStorage,
         .fileName = fileName,
@@ -248,7 +248,7 @@ pub fn consolidateDatabases(
     timestampProvider: ITimestampProvider,
     onProgress: ?IConsolidationProgressCallback,
 ) !IConsolidationResult {
-    var loadLocalOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(localStorage)") = .{
+    var loadLocalOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = localStorage,
     };
     var localTree = try retry(allocator, io, log, &loadLocalOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -256,7 +256,7 @@ pub fn consolidateDatabases(
     };
     defer localTree.deinit(allocator);
 
-    var loadRemoteOperation: retry_operations.LoadMerkleTreeOperation("() => loadMerkleTree(remoteStorage)") = .{
+    var loadRemoteOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = remoteStorage,
     };
     var remoteTree = try retry(allocator, io, log, &loadRemoteOperation, 3, 1_000, 2, 30_000, null) orelse {
@@ -350,7 +350,7 @@ fn pushAbsentAssets(
                 continue;
             }
 
-            var infoOperation: retry_operations.InfoOperation("() => remoteStorage.info(fileName)") = .{
+            var infoOperation: retry_operations.InfoOperation() = .{
                 .storage = remoteStorage,
                 .fileName = fileName,
             };
@@ -386,7 +386,7 @@ fn pushAbsentAssets(
     try databaseMetadata.put(allocator, "filesImported", .{ .number = filesImportedNumber + @as(f64, @floatFromInt(pushedCount.*)) });
     remoteTree.databaseMetadata = databaseMetadata;
 
-    var saveOperation: retry_operations.SaveMerkleTreeOperation("() => saveMerkleTree(remoteTree, remoteStorage)") = .{
+    var saveOperation: retry_operations.SaveMerkleTreeOperation() = .{
         .merkleTree = remoteTree,
         .storage = remoteStorage,
     };
@@ -419,7 +419,7 @@ fn joinAsPartialReplica(
             const fileName = try std.mem.concat(allocator, u8, &.{ prefix, assetId });
             defer allocator.free(fileName);
             if (try localStorage.fileExists(allocator, io, fileName)) {
-                var deleteOperation: retry_operations.DeleteFileOperation("() => localStorage.deleteFile(fileName)") = .{
+                var deleteOperation: retry_operations.DeleteFileOperation() = .{
                     .storage = localStorage,
                     .filePath = fileName,
                 };

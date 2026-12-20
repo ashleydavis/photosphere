@@ -169,7 +169,7 @@ const verify_v6_report =
     \\Nodes processed:   7
     \\Unmodified:        4
     \\Modified:          0
-    \\New:               0
+    \\Orphans:           0
     \\Removed:           0
     \\Failures:          0
     \\Record mismatches: 0
@@ -198,7 +198,7 @@ const verify_v6_asset_path_report =
     \\Nodes processed:   7
     \\Unmodified:        1
     \\Modified:          0
-    \\New:               0
+    \\Orphans:           0
     \\Removed:           0
     \\Failures:          0
     \\Record mismatches: 0
@@ -222,6 +222,31 @@ test "verify prints the report" {
 
     const fullResult = try normalize(allocator, try runZig(allocator, environment, &.{ "ver", "--db", db, "--yes", "--full", "--path", "asset" }), db, "<db>");
     try expectResult(fullResult, verify_v6_asset_path_report, "", 0);
+}
+
+test "verify reports orphaned files and how to find and remove them" {
+    const allocator = std.testing.allocator;
+    const root = try setup(allocator, "cmd-verify-orphans");
+    defer allocator.free(root);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
+    const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+    const orphanPath = try std.fs.path.join(allocator, &.{ db, "asset", "orphan-1" });
+    defer allocator.free(orphanPath);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{
+        .sub_path = orphanPath,
+        .data = "x",
+    });
+
+    var result = try normalize(allocator, try runZig(allocator, environment, &.{ "verify", "--db", db, "--yes" }), db, "<db>");
+    defer result.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 1), result.exitCode);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Orphans:           1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Orphaned files:\n  + asset/orphan-1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "psi find-orphans --db <db>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "psi remove-orphans --db <db>") != null);
 }
 
 //
@@ -807,7 +832,7 @@ const verify_v6_modified_report =
     \\Nodes processed:   7
     \\Unmodified:        3
     \\Modified:          1
-    \\New:               0
+    \\Orphans:           0
     \\Removed:           0
     \\Failures:          0
     \\Record mismatches: 0
@@ -2117,7 +2142,7 @@ const verify_v6_encrypted_report =
     \\Nodes processed:   7
     \\Unmodified:        4
     \\Modified:          0
-    \\New:               0
+    \\Orphans:           0
     \\Removed:           0
     \\Failures:          0
     \\Record mismatches: 0

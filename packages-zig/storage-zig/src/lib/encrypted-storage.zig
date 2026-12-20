@@ -4,6 +4,7 @@ const encryption = @import("encryption-zig");
 
 const IFileInfo = @import("storage.zig").IFileInfo;
 const IListResult = @import("storage.zig").IListResult;
+const IListInfoResult = @import("storage.zig").IListInfoResult;
 const IStorage = @import("storage.zig").IStorage;
 const IReadStream = @import("storage.zig").IReadStream;
 const IWriteLockInfo = @import("storage.zig").IWriteLockInfo;
@@ -79,6 +80,14 @@ pub const EncryptedStorage = struct {
     //
     pub fn listDirs(self: *EncryptedStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         return self.wrappedStorage.listDirs(allocator, io, path, max, next);
+    }
+
+    //
+    // Lists every file at or below path with the length and modified time the wrapped store reports,
+    // which is what info returns for an encrypted file.
+    //
+    pub fn listInfo(self: *EncryptedStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        return self.wrappedStorage.listInfo(allocator, io, path, max, next);
     }
 
     //

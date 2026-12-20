@@ -1,8 +1,6 @@
 //
 // The operations that several files pass to retry. utils-zig's retry takes an operation value with a
 // `run(self, allocator, io, log)` method, so each operation is defined here.
-// Each is a function of the operation's source text (which retryOnce puts in its timeout message), because
-// the same operation is written with different variable names in different places.
 //
 
 const std = @import("std");
@@ -19,11 +17,8 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 //
 // Gets the info of a file in a storage.
 //
-pub fn InfoOperation(comptime sourceText: []const u8) type {
+pub fn InfoOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage holding the file.
         storage: IStorage,
 
@@ -40,65 +35,10 @@ pub fn InfoOperation(comptime sourceText: []const u8) type {
 }
 
 //
-// Reads a file from a storage.
-//
-pub fn ReadOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The storage holding the file.
-        storage: IStorage,
-
-        // The file to read.
-        fileName: []const u8,
-
-        //
-        // Reads the file.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !?[]u8 {
-            return self.storage.read(allocator, io, log, self.fileName);
-        }
-    };
-}
-
-//
-// Writes a file to a storage.
-//
-pub fn WriteOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The storage to write to.
-        storage: IStorage,
-
-        // The file to write.
-        fileName: []const u8,
-
-        // The content type of the file.
-        contentType: ?[]const u8,
-
-        // The contents of the file.
-        data: []const u8,
-
-        //
-        // Writes the file.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
-            return self.storage.write(allocator, io, self.fileName, self.contentType, self.data);
-        }
-    };
-}
-
-//
 // Hashes a file by streaming it from a storage.
 //
-pub fn ComputeStorageHashOperation(comptime sourceText: []const u8) type {
+pub fn ComputeStorageHashOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage to read the file from.
         storage: IStorage,
 
@@ -119,11 +59,8 @@ pub fn ComputeStorageHashOperation(comptime sourceText: []const u8) type {
 //
 // Copies a file from one storage to another by streaming it.
 //
-pub fn CopyStreamOperation(comptime sourceText: []const u8) type {
+pub fn CopyStreamOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage to copy the file from.
         sourceStorage: IStorage,
 
@@ -148,67 +85,10 @@ pub fn CopyStreamOperation(comptime sourceText: []const u8) type {
 }
 
 //
-// Copies a file from one storage to another by streaming it, giving the destination the content length.
-//
-pub fn CopyStreamWithLengthOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The storage to copy the file from.
-        sourceStorage: IStorage,
-
-        // The storage to copy the file to.
-        destStorage: IStorage,
-
-        // The file to copy (the same path in both storages).
-        fileName: []const u8,
-
-        // The content type passed to writeStream.
-        contentType: ?[]const u8,
-
-        // The content length passed to writeStream.
-        contentLength: u64,
-
-        //
-        // Streams the file from the source storage to the destination storage.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
-            const readStream = try self.sourceStorage.readStream(allocator, io, log, self.fileName);
-            defer readStream.destroy(allocator, io);
-            try self.destStorage.writeStream(allocator, io, self.fileName, self.contentType, readStream.reader(), self.contentLength);
-        }
-    };
-}
-
-//
-// Checks whether a storage holds a merkle tree.
-//
-pub fn MerkleTreeExistsOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The database storage.
-        storage: IStorage,
-
-        //
-        // Checks whether the files tree exists.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !bool {
-            return tree.merkleTreeExists(allocator, io, self.storage);
-        }
-    };
-}
-
-//
 // Loads the merkle tree from a storage.
 //
-pub fn LoadMerkleTreeOperation(comptime sourceText: []const u8) type {
+pub fn LoadMerkleTreeOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The database storage.
         storage: IStorage,
 
@@ -224,11 +104,8 @@ pub fn LoadMerkleTreeOperation(comptime sourceText: []const u8) type {
 //
 // Saves a merkle tree to a storage.
 //
-pub fn SaveMerkleTreeOperation(comptime sourceText: []const u8) type {
+pub fn SaveMerkleTreeOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The tree to save.
         merkleTree: *IMerkleTree,
 
@@ -247,11 +124,8 @@ pub fn SaveMerkleTreeOperation(comptime sourceText: []const u8) type {
 //
 // Deletes a file from a storage.
 //
-pub fn DeleteFileOperation(comptime sourceText: []const u8) type {
+pub fn DeleteFileOperation() type {
     return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
         // The storage to delete from.
         storage: IStorage,
 
@@ -263,70 +137,6 @@ pub fn DeleteFileOperation(comptime sourceText: []const u8) type {
         //
         pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
             try self.storage.deleteFile(allocator, io, self.filePath);
-        }
-    };
-}
-
-//
-// Writes a file to a storage from a stream.
-//
-pub fn WriteStreamOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The storage to write to.
-        storage: IStorage,
-
-        // The file to write.
-        fileName: []const u8,
-
-        // The content type of the file.
-        contentType: ?[]const u8,
-
-        // The stream to write from.
-        inputStream: *std.Io.Reader,
-
-        // The number of bytes the stream will hold, when known.
-        contentLength: ?u64,
-
-        //
-        // Writes the stream to the file.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !void {
-            return self.storage.writeStream(allocator, io, self.fileName, self.contentType, self.inputStream, self.contentLength);
-        }
-    };
-}
-
-//
-// Computes the hash of an asset by streaming it from a storage.
-//
-pub fn ComputeAssetHashOperation(comptime sourceText: []const u8) type {
-    return struct {
-        // The text retryOnce puts in its timeout message.
-        pub const source = sourceText;
-
-        // The storage holding the file.
-        storage: IStorage,
-
-        // The file to hash.
-        fileName: []const u8,
-
-        // The information about the file.
-        fileInfo: IFileInfo,
-
-        //
-        // Streams the file and hashes it.
-        //
-        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !merkle_tree_zig.merkle_tree.IHashedData {
-            const readStream = try self.storage.readStream(allocator, io, log, self.fileName);
-            defer readStream.destroy(allocator, io);
-            return hash.computeAssetHash(allocator, readStream.reader(), .{
-                .contentType = self.fileInfo.contentType,
-                .length = self.fileInfo.length,
-                .lastModified = self.fileInfo.lastModified,
-            });
         }
     };
 }

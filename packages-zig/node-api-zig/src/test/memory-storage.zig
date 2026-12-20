@@ -5,8 +5,15 @@ const storage = storage_zig.storage;
 const IStorage = storage.IStorage;
 const IReadStream = storage.IReadStream;
 const IFileInfo = storage.IFileInfo;
+const IListInfoResult = storage.IListInfoResult;
 const IListResult = storage.IListResult;
+const IListedFile = storage.IListedFile;
 const IWriteLockInfo = storage.IWriteLockInfo;
+
+//
+// The modified time every stored file reports, so info and listInfo agree.
+//
+const MEMORY_STORAGE_LAST_MODIFIED: i64 = 1704067200000;
 
 //
 // In-memory IStorage for tests. Directories are remembered when a file is written below them and
@@ -232,6 +239,54 @@ pub const MemoryStorage = struct {
     }
 
     //
+    // Lists the files whose path starts with the prefix, with their length and modified time.
+    //
+    pub fn listInfo(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        _ = io;
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(allocator);
+        for (self.files.keys()) |filePath| {
+            if (std.mem.startsWith(u8, filePath, path)) {
+                try keys.append(allocator, filePath);
+            }
+        }
+        std.mem.sort([]const u8, keys.items, {}, pathLessThan);
+
+        var startIndex: usize = 0;
+        if (next) |marker| {
+            for (keys.items, 0..) |candidate, candidateIndex| {
+                if (std.mem.eql(u8, candidate, marker)) {
+                    startIndex = candidateIndex + 1;
+                    break;
+                }
+            }
+        }
+        const endIndex = @min(startIndex + max, keys.items.len);
+        var files: std.ArrayList(IListedFile) = .empty;
+        errdefer {
+            for (files.items) |file| {
+                allocator.free(file.path);
+            }
+            files.deinit(allocator);
+        }
+        for (keys.items[startIndex..endIndex]) |candidate| {
+            const data = self.files.get(candidate).?;
+            const ownedPath = try allocator.dupe(u8, relativeName(path, candidate));
+            errdefer allocator.free(ownedPath);
+            try files.append(allocator, .{
+                .path = ownedPath,
+                .length = data.len,
+                .lastModified = MEMORY_STORAGE_LAST_MODIFIED,
+            });
+        }
+        return .{
+            .files = try files.toOwnedSlice(allocator),
+            .next = if (endIndex < keys.items.len) keys.items[endIndex] else null,
+            .ownsFiles = true,
+        };
+    }
+
+    //
     // Lists the directories directly below the prefix.
     //
     pub fn listDirs(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
@@ -314,13 +369,14 @@ pub const MemoryStorage = struct {
     // Gets the length of a file (null when it does not exist).
     //
     pub fn info(self: *MemoryStorage, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !?IFileInfo {
+        _ = io;
         const data = self.files.get(filePath) orelse {
             return null;
         };
         // A cloud store allocates the content type for the caller, which frees it. This does the same when a test sets
         // one, so a caller that drops it leaks.
         const contentType = if (self.infoContentType) |contentType| try allocator.dupe(u8, contentType) else null;
-        return .{ .contentType = contentType, .length = data.len, .lastModified = std.Io.Clock.real.now(io).toMilliseconds() };
+        return .{ .contentType = contentType, .length = data.len, .lastModified = MEMORY_STORAGE_LAST_MODIFIED };
     }
 
     //

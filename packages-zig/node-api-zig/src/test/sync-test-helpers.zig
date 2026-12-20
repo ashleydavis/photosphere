@@ -11,6 +11,7 @@ const IStorage = storage_zig.storage.IStorage;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
 const IListResult = storage_zig.storage.IListResult;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IWriteLockInfo = storage_zig.storage.IWriteLockInfo;
 const BsonDocument = serialization_zig.bson.BsonDocument;
 const BsonValue = serialization_zig.bson.BsonValue;
@@ -241,6 +242,18 @@ pub const ThrowingStorage = struct {
     // Throws.
     //
     pub fn listDirs(self: *ThrowingStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
+        _ = allocator;
+        _ = io;
+        _ = path;
+        _ = max;
+        _ = next;
+        return self.unexpected();
+    }
+
+    //
+    // Throws.
+    //
+    pub fn listInfo(self: *ThrowingStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
         _ = allocator;
         _ = io;
         _ = path;
@@ -564,6 +577,13 @@ pub const SpyStorage = struct {
     //
     pub fn listDirs(self: *SpyStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListResult {
         return self.inner.listDirs(allocator, io, path, max, next);
+    }
+
+    //
+    // Passes listInfo through.
+    //
+    pub fn listInfo(self: *SpyStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        return self.inner.listInfo(allocator, io, path, max, next);
     }
 
     //

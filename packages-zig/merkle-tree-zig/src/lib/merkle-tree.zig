@@ -85,6 +85,12 @@ pub const SortNode = struct { //todo: Would be nice to have SortLeaf and SortPar
     //todo: An ownership flag, which the coding rules ban. It is removed when the tree always owns the names and hashes it stores.
     //
     ownsHash: bool = false,
+
+    //
+    // Set while verify streams the storage listing to record that this leaf was listed, and cleared by
+    // verify's final walk of the tree.
+    //
+    listed: bool = false,
 };
 
 //

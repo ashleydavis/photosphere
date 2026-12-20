@@ -8,7 +8,9 @@ const errors = utils.errors;
 const Date = utils.timestamp_provider.Date;
 const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
 const IFileInfo = @import("storage.zig").IFileInfo;
+const IListInfoResult = @import("storage.zig").IListInfoResult;
 const IListResult = @import("storage.zig").IListResult;
+const IListedFile = @import("storage.zig").IListedFile;
 const IStorage = @import("storage.zig").IStorage;
 const IReadStream = @import("storage.zig").IReadStream;
 const IWriteLockInfo = @import("storage.zig").IWriteLockInfo;
@@ -138,6 +140,56 @@ pub const FileStorage = struct {
             .names = names,
             .next = null,
             .ownsNames = true,
+        };
+    }
+
+    //
+    // Lists every file at or below path with its length and modified time.
+    // The whole tree is returned as one page, because a local walk has no page to continue from.
+    //
+    pub fn listInfo(self: *FileStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        _ = self;
+        _ = max;
+        _ = next;
+        if (!pathExists(io, path)) {
+            return .{
+                .files = &.{},
+                .next = null,
+            };
+        }
+
+        var files: std.ArrayList(IListedFile) = .empty;
+        errdefer {
+            for (files.items) |file| {
+                allocator.free(file.path);
+            }
+            files.deinit(allocator);
+        }
+
+        var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+        defer dir.close(io);
+        var walker = try dir.walk(allocator);
+        defer walker.deinit();
+        while (try walker.next(io)) |entry| {
+            if (entry.kind != .file) {
+                continue;
+            }
+            const stat = try dir.statFile(io, entry.path, .{});
+            const ownedPath = try allocator.dupe(u8, entry.path);
+            errdefer allocator.free(ownedPath);
+            // Storage paths use '/', but the walker joins the path with '\' on Windows.
+            std.mem.replaceScalar(u8, ownedPath, '\\', '/');
+            try files.append(allocator, .{
+                .path = ownedPath,
+                .length = stat.size,
+                .lastModified = stat.mtime.toMilliseconds(),
+            });
+        }
+
+        return .{
+            .files = try files.toOwnedSlice(allocator),
+            .next = null,
+            .ownsFiles = true,
         };
     }
 

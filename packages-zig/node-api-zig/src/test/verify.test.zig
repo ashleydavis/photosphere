@@ -402,6 +402,70 @@ test "verify reports a database record whose hash is wrong as a record mismatch"
     try std.testing.expectEqualStrings("asset/" ++ ASSET_ID, result.recordMismatches.?[0]);
 }
 
+test "verify reports orphaned files in storage that are not in the tree" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const databaseDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(databaseDir);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(databaseDir).?);
+    const test_env = try test_environment.setupEnvironmentWith(io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const orphanPath = try std.fs.path.join(allocator, &.{ databaseDir, "asset", "orphan-1" });
+    defer allocator.free(orphanPath);
+    try test_files.writeFile(io, orphanPath, "x");
+
+    const result = try runVerify(allocator, io, log, databaseDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
+
+    try std.testing.expectEqual(@as(usize, 1), result.new.len);
+    try std.testing.expectEqualStrings("asset/orphan-1", result.new[0]);
+    try std.testing.expectEqual(@as(u64, 4), result.numUnmodified);
+    try std.testing.expectEqual(@as(usize, 0), result.removed.len);
+
+    const filtered = try runVerify(allocator, io, log, databaseDir, .{ .pathFilter = "thumb/" }, null);
+    defer {
+        var ownedFiltered = filtered;
+        ownedFiltered.deinit(allocator);
+    }
+    try std.testing.expectEqual(@as(usize, 0), filtered.new.len);
+}
+
+test "verify ignores missing files on a partial database" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const test_env = try test_environment.setupEnvironmentWith(io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const sourceDir = try temp_dirs.copyTestDatabase(allocator, io, "v6");
+    defer allocator.free(sourceDir);
+    const root = std.fs.path.dirname(sourceDir).?;
+    defer temp_dirs.removeTempDir(io, root);
+    const partialDir = try std.fs.path.join(allocator, &.{ root, "partial-missing" });
+    defer allocator.free(partialDir);
+    var uuidGenerator = try node_utils.test_uuid_generator.TestUuidGenerator.init(allocator);
+    defer allocator.free(uuidGenerator.counterFilePath);
+    defer allocator.free(uuidGenerator.lockFilePath);
+    _ = try node_api.replicate_database.replicateDatabase(allocator, io, log, test_timers.timers(), uuidGenerator.uuidGenerator(), .{ .sourcePath = sourceDir, .destPath = partialDir, .partial = true, .force = false }, null);
+    const orphanPath = try std.fs.path.join(allocator, &.{ partialDir, "orphan.txt" });
+    defer allocator.free(orphanPath);
+    try test_files.writeFile(io, orphanPath, "x");
+
+    const result = try runVerify(allocator, io, log, partialDir, null, null);
+    defer {
+        var ownedResult = result;
+        ownedResult.deinit(allocator);
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), result.removed.len);
+    try std.testing.expectEqual(@as(u64, 4), result.numUnmodified);
+    try std.testing.expectEqual(@as(usize, 1), result.new.len);
+    try std.testing.expectEqualStrings("orphan.txt", result.new[0]);
+}
+
 test "verify fails for a directory that holds no database" {
     const log = utils.mute_log.MuteLog.init();
     const allocator = std.testing.allocator;

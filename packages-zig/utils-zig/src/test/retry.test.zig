@@ -11,9 +11,6 @@ const virtual_time_io = @import("virtual-time-io.zig");
 // A fake operation: fails a number of times, then succeeds.
 //
 const MockOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "async () => {\n  await operation();\n}";
-
     // Number of times run has been called.
     calls: u32 = 0,
 
@@ -57,9 +54,6 @@ const MockOperation = struct {
 // An operation that returns a number.
 //
 const NumberOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() => operation()";
-
     // The value returned.
     value: u32,
 
@@ -76,9 +70,6 @@ const NumberOperation = struct {
 // An operation that returns nothing.
 //
 const VoidOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() => operation()";
-
     // Number of times run has been called.
     calls: u32 = 0,
 
@@ -95,9 +86,6 @@ const VoidOperation = struct {
 // An operation that fails with a Zig runtime error rather than a thrown message.
 //
 const RuntimeErrorOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() => operation()";
-
     // Unused.
     unused: u8 = 0,
 
@@ -115,9 +103,6 @@ const RuntimeErrorOperation = struct {
 // An operation that fails with each of a sequence of messages in turn, then succeeds.
 //
 const SequenceOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() => operation()";
-
     // Number of times run has been called.
     calls: usize = 0,
 
@@ -136,57 +121,6 @@ const SequenceOperation = struct {
         return "success";
     }
 };
-
-//
-// An operation that never completes and whose source is longer than 200 characters once its
-// whitespace is collapsed.
-//
-const LongSourceOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() =>" ++ ("\n   x" ** 120);
-
-    // Unused.
-    unused: u8 = 0,
-
-    //
-    // Runs the operation.
-    //
-    pub fn run(self: *LongSourceOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
-        _ = self;
-        try io.sleep(.fromSeconds(3600), .awake);
-        return "never";
-    }
-};
-
-//
-// An operation that keeps its thread busy for a while without reaching a cancelation point
-// (synchronous work, which no timer can interrupt).
-//
-const BusyOperation = struct {
-    // The text that names this operation in the timeout message (read by retryOnce).
-    pub const source = "() => operation()";
-
-    // How long the operation keeps busy, in milliseconds.
-    busyMilliseconds: i64,
-
-    //
-    // Runs the operation.
-    //
-    pub fn run(self: *BusyOperation, _: std.mem.Allocator, io: std.Io, _: ILog) ![]const u8 {
-        const start = std.Io.Clock.awake.now(io);
-        while (elapsedMilliseconds(io, start) < self.busyMilliseconds) {
-            std.atomic.spinLoopHint();
-        }
-        return "finished";
-    }
-};
-
-//
-// Gets the elapsed milliseconds since `start`.
-//
-fn elapsedMilliseconds(io: std.Io, start: std.Io.Timestamp) i64 {
-    return start.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds();
-}
 
 //
 // How far the short waits (the back-offs) have moved a virtual clock, in milliseconds. A clock that runs at real speed adds the
@@ -476,28 +410,6 @@ test "should throw original error when errorContext is not provided" {
     var operation: RuntimeErrorOperation = .{};
 
     try std.testing.expectError(error.FileNotFound, retry.retry(std.testing.allocator, io, log, &operation, 1, 1_000, 2, 30_000, null));
-}
-
-test "rejectAfter should reject with timeout message" {
-    var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
-    backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.virtual);
-    defer backoff_time.deinit();
-    const io = backoff_time.io();
-
-    try std.testing.expectError(error.Thrown, retry.rejectAfter(void, io, 100));
-
-    try std.testing.expectEqualStrings("Operation timed out after 100ms", errors.lastErrorMessage());
-}
-
-test "rejectAfter should wait for the given duration" {
-    var backoff_time: virtual_time_io.VirtualTimeIo = undefined;
-    backoff_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.virtual);
-    defer backoff_time.deinit();
-    const io = backoff_time.io();
-
-    try std.testing.expectError(error.Thrown, retry.rejectAfter(void, io, 500));
-
-    try std.testing.expectEqual(@as(i64, 500), sleptMilliseconds(&backoff_time));
 }
 
 test "retryOnce should resolve with the operation result" {

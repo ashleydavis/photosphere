@@ -5,6 +5,7 @@ const storage_zig = @import("storage-zig");
 const IStorage = storage_zig.storage.IStorage;
 const IReadStream = storage_zig.storage.IReadStream;
 const IFileInfo = storage_zig.storage.IFileInfo;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IListResult = storage_zig.storage.IListResult;
 const IWriteLockInfo = storage_zig.storage.IWriteLockInfo;
 
@@ -81,6 +82,18 @@ pub const RecordingStorage = struct {
         _ = next;
         try self.record("listDirs", path);
         return .{ .names = &.{}, .next = null };
+    }
+
+    //
+    // Records listInfo.
+    //
+    pub fn listInfo(self: *RecordingStorage, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max: u32, next: ?[]const u8) !IListInfoResult {
+        _ = allocator;
+        _ = io;
+        _ = max;
+        _ = next;
+        try self.record("listInfo", path);
+        return .{ .files = &.{}, .next = null };
     }
 
     //

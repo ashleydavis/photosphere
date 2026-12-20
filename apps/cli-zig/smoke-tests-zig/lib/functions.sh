@@ -386,7 +386,7 @@ test_database_verify() {
     # Check that the database is in a good state (no new, modified, or removed files)
     expect_output_value "$verify_output" "Files imported:" "7" "File imported"
     expect_output_value "$verify_output" "Unmodified:" "20" "Unmodified files in verification"
-    expect_output_value "$verify_output" "New:" "0" "New files in verification"
+    expect_output_value "$verify_output" "Orphans:" "0" "Orphaned files in verification"
     expect_output_value "$verify_output" "Modified:" "0" "Modified files in verification"
     expect_output_value "$verify_output" "Removed:" "0" "Removed files in verification"
     test_passed
@@ -409,7 +409,7 @@ test_database_verify_full() {
 
     # Check that the database is in a good state even with full verification
     expect_output_value "$verify_output" "Unmodified:" "20" "Unmodified files in full verification"
-    expect_output_value "$verify_output" "New:" "0" "New files in full verification"
+    expect_output_value "$verify_output" "Orphans:" "0" "Orphaned files in full verification"
     expect_output_value "$verify_output" "Modified:" "0" "Modified files in full verification"
     expect_output_value "$verify_output" "Removed:" "0" "Removed files in full verification"
     test_passed
@@ -471,7 +471,7 @@ test_detect_deleted_file() {
     invoke_command "Verify database with deleted file" "$(get_zig_cli_command) verify --db $test_copy_dir --yes" 1 "verify_output"
 
     # Check that verify detected the removed file
-    expect_output_value "$verify_output" "New:" "0" "No new files"
+    expect_output_value "$verify_output" "Orphans:" "0" "No orphaned files"
     expect_output_value "$verify_output" "Unmodified:" "19" "Unmodified files"
     expect_output_value "$verify_output" "Modified:" "0" "No modified files"
     expect_output_value "$verify_output" "Removed:" "1" "Deleted file detected by verify"
@@ -536,7 +536,7 @@ test_detect_modified_file() {
     invoke_command "Verify database with modified file" "$(get_zig_cli_command) verify --db $test_copy_dir --yes" 1 "verify_output"
 
     # Check that verify detected the modified file
-    expect_output_value "$verify_output" "New:" "0" "No new files"
+    expect_output_value "$verify_output" "Orphans:" "0" "No orphaned files"
     expect_output_value "$verify_output" "Unmodified:" "19" "Unmodified files"
     expect_output_value "$verify_output" "Modified:" "1" "Modified file detected by verify"
     expect_output_value "$verify_output" "Removed:" "0" "No removed files"
@@ -993,7 +993,7 @@ test_remove_asset() {
     invoke_command "Verify database after asset removal" "$(get_zig_cli_command) verify --db $TEST_DB_DIR --yes" 0 "verify_output"
 
     # The database should still be consistent
-    expect_output_value "$verify_output" "New:" "0" "No new files after removal"
+    expect_output_value "$verify_output" "Orphans:" "0" "No orphaned files after removal"
     expect_output_value "$verify_output" "Modified:" "0" "No modified files after removal"
 
     log_success "Asset removal test completed successfully"

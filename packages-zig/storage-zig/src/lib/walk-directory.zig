@@ -75,9 +75,6 @@ pub const default_ignore_patterns = [_]IgnorePattern{ matchesNodeModules, matche
 // The retried file listing.
 //
 const ListFilesOperation = struct {
-    // The text that names this operation in the retry timeout message (read by retryOnce).
-    pub const source = "() => storage.listFiles(dirPath, 1000, next)";
-
     // The storage to list.
     storage: IStorage,
 
@@ -99,9 +96,6 @@ const ListFilesOperation = struct {
 // The retried directory listing.
 //
 const ListDirsOperation = struct {
-    // The text that names this operation in the retry timeout message (read by retryOnce).
-    pub const source = "() => storage.listDirs(dirPath, 1000, next)";
-
     // The storage to list.
     storage: IStorage,
 
