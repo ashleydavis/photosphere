@@ -1,0 +1,297 @@
+# Temporary root-cause experiment for the zig-unit-tests timeouts in the Test iOS and Test macOS arm64 workflows.
+# The present-* jobs run the failed commit unchanged. The removed-* jobs run this branch, where only
+# packages-zig/bdb-zig/src/test/sort-index.test.zig differs, using std.heap.smp_allocator instead of std.testing.allocator.
+# Each side builds the unit test program once in its prepare job and runs zig build test in two test jobs.
+name: Root cause experiment
+
+on:
+  push:
+    branches:
+      - tmp-root-cause-zig-unit-timeout
+
+jobs:
+  prepare-present:
+    timeout-minutes: 60
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 980d6939caa45cb34301b0b001675928bf6f095a
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Compile the Zig unit tests
+        timeout-minutes: 45
+        shell: bash
+        run: zig build print-unit-tests-binary -Dcpu=baseline
+
+      - name: Save the Zig build cache
+        uses: actions/cache/save@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-present-${{ github.run_id }}
+
+  prepare-removed:
+    timeout-minutes: 60
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Compile the Zig unit tests
+        timeout-minutes: 45
+        shell: bash
+        run: zig build print-unit-tests-binary -Dcpu=baseline
+
+      - name: Save the Zig build cache
+        uses: actions/cache/save@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-removed-${{ github.run_id }}
+
+  present-ios:
+    timeout-minutes: 70
+    needs: [prepare-present]
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 980d6939caa45cb34301b0b001675928bf6f095a
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: bun
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Restore the Zig build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-present-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Make the format test images
+        shell: bash
+        run: bash scripts/make-format-test-images.sh
+
+      - name: Run the Zig unit tests
+        timeout-minutes: 40
+        shell: bash
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+
+  present-macos-arm64:
+    timeout-minutes: 70
+    needs: [prepare-present]
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 980d6939caa45cb34301b0b001675928bf6f095a
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: bun
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Restore the Zig build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-present-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Make the format test images
+        shell: bash
+        run: bash scripts/make-format-test-images.sh
+
+      - name: Run the Zig unit tests
+        timeout-minutes: 40
+        shell: bash
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+
+  removed-ios:
+    timeout-minutes: 70
+    needs: [prepare-removed]
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: bun
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Restore the Zig build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-removed-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Make the format test images
+        shell: bash
+        run: bash scripts/make-format-test-images.sh
+
+      - name: Run the Zig unit tests
+        timeout-minutes: 40
+        shell: bash
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
+
+  removed-macos-arm64:
+    timeout-minutes: 70
+    needs: [prepare-removed]
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Bun (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: bun
+
+      - name: Setup Zig (version from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: zig
+
+      - name: Restore the packages Zig fetches, or fetch all of them when the cache has none
+        uses: ./.github/actions/zig-packages
+
+      - name: Install dependencies
+        uses: ./.github/actions/retry-install
+        with:
+          run: bun install
+
+      - name: Install media processing tools (macOS)
+        uses: ./.github/actions/retry-install
+        with:
+          run: brew install imagemagick ffmpeg tree
+          verify: magick|convert ffmpeg ffprobe
+
+      - name: Restore the third-party libraries
+        uses: ./.github/actions/third-party-libraries
+        with:
+          platform: macos-arm64
+          build-args: -Dtarget=aarch64-macos.11.0
+
+      - name: Restore the Zig build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .zig-cache
+          key: root-cause-zig-unit-tests-removed-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Make the format test images
+        shell: bash
+        run: bash scripts/make-format-test-images.sh
+
+      - name: Run the Zig unit tests
+        timeout-minutes: 40
+        shell: bash
+        run: zig build test -Dcpu=baseline --summary all --test-timeout 20m
