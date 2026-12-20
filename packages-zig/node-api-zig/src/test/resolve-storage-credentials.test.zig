@@ -49,6 +49,81 @@ fn readKey(allocator: std.mem.Allocator, io: std.Io, name: []const u8) ![]const 
     return test_files.readFile(allocator, io, keyPath);
 }
 
+//
+// A vault that returns null for the first lookups of a secret and then returns the secret, so a test can
+// check that a lookup the keychain did not answer is retried.
+//
+const NullThenSecretVault = struct {
+    // How many lookups still return null.
+    nullsRemaining: u32,
+
+    // The lookups made so far.
+    getCalls: u32,
+
+    // The secret returned once nullsRemaining reaches zero.
+    secret: vault_zig.vault.ISecret,
+
+    //
+    // Returns null while nullsRemaining is above zero, then a copy of the secret.
+    //
+    fn get(ptr: *anyopaque, allocator: std.mem.Allocator, _: std.Io, _: []const u8) anyerror!?vault_zig.vault.ISecret {
+        const self: *NullThenSecretVault = @ptrCast(@alignCast(ptr));
+        self.getCalls += 1;
+        if (self.nullsRemaining > 0) {
+            self.nullsRemaining -= 1;
+            return null;
+        }
+        return .{
+            .name = try allocator.dupe(u8, self.secret.name),
+            .type = try allocator.dupe(u8, self.secret.type),
+            .value = try allocator.dupe(u8, self.secret.value),
+        };
+    }
+
+    //
+    // Not used by these tests.
+    //
+    fn set(_: *anyopaque, _: std.mem.Allocator, _: std.Io, _: vault_zig.vault.ISecret) anyerror!void {
+        return error.NotSupported;
+    }
+
+    //
+    // Not used by these tests.
+    //
+    fn list(_: *anyopaque, _: std.mem.Allocator, _: std.Io) anyerror![]vault_zig.vault.ISecret {
+        return error.NotSupported;
+    }
+
+    //
+    // Not used by these tests.
+    //
+    fn delete(_: *anyopaque, _: std.mem.Allocator, _: std.Io, _: []const u8) anyerror!void {
+        return error.NotSupported;
+    }
+
+    //
+    // Reports that the vault is ready.
+    //
+    fn checkPrereqs(_: *anyopaque, _: std.mem.Allocator, _: std.Io) anyerror!vault_zig.vault.IPrereqCheckResult {
+        return .{ .ok = true, .message = null };
+    }
+
+    const vtable: vault_zig.vault.IVault.VTable = .{
+        .get = get,
+        .set = set,
+        .list = list,
+        .delete = delete,
+        .checkPrereqs = checkPrereqs,
+    };
+
+    //
+    // Returns the vault interface backed by this value.
+    //
+    fn vault(self: *NullThenSecretVault) vault_zig.vault.IVault {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+};
+
 test "returns empty credentials for a local path with no database entry" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
@@ -503,6 +578,26 @@ test "vault geocoding entry takes priority over GOOGLE_API_KEY env var" {
     defer allocator.free(result.googleApiKey.?);
 
     try std.testing.expectEqualStrings("vault-geo-key", result.googleApiKey.?);
+}
+
+test "retries a vault lookup that returns no secret and loads the key on a later attempt" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const log = utils.mute_log.MuteLog.init();
+    const privateKeyPem = try readKey(allocator, io, "ts-private.pem");
+    defer allocator.free(privateKeyPem);
+    var flakyVault: NullThenSecretVault = .{
+        .nullsRemaining = 1,
+        .getCalls = 0,
+        .secret = .{ .name = "flaky-enc", .type = "encryption-key", .value = privateKeyPem },
+    };
+
+    const pem = try node_api.resolve_storage_credentials.resolveEncryptionKeyValue(allocator, io, log, flakyVault.vault(), "flaky-enc", "-k flag");
+    defer allocator.free(pem.privateKeyPem);
+    defer allocator.free(pem.publicKeyPem);
+
+    try std.testing.expectEqual(@as(u32, 2), flakyVault.getCalls);
+    try std.testing.expectEqualStrings(privateKeyPem, pem.privateKeyPem);
 }
 
 test "throws when encryptionKey value is neither a file nor a vault secret" {

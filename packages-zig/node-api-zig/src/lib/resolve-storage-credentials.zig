@@ -7,12 +7,14 @@ const encryption = @import("encryption-zig");
 const vault_zig = @import("vault-zig");
 const databases_config = @import("databases-config.zig");
 const errors = utils.errors;
+const retry = utils.retry.retry;
 const process_env = node_utils.process_env;
 const node_crypto = encryption.node_crypto;
 const IS3Credentials = storage_zig.cloud_storage.IS3Credentials;
 const IEncryptionKeyPem = encryption.key_utils.IEncryptionKeyPem;
 const exportPublicKeyToPem = encryption.key_utils.exportPublicKeyToPem;
 const IVault = vault_zig.vault.IVault;
+const ISecret = vault_zig.vault.ISecret;
 const getVaultWithHost = vault_zig.get_vault.getVaultWithHost;
 const INativeCaller = utils.native_caller.INativeCaller;
 const getDefaultVaultType = vault_zig.get_vault.getDefaultVaultType;
@@ -332,6 +334,30 @@ pub fn resolveStorageCredentials(
 }
 
 //
+// Reads an encryption key secret from the vault. Vault lookups on Linux can fail briefly while the keychain
+// service is busy, so the read is passed to retry and a null result is turned into an error so it is tried again.
+//
+const ReadEncryptionKeySecretOperation = struct {
+    // The vault to read from.
+    vault: IVault,
+
+    // The encryption key value given to resolveEncryptionKeyValue.
+    value: []const u8,
+
+    // Where the value came from, for the error message.
+    source: []const u8,
+
+    //
+    // Reads the secret, or throws the error resolveEncryptionKeyValue reports when it cannot.
+    //
+    pub fn run(self: *ReadEncryptionKeySecretOperation, allocator: std.mem.Allocator, io: std.Io, _: ILog) !ISecret {
+        return try self.vault.get(allocator, io, self.value) orelse {
+            return errors.throwError("Encryption key \"{s}\" (via {s}) is neither a file path nor a vault secret name", .{ self.value, self.source });
+        };
+    }
+};
+
+//
 // Resolves an encryption key from a value that is either a filesystem path to a PEM file
 // or a vault secret name. Throws if the value is neither.
 //
@@ -355,20 +381,21 @@ pub fn resolveEncryptionKeyValue(
         return .{ .privateKeyPem = privateKeyPem, .publicKeyPem = publicKeyPem };
     }
 
-    const secret = try vault.get(allocator, io, value);
-    if (secret) |keySecret| {
-        // keySecret.value becomes the returned PEM, so the caller owns it; only the name and type are freed here.
-        errdefer allocator.free(keySecret.value);
-        defer {
-            allocator.free(keySecret.name);
-            allocator.free(keySecret.type);
-        }
-        const pem = try parseEncryptionKeyFromVaultValue(allocator, keySecret.value);
-        const message = try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via {s})", .{ value, source });
-        defer allocator.free(message);
-        log.verbose(message);
-        return pem;
+    var readOperation: ReadEncryptionKeySecretOperation = .{
+        .vault = vault,
+        .value = value,
+        .source = source,
+    };
+    const keySecret = try retry(allocator, io, log, &readOperation, 3, 1_000, 2, 30_000, null);
+    // keySecret.value becomes the returned PEM, so the caller owns it; only the name and type are freed here.
+    errdefer allocator.free(keySecret.value);
+    defer {
+        allocator.free(keySecret.name);
+        allocator.free(keySecret.type);
     }
-
-    return errors.throwError("Encryption key \"{s}\" (via {s}) is neither a file path nor a vault secret name", .{ value, source });
+    const pem = try parseEncryptionKeyFromVaultValue(allocator, keySecret.value);
+    const message = try std.fmt.allocPrint(allocator, "Encryption key: loaded from vault (key \"{s}\", via {s})", .{ value, source });
+    defer allocator.free(message);
+    log.verbose(message);
+    return pem;
 }
