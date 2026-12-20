@@ -1,0 +1,1216 @@
+zig-unit-tests	Set up job	﻿2026-12-20T04:49:08.4383910Z Current runner version: '2.338.2'
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4401180Z ##[group]Runner Image Provisioner
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4401860Z Hosted Compute Agent
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4402280Z Version: 20261207.648
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4402720Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4403230Z Build Date: 2026-12-07T12:11:09Z
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4403730Z Worker ID: {1b2689f2-5739-44d1-a411-f393f894ace1}
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4404230Z Region: westus
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4404630Z Cloud: MacCloud
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4405010Z ##[endgroup]
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4405920Z ##[group]Operating System
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4406350Z macOS
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4406710Z 26.7.3
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4407070Z 25G342
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4407440Z ##[endgroup]
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4407820Z ##[group]Runner Image
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4408230Z Image: macos-26-arm64
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4408660Z Version: 20261215.0569.1
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4409560Z Included Software: https://github.com/actions/runner-images/blob/macos-26-arm64/20261215.0569/images/macos/macos-26-arm64-Readme.md
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4410930Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-26-arm64%2F20261215.0569
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4411690Z ##[endgroup]
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4412570Z ##[group]GITHUB_TOKEN Permissions
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4413860Z Contents: read
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4414260Z Metadata: read
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4414630Z Packages: read
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4415020Z ##[endgroup]
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4416390Z Secret source: Actions
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4417000Z Cache mode: write
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4417480Z Prepare workflow directory
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4786570Z Prepare all required actions
+zig-unit-tests	Set up job	2026-12-20T04:49:08.4838620Z Getting action download info
+zig-unit-tests	Set up job	2026-12-20T04:49:09.0006740Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+zig-unit-tests	Set up job	2026-12-20T04:49:09.2408420Z Download action repository 'jdx/mise-action@v5' (SHA:409a78585f16b1cb5a75497118d8054c35839b01)
+zig-unit-tests	Set up job	2026-12-20T04:49:09.7576700Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+zig-unit-tests	Set up job	2026-12-20T04:49:09.9622060Z Complete job name: zig-unit-tests
+zig-unit-tests	Checkout code	﻿2026-12-20T04:49:10.0102340Z ##[group]Run actions/checkout@v4
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0102940Z with:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0103310Z   repository: ashleydavis/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0106410Z   token: ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0106880Z   ssh-strict: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0107250Z   ssh-user: git
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0107630Z   persist-credentials: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0108050Z   clean: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0108430Z   sparse-checkout-cone-mode: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0108870Z   fetch-depth: 1
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0109230Z   fetch-tags: false
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0109610Z   show-progress: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0109980Z   lfs: false
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0110320Z   submodules: false
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0110670Z   set-safe-directory: true
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0111070Z   allow-unsafe-pr-checkout: false
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0111570Z env:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0111970Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0112450Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0113010Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0113440Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.0113820Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4181150Z Syncing repository: ashleydavis/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4183340Z ##[group]Getting Git version info
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4184050Z Working directory is '/Users/runner/work/photosphere/photosphere'
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4185180Z [command]/opt/homebrew/bin/git version
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4854190Z git version 2.56.1
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4870040Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4876830Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/b1d0f32e-0a94-4237-b14d-cf71b0ca0a21/.gitconfig'
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4887660Z Temporarily overriding HOME='/Users/runner/work/_temp/b1d0f32e-0a94-4237-b14d-cf71b0ca0a21' before making global git config changes
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4888940Z Adding repository directory to the temporary git global config as a safe directory
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.4891760Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5097180Z Deleting the contents of '/Users/runner/work/photosphere/photosphere'
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5102840Z ##[group]Initializing the repository
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5108970Z [command]/opt/homebrew/bin/git init /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5476200Z hint: Using 'master' as the name for the initial branch. This default branch name
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5478910Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5481270Z hint: to use in all of your new repositories, which will suppress this warning,
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5483770Z hint: call:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5484260Z hint:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5484940Z hint: 	git config --global init.defaultBranch <name>
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5485960Z hint:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5486610Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5487480Z hint: 'development'. The just-created branch can be renamed via this command:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5488270Z hint:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5489010Z hint: 	git branch -m <name>
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5489680Z hint:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5490400Z hint: Disable this message with "git config set advice.defaultBranchName false"
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5492370Z Initialized empty Git repository in /Users/runner/work/photosphere/photosphere/.git/
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5510690Z [command]/opt/homebrew/bin/git remote add origin https://github.com/ashleydavis/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5612530Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5615210Z ##[group]Disabling automatic garbage collection
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5616940Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5686930Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5689360Z ##[group]Setting up auth
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5691990Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.5850590Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.7141670Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.7201410Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.8097930Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.8162320Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.9295200Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.9492450Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.9493420Z ##[group]Fetching the repository
+zig-unit-tests	Checkout code	2026-12-20T04:49:10.9497660Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +980d6939caa45cb34301b0b001675928bf6f095a:refs/remotes/origin/zig-2
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2816910Z From https://github.com/ashleydavis/photosphere
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2818590Z  * [new ref]         980d6939caa45cb34301b0b001675928bf6f095a -> origin/zig-2
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2823670Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2824740Z ##[group]Determining the checkout info
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2825850Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2830410Z [command]/opt/homebrew/bin/git sparse-checkout disable
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.2924200Z [command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.3002830Z ##[group]Checking out the ref
+zig-unit-tests	Checkout code	2026-12-20T04:49:13.3005910Z [command]/opt/homebrew/bin/git checkout --progress --force -B zig-2 refs/remotes/origin/zig-2
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4033860Z Updating files:  50% (5118/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4164390Z Updating files:  51% (5179/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4297810Z Updating files:  52% (5280/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4472800Z Updating files:  53% (5382/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4603760Z Updating files:  54% (5483/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4813110Z Updating files:  55% (5585/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.4943860Z Updating files:  56% (5686/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.5139090Z Updating files:  57% (5788/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.5306940Z Updating files:  58% (5889/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.5520760Z Updating files:  59% (5991/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.5845810Z Updating files:  60% (6092/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.6029820Z Updating files:  61% (6194/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.6232360Z Updating files:  62% (6295/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.6393060Z Updating files:  63% (6397/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.6590100Z Updating files:  64% (6498/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.6867570Z Updating files:  65% (6600/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.7403150Z Updating files:  66% (6701/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.7536360Z Updating files:  67% (6803/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.7659460Z Updating files:  68% (6905/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.7811570Z Updating files:  69% (7006/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8005260Z Updating files:  70% (7108/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8126940Z Updating files:  71% (7209/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8253480Z Updating files:  72% (7311/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8401990Z Updating files:  73% (7412/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8504710Z Updating files:  74% (7514/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8630620Z Updating files:  75% (7615/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.8737490Z Updating files:  76% (7717/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.9003210Z Updating files:  77% (7818/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.9184200Z Updating files:  78% (7920/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.9436090Z Updating files:  79% (8021/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.9741750Z Updating files:  80% (8123/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:14.9889280Z Updating files:  81% (8224/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0064420Z Updating files:  82% (8326/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0196600Z Updating files:  83% (8427/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0353720Z Updating files:  84% (8529/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0523000Z Updating files:  85% (8631/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0724510Z Updating files:  86% (8732/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.0941720Z Updating files:  87% (8834/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.1108430Z Updating files:  88% (8935/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.1306950Z Updating files:  89% (9037/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.1612160Z Updating files:  90% (9138/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.2028350Z Updating files:  91% (9240/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.2689300Z Updating files:  92% (9341/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.2910830Z Updating files:  93% (9443/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3049030Z Updating files:  94% (9544/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3241880Z Updating files:  95% (9646/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3256100Z Updating files:  95% (9741/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3419630Z Updating files:  96% (9747/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3608590Z Updating files:  97% (9849/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.3749710Z Updating files:  98% (9950/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4002830Z Updating files:  99% (10052/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4004180Z Updating files: 100% (10153/10153)
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4007200Z Updating files: 100% (10153/10153), done.
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4118880Z Switched to a new branch 'zig-2'
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4123470Z branch 'zig-2' set up to track 'origin/zig-2'.
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4208530Z ##[endgroup]
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4347350Z [command]/opt/homebrew/bin/git log -1 --format=%H
+zig-unit-tests	Checkout code	2026-12-20T04:49:15.4426830Z 980d6939caa45cb34301b0b001675928bf6f095a
+zig-unit-tests	Setup Bun (version from mise.toml)	﻿2026-12-20T04:49:15.4821090Z ##[group]Run jdx/mise-action@v5
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4821370Z with:
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4821600Z   install_args: bun
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4821760Z   auto_update: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4821960Z   minimum_release_age: 24h
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4822150Z   install: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4822300Z   monorepo: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4822460Z   bootstrap: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4824750Z   cache: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4824900Z   cache_save: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4825070Z   cache_save_post: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4825250Z   cache_tasks: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4825430Z   cache_tasks_save_on_pull_request: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4825660Z   cache_restore_retry_budget: 0s
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4825870Z   cache_save_retry_budget: 0s
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826060Z   cache_key_prefix: mise-v1
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826250Z   cache_max_age_days: 30
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826420Z   experimental: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826590Z   log_level: info
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826750Z   reshim: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4826940Z   add_shims_to_path: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4828930Z   github_token: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4830880Z   github_job_token: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4831070Z   persist_github_token: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4831290Z   fetch_from_github: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4831500Z   env: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4831670Z   export_path: true
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4831840Z   wings_enabled: false
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4832010Z env:
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4832210Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4832450Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4832760Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4832960Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.4833170Z ##[endgroup]
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.6975510Z ##[group]Restoring mise cache
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:15.7354680Z Hashed mise config files in 0.0s
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:16.0365160Z Cache hit for: mise-v1-macos-arm64-macos26-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:17.4666580Z Received 0 of 74174373 (0.0%), 0.0 MBs/sec
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:18.4684270Z Received 65785765 of 74174373 (88.7%), 31.3 MBs/sec
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:18.8651640Z Received 74174373 of 74174373 (100.0%), 29.5 MBs/sec
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:18.8753670Z Cache Size: ~71 MB (74174373 B)
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:18.8854680Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/bd46c0b1-39b1-4a5c-8823-cc3b7947efa3/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.3077170Z Cache restored successfully
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.3118420Z mise cache restored from key: "mise-v1-macos-arm64-macos26-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1"
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.5179990Z Verified existing mise-v2026.12.12-macos-arm64 against signed checksums
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.5282940Z Verified existing mise@2026.12.12
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9031320Z ##[group]Setting env vars
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9132970Z Setting MISE_LOG_LEVEL=info
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9336120Z Setting MISE_TRUSTED_CONFIG_PATHS=/Users/runner/work/photosphere/photosphere
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9438720Z Setting MISE_YES=1
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9540580Z ##[group]Running mise --version
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9643190Z [command]/Users/runner/.local/share/mise/bin/mise --version
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9743450Z 2026.12.12 macos-arm64 (2026-12-18)
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9764910Z ##[endgroup]
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9765530Z Adding /Users/runner/.local/share/mise/shims to PATH
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9766200Z Adding /Users/runner/.local/share/mise/bin to PATH
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9767050Z ##[group]Running mise install bun
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9767700Z [command]/Users/runner/.local/share/mise/bin/mise install bun
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:19.9938720Z ^[[2mmise^[[0m ^[[2mby @jdx^[[0m – installing 1 tool
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.1508400Z ^[[2mmise^[[0m ^[[38;5;11m⇢^[[0m ^[[34mbun^[[0m@1.3.14  155ms · already installed
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.1510350Z ^[[2mmise^[[0m ^[[36m████████████████^[[0m^[[31m^[[0m^[[2m^[[0m 1/1 · installed 0 tools · 1 already installed in 157ms
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2279000Z ##[endgroup]
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2279640Z ##[group]Running mise ls
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2284480Z [command]/Users/runner/.local/share/mise/bin/mise ls
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2436300Z bun                              1.3.14             ~/work/photosphere/photosphere/mise.toml  1.3.14
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2440380Z github:ashleydavis/what-changed  0.0.6 (missing)    ~/work/photosphere/photosphere/mise.toml  0.0.6
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2441500Z jq                               1.7.1 (missing)    ~/work/photosphere/photosphere/mise.toml  1.7.1
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2442100Z node                             24.15.0 (missing)  ~/work/photosphere/photosphere/mise.toml  24.15.0
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2442970Z zig                              0.16.0 (missing)   ~/work/photosphere/photosphere/mise.toml  0.16.0
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2443960Z ##[endgroup]
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.2579830Z ##[group]Exporting mise environment variables
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.3066380Z Masked 0 redacted values
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.3217170Z Exported 0 variables
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.3217890Z Adding /Users/runner/.local/share/mise/installs/bun/1.3.14/bin to PATH
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.3218660Z ##[endgroup]
+zig-unit-tests	Setup Bun (version from mise.toml)	2026-12-20T04:49:20.3220220Z Adding /Users/runner/.local/share/mise/bin to PATH
+zig-unit-tests	Setup Zig (version from mise.toml)	﻿2026-12-20T04:49:20.3591570Z ##[group]Run jdx/mise-action@v5
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3591830Z with:
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3591980Z   install_args: zig
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3592150Z   auto_update: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3592330Z   minimum_release_age: 24h
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3592520Z   install: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3592680Z   monorepo: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3592840Z   bootstrap: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593000Z   cache: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593150Z   cache_save: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593320Z   cache_save_post: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593500Z   cache_tasks: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593730Z   cache_tasks_save_on_pull_request: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3593970Z   cache_restore_retry_budget: 0s
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3594180Z   cache_save_retry_budget: 0s
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3594390Z   cache_key_prefix: mise-v1
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3594700Z   cache_max_age_days: 30
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3594920Z   experimental: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3595090Z   log_level: info
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3595250Z   reshim: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3595480Z   add_shims_to_path: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3597330Z   github_token: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3599130Z   github_job_token: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3599320Z   persist_github_token: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3599530Z   fetch_from_github: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3599770Z   env: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3599930Z   export_path: true
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3600110Z   wings_enabled: false
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3600280Z env:
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3600490Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3600740Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3601060Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3601280Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3601470Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3601740Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3602060Z   MISE_YES: 1
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.3602220Z ##[endgroup]
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.5722260Z ##[group]Restoring mise cache
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.6073460Z Hashed mise config files in 0.0s
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:20.8630260Z Cache hit for: mise-v1-macos-arm64-macos26-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:22.1628830Z Received 0 of 134847596 (0.0%), 0.0 MBs/sec
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:23.1732330Z Received 67108864 of 134847596 (49.8%), 31.9 MBs/sec
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:24.1705830Z Received 130023424 of 134847596 (96.4%), 41.2 MBs/sec
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:24.6175370Z Received 134847596 of 134847596 (100.0%), 37.2 MBs/sec
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:24.6233990Z Cache Size: ~129 MB (134847596 B)
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:24.6268630Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/674c59f5-b16c-4bba-b7c3-434179fd0c07/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:27.9387490Z Cache restored successfully
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:27.9429080Z mise cache restored from key: "mise-v1-macos-arm64-macos26-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1"
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.0902010Z Verified existing mise-v2026.12.12-macos-arm64 against signed checksums
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.0907540Z Verified existing mise@2026.12.12
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.2958830Z ##[group]Setting env vars
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3167410Z ##[group]Running mise --version
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3270010Z [command]/Users/runner/.local/share/mise/bin/mise --version
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3577650Z 2026.12.12 macos-arm64 (2026-12-18)
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3680260Z ##[endgroup]
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3728790Z Adding /Users/runner/.local/share/mise/shims to PATH
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3729920Z Adding /Users/runner/.local/share/mise/bin to PATH
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3829810Z ##[group]Running mise install zig
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3833140Z [command]/Users/runner/.local/share/mise/bin/mise install zig
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.3994830Z ^[[2mmise^[[0m ^[[2mby @jdx^[[0m – installing 1 tool
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5004770Z ^[[2mmise^[[0m ^[[38;5;11m⇢^[[0m ^[[34mzig^[[0m@0.16.0  99ms · already installed
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5010300Z ^[[2mmise^[[0m ^[[36m████████████████^[[0m^[[31m^[[0m^[[2m^[[0m 1/1 · installed 0 tools · 1 already installed in 101ms
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5171790Z ##[endgroup]
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5172630Z ##[group]Running mise ls
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5178100Z [command]/Users/runner/.local/share/mise/bin/mise ls
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5350710Z bun                              1.3.14             ~/work/photosphere/photosphere/mise.toml  1.3.14
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5351750Z github:ashleydavis/what-changed  0.0.6 (missing)    ~/work/photosphere/photosphere/mise.toml  0.0.6
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5352590Z jq                               1.7.1 (missing)    ~/work/photosphere/photosphere/mise.toml  1.7.1
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5354270Z node                             24.15.0 (missing)  ~/work/photosphere/photosphere/mise.toml  24.15.0
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5356870Z zig                              0.16.0             ~/work/photosphere/photosphere/mise.toml  0.16.0
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5357880Z ##[endgroup]
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5545120Z ##[group]Exporting mise environment variables
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.5982090Z Masked 0 redacted values
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.6123680Z Exported 0 variables
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.6124230Z Adding /Users/runner/.local/share/mise/installs/zig/0.16.0/bin to PATH
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.6124910Z Adding /Users/runner/.local/share/mise/installs/bun/1.3.14/bin to PATH
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.6126590Z ##[endgroup]
+zig-unit-tests	Setup Zig (version from mise.toml)	2026-12-20T04:49:28.6127040Z Adding /Users/runner/.local/share/mise/bin to PATH
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	﻿2026-12-20T04:49:28.6467550Z Prepare all required actions
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.6468150Z Getting action download info
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8819810Z ##[group]Run ./.github/actions/zig-packages
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8820230Z env:
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8820590Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8820970Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8821460Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8821740Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8822030Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8822400Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8822720Z   MISE_YES: 1
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8822970Z ##[endgroup]
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:28.8874670Z ##[start-action display=Restore the packages Zig fetches;id=__self.cache]
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0331930Z ##[group]Run actions/cache@v4
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0332250Z with:
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0332470Z   path: ~/.cache/zig/p
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0332980Z   key: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0333510Z   enableCrossOsArchive: false
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0333750Z   fail-on-cache-miss: false
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0334000Z   lookup-only: false
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0334230Z   save-always: false
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0334450Z env:
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0334750Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0335110Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0335540Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0336180Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0336450Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0336800Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0337160Z   MISE_YES: 1
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.0337360Z ##[endgroup]
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.1528620Z (node:1334) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.1529720Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.4648960Z Cache hit for: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:29.4745850Z (node:1334) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:30.7798980Z Received 0 of 177904240 (0.0%), 0.0 MBs/sec
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:31.7831360Z Received 79691776 of 177904240 (44.8%), 37.9 MBs/sec
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:32.7850750Z Received 163577856 of 177904240 (91.9%), 51.9 MBs/sec
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.0081620Z Received 177904240 of 177904240 (100.0%), 52.6 MBs/sec
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.0122370Z Cache Size: ~170 MB (177904240 B)
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.0259490Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/0a330804-083b-4d0d-9873-2dab659dec35/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.4322990Z Cache restored successfully
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.4706630Z Cache restored from key: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.4814710Z ##[end-action id=__self.cache;outcome=success;conclusion=success;duration_ms=4591]
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.4819630Z ##[start-action display=Fetch every package the build.zig.zon files name;id=__self.__self]
+zig-unit-tests	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T04:49:33.4848300Z ##[end-action id=__self.__self;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Cache Bun dependencies	﻿2026-12-20T04:49:33.6556260Z ##[group]Run actions/cache@v4
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6556660Z with:
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6556900Z   path: ~/.bun/install/cache
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6557380Z   key: macOS-ARM64-bun-23e5eacb160456fb9cb0f015104d3485aedb3d90a53e2694bb7780159fbdb156
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6557880Z   restore-keys: macOS-ARM64-bun-
+zig-unit-tests	Cache Bun dependencies	
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6559230Z   enableCrossOsArchive: false
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6559510Z   fail-on-cache-miss: false
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6559750Z   lookup-only: false
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6559960Z   save-always: false
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6560160Z env:
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6560520Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6560890Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6561360Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6561630Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6561850Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6564100Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6565330Z   MISE_YES: 1
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.6566000Z ##[endgroup]
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.8055520Z (node:1349) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:33.8079830Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Cache Bun dependencies	2026-12-20T04:49:34.0558850Z Cache not found for input keys: macOS-ARM64-bun-23e5eacb160456fb9cb0f015104d3485aedb3d90a53e2694bb7780159fbdb156, macOS-ARM64-bun-
+zig-unit-tests	Install dependencies	﻿2026-12-20T04:49:34.0633460Z Prepare all required actions
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0690970Z ##[group]Run ./.github/actions/retry-install
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0691270Z with:
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0691440Z   run: bun install
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0691600Z   attempts: 3
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0691760Z   delay-seconds: 15
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0691950Z env:
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0692210Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0692540Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0692920Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0693500Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0693730Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0694110Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0694450Z   MISE_YES: 1
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0694630Z ##[endgroup]
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0698320Z ##[start-action display=Run set -uo pipefail;id=__self_2.__run]
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0727190Z ##[group]Run set -uo pipefail
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0727530Z ^[[36;1mset -uo pipefail^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0727820Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0727980Z ^[[36;1m#^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0728420Z ^[[36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0729010Z ^[[36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0729540Z ^[[36;1m# holding "|"-separated alternatives is satisfied by any one of them.^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0729880Z ^[[36;1m#^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0730110Z ^[[36;1mmissing_tools() {^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0730370Z ^[[36;1m    local missing=""^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0730590Z ^[[36;1m    local entry^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0730810Z ^[[36;1m    local alternative^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0731050Z ^[[36;1m    local found^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0731300Z ^[[36;1m    for entry in $RETRY_INSTALL_VERIFY; do^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0731570Z ^[[36;1m        found=""^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0731830Z ^[[36;1m        for alternative in ${entry//|/ }; do^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0732180Z ^[[36;1m            if command -v "$alternative" >/dev/null 2>&1; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0732500Z ^[[36;1m                found="yes"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0732730Z ^[[36;1m                break^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0732940Z ^[[36;1m            fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0733140Z ^[[36;1m        done^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0733360Z ^[[36;1m        if [ -z "$found" ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0733630Z ^[[36;1m            missing="$missing $entry"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0733880Z ^[[36;1m        fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0734080Z ^[[36;1m    done^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0734260Z ^[[36;1m    echo "$missing"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0734460Z ^[[36;1m}^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0734610Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0734780Z ^[[36;1minstallStatus=0^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0735000Z ^[[36;1mmissing=""^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0735180Z ^[[36;1mattempt=1^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0735360Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0735610Z ^[[36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0735930Z ^[[36;1m    installStatus=0^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0736220Z ^[[36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0736540Z ^[[36;1m    missing="$(missing_tools)"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0736760Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0736990Z ^[[36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0737310Z ^[[36;1m        exit 0^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0737520Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0737700Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0737910Z ^[[36;1m    if [ "$installStatus" -ne 0 ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0738320Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0738670Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0738930Z ^[[36;1m    if [ -n "$missing" ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0739370Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0739780Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0740510Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0740810Z ^[[36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0741130Z ^[[36;1m        break^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0741310Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0741480Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0741670Z ^[[36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0741980Z ^[[36;1m    echo "Waiting ${delay}s before retrying."^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0742360Z ^[[36;1m    sleep "$delay"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0742760Z ^[[36;1m    attempt=$((attempt + 1))^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0742980Z ^[[36;1mdone^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0743140Z ^[[36;1m^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0743310Z ^[[36;1mif [ -n "$missing" ]; then^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0743720Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0744110Z ^[[36;1melse^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0744460Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0744860Z ^[[36;1mfi^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.0745020Z ^[[36;1mexit 1^[[0m
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1031710Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1032070Z env:
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1032470Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1033600Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1034880Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1035530Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1036130Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1036930Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1038920Z   MISE_YES: 1
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1039220Z   RETRY_INSTALL_RUN: bun install
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1039530Z   RETRY_INSTALL_VERIFY: 
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1039790Z   RETRY_INSTALL_ATTEMPTS: 3
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1040040Z   RETRY_INSTALL_DELAY: 15
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.1040240Z ##[endgroup]
+zig-unit-tests	Install dependencies	2026-12-20T04:49:34.2131250Z bun install v1.3.14 (0d9b296a)
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9531910Z 
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9534420Z + @aws-sdk/client-s3@3.1016.0
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9535260Z + ziggy-remote-control-server@github:ashleydavis/ziggy#fabad27
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9535720Z 
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9535980Z 623 packages installed [10.76s]
+zig-unit-tests	Install dependencies	2026-12-20T04:49:44.9669490Z ##[end-action id=__self_2.__run;outcome=success;conclusion=success;duration_ms=10891]
+zig-unit-tests	Install media processing tools (macOS)	﻿2026-12-20T04:49:44.9771660Z Prepare all required actions
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9833380Z ##[group]Run ./.github/actions/retry-install
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9833840Z with:
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9834180Z   run: brew install imagemagick ffmpeg tree
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9834620Z   verify: magick|convert ffmpeg ffprobe
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9835070Z   attempts: 3
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9835490Z   delay-seconds: 15
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9835770Z env:
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9836210Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9836620Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9837280Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9837650Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9837930Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9838320Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9838730Z   MISE_YES: 1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9839030Z ##[endgroup]
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9844020Z ##[start-action display=Run set -uo pipefail;id=__self_3.__run]
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9864600Z ##[group]Run set -uo pipefail
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9865090Z ^[[36;1mset -uo pipefail^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9865420Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9865720Z ^[[36;1m#^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9866270Z ^[[36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9866950Z ^[[36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9867570Z ^[[36;1m# holding "|"-separated alternatives is satisfied by any one of them.^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9867950Z ^[[36;1m#^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9868120Z ^[[36;1mmissing_tools() {^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9868380Z ^[[36;1m    local missing=""^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9868710Z ^[[36;1m    local entry^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9869050Z ^[[36;1m    local alternative^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9869410Z ^[[36;1m    local found^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9869770Z ^[[36;1m    for entry in $RETRY_INSTALL_VERIFY; do^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9870150Z ^[[36;1m        found=""^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9870510Z ^[[36;1m        for alternative in ${entry//|/ }; do^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9871010Z ^[[36;1m            if command -v "$alternative" >/dev/null 2>&1; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9871640Z ^[[36;1m                found="yes"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9872010Z ^[[36;1m                break^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9872350Z ^[[36;1m            fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9872660Z ^[[36;1m        done^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9873080Z ^[[36;1m        if [ -z "$found" ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9873430Z ^[[36;1m            missing="$missing $entry"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9873720Z ^[[36;1m        fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9874030Z ^[[36;1m    done^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9874320Z ^[[36;1m    echo "$missing"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9874580Z ^[[36;1m}^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9874730Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9875010Z ^[[36;1minstallStatus=0^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9875200Z ^[[36;1mmissing=""^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9875470Z ^[[36;1mattempt=1^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9875640Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9875930Z ^[[36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9876360Z ^[[36;1m    installStatus=0^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9876800Z ^[[36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9877220Z ^[[36;1m    missing="$(missing_tools)"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9877500Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9877870Z ^[[36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9878170Z ^[[36;1m        exit 0^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9878360Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9878530Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9878770Z ^[[36;1m    if [ "$installStatus" -ne 0 ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9879240Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9879590Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9879830Z ^[[36;1m    if [ -n "$missing" ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9880320Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9881080Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9881240Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9881470Z ^[[36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9881760Z ^[[36;1m        break^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9881950Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9882110Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9882310Z ^[[36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9882630Z ^[[36;1m    echo "Waiting ${delay}s before retrying."^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9882890Z ^[[36;1m    sleep "$delay"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9883110Z ^[[36;1m    attempt=$((attempt + 1))^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9883330Z ^[[36;1mdone^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9883490Z ^[[36;1m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9883660Z ^[[36;1mif [ -n "$missing" ]; then^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9884150Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9884550Z ^[[36;1melse^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9884990Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9885460Z ^[[36;1mfi^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:44.9885620Z ^[[36;1mexit 1^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1518540Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1520510Z env:
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1520980Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1521780Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1523000Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1523800Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1524400Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1538170Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1538520Z   MISE_YES: 1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1538740Z   RETRY_INSTALL_RUN: brew install imagemagick ffmpeg tree
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1539070Z   RETRY_INSTALL_VERIFY: magick|convert ffmpeg ffprobe
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1539340Z   RETRY_INSTALL_ATTEMPTS: 3
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1539550Z   RETRY_INSTALL_DELAY: 15
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:45.1539760Z ##[endgroup]
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.2998530Z ^[[32m==>^[[0m ^[[1mDownloading bottle manifests^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.3076190Z ✔︎ Bottle Manifest imagemagick (7.1.2-38)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.3076780Z ✔︎ Bottle Manifest ffmpeg (9.1_1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.3077140Z ✔︎ Bottle Manifest tree (2.3.2)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4574550Z ^[[34m==>^[[0m ^[[1mWould install 3 formulae:^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4601230Z imagemagick  7.1.2-38  (11.5MB)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4601570Z ffmpeg       9.1_1     (22MB)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4601900Z tree         2.3.2     (66.3KB)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4612140Z ^[[34m==>^[[0m ^[[1mWould install 7 dependencies for imagemagick:^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4612630Z libvmaf   3.2.1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4612890Z aom       3.15.3
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4613290Z libde265  1.1.3
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4613600Z x265      4.4
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4613890Z libheif   1.23.7_1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4614210Z m4        1.4.21
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4614520Z libtool   2.6.2
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4905840Z ^[[34m==>^[[0m ^[[1mWould install 11 dependencies for ffmpeg:^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4906470Z dav1d        1.5.5
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4906740Z mpg123       1.34.1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4906940Z lame         4.1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4907210Z libvmaf      3.2.1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4907400Z libvpx       1.17.0
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4907590Z opus         1.6.1
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4907780Z sdl3         3.4.22
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4907960Z sdl2-compat  2.32.76
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4908230Z svt-av1      4.3.0
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4908470Z x264         r3222
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.4908700Z x265         4.4
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:49.8609040Z ^[[32m==>^[[0m ^[[1mFetching downloads for: ^[[32mimagemagick^[[39m, ^[[32mffmpeg^[[39m and ^[[32mtree^[[39m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:51.4703680Z ✔︎ Bottle Manifest libvmaf (3.2.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:51.4704500Z ✔︎ Bottle Manifest aom (3.15.3)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:53.1220140Z ✔︎ Bottle tree (2.3.2)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:53.1322820Z ✔︎ Bottle Manifest libde265 (1.1.3)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:53.1426170Z ✔︎ Bottle Manifest x265 (4.4)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.3170340Z ✔︎ Bottle libvmaf (3.2.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.3272110Z ✔︎ Bottle Manifest libheif (1.23.7_1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.3373860Z ✔︎ Bottle aom (3.15.3)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.5066800Z ✔︎ Bottle libde265 (1.1.3)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.5169330Z ✔︎ Bottle Manifest m4 (1.4.21)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.5269060Z ✔︎ Bottle Manifest libtool (2.6.2)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.8945460Z ✔︎ Bottle imagemagick (7.1.2-38)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:55.9046130Z ✔︎ Bottle Manifest dav1d (1.5.5)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:56.0118040Z ✔︎ Bottle ffmpeg (9.1_1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:56.0219790Z ✔︎ Bottle Manifest mpg123 (1.34.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:56.6850880Z ✔︎ Bottle x265 (4.4)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:56.6951480Z ✔︎ Bottle Manifest lame (4.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.2770620Z ✔︎ Bottle m4 (1.4.21)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.4125870Z ✔︎ Bottle libheif (1.23.7_1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.4226710Z ✔︎ Bottle Manifest libvpx (1.17.0)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.6077370Z ✔︎ Bottle libtool (2.6.2)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.6212880Z ✔︎ Bottle Manifest opus (1.6.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.6314210Z ✔︎ Bottle Manifest sdl3 (3.4.22)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.9232080Z ✔︎ Bottle dav1d (1.5.5)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:58.9232690Z ✔︎ Bottle Manifest sdl2-compat (2.32.76)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:59.0136990Z ✔︎ Bottle mpg123 (1.34.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:59.0236950Z ✔︎ Bottle Manifest svt-av1 (4.3.0)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:59.7167990Z ✔︎ Bottle lame (4.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:49:59.7270880Z ✔︎ Bottle Manifest x264 (r3222)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.1676990Z ✔︎ Bottle libvpx (1.17.0)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.2509210Z ✔︎ Bottle opus (1.6.1)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.3111750Z ✔︎ Bottle sdl3 (3.4.22)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.4744330Z ✔︎ Bottle sdl2-compat (2.32.76)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.5083710Z ✔︎ Bottle svt-av1 (4.3.0)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:01.9913860Z ✔︎ Bottle x264 (r3222)
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:02.0522070Z ^[[32m==>^[[0m ^[[1mInstalling dependencies for imagemagick:^[[0m ^[[32mlibvmaf^[[39m, ^[[32maom^[[39m, ^[[32mlibde265^[[39m, ^[[32mx265^[[39m, ^[[32mlibheif^[[39m, ^[[32mm4^[[39m and ^[[32mlibtool^[[39m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:02.0524180Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibvmaf^[[39m (3.2.1)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:02.0627130Z ^[[34m==>^[[0m ^[[1mPouring libvmaf--3.2.1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:03.5496300Z 🍺  /opt/homebrew/Cellar/libvmaf/3.2.1: 243 files, 8.2MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:03.5504130Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32maom^[[39m (3.15.3)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:03.5703920Z ^[[34m==>^[[0m ^[[1mPouring aom--3.15.3.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:04.9378830Z 🍺  /opt/homebrew/Cellar/aom/3.15.3: 30 files, 11.3MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:04.9382500Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibde265^[[39m (1.1.3)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:04.9411640Z ^[[34m==>^[[0m ^[[1mPouring libde265--1.1.3.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:06.2518170Z 🍺  /opt/homebrew/Cellar/libde265/1.1.3: 18 files, 435.2KB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:06.2521890Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mx265^[[39m (4.4)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:06.2586530Z ^[[34m==>^[[0m ^[[1mPouring x265--4.4.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:07.6731860Z 🍺  /opt/homebrew/Cellar/x265/4.4: 12 files, 17.7MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:07.6736990Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibheif^[[39m (1.23.7_1)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:07.7316760Z ^[[34m==>^[[0m ^[[1mPouring libheif--1.23.7_1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:08.9472370Z 🍺  /opt/homebrew/Cellar/libheif/1.23.7_1: 53 files, 9MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:08.9475300Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mm4^[[39m (1.4.21)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:08.9506980Z ^[[34m==>^[[0m ^[[1mPouring m4--1.4.21.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:09.4982840Z 🍺  /opt/homebrew/Cellar/m4/1.4.21: 14 files, 815.7KB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:09.4985280Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibtool^[[39m (2.6.2)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:09.5065420Z ^[[34m==>^[[0m ^[[1mPouring libtool--2.6.2.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:10.6966270Z 🍺  /opt/homebrew/Cellar/libtool/2.6.2: 78 files, 4.2MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:10.6969660Z ^[[32m==>^[[0m ^[[1mInstalling ^[[32mimagemagick^[[39m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:10.6972480Z ^[[34m==>^[[0m ^[[1mPouring imagemagick--7.1.2-38.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:12.7514330Z 🍺  /opt/homebrew/Cellar/imagemagick/7.1.2-38: 683 files, 29.9MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:12.7920160Z ^[[32m==>^[[0m ^[[1mInstalling dependencies for ffmpeg:^[[0m ^[[32mdav1d^[[39m, ^[[32mmpg123^[[39m, ^[[32mlame^[[39m, ^[[32mlibvpx^[[39m, ^[[32mopus^[[39m, ^[[32msdl3^[[39m, ^[[32msdl2-compat^[[39m, ^[[32msvt-av1^[[39m and ^[[32mx264^[[39m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:12.7921280Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mdav1d^[[39m (1.5.5)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:12.8007000Z ^[[34m==>^[[0m ^[[1mPouring dav1d--1.5.5.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:13.9001060Z 🍺  /opt/homebrew/Cellar/dav1d/1.5.5: 16 files, 978.4KB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:13.9004220Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mmpg123^[[39m (1.34.1)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:13.9025800Z ^[[34m==>^[[0m ^[[1mPouring mpg123--1.34.1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:15.0290530Z 🍺  /opt/homebrew/Cellar/mpg123/1.34.1: 34 files, 2MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:15.0293270Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mlame^[[39m (4.1)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:15.0371370Z ^[[34m==>^[[0m ^[[1mPouring lame--4.1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:16.1925340Z 🍺  /opt/homebrew/Cellar/lame/4.1: 35 files, 2.3MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:16.1927600Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mlibvpx^[[39m (1.17.0)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:16.1945340Z ^[[34m==>^[[0m ^[[1mPouring libvpx--1.17.0.arm64_tahoe.bottle.1.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:17.5233890Z 🍺  /opt/homebrew/Cellar/libvpx/1.17.0: 22 files, 4.4MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:17.5244090Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mopus^[[39m (1.6.1)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:17.5271160Z ^[[34m==>^[[0m ^[[1mPouring opus--1.6.1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:18.6481220Z 🍺  /opt/homebrew/Cellar/opus/1.6.1: 16 files, 1.1MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:18.6484030Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msdl3^[[39m (3.4.22)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:18.6524220Z ^[[34m==>^[[0m ^[[1mPouring sdl3--3.4.22.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:19.9294350Z 🍺  /opt/homebrew/Cellar/sdl3/3.4.22: 103 files, 6.3MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:19.9301870Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msdl2-compat^[[39m (2.32.76)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:19.9382660Z ^[[34m==>^[[0m ^[[1mPouring sdl2-compat--2.32.76.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:21.0607090Z 🍺  /opt/homebrew/Cellar/sdl2-compat/2.32.76: 117 files, 3.3MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:21.0610150Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msvt-av1^[[39m (4.3.0)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:21.0643130Z ^[[34m==>^[[0m ^[[1mPouring svt-av1--4.3.0.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:22.5162930Z 🍺  /opt/homebrew/Cellar/svt-av1/4.3.0: 23 files, 3.3MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:22.5167540Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mx264^[[39m (r3222)^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:22.5205000Z ^[[34m==>^[[0m ^[[1mPouring x264--r3222.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:24.3753260Z 🍺  /opt/homebrew/Cellar/x264/r3222: 12 files, 4.4MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:24.3763030Z ^[[32m==>^[[0m ^[[1mInstalling ^[[32mffmpeg^[[39m^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:24.3769490Z ^[[34m==>^[[0m ^[[1mPouring ffmpeg--9.1_1.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:26.6397530Z 🍺  /opt/homebrew/Cellar/ffmpeg/9.1_1: 291 files, 55.2MB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:26.6499870Z ^[[34m==>^[[0m ^[[1mPouring tree--2.3.2.arm64_tahoe.bottle.tar.gz^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3285330Z 🍺  /opt/homebrew/Cellar/tree/2.3.2: 9 files, 195.2KB
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3387690Z ^[[32m==>^[[0m ^[[1mCaveats^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3489480Z ^[[34m==>^[[0m ^[[1mimagemagick^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3591400Z imagemagick-full includes additional tools and libraries that are not included in the regular imagemagick formula.
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3617550Z ^[[34m==>^[[0m ^[[1mffmpeg^[[0m
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3662120Z ffmpeg-full includes additional tools and libraries that are not included in the regular ffmpeg formula.
+zig-unit-tests	Install media processing tools (macOS)	2026-12-20T04:50:27.3684650Z ##[end-action id=__self_3.__run;outcome=success;conclusion=success;duration_ms=42362]
+zig-unit-tests	Restore the third-party libraries	﻿2026-12-20T04:50:27.3852610Z Prepare all required actions
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3969420Z ##[group]Run ./.github/actions/third-party-libraries
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3970480Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3971350Z   platform: macos-arm64
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3973750Z   build-args: -Dtarget=aarch64-macos.11.0
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3974440Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3975750Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3976880Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3978130Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3979010Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3979450Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3980910Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3981380Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3981690Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.3989400Z ##[start-action display=The AWS SDK for C;id=__self_4.__self]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.4132360Z Prepare all required actions
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.4132890Z Getting action download info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:27.6444830Z Download action repository 'actions/download-artifact@v4' (SHA:d3f86a106a0bac45b974a628896c90dbdf5c8093)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.1849760Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4345690Z ##[group]Run ./.github/actions/build-aws-sdk
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4346080Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4346270Z   platform: macos-arm64
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4346540Z   build-args: -Dtarget=aarch64-macos.11.0
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4346830Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4347130Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4347460Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4347900Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4348180Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4348420Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4348780Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4349120Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4349330Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4354410Z ##[start-action display=Find Zig;id=__self_4.__self.zig]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4371040Z ##[group]Run if command -v zig > /dev/null; then
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4371480Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4372290Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4372610Z ^[[36;1melse^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4372860Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4373170Z ^[[36;1mfi^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4432070Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4432880Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4433610Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4434340Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4435280Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4438200Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4438570Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4438890Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4439240Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4439410Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4905770Z ##[end-action id=__self_4.__self.zig;outcome=success;conclusion=success;duration_ms=55]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4908250Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self.__jdx_mise-action]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.4913140Z ##[end-action id=__self_4.__self.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9655150Z ##[start-action display=Look for the AWS SDK for C and aws-lc's artifact;id=__self_4.__self.artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9698580Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh aws-sdk-macos-arm64 "$KEY"
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9717840Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh aws-sdk-macos-arm64 "$KEY"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9762580Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9762900Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9763300Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9763630Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9764800Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9765130Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9765460Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9765840Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9766270Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9768300Z   GH_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9768880Z   KEY: aws-sdk-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-d575377c1f20351595357dcff9aee9f6fa5ef5ad488361e81e4ee0846351cd5c
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:28.9769540Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6287440Z Artifact aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6301120Z ##[end-action id=__self_4.__self.artifact;outcome=success;conclusion=success;duration_ms=664]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6303750Z ##[start-action display=Download the AWS SDK for C and aws-lc;id=__self_4.__self.__actions_download-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6341850Z ##[group]Run actions/download-artifact@v4
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6342230Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6342600Z   name: aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6343080Z   run-id: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6345120Z   github-token: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6345370Z   path: third-party/aws/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6345620Z   merge-multiple: false
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6345850Z   repository: ashleydavis/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6346080Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6346320Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6346600Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6346960Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6347210Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6347460Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6347770Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6348110Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.6348290Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.7980730Z Downloading single artifact
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.8061250Z (node:3053) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.8064950Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:29.8326110Z (node:3053) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.0659500Z Preparing to download the following artifacts:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.0662090Z - aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57 (ID: 14187072406, Size: 4646722, Expected Digest: sha256:85c52013d256aad0bac933ae3a3311133eeca1180015402b3364669e20c59c51)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.0691310Z Downloading artifact '14187072406' from 'ashleydavis/photosphere'
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.3986920Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-92aa87c5-1ac4-5215-a59f-fd9f21b6f98b/artifacts/380de8ab039ab309c231d92a87b8b4ad5ef47621b2e532840301e2d75ae4d6a5.zip
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.3990960Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/aws/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:30.8294600Z (node:3053) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8373950Z SHA256 digest of downloaded artifact is 85c52013d256aad0bac933ae3a3311133eeca1180015402b3364669e20c59c51
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8375290Z Artifact download completed successfully.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8376040Z Total of 1 artifact(s) downloaded
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8386420Z Download artifact has finished successfully
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8458480Z ##[end-action id=__self_4.__self.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=2214]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8462020Z ##[start-action display=Build the AWS SDK for C and aws-lc;id=__self_4.__self.__run]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8467380Z ##[end-action id=__self_4.__self.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8469220Z ##[start-action display=Upload the AWS SDK for C and aws-lc;id=__self_4.__self.__actions_upload-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8487830Z ##[end-action id=__self_4.__self.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8493290Z ##[end-action id=__self_4.__self;outcome=success;conclusion=success;duration_ms=4448]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8495560Z ##[start-action display=zlib-ng;id=__self_4.__self_2]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8586160Z Prepare all required actions
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:31.8587050Z Getting action download info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1183090Z ##[group]Run ./.github/actions/build-zlib-ng
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1183360Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1183520Z   platform: macos-arm64
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1183730Z   build-args: -Dtarget=aarch64-macos.11.0
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1183980Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1184210Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1184490Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1184830Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1185060Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1185250Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1185550Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1185890Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1186090Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1190530Z ##[start-action display=Find Zig;id=__self_4.__self_2.zig]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1206160Z ##[group]Run if command -v zig > /dev/null; then
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1206560Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1206900Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1207200Z ^[[36;1melse^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1207400Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1207630Z ^[[36;1mfi^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1248800Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1249090Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1249690Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1249950Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1250340Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1250570Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1250770Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1251060Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1251390Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1251550Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1615570Z ##[end-action id=__self_4.__self_2.zig;outcome=success;conclusion=success;duration_ms=42]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1617970Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_2.__jdx_mise-action]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.1622150Z ##[end-action id=__self_4.__self_2.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2472760Z ##[start-action display=Look for zlib-ng's artifact;id=__self_4.__self_2.artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2507510Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh zlib-ng-macos-arm64 "$KEY"
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2508300Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh zlib-ng-macos-arm64 "$KEY"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2547040Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2547350Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2547650Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2547930Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2548340Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2548580Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2548790Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2549150Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2549490Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2551460Z   GH_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2552010Z   KEY: zlib-ng-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-cb6b552f6fb4baf28552a3652a915ada42cb33bdd5f5d619aeab0468b3aa1602
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.2552900Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5511340Z Artifact zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5527190Z ##[end-action id=__self_4.__self_2.artifact;outcome=success;conclusion=success;duration_ms=305]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5529710Z ##[start-action display=Download zlib-ng;id=__self_4.__self_2.__actions_download-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5570960Z ##[group]Run actions/download-artifact@v4
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5571280Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5571740Z   name: zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5572280Z   run-id: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5574690Z   github-token: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5574990Z   path: third-party/zlib-ng/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5575310Z   merge-multiple: false
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5575610Z   repository: ashleydavis/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5575950Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5576250Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5576650Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5577180Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5577500Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5577830Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5578220Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5578660Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.5578890Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.6887790Z (node:3070) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.6888790Z Downloading single artifact
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.6989320Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.7066450Z (node:3070) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.9377210Z Preparing to download the following artifacts:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.9478190Z - zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569 (ID: 14186842445, Size: 156762, Expected Digest: sha256:6579cf4ff2f669fe2e9e2a0e20c807db436afefe6a842b3bad0ecbaac3944d4f)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:32.9586730Z Downloading artifact '14186842445' from 'ashleydavis/photosphere'
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.1925990Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-07a95408-9a9c-5a9f-bc98-4df08ea51538/artifacts/cdb2c7b00d3cb15d851447fdf1479e5915577c81b1bff2668657806c5559a621.zip
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.2025610Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/zlib-ng/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.4478410Z (node:3070) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6863590Z SHA256 digest of downloaded artifact is 6579cf4ff2f669fe2e9e2a0e20c807db436afefe6a842b3bad0ecbaac3944d4f
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6865150Z Artifact download completed successfully.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6865990Z Total of 1 artifact(s) downloaded
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6867130Z Download artifact has finished successfully
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6917000Z ##[end-action id=__self_4.__self_2.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1138]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6919460Z ##[start-action display=Build zlib-ng;id=__self_4.__self_2.__run]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6934260Z ##[end-action id=__self_4.__self_2.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6936240Z ##[start-action display=Upload zlib-ng;id=__self_4.__self_2.__actions_upload-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6940180Z ##[end-action id=__self_4.__self_2.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6945390Z ##[end-action id=__self_4.__self_2;outcome=success;conclusion=success;duration_ms=1844]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.6947090Z ##[start-action display=ImageMagick;id=__self_4.__self_3]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.7014710Z Prepare all required actions
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.7015300Z Getting action download info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8632390Z ##[group]Run ./.github/actions/build-imagemagick
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8632670Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8632840Z   platform: macos-arm64
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8633060Z   build-args: -Dtarget=aarch64-macos.11.0
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8633290Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8633550Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8633880Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8634240Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8634470Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8634690Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8635050Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8635390Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8635620Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8642220Z ##[start-action display=Find Zig;id=__self_4.__self_3.zig]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8661800Z ##[group]Run if command -v zig > /dev/null; then
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8662190Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8662480Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8662740Z ^[[36;1melse^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8662940Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8663190Z ^[[36;1mfi^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8709510Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8709810Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8710120Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8710400Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8710750Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8710990Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8711200Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8711500Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8711850Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.8712030Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.9067030Z ##[end-action id=__self_4.__self_3.zig;outcome=success;conclusion=success;duration_ms=42]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.9070080Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_3.__jdx_mise-action]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:33.9089130Z ##[end-action id=__self_4.__self_3.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1854030Z ##[start-action display=Look for ImageMagick and its delegates' artifact;id=__self_4.__self_3.artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1878230Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh imagemagick-macos-arm64 "$KEY"
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1879200Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh imagemagick-macos-arm64 "$KEY"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1926390Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1926800Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1927200Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1927480Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1927890Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1928130Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1928500Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1928970Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1929400Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1931640Z   GH_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1932340Z   KEY: imagemagick-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-d492bff2a0e80e897f1839fbfc2ae9cdbc4e9913a26d33ffd9def0544d3a2231
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.1933040Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.4990100Z Artifact imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5006530Z ##[end-action id=__self_4.__self_3.artifact;outcome=success;conclusion=success;duration_ms=314]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5008750Z ##[start-action display=Download ImageMagick and its delegates;id=__self_4.__self_3.__actions_download-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5059720Z ##[group]Run actions/download-artifact@v4
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5060030Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5060430Z   name: imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5060880Z   run-id: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5062780Z   github-token: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5063030Z   path: third-party/imagemagick/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5063330Z   merge-multiple: false
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5063630Z   repository: ashleydavis/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5063910Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5064150Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5064440Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5064790Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5065070Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5065300Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5065630Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5065980Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.5066160Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.6589230Z Downloading single artifact
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.6692550Z (node:3087) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.6795730Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.6897870Z (node:3087) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.9078030Z Preparing to download the following artifacts:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.9078970Z - imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9 (ID: 14186359104, Size: 3480539, Expected Digest: sha256:95a981390129bbdeb7fbf503b08d4b50272852926f94e01c6730f6a899c7977f)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:35.9097680Z Downloading artifact '14186359104' from 'ashleydavis/photosphere'
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:36.1590550Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-047e36fd-7e6a-52e4-99de-41e554537477/artifacts/90d18d0d6c4811ade160441ac1d1cfae1de75e8e3e81f37918dcf31178d7d02b.zip
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:36.1619170Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/imagemagick/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:36.5482940Z (node:3087) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2120290Z SHA256 digest of downloaded artifact is 95a981390129bbdeb7fbf503b08d4b50272852926f94e01c6730f6a899c7977f
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2121260Z Artifact download completed successfully.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2121670Z Total of 1 artifact(s) downloaded
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2239700Z Download artifact has finished successfully
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2292640Z ##[end-action id=__self_4.__self_3.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1727]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2295240Z ##[start-action display=Make ImageMagick's generated files for the target;id=__self_4.__self_3.__run]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2300600Z ##[end-action id=__self_4.__self_3.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2302280Z ##[start-action display=Build ImageMagick and its delegates;id=__self_4.__self_3.__run_2]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2305930Z ##[end-action id=__self_4.__self_3.__run_2;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2307560Z ##[start-action display=Upload ImageMagick and its delegates;id=__self_4.__self_3.__actions_upload-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2311120Z ##[end-action id=__self_4.__self_3.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2315890Z ##[end-action id=__self_4.__self_3;outcome=success;conclusion=success;duration_ms=3535]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2317880Z ##[start-action display=FFmpeg;id=__self_4.__self_4]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2444410Z Prepare all required actions
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.2444880Z Getting action download info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5357340Z ##[group]Run ./.github/actions/build-ffmpeg
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5357610Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5357770Z   platform: macos-arm64
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5357990Z   build-args: -Dtarget=aarch64-macos.11.0
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5358210Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5358470Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5358730Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5359060Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5359290Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5359490Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5359770Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5360140Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5360340Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5373550Z ##[start-action display=Find Zig;id=__self_4.__self_4.zig]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5570130Z ##[group]Run if command -v zig > /dev/null; then
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5570470Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5570770Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5571020Z ^[[36;1melse^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5571230Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5571480Z ^[[36;1mfi^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5615720Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5616000Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5616290Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5616560Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5616900Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5617110Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5617320Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5617600Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5617920Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.5618080Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.6150640Z ##[end-action id=__self_4.__self_4.zig;outcome=success;conclusion=success;duration_ms=77]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.6153800Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_4.__jdx_mise-action]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:37.6157830Z ##[end-action id=__self_4.__self_4.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4070100Z ##[start-action display=Look for FFmpeg's artifact;id=__self_4.__self_4.artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4097930Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh ffmpeg-macos-arm64 "$KEY"
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4098640Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh ffmpeg-macos-arm64 "$KEY"^[[0m
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4140900Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4141210Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4141540Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4141820Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4142160Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4142530Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4142730Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4143070Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4143380Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4145230Z   GH_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4145740Z   KEY: ffmpeg-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-323ab52a237a6db68b89d9dcbd2873bf3acd179d27b59351f674fd4b20a6f866
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.4146280Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7446030Z Artifact ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7552780Z ##[end-action id=__self_4.__self_4.artifact;outcome=success;conclusion=success;duration_ms=347]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7554990Z ##[start-action display=Download FFmpeg;id=__self_4.__self_4.__actions_download-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7604770Z ##[group]Run actions/download-artifact@v4
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7605040Z with:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7609270Z   name: ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7609920Z   run-id: 43776094497
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7611950Z   github-token: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7612200Z   path: third-party/ffmpeg/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7612490Z   merge-multiple: false
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7612720Z   repository: ashleydavis/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7612990Z env:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7613240Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7613500Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7613840Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7614090Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7614300Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7614600Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7614950Z   MISE_YES: 1
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.7615130Z ##[endgroup]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.9025930Z Downloading single artifact
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.9078790Z (node:3242) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.9079570Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:42.9248660Z (node:3242) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.1644130Z Preparing to download the following artifacts:
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.1645350Z - ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14 (ID: 14186719092, Size: 4055123, Expected Digest: sha256:1ae86739864ca5d2a9e66888694efc53b0df57e0733f3b7464abcb17cbacf630)
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.1675010Z Downloading artifact '14186719092' from 'ashleydavis/photosphere'
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.4094150Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-006d84bf-0c48-5a57-980d-e5ac892d8355/artifacts/c255dcf506cb795ca08221e021a86df732687d63381487a8471f70b0d11ac2de.zip
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.4102570Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/ffmpeg/zig-out
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:43.7189460Z (node:3242) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5070780Z SHA256 digest of downloaded artifact is 1ae86739864ca5d2a9e66888694efc53b0df57e0733f3b7464abcb17cbacf630
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5083360Z Artifact download completed successfully.
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5083860Z Total of 1 artifact(s) downloaded
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5084280Z Download artifact has finished successfully
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5091960Z ##[end-action id=__self_4.__self_4.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1752]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5094290Z ##[start-action display=Make FFmpeg's generated files for the target;id=__self_4.__self_4.__run]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5098770Z ##[end-action id=__self_4.__self_4.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5100470Z ##[start-action display=Build FFmpeg;id=__self_4.__self_4.__run_2]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5104320Z ##[end-action id=__self_4.__self_4.__run_2;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5106320Z ##[start-action display=Upload FFmpeg;id=__self_4.__self_4.__actions_upload-artifact]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5110320Z ##[end-action id=__self_4.__self_4.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Restore the third-party libraries	2026-12-20T04:50:44.5115560Z ##[end-action id=__self_4.__self_4;outcome=success;conclusion=success;duration_ms=7276]
+zig-unit-tests	Cache Zig's build cache	﻿2026-12-20T04:50:54.4598050Z ##[group]Run actions/cache@v4
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4598350Z with:
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4598540Z   path: .zig-cache
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4599020Z   key: macOS-ARM64-zig-test-build-baseline-fcb4af9165e050643523e8c65ca0a6d6c52c596e3afed381c16c88e40db26939
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4599570Z   restore-keys: macOS-ARM64-zig-test-build-baseline-
+zig-unit-tests	Cache Zig's build cache	
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4599990Z   enableCrossOsArchive: false
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4600230Z   fail-on-cache-miss: false
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4600450Z   lookup-only: false
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4600680Z   save-always: false
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4600870Z env:
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4601150Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4601430Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4601810Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4602060Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4602290Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4602640Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4602970Z   MISE_YES: 1
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.4603280Z ##[endgroup]
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.6064000Z (node:3476) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.6064880Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Cache Zig's build cache	2026-12-20T04:50:54.9689040Z Cache not found for input keys: macOS-ARM64-zig-test-build-baseline-fcb4af9165e050643523e8c65ca0a6d6c52c596e3afed381c16c88e40db26939, macOS-ARM64-zig-test-build-baseline-
+zig-unit-tests	Restore the CLI build's Zig build cache	﻿2026-12-20T04:50:54.9811160Z ##[group]Run actions/cache/restore@v4
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9812390Z with:
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9812820Z   path: .zig-cache
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9813400Z   key: macOS-ARM64-zig-build-980d6939caa45cb34301b0b001675928bf6f095a
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9814070Z   enableCrossOsArchive: false
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9814550Z   fail-on-cache-miss: false
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9814970Z   lookup-only: false
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9815400Z env:
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9816090Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9816670Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9817500Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9818040Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9818660Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9819430Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9820190Z   MISE_YES: 1
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:54.9824150Z ##[endgroup]
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:55.1066690Z (node:3479) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:55.1067470Z (Use `node --trace-deprecation ...` to show where the warning was created)
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:55.3510960Z (node:3479) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:55.3742640Z Cache hit for: macOS-ARM64-zig-build-980d6939caa45cb34301b0b001675928bf6f095a
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:56.7410020Z Received 4194304 of 47792280 (8.8%), 4.0 MBs/sec
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:57.2267440Z Received 47792280 of 47792280 (100.0%), 30.7 MBs/sec
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:57.2270700Z Cache Size: ~46 MB (47792280 B)
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:57.2383830Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/5b748264-c1f0-40c4-afb0-8003467490e6/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:57.8714200Z Cache restored successfully
+zig-unit-tests	Restore the CLI build's Zig build cache	2026-12-20T04:50:57.8819880Z Cache restored from key: macOS-ARM64-zig-build-980d6939caa45cb34301b0b001675928bf6f095a
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	﻿2026-12-20T04:50:57.8906910Z ##[group]Run if [ -d .zig-cache ]; then
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8907290Z ^[[36;1mif [ -d .zig-cache ]; then^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8907590Z ^[[36;1m    megabytes="$(du -sm .zig-cache | cut -f1)"^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8907940Z ^[[36;1m    echo "Restored Zig build cache: ${megabytes} MB"^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8908270Z ^[[36;1m    if [ "$megabytes" -ge 5120 ]; then^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8908600Z ^[[36;1m        mv .zig-cache "$RUNNER_TEMP/stale-zig-cache"^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8908950Z ^[[36;1m        echo "Moved it aside to start a fresh one"^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8909220Z ^[[36;1m    fi^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:57.8909420Z ^[[36;1mfi^[[0m
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0888100Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0888440Z env:
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0888740Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0889030Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0889390Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0889690Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0889920Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0890240Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0890640Z   MISE_YES: 1
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.0890920Z ##[endgroup]
+zig-unit-tests	Start a fresh Zig build cache when the restored one has grown too big	2026-12-20T04:50:58.1302140Z Restored Zig build cache: 159 MB
+zig-unit-tests	Make the format test images	﻿2026-12-20T04:50:58.1344970Z ##[group]Run bash scripts/make-format-test-images.sh
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1345330Z ^[[36;1mbash scripts/make-format-test-images.sh^[[0m
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1378320Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1378600Z env:
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1378860Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1379130Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1379470Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1379740Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1379980Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1380400Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1380740Z   MISE_YES: 1
+zig-unit-tests	Make the format test images	2026-12-20T04:50:58.1380920Z ##[endgroup]
+zig-unit-tests	Make the format test images	2026-12-20T04:51:05.6534960Z Format test images and videos are in /Users/runner/work/photosphere/photosphere/test/formats
+zig-unit-tests	Run the Zig unit tests	﻿2026-12-20T04:51:05.6591920Z ##[group]Run zig build test -Dcpu=baseline --summary all --test-timeout 20m
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6592480Z ^[[36;1mzig build test -Dcpu=baseline --summary all --test-timeout 20m^[[0m
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6638090Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6638470Z env:
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6638860Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6639340Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6639810Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6640130Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6640430Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6641160Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6641520Z   MISE_YES: 1
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:05.6641800Z ##[endgroup]
+zig-unit-tests	Run the Zig unit tests	2026-12-20T04:51:21.5927310Z Format test images and videos are in /Users/runner/work/photosphere/photosphere/test/formats
+zig-unit-tests	Run the Zig unit tests	2026-12-20T05:31:19.0352190Z ##[error]The action 'Run the Zig unit tests' has timed out after 40 minutes.
+zig-unit-tests	Post Restore the third-party libraries	﻿2026-12-20T05:31:19.0858700Z Post job cleanup.
+zig-unit-tests	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	﻿2026-12-20T05:31:19.0965260Z Post job cleanup.
+zig-unit-tests	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T05:31:19.0973110Z ##[start-action display=Restore the packages Zig fetches;id=__5704fc4b-96b1-4c2a-a93d-1c6a91c8537c.cache]
+zig-unit-tests	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T05:31:19.0977730Z ##[end-action id=__5704fc4b-96b1-4c2a-a93d-1c6a91c8537c.cache;outcome=skipped;conclusion=skipped;duration_ms=0]
+zig-unit-tests	Post Setup Zig (version from mise.toml)	﻿2026-12-20T05:31:19.1475870Z Post job cleanup.
+zig-unit-tests	Post Setup Bun (version from mise.toml)	﻿2026-12-20T05:31:19.7678530Z Post job cleanup.
+zig-unit-tests	Post Checkout code	﻿2026-12-20T05:31:19.9363040Z Post job cleanup.
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.0416270Z [command]/opt/homebrew/bin/git version
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1014290Z git version 2.56.1
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1036500Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/8941605d-286a-489d-86ef-0a65d014e4b1/.gitconfig'
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1044370Z Temporarily overriding HOME='/Users/runner/work/_temp/8941605d-286a-489d-86ef-0a65d014e4b1' before making global git config changes
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1048620Z Adding repository directory to the temporary git global config as a safe directory
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1049380Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1213260Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.1252120Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.2449810Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.2458600Z http.https://github.com/.extraheader
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.2466540Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.2530260Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.3201720Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+zig-unit-tests	Post Checkout code	2026-12-20T05:31:20.3255490Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+zig-unit-tests	Complete job	﻿2026-12-20T05:31:20.4108590Z Cleaning up orphan processes
+zig-unit-tests	Complete job	2026-12-20T05:31:21.6731760Z Terminate orphan process: pid (5832) (unit-tests)
+zig-unit-tests	Complete job	2026-12-20T05:31:22.7703240Z Terminate orphan process: pid (3848) (build)
+zig-unit-tests	Complete job	2026-12-20T05:31:23.6482980Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/cache@v4, actions/checkout@v4, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

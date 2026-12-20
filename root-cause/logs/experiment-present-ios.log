@@ -1,0 +1,1033 @@
+present-ios	Set up job	﻿2026-12-20T06:49:40.5178790Z Current runner version: '2.338.2'
+present-ios	Set up job	2026-12-20T06:49:40.5192960Z ##[group]Runner Image Provisioner
+present-ios	Set up job	2026-12-20T06:49:40.5193460Z Hosted Compute Agent
+present-ios	Set up job	2026-12-20T06:49:40.5193810Z Version: 20261207.648
+present-ios	Set up job	2026-12-20T06:49:40.5194200Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+present-ios	Set up job	2026-12-20T06:49:40.5194640Z Build Date: 2026-12-07T12:11:09Z
+present-ios	Set up job	2026-12-20T06:49:40.5195070Z Worker ID: {2a0af458-c7e5-4ff6-85d1-5a6a563fa289}
+present-ios	Set up job	2026-12-20T06:49:40.5195500Z Region: westus
+present-ios	Set up job	2026-12-20T06:49:40.5195840Z Cloud: MacCloud
+present-ios	Set up job	2026-12-20T06:49:40.5196190Z ##[endgroup]
+present-ios	Set up job	2026-12-20T06:49:40.5197510Z ##[group]Operating System
+present-ios	Set up job	2026-12-20T06:49:40.5198080Z macOS
+present-ios	Set up job	2026-12-20T06:49:40.5198450Z 26.7.3
+present-ios	Set up job	2026-12-20T06:49:40.5198930Z 25G342
+present-ios	Set up job	2026-12-20T06:49:40.5199260Z ##[endgroup]
+present-ios	Set up job	2026-12-20T06:49:40.5199580Z ##[group]Runner Image
+present-ios	Set up job	2026-12-20T06:49:40.5199930Z Image: macos-26-arm64
+present-ios	Set up job	2026-12-20T06:49:40.5200260Z Version: 20261215.0569.1
+present-ios	Set up job	2026-12-20T06:49:40.5200940Z Included Software: https://github.com/actions/runner-images/blob/macos-26-arm64/20261215.0569/images/macos/macos-26-arm64-Readme.md
+present-ios	Set up job	2026-12-20T06:49:40.5201990Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-26-arm64%2F20261215.0569
+present-ios	Set up job	2026-12-20T06:49:40.5202590Z ##[endgroup]
+present-ios	Set up job	2026-12-20T06:49:40.5203300Z ##[group]GITHUB_TOKEN Permissions
+present-ios	Set up job	2026-12-20T06:49:40.5204420Z Contents: read
+present-ios	Set up job	2026-12-20T06:49:40.5204750Z Metadata: read
+present-ios	Set up job	2026-12-20T06:49:40.5205070Z Packages: read
+present-ios	Set up job	2026-12-20T06:49:40.5205390Z ##[endgroup]
+present-ios	Set up job	2026-12-20T06:49:40.5206700Z Secret source: Actions
+present-ios	Set up job	2026-12-20T06:49:40.5207200Z Cache mode: write
+present-ios	Set up job	2026-12-20T06:49:40.5207590Z Prepare workflow directory
+present-ios	Set up job	2026-12-20T06:49:40.6209940Z Prepare all required actions
+present-ios	Set up job	2026-12-20T06:49:40.6329430Z Getting action download info
+present-ios	Set up job	2026-12-20T06:49:41.0083930Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+present-ios	Set up job	2026-12-20T06:49:41.3464240Z Download action repository 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01' (SHA:409a78585f16b1cb5a75497118d8054c35839b01)
+present-ios	Set up job	2026-12-20T06:49:41.9786970Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+present-ios	Set up job	2026-12-20T06:49:42.3353500Z Complete job name: present-ios
+present-ios	Checkout code	﻿2026-12-20T06:49:42.4958080Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+present-ios	Checkout code	2026-12-20T06:49:42.4958940Z with:
+present-ios	Checkout code	2026-12-20T06:49:42.4959300Z   ref: 980d6939caa45cb34301b0b001675928bf6f095a
+present-ios	Checkout code	2026-12-20T06:49:42.4959780Z   repository: ashleydavis/photosphere
+present-ios	Checkout code	2026-12-20T06:49:42.4962710Z   token: ***
+present-ios	Checkout code	2026-12-20T06:49:42.4963030Z   ssh-strict: true
+present-ios	Checkout code	2026-12-20T06:49:42.4963350Z   ssh-user: git
+present-ios	Checkout code	2026-12-20T06:49:42.4963670Z   persist-credentials: true
+present-ios	Checkout code	2026-12-20T06:49:42.4964030Z   clean: true
+present-ios	Checkout code	2026-12-20T06:49:42.4964350Z   sparse-checkout-cone-mode: true
+present-ios	Checkout code	2026-12-20T06:49:42.4964730Z   fetch-depth: 1
+present-ios	Checkout code	2026-12-20T06:49:42.4965030Z   fetch-tags: false
+present-ios	Checkout code	2026-12-20T06:49:42.4965350Z   show-progress: true
+present-ios	Checkout code	2026-12-20T06:49:42.4965680Z   lfs: false
+present-ios	Checkout code	2026-12-20T06:49:42.4966030Z   submodules: false
+present-ios	Checkout code	2026-12-20T06:49:42.4966480Z   set-safe-directory: true
+present-ios	Checkout code	2026-12-20T06:49:42.4966920Z   allow-unsafe-pr-checkout: false
+present-ios	Checkout code	2026-12-20T06:49:42.4967810Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:42.9195580Z Syncing repository: ashleydavis/photosphere
+present-ios	Checkout code	2026-12-20T06:49:42.9198020Z ##[group]Getting Git version info
+present-ios	Checkout code	2026-12-20T06:49:42.9198740Z Working directory is '/Users/runner/work/photosphere/photosphere'
+present-ios	Checkout code	2026-12-20T06:49:42.9199650Z [command]/opt/homebrew/bin/git version
+present-ios	Checkout code	2026-12-20T06:49:42.9533900Z git version 2.56.1
+present-ios	Checkout code	2026-12-20T06:49:42.9568860Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:42.9585790Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/f6190963-e4f6-44ef-bb29-c3803dddbaec/.gitconfig'
+present-ios	Checkout code	2026-12-20T06:49:42.9593300Z Temporarily overriding HOME='/Users/runner/work/_temp/f6190963-e4f6-44ef-bb29-c3803dddbaec' before making global git config changes
+present-ios	Checkout code	2026-12-20T06:49:42.9594520Z Adding repository directory to the temporary git global config as a safe directory
+present-ios	Checkout code	2026-12-20T06:49:42.9596930Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+present-ios	Checkout code	2026-12-20T06:49:42.9766910Z Deleting the contents of '/Users/runner/work/photosphere/photosphere'
+present-ios	Checkout code	2026-12-20T06:49:42.9775360Z ##[group]Initializing the repository
+present-ios	Checkout code	2026-12-20T06:49:42.9779700Z [command]/opt/homebrew/bin/git init /Users/runner/work/photosphere/photosphere
+present-ios	Checkout code	2026-12-20T06:49:43.0035470Z hint: Using 'master' as the name for the initial branch. This default branch name
+present-ios	Checkout code	2026-12-20T06:49:43.0036420Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+present-ios	Checkout code	2026-12-20T06:49:43.0037140Z hint: to use in all of your new repositories, which will suppress this warning,
+present-ios	Checkout code	2026-12-20T06:49:43.0037810Z hint: call:
+present-ios	Checkout code	2026-12-20T06:49:43.0038200Z hint:
+present-ios	Checkout code	2026-12-20T06:49:43.0038630Z hint: 	git config --global init.defaultBranch <name>
+present-ios	Checkout code	2026-12-20T06:49:43.0039160Z hint:
+present-ios	Checkout code	2026-12-20T06:49:43.0039630Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+present-ios	Checkout code	2026-12-20T06:49:43.0040370Z hint: 'development'. The just-created branch can be renamed via this command:
+present-ios	Checkout code	2026-12-20T06:49:43.0041000Z hint:
+present-ios	Checkout code	2026-12-20T06:49:43.0041340Z hint: 	git branch -m <name>
+present-ios	Checkout code	2026-12-20T06:49:43.0041700Z hint:
+present-ios	Checkout code	2026-12-20T06:49:43.0042760Z hint: Disable this message with "git config set advice.defaultBranchName false"
+present-ios	Checkout code	2026-12-20T06:49:43.0049990Z Initialized empty Git repository in /Users/runner/work/photosphere/photosphere/.git/
+present-ios	Checkout code	2026-12-20T06:49:43.0058690Z [command]/opt/homebrew/bin/git remote add origin https://github.com/ashleydavis/photosphere
+present-ios	Checkout code	2026-12-20T06:49:43.0166370Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:43.0198830Z ##[group]Disabling automatic garbage collection
+present-ios	Checkout code	2026-12-20T06:49:43.0254680Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+present-ios	Checkout code	2026-12-20T06:49:43.0286840Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:43.0297900Z ##[group]Setting up auth
+present-ios	Checkout code	2026-12-20T06:49:43.0420610Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+present-ios	Checkout code	2026-12-20T06:49:43.0678840Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+present-ios	Checkout code	2026-12-20T06:49:43.2376200Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+present-ios	Checkout code	2026-12-20T06:49:43.2447600Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+present-ios	Checkout code	2026-12-20T06:49:43.3740120Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+present-ios	Checkout code	2026-12-20T06:49:43.4052350Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+present-ios	Checkout code	2026-12-20T06:49:43.5022840Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+present-ios	Checkout code	2026-12-20T06:49:43.5124570Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:43.5127030Z ##[group]Fetching the repository
+present-ios	Checkout code	2026-12-20T06:49:43.5132780Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin 980d6939caa45cb34301b0b001675928bf6f095a
+present-ios	Checkout code	2026-12-20T06:49:45.7269360Z From https://github.com/ashleydavis/photosphere
+present-ios	Checkout code	2026-12-20T06:49:45.7270250Z  * branch            980d6939caa45cb34301b0b001675928bf6f095a -> FETCH_HEAD
+present-ios	Checkout code	2026-12-20T06:49:45.7272850Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:45.7273330Z ##[group]Determining the checkout info
+present-ios	Checkout code	2026-12-20T06:49:45.7274170Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:45.7278300Z [command]/opt/homebrew/bin/git sparse-checkout disable
+present-ios	Checkout code	2026-12-20T06:49:45.7372020Z [command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+present-ios	Checkout code	2026-12-20T06:49:45.7446030Z ##[group]Checking out the ref
+present-ios	Checkout code	2026-12-20T06:49:45.7449420Z [command]/opt/homebrew/bin/git checkout --progress --force 980d6939caa45cb34301b0b001675928bf6f095a
+present-ios	Checkout code	2026-12-20T06:49:46.8879550Z Updating files:  49% (4993/10153)
+present-ios	Checkout code	2026-12-20T06:49:46.8993640Z Updating files:  50% (5077/10153)
+present-ios	Checkout code	2026-12-20T06:49:46.9197250Z Updating files:  51% (5179/10153)
+present-ios	Checkout code	2026-12-20T06:49:46.9298900Z Updating files:  52% (5280/10153)
+present-ios	Checkout code	2026-12-20T06:49:46.9502260Z Updating files:  53% (5382/10153)
+present-ios	Checkout code	2026-12-20T06:49:46.9818760Z Updating files:  54% (5483/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.0231770Z Updating files:  55% (5585/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.0525530Z Updating files:  56% (5686/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.1116200Z Updating files:  57% (5788/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.1411260Z Updating files:  58% (5889/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.1615070Z Updating files:  59% (5991/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.1819160Z Updating files:  60% (6092/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.2039240Z Updating files:  61% (6194/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.2154740Z Updating files:  62% (6295/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.2362130Z Updating files:  63% (6397/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.2641210Z Updating files:  64% (6498/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.3461570Z Updating files:  65% (6600/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.3730800Z Updating files:  66% (6701/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.3878390Z Updating files:  67% (6803/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.4067360Z Updating files:  68% (6905/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.4245930Z Updating files:  69% (7006/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.4467390Z Updating files:  70% (7108/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5038510Z Updating files:  71% (7209/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5144530Z Updating files:  72% (7311/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5358780Z Updating files:  73% (7412/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5460640Z Updating files:  74% (7514/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5562450Z Updating files:  75% (7615/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5663680Z Updating files:  76% (7717/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.5815120Z Updating files:  77% (7818/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.6021580Z Updating files:  78% (7920/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.6324460Z Updating files:  79% (8021/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.6579170Z Updating files:  80% (8123/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.6783200Z Updating files:  81% (8224/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7001500Z Updating files:  82% (8326/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7103300Z Updating files:  83% (8427/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7228330Z Updating files:  84% (8529/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7398210Z Updating files:  85% (8631/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7590110Z Updating files:  86% (8732/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7639790Z Updating files:  87% (8834/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7742150Z Updating files:  87% (8881/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.7938700Z Updating files:  88% (8935/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.8196510Z Updating files:  89% (9037/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.8448660Z Updating files:  90% (9138/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.8816600Z Updating files:  91% (9240/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.9031700Z Updating files:  92% (9341/10153)
+present-ios	Checkout code	2026-12-20T06:49:47.9255940Z Updating files:  93% (9443/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.0125340Z Updating files:  94% (9544/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.0282540Z Updating files:  95% (9646/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.0423100Z Updating files:  96% (9747/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.0580830Z Updating files:  97% (9849/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.0811800Z Updating files:  98% (9950/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.1139070Z Updating files:  99% (10052/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.1140360Z Updating files: 100% (10153/10153)
+present-ios	Checkout code	2026-12-20T06:49:48.1157020Z Updating files: 100% (10153/10153), done.
+present-ios	Checkout code	2026-12-20T06:49:48.1307570Z HEAD is now at 980d693 Fixed the release workflows to build ReleaseSafe builds
+present-ios	Checkout code	2026-12-20T06:49:48.1356900Z ##[endgroup]
+present-ios	Checkout code	2026-12-20T06:49:48.1504190Z [command]/opt/homebrew/bin/git log -1 --format=%H
+present-ios	Checkout code	2026-12-20T06:49:48.1642140Z 980d6939caa45cb34301b0b001675928bf6f095a
+present-ios	Setup Bun (version from mise.toml)	﻿2026-12-20T06:49:48.4249780Z ##[group]Run jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4250220Z with:
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4250370Z   install_args: bun
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4250520Z   auto_update: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4250700Z   minimum_release_age: 24h
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4250900Z   install: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4251080Z   monorepo: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4251240Z   bootstrap: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4254850Z   cache: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4255020Z   cache_save: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4255200Z   cache_save_post: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4255420Z   cache_tasks: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4255640Z   cache_tasks_save_on_pull_request: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4255910Z   cache_restore_retry_budget: 0s
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4256130Z   cache_save_retry_budget: 0s
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4256370Z   cache_key_prefix: mise-v1
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4256590Z   cache_max_age_days: 30
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4256800Z   experimental: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4257000Z   log_level: info
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4257180Z   reshim: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4257410Z   add_shims_to_path: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4259710Z   github_token: ***
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4261660Z   github_job_token: ***
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4261840Z   persist_github_token: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4262030Z   fetch_from_github: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4262190Z   env: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4262320Z   export_path: true
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4262470Z   wings_enabled: false
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.4262660Z ##[endgroup]
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.6738070Z ##[group]Restoring mise cache
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.7321980Z Hashed mise config files in 0.1s
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:48.9747960Z Cache hit for: mise-v1-macos-arm64-macos26-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:50.1539830Z Received 50331648 of 74174403 (67.9%), 47.9 MBs/sec
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:50.5564730Z Received 74174403 of 74174403 (100.0%), 50.3 MBs/sec
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:50.5575020Z Cache Size: ~71 MB (74174403 B)
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:50.5726250Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/a38fd2ce-ee3f-4fdc-b6dc-2170a4695078/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.2518270Z Cache restored successfully
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.2581770Z mise cache restored from key: "mise-v1-macos-arm64-macos26-08d1082cc8d85a0833da8815ff1574675c415760e0aff7fb4e32de6de27faf86-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1"
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.4833020Z Verified existing mise-v2026.12.12-macos-arm64 against signed checksums
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.4833740Z Verified existing mise@2026.12.12
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7533860Z ##[group]Setting env vars
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7588870Z Setting MISE_LOG_LEVEL=info
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7602010Z Setting MISE_TRUSTED_CONFIG_PATHS=/Users/runner/work/photosphere/photosphere
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7602730Z Setting MISE_YES=1
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7603260Z ##[group]Running mise --version
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7603980Z [command]/Users/runner/.local/share/mise/bin/mise --version
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7908590Z 2026.12.12 macos-arm64 (2026-12-18)
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7927210Z ##[endgroup]
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7927730Z Adding /Users/runner/.local/share/mise/shims to PATH
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.7931310Z Adding /Users/runner/.local/share/mise/bin to PATH
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.8251280Z ##[group]Running mise install bun
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.8259640Z [command]/Users/runner/.local/share/mise/bin/mise install bun
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.8504010Z ^[[2mmise^[[0m ^[[2mby @jdx^[[0m – installing 1 tool
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.9850080Z ^[[2mmise^[[0m ^[[38;5;11m⇢^[[0m ^[[34mbun^[[0m@1.3.14  133ms · already installed
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:51.9851110Z ^[[2mmise^[[0m ^[[36m████████████████^[[0m^[[31m^[[0m^[[2m^[[0m 1/1 · installed 0 tools · 1 already installed in 135ms
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.0988830Z ##[endgroup]
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.0990320Z ##[group]Running mise ls
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1003860Z [command]/Users/runner/.local/share/mise/bin/mise ls
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1375150Z bun                              1.3.14             ~/work/photosphere/photosphere/mise.toml  1.3.14
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1376340Z github:ashleydavis/what-changed  0.0.6 (missing)    ~/work/photosphere/photosphere/mise.toml  0.0.6
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1377530Z jq                               1.7.1 (missing)    ~/work/photosphere/photosphere/mise.toml  1.7.1
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1378520Z node                             24.15.0 (missing)  ~/work/photosphere/photosphere/mise.toml  24.15.0
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1379980Z zig                              0.16.0 (missing)   ~/work/photosphere/photosphere/mise.toml  0.16.0
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1390180Z ##[endgroup]
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.1840780Z ##[group]Exporting mise environment variables
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.2791400Z Masked 0 redacted values
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.3197130Z Exported 0 variables
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.3307030Z Adding /Users/runner/.local/share/mise/installs/bun/1.3.14/bin to PATH
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.3456560Z ##[endgroup]
+present-ios	Setup Bun (version from mise.toml)	2026-12-20T06:49:52.3558000Z Adding /Users/runner/.local/share/mise/bin to PATH
+present-ios	Setup Zig (version from mise.toml)	﻿2026-12-20T06:49:52.6772190Z ##[group]Run jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6772590Z with:
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6772760Z   install_args: zig
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6772960Z   auto_update: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6773160Z   minimum_release_age: 24h
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6773330Z   install: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6773500Z   monorepo: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6773760Z   bootstrap: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6773940Z   cache: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6774120Z   cache_save: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6774310Z   cache_save_post: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6774490Z   cache_tasks: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6774670Z   cache_tasks_save_on_pull_request: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6774940Z   cache_restore_retry_budget: 0s
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6775180Z   cache_save_retry_budget: 0s
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6775420Z   cache_key_prefix: mise-v1
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6775630Z   cache_max_age_days: 30
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6775850Z   experimental: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6776040Z   log_level: info
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6776220Z   reshim: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6777270Z   add_shims_to_path: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6787380Z   github_token: ***
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6789880Z   github_job_token: ***
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6790080Z   persist_github_token: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6790590Z   fetch_from_github: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6790760Z   env: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6790960Z   export_path: true
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6791170Z   wings_enabled: false
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6791370Z env:
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6791540Z   MISE_LOG_LEVEL: info
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6791880Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6792190Z   MISE_YES: 1
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.6792550Z ##[endgroup]
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:52.9909910Z ##[group]Restoring mise cache
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:53.0498890Z Hashed mise config files in 0.0s
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:53.2310450Z Cache hit for: mise-v1-macos-arm64-macos26-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:54.4545680Z Received 41943040 of 134846882 (31.1%), 39.9 MBs/sec
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:55.2531760Z Received 134846882 of 134846882 (100.0%), 71.0 MBs/sec
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:55.2541820Z Cache Size: ~129 MB (134846882 B)
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:55.2569550Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/7c9e726a-0fa9-41d8-a976-73357d29a6ce/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.3996480Z Cache restored successfully
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.4139650Z mise cache restored from key: "mise-v1-macos-arm64-macos26-77ebfe9993f116e089f21a982b4afcb67e3761529a29b52d5c88c65b467514e4-p693-e95f48bf5c96f5dbb6d323dc2c37f3ec267d4773c2a6a4871ecf48d4297b50f1"
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.6017910Z Verified existing mise-v2026.12.12-macos-arm64 against signed checksums
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.6018880Z Verified existing mise@2026.12.12
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.8857860Z ##[group]Setting env vars
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9070530Z ##[group]Running mise --version
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9173240Z [command]/Users/runner/.local/share/mise/bin/mise --version
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9474810Z 2026.12.12 macos-arm64 (2026-12-18)
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9586680Z ##[endgroup]
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9679700Z Adding /Users/runner/.local/share/mise/shims to PATH
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:49:59.9783400Z Adding /Users/runner/.local/share/mise/bin to PATH
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.0298850Z ##[group]Running mise install zig
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.0401100Z [command]/Users/runner/.local/share/mise/bin/mise install zig
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.0883550Z ^[[2mmise^[[0m ^[[2mby @jdx^[[0m – installing 1 tool
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.2624500Z ^[[2mmise^[[0m ^[[38;5;11m⇢^[[0m ^[[34mzig^[[0m@0.16.0  181ms · already installed
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.2626100Z ^[[2mmise^[[0m ^[[36m████████████████^[[0m^[[31m^[[0m^[[2m^[[0m 1/1 · installed 0 tools · 1 already installed in 183ms
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.2894290Z ##[endgroup]
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.2896380Z ##[group]Running mise ls
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.2911140Z [command]/Users/runner/.local/share/mise/bin/mise ls
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3208000Z bun                              1.3.14             ~/work/photosphere/photosphere/mise.toml  1.3.14
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3208790Z github:ashleydavis/what-changed  0.0.6 (missing)    ~/work/photosphere/photosphere/mise.toml  0.0.6
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3209500Z jq                               1.7.1 (missing)    ~/work/photosphere/photosphere/mise.toml  1.7.1
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3210190Z node                             24.15.0 (missing)  ~/work/photosphere/photosphere/mise.toml  24.15.0
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3210950Z zig                              0.16.0             ~/work/photosphere/photosphere/mise.toml  0.16.0
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3218470Z ##[endgroup]
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.3502150Z ##[group]Exporting mise environment variables
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4226120Z Masked 0 redacted values
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4528830Z Exported 0 variables
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4529630Z Adding /Users/runner/.local/share/mise/installs/zig/0.16.0/bin to PATH
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4533370Z Adding /Users/runner/.local/share/mise/installs/bun/1.3.14/bin to PATH
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4549230Z ##[endgroup]
+present-ios	Setup Zig (version from mise.toml)	2026-12-20T06:50:00.4550170Z Adding /Users/runner/.local/share/mise/bin to PATH
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	﻿2026-12-20T06:50:00.5564050Z Prepare all required actions
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.5565390Z Getting action download info
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7638800Z ##[group]Run ./.github/actions/zig-packages
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7639140Z env:
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7639290Z   MISE_LOG_LEVEL: info
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7639550Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7639870Z   MISE_YES: 1
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7640040Z ##[endgroup]
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:00.7730080Z ##[start-action display=Restore the packages Zig fetches;id=__self.cache]
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1610780Z ##[group]Run actions/cache@v4
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1611040Z with:
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1611230Z   path: ~/.cache/zig/p
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1611700Z   key: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1612180Z   enableCrossOsArchive: false
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1612440Z   fail-on-cache-miss: false
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1612640Z   lookup-only: false
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1612820Z   save-always: false
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1613180Z env:
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1613360Z   MISE_LOG_LEVEL: info
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1613640Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1614000Z   MISE_YES: 1
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.1614150Z ##[endgroup]
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.3485340Z (node:7419) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.3486370Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.6194550Z (node:7419) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:01.6207470Z Cache hit for: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:02.8254820Z Received 37748736 of 177904211 (21.2%), 36.0 MBs/sec
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:03.8258810Z Received 130023424 of 177904211 (73.1%), 62.0 MBs/sec
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:04.8258030Z Received 173709907 of 177904211 (97.6%), 55.2 MBs/sec
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:04.9365590Z Received 177904211 of 177904211 (100.0%), 54.5 MBs/sec
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:04.9371960Z Cache Size: ~170 MB (177904211 B)
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:04.9428500Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/a4ea2cf1-51c5-45a9-a37e-f05393a74fcf/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:05.3009930Z Cache restored successfully
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:05.3290200Z Cache restored from key: macOS-ARM64-zig-packages-359da28ff37b6b49ad7405097599dd5a65f86e95dff6d1161f337d82d6e456d6
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:05.3372990Z ##[end-action id=__self.cache;outcome=success;conclusion=success;duration_ms=4564]
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:05.3412960Z ##[start-action display=Fetch every package the build.zig.zon files name;id=__self.__self]
+present-ios	Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T06:50:05.3430390Z ##[end-action id=__self.__self;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Install dependencies	﻿2026-12-20T06:50:05.3571360Z Prepare all required actions
+present-ios	Install dependencies	2026-12-20T06:50:05.3690540Z ##[group]Run ./.github/actions/retry-install
+present-ios	Install dependencies	2026-12-20T06:50:05.3690880Z with:
+present-ios	Install dependencies	2026-12-20T06:50:05.3691070Z   run: bun install
+present-ios	Install dependencies	2026-12-20T06:50:05.3691250Z   attempts: 3
+present-ios	Install dependencies	2026-12-20T06:50:05.3691440Z   delay-seconds: 15
+present-ios	Install dependencies	2026-12-20T06:50:05.3691620Z env:
+present-ios	Install dependencies	2026-12-20T06:50:05.3691780Z   MISE_LOG_LEVEL: info
+present-ios	Install dependencies	2026-12-20T06:50:05.3692120Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Install dependencies	2026-12-20T06:50:05.3692420Z   MISE_YES: 1
+present-ios	Install dependencies	2026-12-20T06:50:05.3692570Z ##[endgroup]
+present-ios	Install dependencies	2026-12-20T06:50:05.3728440Z ##[start-action display=Run set -uo pipefail;id=__self_2.__run]
+present-ios	Install dependencies	2026-12-20T06:50:05.3784440Z ##[group]Run set -uo pipefail
+present-ios	Install dependencies	2026-12-20T06:50:05.3785000Z ^[[36;1mset -uo pipefail^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3785260Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3785490Z ^[[36;1m#^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3786120Z ^[[36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3786960Z ^[[36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3788000Z ^[[36;1m# holding "|"-separated alternatives is satisfied by any one of them.^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3788430Z ^[[36;1m#^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3788640Z ^[[36;1mmissing_tools() {^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3788890Z ^[[36;1m    local missing=""^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3789110Z ^[[36;1m    local entry^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3789650Z ^[[36;1m    local alternative^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3789890Z ^[[36;1m    local found^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3790110Z ^[[36;1m    for entry in $RETRY_INSTALL_VERIFY; do^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3790360Z ^[[36;1m        found=""^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3790580Z ^[[36;1m        for alternative in ${entry//|/ }; do^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3790900Z ^[[36;1m            if command -v "$alternative" >/dev/null 2>&1; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3791190Z ^[[36;1m                found="yes"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3791400Z ^[[36;1m                break^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3791590Z ^[[36;1m            fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3791780Z ^[[36;1m        done^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3791980Z ^[[36;1m        if [ -z "$found" ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3792220Z ^[[36;1m            missing="$missing $entry"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3792590Z ^[[36;1m        fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3792920Z ^[[36;1m    done^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3793190Z ^[[36;1m    echo "$missing"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3793410Z ^[[36;1m}^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3793560Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3793710Z ^[[36;1minstallStatus=0^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3793890Z ^[[36;1mmissing=""^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3794060Z ^[[36;1mattempt=1^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3794230Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3794480Z ^[[36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3794910Z ^[[36;1m    installStatus=0^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3795240Z ^[[36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3795560Z ^[[36;1m    missing="$(missing_tools)"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3795790Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3796340Z ^[[36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3798330Z ^[[36;1m        exit 0^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3798540Z ^[[36;1m    fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3798730Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3798940Z ^[[36;1m    if [ "$installStatus" -ne 0 ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3799440Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3799850Z ^[[36;1m    fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3800050Z ^[[36;1m    if [ -n "$missing" ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3801680Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3802250Z ^[[36;1m    fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3802470Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3802880Z ^[[36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3804200Z ^[[36;1m        break^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3804480Z ^[[36;1m    fi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3817960Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3818210Z ^[[36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3818540Z ^[[36;1m    echo "Waiting ${delay}s before retrying."^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3818800Z ^[[36;1m    sleep "$delay"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3819040Z ^[[36;1m    attempt=$((attempt + 1))^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3819310Z ^[[36;1mdone^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3819460Z ^[[36;1m^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3819650Z ^[[36;1mif [ -n "$missing" ]; then^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3820090Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3820490Z ^[[36;1melse^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3820890Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3821330Z ^[[36;1mfi^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3821490Z ^[[36;1mexit 1^[[0m
+present-ios	Install dependencies	2026-12-20T06:50:05.3926880Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Install dependencies	2026-12-20T06:50:05.3927160Z env:
+present-ios	Install dependencies	2026-12-20T06:50:05.3927330Z   MISE_LOG_LEVEL: info
+present-ios	Install dependencies	2026-12-20T06:50:05.3927600Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Install dependencies	2026-12-20T06:50:05.3927910Z   MISE_YES: 1
+present-ios	Install dependencies	2026-12-20T06:50:05.3928070Z   RETRY_INSTALL_RUN: bun install
+present-ios	Install dependencies	2026-12-20T06:50:05.3928260Z   RETRY_INSTALL_VERIFY: 
+present-ios	Install dependencies	2026-12-20T06:50:05.3928450Z   RETRY_INSTALL_ATTEMPTS: 3
+present-ios	Install dependencies	2026-12-20T06:50:05.3928620Z   RETRY_INSTALL_DELAY: 15
+present-ios	Install dependencies	2026-12-20T06:50:05.3928800Z ##[endgroup]
+present-ios	Install dependencies	2026-12-20T06:50:05.5528860Z bun install v1.3.14 (0d9b296a)
+present-ios	Install dependencies	2026-12-20T06:50:18.7527920Z 
+present-ios	Install dependencies	2026-12-20T06:50:18.7528870Z + @aws-sdk/client-s3@3.1016.0
+present-ios	Install dependencies	2026-12-20T06:50:18.7529360Z + ziggy-remote-control-server@github:ashleydavis/ziggy#fabad27
+present-ios	Install dependencies	2026-12-20T06:50:18.7529690Z 
+present-ios	Install dependencies	2026-12-20T06:50:18.7529930Z 623 packages installed [13.24s]
+present-ios	Install dependencies	2026-12-20T06:50:18.7669730Z ##[end-action id=__self_2.__run;outcome=success;conclusion=success;duration_ms=13393]
+present-ios	Install media processing tools (macOS)	﻿2026-12-20T06:50:18.8005260Z Prepare all required actions
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8252550Z ##[group]Run ./.github/actions/retry-install
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8252810Z with:
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8252980Z   run: brew install imagemagick ffmpeg tree
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8253460Z   verify: magick|convert ffmpeg ffprobe
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8253670Z   attempts: 3
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8253820Z   delay-seconds: 15
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8253980Z env:
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8254110Z   MISE_LOG_LEVEL: info
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8254390Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8254700Z   MISE_YES: 1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8254840Z ##[endgroup]
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8281580Z ##[start-action display=Run set -uo pipefail;id=__self_3.__run]
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8360440Z ##[group]Run set -uo pipefail
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8360790Z ^[[36;1mset -uo pipefail^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8360980Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8361120Z ^[[36;1m#^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8361450Z ^[[36;1m# Prints the verify entries that are not satisfied, each preceded by a space. Empty when they^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8362090Z ^[[36;1m# all resolve. Word splitting on the input is intended: it is a space-separated list. An entry^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8371280Z ^[[36;1m# holding "|"-separated alternatives is satisfied by any one of them.^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8371620Z ^[[36;1m#^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8371780Z ^[[36;1mmissing_tools() {^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8371980Z ^[[36;1m    local missing=""^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8372170Z ^[[36;1m    local entry^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8372360Z ^[[36;1m    local alternative^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8372560Z ^[[36;1m    local found^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8372780Z ^[[36;1m    for entry in $RETRY_INSTALL_VERIFY; do^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8373020Z ^[[36;1m        found=""^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8373240Z ^[[36;1m        for alternative in ${entry//|/ }; do^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8373560Z ^[[36;1m            if command -v "$alternative" >/dev/null 2>&1; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8373850Z ^[[36;1m                found="yes"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8374070Z ^[[36;1m                break^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8374260Z ^[[36;1m            fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8374430Z ^[[36;1m        done^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8374620Z ^[[36;1m        if [ -z "$found" ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8374860Z ^[[36;1m            missing="$missing $entry"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375090Z ^[[36;1m        fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375250Z ^[[36;1m    done^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375420Z ^[[36;1m    echo "$missing"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375600Z ^[[36;1m}^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375740Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8375880Z ^[[36;1minstallStatus=0^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8376060Z ^[[36;1mmissing=""^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8376220Z ^[[36;1mattempt=1^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8376380Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8376600Z ^[[36;1mwhile [ "$attempt" -le "$RETRY_INSTALL_ATTEMPTS" ]; do^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8376890Z ^[[36;1m    installStatus=0^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8377140Z ^[[36;1m    bash -c "$RETRY_INSTALL_RUN" || installStatus=$?^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8377440Z ^[[36;1m    missing="$(missing_tools)"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8377640Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8377890Z ^[[36;1m    if [ "$installStatus" -eq 0 ] && [ -z "$missing" ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8378240Z ^[[36;1m        exit 0^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8378410Z ^[[36;1m    fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8378560Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8378740Z ^[[36;1m    if [ "$installStatus" -ne 0 ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8379190Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS exited $installStatus."^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8379550Z ^[[36;1m    fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8379720Z ^[[36;1m    if [ -n "$missing" ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8380200Z ^[[36;1m        echo "Attempt $attempt of $RETRY_INSTALL_ATTEMPTS reported success but left these missing:$missing"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8380660Z ^[[36;1m    fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8380830Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8381090Z ^[[36;1m    if [ "$attempt" -eq "$RETRY_INSTALL_ATTEMPTS" ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8381420Z ^[[36;1m        break^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8382520Z ^[[36;1m    fi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8382660Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8382850Z ^[[36;1m    delay=$((RETRY_INSTALL_DELAY * attempt))^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8383160Z ^[[36;1m    echo "Waiting ${delay}s before retrying."^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8383480Z ^[[36;1m    sleep "$delay"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8383710Z ^[[36;1m    attempt=$((attempt + 1))^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8383910Z ^[[36;1mdone^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8384060Z ^[[36;1m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8384210Z ^[[36;1mif [ -n "$missing" ]; then^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8384590Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts; still missing:$missing"^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8384980Z ^[[36;1melse^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8385360Z ^[[36;1m    echo "::error::Install failed after $RETRY_INSTALL_ATTEMPTS attempts (last exit $installStatus)."^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8385830Z ^[[36;1mfi^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:18.8385970Z ^[[36;1mexit 1^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0163140Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0163550Z env:
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0163750Z   MISE_LOG_LEVEL: info
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0164100Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0165120Z   MISE_YES: 1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0165400Z   RETRY_INSTALL_RUN: brew install imagemagick ffmpeg tree
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0165740Z   RETRY_INSTALL_VERIFY: magick|convert ffmpeg ffprobe
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0166050Z   RETRY_INSTALL_ATTEMPTS: 3
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0166280Z   RETRY_INSTALL_DELAY: 15
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:19.0166490Z ##[endgroup]
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.8300720Z ^[[32m==>^[[0m ^[[1mDownloading bottle manifests^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.8347260Z ✔︎ Bottle Manifest imagemagick (7.1.2-38)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.8348070Z ✔︎ Bottle Manifest ffmpeg (9.1_1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.8348630Z ✔︎ Bottle Manifest tree (2.3.2)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.9878840Z ^[[34m==>^[[0m ^[[1mWould install 3 formulae:^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.9977620Z imagemagick  7.1.2-38  (11.5MB)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.9982530Z ffmpeg       9.1_1     (22MB)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:23.9983750Z tree         2.3.2     (66.3KB)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0012890Z ^[[34m==>^[[0m ^[[1mWould install 7 dependencies for imagemagick:^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0014560Z libvmaf   3.2.1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0045260Z aom       3.15.3
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0047600Z libde265  1.1.3
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0048390Z x265      4.4
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0049250Z libheif   1.23.7_1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0050140Z m4        1.4.21
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0051050Z libtool   2.6.2
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0478830Z ^[[34m==>^[[0m ^[[1mWould install 11 dependencies for ffmpeg:^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0479750Z dav1d        1.5.5
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0480130Z mpg123       1.34.1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0480390Z lame         4.1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0480670Z libvmaf      3.2.1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0481110Z libvpx       1.17.0
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0481730Z opus         1.6.1
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0482060Z sdl3         3.4.22
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0482490Z sdl2-compat  2.32.76
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0482890Z svt-av1      4.3.0
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0483360Z x264         r3222
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.0483810Z x265         4.4
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:24.5138200Z ^[[32m==>^[[0m ^[[1mFetching downloads for: ^[[32mimagemagick^[[39m, ^[[32mffmpeg^[[39m and ^[[32mtree^[[39m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:26.1666080Z ✔︎ Bottle Manifest libvmaf (3.2.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:26.3827170Z ✔︎ Bottle Manifest aom (3.15.3)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:26.4773620Z ✔︎ Bottle Manifest libde265 (1.1.3)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:26.4900440Z ✔︎ Bottle Manifest x265 (4.4)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.0693770Z ✔︎ Bottle tree (2.3.2)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.0795390Z ✔︎ Bottle Manifest libheif (1.23.7_1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.6543380Z ✔︎ Bottle libvmaf (3.2.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.7297070Z ✔︎ Bottle libde265 (1.1.3)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.7398240Z ✔︎ Bottle Manifest m4 (1.4.21)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.7500330Z ✔︎ Bottle Manifest libtool (2.6.2)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:29.8205050Z ✔︎ Bottle aom (3.15.3)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:30.0981250Z ✔︎ Bottle ffmpeg (9.1_1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:30.1082130Z ✔︎ Bottle Manifest dav1d (1.5.5)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:30.1801150Z ✔︎ Bottle imagemagick (7.1.2-38)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:30.1902000Z ✔︎ Bottle Manifest mpg123 (1.34.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:30.2003350Z ✔︎ Bottle Manifest lame (4.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.3006300Z ✔︎ Bottle x265 (4.4)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.8468700Z ✔︎ Bottle libheif (1.23.7_1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.8569390Z ✔︎ Bottle Manifest libvpx (1.17.0)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.8670620Z ✔︎ Bottle Manifest opus (1.6.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.9172330Z ✔︎ Bottle m4 (1.4.21)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.9273040Z ✔︎ Bottle Manifest sdl3 (3.4.22)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.9473800Z ✔︎ Bottle libtool (2.6.2)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:32.9575200Z ✔︎ Bottle Manifest sdl2-compat (2.32.76)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:33.3009960Z ✔︎ Bottle dav1d (1.5.5)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:33.3110400Z ✔︎ Bottle Manifest svt-av1 (4.3.0)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:33.4017140Z ✔︎ Bottle mpg123 (1.34.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:35.4519350Z ✔︎ Bottle lame (4.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:35.4621370Z ✔︎ Bottle Manifest x264 (r3222)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:35.9560530Z ✔︎ Bottle libvpx (1.17.0)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:35.9661980Z ✔︎ Bottle opus (1.6.1)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:35.9764540Z ✔︎ Bottle sdl3 (3.4.22)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:36.2339630Z ✔︎ Bottle sdl2-compat (2.32.76)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:36.3152900Z ✔︎ Bottle svt-av1 (4.3.0)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:37.0631310Z ✔︎ Bottle x264 (r3222)
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:37.1025740Z ^[[32m==>^[[0m ^[[1mInstalling dependencies for imagemagick:^[[0m ^[[32mlibvmaf^[[39m, ^[[32maom^[[39m, ^[[32mlibde265^[[39m, ^[[32mx265^[[39m, ^[[32mlibheif^[[39m, ^[[32mm4^[[39m and ^[[32mlibtool^[[39m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:37.1027620Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibvmaf^[[39m (3.2.1)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:37.1100750Z ^[[34m==>^[[0m ^[[1mPouring libvmaf--3.2.1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:38.3503700Z 🍺  /opt/homebrew/Cellar/libvmaf/3.2.1: 243 files, 8.2MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:38.3506130Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32maom^[[39m (3.15.3)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:38.3614380Z ^[[34m==>^[[0m ^[[1mPouring aom--3.15.3.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:39.4832410Z 🍺  /opt/homebrew/Cellar/aom/3.15.3: 30 files, 11.3MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:39.4905940Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibde265^[[39m (1.1.3)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:39.4906730Z ^[[34m==>^[[0m ^[[1mPouring libde265--1.1.3.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:40.7366050Z 🍺  /opt/homebrew/Cellar/libde265/1.1.3: 18 files, 435.2KB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:40.7467550Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mx265^[[39m (4.4)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:40.7520420Z ^[[34m==>^[[0m ^[[1mPouring x265--4.4.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:42.2427230Z 🍺  /opt/homebrew/Cellar/x265/4.4: 12 files, 17.7MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:42.2442030Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibheif^[[39m (1.23.7_1)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:42.2969600Z ^[[34m==>^[[0m ^[[1mPouring libheif--1.23.7_1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:43.5151390Z 🍺  /opt/homebrew/Cellar/libheif/1.23.7_1: 53 files, 9MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:43.5153430Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mm4^[[39m (1.4.21)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:43.5180640Z ^[[34m==>^[[0m ^[[1mPouring m4--1.4.21.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:44.1086720Z 🍺  /opt/homebrew/Cellar/m4/1.4.21: 14 files, 815.7KB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:44.1168970Z ^[[32m==>^[[0m ^[[1mInstalling imagemagick dependency: ^[[32mlibtool^[[39m (2.6.2)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:44.1197400Z ^[[34m==>^[[0m ^[[1mPouring libtool--2.6.2.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:45.3148340Z 🍺  /opt/homebrew/Cellar/libtool/2.6.2: 78 files, 4.2MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:45.3201890Z ^[[32m==>^[[0m ^[[1mInstalling ^[[32mimagemagick^[[39m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:45.3211000Z ^[[34m==>^[[0m ^[[1mPouring imagemagick--7.1.2-38.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:47.2619660Z 🍺  /opt/homebrew/Cellar/imagemagick/7.1.2-38: 683 files, 29.9MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:47.2913940Z ^[[32m==>^[[0m ^[[1mInstalling dependencies for ffmpeg:^[[0m ^[[32mdav1d^[[39m, ^[[32mmpg123^[[39m, ^[[32mlame^[[39m, ^[[32mlibvpx^[[39m, ^[[32mopus^[[39m, ^[[32msdl3^[[39m, ^[[32msdl2-compat^[[39m, ^[[32msvt-av1^[[39m and ^[[32mx264^[[39m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:47.2915180Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mdav1d^[[39m (1.5.5)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:47.2992610Z ^[[34m==>^[[0m ^[[1mPouring dav1d--1.5.5.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:48.6027490Z 🍺  /opt/homebrew/Cellar/dav1d/1.5.5: 16 files, 978.4KB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:48.6034480Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mmpg123^[[39m (1.34.1)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:48.6077770Z ^[[34m==>^[[0m ^[[1mPouring mpg123--1.34.1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:50.1514170Z 🍺  /opt/homebrew/Cellar/mpg123/1.34.1: 34 files, 2MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:50.1519060Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mlame^[[39m (4.1)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:50.1623700Z ^[[34m==>^[[0m ^[[1mPouring lame--4.1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:51.6704110Z 🍺  /opt/homebrew/Cellar/lame/4.1: 35 files, 2.3MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:51.6708250Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mlibvpx^[[39m (1.17.0)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:51.6742080Z ^[[34m==>^[[0m ^[[1mPouring libvpx--1.17.0.arm64_tahoe.bottle.1.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:53.1139620Z 🍺  /opt/homebrew/Cellar/libvpx/1.17.0: 22 files, 4.4MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:53.1143010Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mopus^[[39m (1.6.1)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:53.1169670Z ^[[34m==>^[[0m ^[[1mPouring opus--1.6.1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:54.9139410Z 🍺  /opt/homebrew/Cellar/opus/1.6.1: 16 files, 1.1MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:54.9142410Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msdl3^[[39m (3.4.22)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:54.9229770Z ^[[34m==>^[[0m ^[[1mPouring sdl3--3.4.22.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:56.5543500Z 🍺  /opt/homebrew/Cellar/sdl3/3.4.22: 103 files, 6.3MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:56.5554830Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msdl2-compat^[[39m (2.32.76)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:56.5703020Z ^[[34m==>^[[0m ^[[1mPouring sdl2-compat--2.32.76.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:58.3153570Z 🍺  /opt/homebrew/Cellar/sdl2-compat/2.32.76: 117 files, 3.3MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:58.3159040Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32msvt-av1^[[39m (4.3.0)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:50:58.3221950Z ^[[34m==>^[[0m ^[[1mPouring svt-av1--4.3.0.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:00.0984710Z 🍺  /opt/homebrew/Cellar/svt-av1/4.3.0: 23 files, 3.3MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:00.0990460Z ^[[32m==>^[[0m ^[[1mInstalling ffmpeg dependency: ^[[32mx264^[[39m (r3222)^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:00.1015770Z ^[[34m==>^[[0m ^[[1mPouring x264--r3222.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:01.7960260Z 🍺  /opt/homebrew/Cellar/x264/r3222: 12 files, 4.4MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:01.7964040Z ^[[32m==>^[[0m ^[[1mInstalling ^[[32mffmpeg^[[39m^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:01.7967670Z ^[[34m==>^[[0m ^[[1mPouring ffmpeg--9.1_1.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:04.6664000Z 🍺  /opt/homebrew/Cellar/ffmpeg/9.1_1: 291 files, 55.2MB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:04.6687310Z ^[[34m==>^[[0m ^[[1mPouring tree--2.3.2.arm64_tahoe.bottle.tar.gz^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6135830Z 🍺  /opt/homebrew/Cellar/tree/2.3.2: 9 files, 195.2KB
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6136830Z ^[[32m==>^[[0m ^[[1mCaveats^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6138550Z ^[[34m==>^[[0m ^[[1mimagemagick^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6139410Z imagemagick-full includes additional tools and libraries that are not included in the regular imagemagick formula.
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6142220Z ^[[34m==>^[[0m ^[[1mffmpeg^[[0m
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6142810Z ffmpeg-full includes additional tools and libraries that are not included in the regular ffmpeg formula.
+present-ios	Install media processing tools (macOS)	2026-12-20T06:51:05.6488820Z ##[end-action id=__self_3.__run;outcome=success;conclusion=success;duration_ms=46818]
+present-ios	Restore the third-party libraries	﻿2026-12-20T06:51:05.7003220Z Prepare all required actions
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7254360Z ##[group]Run ./.github/actions/third-party-libraries
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7254770Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7255140Z   platform: macos-arm64
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7256810Z   build-args: -Dtarget=aarch64-macos.11.0
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7257200Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7257480Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7257980Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7258470Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7258750Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7297320Z ##[start-action display=The AWS SDK for C;id=__self_4.__self]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7465140Z Prepare all required actions
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.7465720Z Getting action download info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:05.9517050Z Download action repository 'jdx/mise-action@v5' (SHA:409a78585f16b1cb5a75497118d8054c35839b01)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:06.5711090Z Download action repository 'actions/download-artifact@v4' (SHA:d3f86a106a0bac45b974a628896c90dbdf5c8093)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.0444060Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2700250Z ##[group]Run ./.github/actions/build-aws-sdk
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2700600Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2700770Z   platform: macos-arm64
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2701000Z   build-args: -Dtarget=aarch64-macos.11.0
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2701280Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2701440Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2701790Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2702160Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2702340Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2750450Z ##[start-action display=Find Zig;id=__self_4.__self.zig]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2841180Z ##[group]Run if command -v zig > /dev/null; then
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2842190Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2842920Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2843600Z ^[[36;1melse^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2844130Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2846700Z ^[[36;1mfi^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2947780Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2948530Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2948970Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2949690Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2950780Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.2951200Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.3388690Z ##[end-action id=__self_4.__self.zig;outcome=success;conclusion=success;duration_ms=63]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.3457970Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self.__jdx_mise-action]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.3475310Z ##[end-action id=__self_4.__self.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9004540Z ##[start-action display=Look for the AWS SDK for C and aws-lc's artifact;id=__self_4.__self.artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9076480Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh aws-sdk-macos-arm64 "$KEY"
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9077300Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh aws-sdk-macos-arm64 "$KEY"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9129320Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9129650Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9129840Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9130160Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9130500Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9132870Z   GH_TOKEN: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9133400Z   KEY: aws-sdk-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-d575377c1f20351595357dcff9aee9f6fa5ef5ad488361e81e4ee0846351cd5c
+present-ios	Restore the third-party libraries	2026-12-20T06:51:07.9134000Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6245390Z Artifact aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6356910Z ##[end-action id=__self_4.__self.artifact;outcome=success;conclusion=success;duration_ms=735]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6412000Z ##[start-action display=Download the AWS SDK for C and aws-lc;id=__self_4.__self.__actions_download-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6551260Z ##[group]Run actions/download-artifact@v4
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6551510Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6551860Z   name: aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6552270Z   run-id: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6554330Z   github-token: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6554560Z   path: third-party/aws/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6561070Z   merge-multiple: false
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6561310Z   repository: ashleydavis/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6561550Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6561770Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6562050Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6562390Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.6562550Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.8890980Z (node:10120) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.8893290Z Downloading single artifact
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.9003580Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:08.9449820Z (node:10120) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.1775660Z Preparing to download the following artifacts:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.1878180Z - aws-sdk-macos-arm64-90ef4fbe287f29c47d4803f3999d83034b3c103fa7e95de028a915c47c1d1c57 (ID: 14187072406, Size: 4646722, Expected Digest: sha256:85c52013d256aad0bac933ae3a3311133eeca1180015402b3364669e20c59c51)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.2079730Z Downloading artifact '14187072406' from 'ashleydavis/photosphere'
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.4159810Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-92aa87c5-1ac4-5215-a59f-fd9f21b6f98b/artifacts/380de8ab039ab309c231d92a87b8b4ad5ef47621b2e532840301e2d75ae4d6a5.zip
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.4263660Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/aws/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:09.6305430Z (node:10120) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1655230Z SHA256 digest of downloaded artifact is 85c52013d256aad0bac933ae3a3311133eeca1180015402b3364669e20c59c51
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1656960Z Artifact download completed successfully.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1658160Z Total of 1 artifact(s) downloaded
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1678860Z Download artifact has finished successfully
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1770360Z ##[end-action id=__self_4.__self.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1535]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1801180Z ##[start-action display=Build the AWS SDK for C and aws-lc;id=__self_4.__self.__run]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1837000Z ##[end-action id=__self_4.__self.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1882730Z ##[start-action display=Upload the AWS SDK for C and aws-lc;id=__self_4.__self.__actions_upload-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1917730Z ##[end-action id=__self_4.__self.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1925500Z ##[end-action id=__self_4.__self;outcome=success;conclusion=success;duration_ms=4462]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.1979160Z ##[start-action display=zlib-ng;id=__self_4.__self_2]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.2107320Z Prepare all required actions
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.2108080Z Getting action download info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4891240Z ##[group]Run ./.github/actions/build-zlib-ng
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4891560Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4891730Z   platform: macos-arm64
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4891930Z   build-args: -Dtarget=aarch64-macos.11.0
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4893130Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4893280Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4893560Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4893900Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4894060Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.4919170Z ##[start-action display=Find Zig;id=__self_4.__self_2.zig]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5005350Z ##[group]Run if command -v zig > /dev/null; then
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5005730Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5006020Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5006260Z ^[[36;1melse^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5006450Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5006710Z ^[[36;1mfi^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5058330Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5058660Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5058850Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5059150Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5059560Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5059740Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5339780Z ##[end-action id=__self_4.__self_2.zig;outcome=success;conclusion=success;duration_ms=41]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5363670Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_2.__jdx_mise-action]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.5402710Z ##[end-action id=__self_4.__self_2.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7319540Z ##[start-action display=Look for zlib-ng's artifact;id=__self_4.__self_2.artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7416730Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh zlib-ng-macos-arm64 "$KEY"
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7417780Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh zlib-ng-macos-arm64 "$KEY"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7471480Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7471820Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7472030Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7472470Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7472810Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7475530Z   GH_TOKEN: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7476210Z   KEY: zlib-ng-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-cb6b552f6fb4baf28552a3652a915ada42cb33bdd5f5d619aeab0468b3aa1602
+present-ios	Restore the third-party libraries	2026-12-20T06:51:10.7477460Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1150420Z Artifact zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1237750Z ##[end-action id=__self_4.__self_2.artifact;outcome=success;conclusion=success;duration_ms=391]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1272900Z ##[start-action display=Download zlib-ng;id=__self_4.__self_2.__actions_download-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1557220Z ##[group]Run actions/download-artifact@v4
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1557630Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1558630Z   name: zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1561370Z   run-id: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1564080Z   github-token: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1564360Z   path: third-party/zlib-ng/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1564620Z   merge-multiple: false
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1564820Z   repository: ashleydavis/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1565040Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1565180Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1565460Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1565770Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.1565920Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.3713940Z Downloading single artifact
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.3815080Z (node:10352) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.3914570Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.4017590Z (node:10352) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.6706920Z Preparing to download the following artifacts:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.6808280Z - zlib-ng-macos-arm64-bbbcf51e69481979d6eff276443dfbdeb9f1422d22b35a642997b85ab6d48569 (ID: 14186842445, Size: 156762, Expected Digest: sha256:6579cf4ff2f669fe2e9e2a0e20c807db436afefe6a842b3bad0ecbaac3944d4f)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.7011710Z Downloading artifact '14186842445' from 'ashleydavis/photosphere'
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.9181420Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-07a95408-9a9c-5a9f-bc98-4df08ea51538/artifacts/cdb2c7b00d3cb15d851447fdf1479e5915577c81b1bff2668657806c5559a621.zip
+present-ios	Restore the third-party libraries	2026-12-20T06:51:11.9183040Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/zlib-ng/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.0552690Z (node:10352) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.1843540Z SHA256 digest of downloaded artifact is 6579cf4ff2f669fe2e9e2a0e20c807db436afefe6a842b3bad0ecbaac3944d4f
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2222450Z Artifact download completed successfully.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2324570Z Total of 1 artifact(s) downloaded
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2380000Z Download artifact has finished successfully
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2392730Z ##[end-action id=__self_4.__self_2.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1111]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2464010Z ##[start-action display=Build zlib-ng;id=__self_4.__self_2.__run]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2493140Z ##[end-action id=__self_4.__self_2.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2525190Z ##[start-action display=Upload zlib-ng;id=__self_4.__self_2.__actions_upload-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2556590Z ##[end-action id=__self_4.__self_2.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2563950Z ##[end-action id=__self_4.__self_2;outcome=success;conclusion=success;duration_ms=2058]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2590580Z ##[start-action display=ImageMagick;id=__self_4.__self_3]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2749390Z Prepare all required actions
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.2750530Z Getting action download info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5058590Z ##[group]Run ./.github/actions/build-imagemagick
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5059280Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5059720Z   platform: macos-arm64
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5060540Z   build-args: -Dtarget=aarch64-macos.11.0
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5060890Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5061080Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5061460Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5061880Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5062090Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5105980Z ##[start-action display=Find Zig;id=__self_4.__self_3.zig]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5173460Z ##[group]Run if command -v zig > /dev/null; then
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5173830Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5174130Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5174420Z ^[[36;1melse^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5174610Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5174830Z ^[[36;1mfi^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5226600Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5226900Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5227090Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5227370Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5227670Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5227840Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5600770Z ##[end-action id=__self_4.__self_3.zig;outcome=success;conclusion=success;duration_ms=49]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5641110Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_3.__jdx_mise-action]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:12.5656330Z ##[end-action id=__self_4.__self_3.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7139650Z ##[start-action display=Look for ImageMagick and its delegates' artifact;id=__self_4.__self_3.artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7280640Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh imagemagick-macos-arm64 "$KEY"
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7282330Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh imagemagick-macos-arm64 "$KEY"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7336610Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7336900Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7337060Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7337330Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7337690Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7339770Z   GH_TOKEN: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7340320Z   KEY: imagemagick-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-d492bff2a0e80e897f1839fbfc2ae9cdbc4e9913a26d33ffd9def0544d3a2231
+present-ios	Restore the third-party libraries	2026-12-20T06:51:14.7340920Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0704420Z Artifact imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0718260Z ##[end-action id=__self_4.__self_3.artifact;outcome=success;conclusion=success;duration_ms=357]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0746320Z ##[start-action display=Download ImageMagick and its delegates;id=__self_4.__self_3.__actions_download-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0958290Z ##[group]Run actions/download-artifact@v4
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0958990Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0959900Z   name: imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0962150Z   run-id: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0967370Z   github-token: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0967890Z   path: third-party/imagemagick/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0968520Z   merge-multiple: false
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0969050Z   repository: ashleydavis/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0969630Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0970030Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0971060Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0971970Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.0972400Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.2970840Z Downloading single artifact
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.3070520Z (node:10386) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.3071290Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.3311490Z (node:10386) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.6517260Z Preparing to download the following artifacts:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.6518230Z - imagemagick-macos-arm64-6707afa915de71789aa0da62a6485b91bb8763d3ab5098c90031e0976d1ec9e9 (ID: 14186359104, Size: 3480539, Expected Digest: sha256:95a981390129bbdeb7fbf503b08d4b50272852926f94e01c6730f6a899c7977f)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.6540580Z Downloading artifact '14186359104' from 'ashleydavis/photosphere'
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.9937880Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-047e36fd-7e6a-52e4-99de-41e554537477/artifacts/90d18d0d6c4811ade160441ac1d1cfae1de75e8e3e81f37918dcf31178d7d02b.zip
+present-ios	Restore the third-party libraries	2026-12-20T06:51:15.9939330Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/imagemagick/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.1778650Z (node:10386) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.6953710Z SHA256 digest of downloaded artifact is 95a981390129bbdeb7fbf503b08d4b50272852926f94e01c6730f6a899c7977f
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7245890Z Artifact download completed successfully.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7349390Z Total of 1 artifact(s) downloaded
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7449470Z Download artifact has finished successfully
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7524230Z ##[end-action id=__self_4.__self_3.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1677]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7584890Z ##[start-action display=Make ImageMagick's generated files for the target;id=__self_4.__self_3.__run]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7612370Z ##[end-action id=__self_4.__self_3.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7641430Z ##[start-action display=Build ImageMagick and its delegates;id=__self_4.__self_3.__run_2]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7701590Z ##[end-action id=__self_4.__self_3.__run_2;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7733840Z ##[start-action display=Upload ImageMagick and its delegates;id=__self_4.__self_3.__actions_upload-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7783280Z ##[end-action id=__self_4.__self_3.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7797650Z ##[end-action id=__self_4.__self_3;outcome=success;conclusion=success;duration_ms=4520]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.7855470Z ##[start-action display=FFmpeg;id=__self_4.__self_4]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.8022330Z Prepare all required actions
+present-ios	Restore the third-party libraries	2026-12-20T06:51:16.8022910Z Getting action download info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0670440Z ##[group]Run ./.github/actions/build-ffmpeg
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0672980Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0673160Z   platform: macos-arm64
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0673370Z   build-args: -Dtarget=aarch64-macos.11.0
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0673600Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0673740Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0674330Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0674640Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0674790Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0918960Z ##[start-action display=Find Zig;id=__self_4.__self_4.zig]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0981990Z ##[group]Run if command -v zig > /dev/null; then
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0982410Z ^[[36;1mif command -v zig > /dev/null; then^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0982740Z ^[[36;1m    echo "found=yes" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0983040Z ^[[36;1melse^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0983260Z ^[[36;1m    echo "found=no" >> "$GITHUB_OUTPUT"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.0983540Z ^[[36;1mfi^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1281270Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1281730Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1281920Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1282210Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1282520Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1282670Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1839780Z ##[end-action id=__self_4.__self_4.zig;outcome=success;conclusion=success;duration_ms=92]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1895710Z ##[start-action display=Setup Zig (version from mise.toml);id=__self_4.__self_4.__jdx_mise-action]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:17.1913720Z ##[end-action id=__self_4.__self_4.__jdx_mise-action;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2029600Z ##[start-action display=Look for FFmpeg's artifact;id=__self_4.__self_4.artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2082840Z ##[group]Run bash .github/actions/third-party-libraries/find-library-artifact.sh ffmpeg-macos-arm64 "$KEY"
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2083610Z ^[[36;1mbash .github/actions/third-party-libraries/find-library-artifact.sh ffmpeg-macos-arm64 "$KEY"^[[0m
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2135940Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2136220Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2136410Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2136760Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2137190Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2139120Z   GH_TOKEN: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2139630Z   KEY: ffmpeg-macOS-ARM64-macos-arm64-baseline--Dtarget=aarch64-macos.11.0-323ab52a237a6db68b89d9dcbd2873bf3acd179d27b59351f674fd4b20a6f866
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.2140160Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.5796710Z Artifact ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.5856560Z ##[end-action id=__self_4.__self_4.artifact;outcome=success;conclusion=success;duration_ms=382]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.5892490Z ##[start-action display=Download FFmpeg;id=__self_4.__self_4.__actions_download-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6185720Z ##[group]Run actions/download-artifact@v4
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6186390Z with:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6187270Z   name: ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6188380Z   run-id: 43776094497
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6194030Z   github-token: ***
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6194610Z   path: third-party/ffmpeg/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6195450Z   merge-multiple: false
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6196000Z   repository: ashleydavis/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6196620Z env:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6197030Z   MISE_LOG_LEVEL: info
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6197750Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6198600Z   MISE_YES: 1
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.6199020Z ##[endgroup]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.8340310Z Downloading single artifact
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.8413150Z (node:10692) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.8413940Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:25.8695770Z (node:10692) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.1163780Z Preparing to download the following artifacts:
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.1167570Z - ffmpeg-macos-arm64-aae0b31678bf6ddb85261ee41bd8aa3402d2070ca698cd908451447340627b14 (ID: 14186719092, Size: 4055123, Expected Digest: sha256:1ae86739864ca5d2a9e66888694efc53b0df57e0733f3b7464abcb17cbacf630)
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.1201460Z Downloading artifact '14186719092' from 'ashleydavis/photosphere'
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.3285820Z Redirecting to blob download url: https://productionresultssa16.blob.core.windows.net/actions-results/1328d2d4-c405-8deb-b96a-c0ba6823c763/workflow-job-run-006d84bf-0c48-5a57-980d-e5ac892d8355/artifacts/c255dcf506cb795ca08221e021a86df732687d63381487a8471f70b0d11ac2de.zip
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.3339040Z Starting download of artifact to: /Users/runner/work/photosphere/photosphere/third-party/ffmpeg/zig-out
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.5369790Z (node:10692) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9804600Z SHA256 digest of downloaded artifact is 1ae86739864ca5d2a9e66888694efc53b0df57e0733f3b7464abcb17cbacf630
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9878850Z Artifact download completed successfully.
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9882140Z Total of 1 artifact(s) downloaded
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9899260Z Download artifact has finished successfully
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9908700Z ##[end-action id=__self_4.__self_4.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=1401]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9954660Z ##[start-action display=Make FFmpeg's generated files for the target;id=__self_4.__self_4.__run]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9972850Z ##[end-action id=__self_4.__self_4.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:26.9994380Z ##[start-action display=Build FFmpeg;id=__self_4.__self_4.__run_2]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:27.0046930Z ##[end-action id=__self_4.__self_4.__run_2;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:27.0104880Z ##[start-action display=Upload FFmpeg;id=__self_4.__self_4.__actions_upload-artifact]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:27.0120060Z ##[end-action id=__self_4.__self_4.__actions_upload-artifact;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Restore the third-party libraries	2026-12-20T06:51:27.0126050Z ##[end-action id=__self_4.__self_4;outcome=success;conclusion=success;duration_ms=10226]
+present-ios	Restore the Zig build cache	﻿2026-12-20T06:51:27.0392220Z ##[group]Run actions/cache/restore@v4
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0392580Z with:
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0392770Z   path: .zig-cache
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0393030Z   key: root-cause-zig-unit-tests-present-50592566790
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0393360Z   fail-on-cache-miss: true
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0393650Z   enableCrossOsArchive: false
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0393900Z   lookup-only: false
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0394090Z env:
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0394260Z   MISE_LOG_LEVEL: info
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0394570Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0394980Z   MISE_YES: 1
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.0395200Z ##[endgroup]
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.1773160Z (node:10704) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.1773930Z (Use `node --trace-deprecation ...` to show where the warning was created)
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.3484430Z Cache hit for: root-cause-zig-unit-tests-present-50592566790
+present-ios	Restore the Zig build cache	2026-12-20T06:51:27.3631180Z (node:10704) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+present-ios	Restore the Zig build cache	2026-12-20T06:51:28.5317550Z Received 33554432 of 70522601 (47.6%), 32.0 MBs/sec
+present-ios	Restore the Zig build cache	2026-12-20T06:51:29.2152100Z Received 70522601 of 70522601 (100.0%), 40.0 MBs/sec
+present-ios	Restore the Zig build cache	2026-12-20T06:51:29.2171230Z Cache Size: ~67 MB (70522601 B)
+present-ios	Restore the Zig build cache	2026-12-20T06:51:29.2253490Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/d8f7cbd6-189f-48ac-904f-08be5cd932cf/cache.tzst -P -C /Users/runner/work/photosphere/photosphere --delay-directory-restore --use-compress-program unzstd
+present-ios	Restore the Zig build cache	2026-12-20T06:51:30.5008070Z Cache restored successfully
+present-ios	Restore the Zig build cache	2026-12-20T06:51:30.5155290Z Cache restored from key: root-cause-zig-unit-tests-present-50592566790
+present-ios	Make the format test images	﻿2026-12-20T06:51:30.5360050Z ##[group]Run bash scripts/make-format-test-images.sh
+present-ios	Make the format test images	2026-12-20T06:51:30.5360820Z ^[[36;1mbash scripts/make-format-test-images.sh^[[0m
+present-ios	Make the format test images	2026-12-20T06:51:30.5426530Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Make the format test images	2026-12-20T06:51:30.5426910Z env:
+present-ios	Make the format test images	2026-12-20T06:51:30.5427080Z   MISE_LOG_LEVEL: info
+present-ios	Make the format test images	2026-12-20T06:51:30.5427370Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Make the format test images	2026-12-20T06:51:30.5427690Z   MISE_YES: 1
+present-ios	Make the format test images	2026-12-20T06:51:30.5427840Z ##[endgroup]
+present-ios	Make the format test images	2026-12-20T06:51:39.8876120Z Format test images and videos are in /Users/runner/work/photosphere/photosphere/test/formats
+present-ios	Run the Zig unit tests	﻿2026-12-20T06:51:39.9024520Z ##[group]Run zig build test -Dcpu=baseline --summary all --test-timeout 20m
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9025110Z ^[[36;1mzig build test -Dcpu=baseline --summary all --test-timeout 20m^[[0m
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9067510Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9067820Z env:
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9068020Z   MISE_LOG_LEVEL: info
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9068360Z   MISE_TRUSTED_CONFIG_PATHS: /Users/runner/work/photosphere/photosphere
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9068710Z   MISE_YES: 1
+present-ios	Run the Zig unit tests	2026-12-20T06:51:39.9068910Z ##[endgroup]
+present-ios	Run the Zig unit tests	2026-12-20T06:51:54.2989150Z Format test images and videos are in /Users/runner/work/photosphere/photosphere/test/formats
+present-ios	Run the Zig unit tests	2026-12-20T07:31:52.6791550Z ##[error]The action 'Run the Zig unit tests' has timed out after 40 minutes.
+present-ios	Post Restore the third-party libraries	﻿2026-12-20T07:31:52.7243450Z Post job cleanup.
+present-ios	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	﻿2026-12-20T07:31:52.7367030Z Post job cleanup.
+present-ios	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T07:31:52.7411820Z ##[start-action display=Restore the packages Zig fetches;id=__728e4893-d959-4e78-ba7f-b72631e319fd.cache]
+present-ios	Post Restore the packages Zig fetches, or fetch all of them when the cache has none	2026-12-20T07:31:52.7425070Z ##[end-action id=__728e4893-d959-4e78-ba7f-b72631e319fd.cache;outcome=skipped;conclusion=skipped;duration_ms=0]
+present-ios	Post Setup Zig (version from mise.toml)	﻿2026-12-20T07:31:52.9171540Z Post job cleanup.
+present-ios	Post Setup Bun (version from mise.toml)	﻿2026-12-20T07:31:53.9413560Z Post job cleanup.
+present-ios	Post Checkout code	﻿2026-12-20T07:31:54.2055040Z Post job cleanup.
+present-ios	Post Checkout code	2026-12-20T07:31:54.6808280Z [command]/opt/homebrew/bin/git version
+present-ios	Post Checkout code	2026-12-20T07:31:54.6808680Z git version 2.56.1
+present-ios	Post Checkout code	2026-12-20T07:31:54.6810610Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/c4efd1d3-1ff3-46ea-841d-36ec9ef35bc9/.gitconfig'
+present-ios	Post Checkout code	2026-12-20T07:31:54.6811400Z Temporarily overriding HOME='/Users/runner/work/_temp/c4efd1d3-1ff3-46ea-841d-36ec9ef35bc9' before making global git config changes
+present-ios	Post Checkout code	2026-12-20T07:31:54.6812090Z Adding repository directory to the temporary git global config as a safe directory
+present-ios	Post Checkout code	2026-12-20T07:31:54.6812730Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/photosphere/photosphere
+present-ios	Post Checkout code	2026-12-20T07:31:54.6813750Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+present-ios	Post Checkout code	2026-12-20T07:31:54.6815080Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+present-ios	Post Checkout code	2026-12-20T07:31:54.6816470Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+present-ios	Post Checkout code	2026-12-20T07:31:54.6817050Z http.https://github.com/.extraheader
+present-ios	Post Checkout code	2026-12-20T07:31:54.6818010Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+present-ios	Post Checkout code	2026-12-20T07:31:54.6819350Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+present-ios	Post Checkout code	2026-12-20T07:31:54.6820670Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+present-ios	Post Checkout code	2026-12-20T07:31:54.6821720Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+present-ios	Complete job	﻿2026-12-20T07:31:54.6876220Z Cleaning up orphan processes
+present-ios	Complete job	2026-12-20T07:31:55.1690860Z Terminate orphan process: pid (11627) (unit-tests)
+present-ios	Complete job	2026-12-20T07:31:55.1967540Z Terminate orphan process: pid (11282) (build)
+present-ios	Complete job	2026-12-20T07:31:55.6652830Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/cache@v4, actions/checkout@11d5960a326750d5838078e36cf38b85af677262, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

@@ -5,9 +5,7 @@
 name: Root cause experiment
 
 on:
-  push:
-    branches:
-      - tmp-root-cause-zig-unit-timeout
+  workflow_dispatch:
 
 jobs:
   prepare-present:
