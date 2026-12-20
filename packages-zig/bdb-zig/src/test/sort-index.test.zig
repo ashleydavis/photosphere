@@ -21,6 +21,15 @@ const SortDataType = bdb.sort_index.SortDataType;
 const DirtyCallback = bdb.collection.DirtyCallback;
 const errors = utils.errors;
 
+//
+// Allocator for the sort-index tests that build thousands of records, which allocate too heavily for
+// std.testing.allocator's DebugAllocator, whose stack-trace capture for every allocation is very slow on macOS arm64.
+//
+// TODO: These tests should use a DebugAllocator, unless its stack traces are too expensive. Before switching them back
+// to std.testing.allocator, review and revise the way allocations are done in the sort index.
+//
+const expensiveTestAllocator = std.heap.smp_allocator;
+
 const io = std.testing.io;
 
 //
@@ -1459,7 +1468,7 @@ test "should handle collection with records missing the indexed field" {
 
 test "should handle large dataset with multiple pages" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     var records: std.ArrayList(IInternalRecord) = .empty;
@@ -3082,7 +3091,7 @@ fn internalRecordOf(allocator: std.mem.Allocator, record: ISortIndexRecord, scor
 
 test "deleteRecord removes a page whose records are all deleted, from either end of the page chain" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     const records = try multiPageRecords(allocator, false);
     // The fixtures adopt the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3187,7 +3196,7 @@ test "deleteRecord removes a page whose records are all deleted, from either end
 
 test "updateRecord removes a page whose records all move to another value" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     const records = try multiPageRecords(allocator, false);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3243,7 +3252,7 @@ test "updateRecord removes a page whose records all move to another value" {
 
 test "deleteRecord finds the records of a value that spans pages outside the leaf the value leads to" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     const records = try multiPageRecords(allocator, true);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3297,7 +3306,7 @@ test "deleteRecord finds the records of a value that spans pages outside the lea
 
 test "updateRecord finds the records of a value that spans pages outside the leaf the value leads to" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     const records = try multiPageRecords(allocator, true);
     // The fixture adopts the records' ids and field lists; only the slice itself is freed here.
     defer allocator.free(records);
@@ -3488,7 +3497,7 @@ test "a record whose indexed field is undefined is left out of the index, as a m
 
 test "an index of several pages is loaded from disk with its internal keys, and a page whose file is gone reads as empty" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const records = try multiPageRecords(allocator, false);
@@ -3724,7 +3733,7 @@ fn expectLinkedPages(log: ILog, allocator: std.mem.Allocator, index: *SortIndex,
 
 test "updateRecord removes a page emptied in the middle of the page chain, linking its neighbours" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3787,7 +3796,7 @@ test "updateRecord removes a page emptied in the middle of the page chain, linki
 
 test "deleteRecord removes a page emptied in the middle of the page chain, linking its neighbours" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3823,7 +3832,7 @@ test "deleteRecord removes a page emptied in the middle of the page chain, linki
 
 test "updateRecord and deleteRecord of a record the index does not hold look through every page and change nothing" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3849,7 +3858,7 @@ test "updateRecord and deleteRecord of a record the index does not hold look thr
 
 test "findByValue of a value on a later page looks back at the page before it" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
@@ -3866,7 +3875,7 @@ test "findByValue of a value on a later page looks back at the page before it" {
 
 test "an internal node below the root splits too, once enough pages are added under it" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const collection = try fixture.collection(log, "deep", &.{});
@@ -3921,7 +3930,7 @@ test "an internal node below the root splits too, once enough pages are added un
 
 test "updateRecord removes a page in the middle of the page chain emptied from its last record to its first" {
     const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
+    const allocator = expensiveTestAllocator;
     var fixture = try Fixture.init(allocator);
     defer fixture.deinit();
     const index = try threePageIndex(&fixture, log);
