@@ -224,7 +224,7 @@ jobs:
         shell: bash
         # The release build, with the page minified, so the smoke tests run what ships and the package job packages this build
         # rather than compiling the app again.
-        run: bun run --filter=ziggy build:macos -- --configuration Release --minify --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
+        run: bun run --filter=ziggy build:macos -- --configuration Release --minify --optimize ReleaseSafe --native-dir "$PWD/out/app/native" --build-dir "$PWD/out/app/xcode"
 
       - name: Save the app build's Zig build cache
         if: always()
@@ -319,7 +319,7 @@ jobs:
 
       - name: Build the Zig CLI natively for macOS x64
         working-directory: .
-        run: zig build -Dcpu=baseline --prefix apps/cli-zig/bin/x64/mac --prefix-exe-dir .
+        run: zig build -Dcpu=baseline -Doptimize=ReleaseSafe --prefix apps/cli-zig/bin/x64/mac --prefix-exe-dir .
 
       - name: Check the binary was produced
         working-directory: ./apps/cli-zig

@@ -295,7 +295,7 @@ jobs:
         shell: bash
         # The page is minified as the release's is, so the package job makes the release APKs from the Zig libraries built here rather
         # than compiling them again.
-        run: bun run --filter=ziggy build:android -- --minify --output-dir "$PWD/out/app"
+        run: bun run --filter=ziggy build:android -- --minify --optimize ReleaseSafe --output-dir "$PWD/out/app"
 
       - name: Save the app build's Zig build cache
         if: always()

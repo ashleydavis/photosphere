@@ -257,7 +257,7 @@ jobs:
         shell: bash
         # The release build, stripped and minified, so the smoke tests run what ships and the package job packages this build
         # rather than compiling the app again.
-        run: bun run --filter=ziggy build:windows -- --prefix "$(cygpath -m "$PWD/out/app")" --strip --minify
+        run: bun run --filter=ziggy build:windows -- --prefix "$(cygpath -m "$PWD/out/app")" --strip --minify --optimize ReleaseSafe
 
       - name: Save the app build's Zig build cache
         if: always()
@@ -353,7 +353,7 @@ jobs:
 
       - name: Build the Zig CLI natively for Windows x64
         working-directory: .
-        run: zig build -Dcpu=baseline --prefix apps/cli-zig/bin/x64/win --prefix-exe-dir .
+        run: zig build -Dcpu=baseline -Doptimize=ReleaseSafe --prefix apps/cli-zig/bin/x64/win --prefix-exe-dir .
 
       - name: Check the binary was produced
         shell: bash
