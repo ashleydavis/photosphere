@@ -47,10 +47,12 @@ pub const SortNode = struct { //todo: Would be nice to have SortLeaf and SortPar
     // Number of leaf nodes in the subtree rooted at this node. Computed during deserialization, not serialized.
     leafCount: u32,
 
-    // The size of the node and children in bytes.
+    // The actual size in bytes of the stored file in this database's storage, for leaf nodes.
+    // For internal nodes, the sum of the children's sizes.
     size: u64,
 
-    // The last modified date (for leaf nodes only, version 3+), in milliseconds since the Unix epoch.
+    // The actual last modified date of the stored file in this database's storage, in milliseconds
+    // since the Unix epoch (for leaf nodes only, version 3+).
     lastModified: ?i64 = null,
 
     // The minimum name in this subtree (for efficient sorted insertion).
@@ -160,10 +162,10 @@ pub const HashedItem = struct {
     // The sha256 hash of the item.
     hash: []const u8,
 
-    // The length/size of the item in bytes.
+    // The actual size in bytes of the stored item in this database's storage.
     length: u64,
 
-    // The last modified date of the item (milliseconds since the Unix epoch).
+    // The actual last modified date of the stored item in this database's storage (milliseconds since the Unix epoch).
     lastModified: i64,
 
     // True when the tree takes ownership of the name and frees it in deinit.
@@ -745,10 +747,10 @@ pub const FlatSortNode = struct {
     // Number of leaf nodes in the subtree rooted at this node.
     leafCount: u32,
 
-    // The size of the node and children in bytes.
+    // The actual size in bytes of the stored file in this database's storage.
     size: u64,
 
-    // The last modified date (milliseconds since the Unix epoch).
+    // The actual last modified date of the stored file in this database's storage (milliseconds since the Unix epoch).
     lastModified: ?i64 = null,
 };
 
@@ -1375,7 +1377,8 @@ pub fn updateItem(
 }
 
 //
-// Get item information from merkle tree (hash, size, lastModified)
+// Get item information from merkle tree (hash, size, lastModified).
+// The hash is of the content; the size and lastModified are of the stored file in this database's storage.
 // This replaces the need for database hash cache lookups
 //
 pub fn getItemInfo(merkleTree: *const IMerkleTree, name: []const u8) !?IHashedData {

@@ -214,7 +214,7 @@ test "hands the store the hash of the stored bytes, so the store can check them"
     try std.testing.expectEqualSlices(u8, storedHash, (try target.raw.asStorage().storedHash(allocator, io, fileName)).?);
 }
 
-test "records the file in the target's tree as the source's tree has it" {
+test "records the target storage's metadata in the target's tree" {
     const log = MuteLog.init();
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -239,9 +239,55 @@ test "records the file in the target's tree as the source's tree has it" {
     defer targetTree.deinit(allocator);
     const sourceInfo = (try merkle_tree.getItemInfo(&sourceTree, fileName)).?;
     const targetInfo = (try merkle_tree.getItemInfo(&targetTree, fileName)).?;
+    const targetStorageInfo = (try target.storage.storage().info(allocator, io, fileName)).?;
+    defer targetStorageInfo.deinit(allocator);
     try std.testing.expectEqualSlices(u8, sourceInfo.hash, targetInfo.hash);
-    try std.testing.expectEqual(sourceInfo.length, targetInfo.length);
-    try std.testing.expectEqual(sourceInfo.lastModified, targetInfo.lastModified);
+    try std.testing.expectEqual(targetStorageInfo.length, targetInfo.length);
+    try std.testing.expectEqual(targetStorageInfo.lastModified, targetInfo.lastModified);
+}
+
+test "records the target storage's metadata when the source tree records different values" {
+    const log = MuteLog.init();
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var capture: sync_helpers.Capture = undefined;
+    capture.start(allocator);
+    defer capture.deinit();
+
+    var keys = try makeKeys(allocator, "ts");
+    defer keys.deinit(allocator);
+    var source = try makeEncryptedDatabase(allocator, io, log, keys, &.{fileName});
+    defer source.deinit(allocator);
+    var target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
+    defer target.deinit(allocator);
+
+    var sourceTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", source.storage.storage(), "FTRE")).?;
+    defer sourceTree.deinit(allocator);
+    const sourceHash = (try merkle_tree.getItemInfo(&sourceTree, fileName)).?.hash;
+    sourceTree = try merkle_tree.upsertItem(allocator, &sourceTree, .{
+        .name = fileName,
+        .hash = sourceHash,
+        .length = 1,
+        .lastModified = 1,
+    });
+    sourceTree.dirty = false;
+    try merkle_tree.saveTree(allocator, io, log, ".db/files.dat", &sourceTree, source.storage.storage(), "FTRE");
+
+    var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
+    defer bsonDatabase.deinit(allocator);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+
+    const targetStorageInfo = (try target.storage.storage().info(allocator, io, fileName)).?;
+    defer targetStorageInfo.deinit(allocator);
+    try std.testing.expect(targetStorageInfo.length != 1);
+    try std.testing.expect(targetStorageInfo.lastModified != 1);
+
+    var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.storage.storage(), "FTRE")).?;
+    defer targetTree.deinit(allocator);
+    const targetInfo = (try merkle_tree.getItemInfo(&targetTree, fileName)).?;
+    try std.testing.expectEqualSlices(u8, sourceHash, targetInfo.hash);
+    try std.testing.expectEqual(targetStorageInfo.length, targetInfo.length);
+    try std.testing.expectEqual(targetStorageInfo.lastModified, targetInfo.lastModified);
 }
 
 test "goes through the databases, decrypting and encrypting on the way" {

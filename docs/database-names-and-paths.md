@@ -269,7 +269,9 @@ The same on every platform, wherever the database is:
     ├── config.json       Origin only, by path
     ├── state.dat         Content hash, last modified,
     │                     last synced, last replicated
-    ├── files.dat         Files merkle tree and database
+    ├── files.dat         Files merkle tree (content
+    │                     hashes and stored file sizes
+    │                     and dates) and database
     │                     metadata, with the partial flag
     │                     (set by replication and by
     │                     evicting originals)

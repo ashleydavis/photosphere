@@ -127,7 +127,7 @@ test "a source that reads out what it stores has its own length declared for it"
     try std.testing.expectEqual(@as(?u64, fileName.len), target.declaredLengths.get(fileName).?);
 }
 
-test "the target's tree records the same length as the source's, so the file is not copied again" {
+test "the target's tree records the target storage's length, so the file is not copied again" {
     const log = MuteLog.init();
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -147,11 +147,24 @@ test "the target's tree records the same length as the source's, so the file is 
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.storage(), target.asStorage()));
+    const bytes = throughTheDatabases(source.storage(), target.asStorage());
+    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, bytes);
 
-    var sourceTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", source.storage(), "FTRE")).?;
-    defer sourceTree.deinit(allocator);
     var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;
     defer targetTree.deinit(allocator);
-    try std.testing.expectEqual((try merkle_tree.getItemInfo(&sourceTree, fileName)).?.length, (try merkle_tree.getItemInfo(&targetTree, fileName)).?.length);
+    const targetEntry = (try merkle_tree.getItemInfo(&targetTree, fileName)).?;
+    const targetInfo = (try target.asStorage().info(allocator, io, fileName)).?;
+    defer targetInfo.deinit(allocator);
+    try std.testing.expectEqual(targetInfo.length, targetEntry.length);
+    try std.testing.expectEqual(targetInfo.lastModified, targetEntry.lastModified);
+
+    const readsAfterFirstPush = source.readStreamPaths.items.len;
+    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, bytes);
+    try std.testing.expectEqual(readsAfterFirstPush, source.readStreamPaths.items.len);
+
+    var targetTreeAfterSecondPush = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;
+    defer targetTreeAfterSecondPush.deinit(allocator);
+    const targetEntryAfterSecondPush = (try merkle_tree.getItemInfo(&targetTreeAfterSecondPush, fileName)).?;
+    try std.testing.expectEqual(targetEntry.length, targetEntryAfterSecondPush.length);
+    try std.testing.expectEqual(targetEntry.lastModified, targetEntryAfterSecondPush.lastModified);
 }

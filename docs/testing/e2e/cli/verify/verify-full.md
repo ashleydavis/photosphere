@@ -48,7 +48,7 @@ Expected:
 
 ### 3. Change the asset's content but keep its size and modification time
 
-The quick verify hashes a file only when its size or modification time has changed, so this change is one only the full verify can find.
+The quick verify hashes a file only when the stored size or modification time in this database's storage differs from the tree, so this change is one only the full verify can find.
 
 ```bash
 ASSET=/tmp/psi-cli-verify-verify-full/source/asset/$(ls /tmp/psi-cli-verify-verify-full/source/asset)
@@ -70,7 +70,7 @@ psi verify --db /tmp/psi-cli-verify-verify-full/source
 ```
 
 Expected:
-- `Modified:` reports `0`: the quick verify does not hash a file whose size and modification time are unchanged.
+- `Modified:` reports `0`: the quick verify does not hash a file whose stored size and modification time are unchanged.
 - Output includes `Database verification passed - all files are intact`.
 
 ---

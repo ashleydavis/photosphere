@@ -278,8 +278,7 @@ pub fn syncDatabases(
     };
     const sourceContentHash = if (sourceState) |state| state.contentHash else null;
     const targetContentHash = if (targetState) |state| state.contentHash else null;
-    if (sourceContentHash != null and targetContentHash != null
-        and std.mem.eql(u8, sourceContentHash.?, targetContentHash.?)) {
+    if (sourceContentHash != null and targetContentHash != null and std.mem.eql(u8, sourceContentHash.?, targetContentHash.?)) {
         log.verbose("Databases have identical content hashes, skipping sync.");
         return .{ .synced = false };
     }
@@ -629,13 +628,6 @@ fn copyFile(
         // The store allocated the content type for the caller, which this function frees on return.
         defer sourceFileInfo.deinit(allocator);
 
-        // What the source's tree records for this file, which is what the target's tree is about to
-        // record for its copy. Its hash is already trusted for exactly this file: it is what decided
-        // the copy was needed and what goes up with the body.
-        const sourceTreeInfo = try getItemInfo(sourceMerkleTree, fileName) orelse {
-            return errors.throwError("Source file \"{s}\" is in the source tree's merkle nodes but not in its sort tree.", .{fileName});
-        };
-
         // Copy file from source to target.
         // The hash goes up with the file. It is already known, because it is what the merkle tree is
         // made of, and handing it over means nothing has to compute it: S3 checks the body against it
@@ -674,15 +666,10 @@ fn copyFile(
         }
         const readStream = try bytes.source.readStream(allocator, io, log, fileName);
         defer readStream.destroy(allocator, io);
-        // A store that checked the bytes against the hash as it wrote them has already told us
-        // everything a check afterwards could, so nothing else is asked of it.
-        //
-        // Asking cost two more round trips per file, on top of the write: one to learn the file is
-        // there and how long it is, another to read back the hash the server had just verified. On a
-        // mobile, where every request is a fresh connection and a response crosses the engine bridge,
-        // those two were a large part of the time a file took. A store that cannot check (a
-        // filesystem, or encrypted storage, whose stored bytes are ciphertext and hash to something
-        // else) is still asked, and the copy is checked by its length. `psi verify` is the deep
+        // A store that checked the bytes against the hash as it wrote them has already checked the
+        // copy, so its hash is not asked for again. A store that cannot check (a filesystem, or
+        // encrypted storage, whose stored bytes are ciphertext and hash to something else) is asked
+        // for its stored hash or, failing that, checked by its length. `psi verify` is the deep
         // check, and it reads everything deliberately rather than as a side effect of every sync.
         //
         // How many bytes that stream will produce, which is the source's to say and not the same as
@@ -698,14 +685,13 @@ fn copyFile(
         //
         const sourceLength = bytes.source.readableLength(storedInfo);
         const verifiedByTheStore = try bytes.target.writeStreamHashed(allocator, io, fileName, sourceFileInfo.contentType, readStream.reader(), sourceLength, hashForTheStore);
+        const copiedFileInfo = try bytes.target.info(allocator, io, fileName) orelse {
+            return errors.throwError("Failed to copy {s} to target db.", .{fileName});
+        };
+        // The store allocated the content type for the caller, and this function reads only the length.
+        defer copiedFileInfo.deinit(allocator);
 
         if (!verifiedByTheStore) {
-            const copiedFileInfo = try bytes.target.info(allocator, io, fileName) orelse {
-                return errors.throwError("Failed to copy {s} to target db.", .{fileName});
-            };
-            // The store allocated the content type for the caller, and this function reads only the length.
-            defer copiedFileInfo.deinit(allocator);
-
             const storedHash = try bytes.target.storedHash(allocator, io, fileName);
             if (storedHash) |targetHash| {
                 if (!std.mem.eql(u8, targetHash, hashForTheStore)) {
@@ -721,17 +707,14 @@ fn copyFile(
             }
         }
 
-        // Add or update file in target merkle tree, under what the source's tree recorded: the copy
-        // has just been checked against that hash, so the two describe the same bytes, and the length
-        // and time are the source tree's for the same reason. Reading them back off the target would
-        // be another request per file to be told what was just sent, and off an encrypted target it
-        // would give the ciphertext's length, which would never match the source and would put the
-        // file back in the difference on every pass for ever.
+        // Add or update the file in the target merkle tree with the target storage's stored size and
+        // modified time, which verify compares against the target listing. The hash is the source
+        // tree's, which the copy was just checked against.
         targetMerkleTree.* = try upsertItem(allocator, targetMerkleTree, .{
             .name = fileName,
             .hash = sourceHash,
-            .length = sourceTreeInfo.length,
-            .lastModified = sourceTreeInfo.lastModified,
+            .length = copiedFileInfo.length,
+            .lastModified = copiedFileInfo.lastModified,
         });
 
         filesCopied.* += 1;

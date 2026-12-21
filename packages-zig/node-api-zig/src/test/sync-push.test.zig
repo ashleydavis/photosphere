@@ -141,6 +141,8 @@ test "records the originals a partial target does not keep in its tree" {
     defer sourceTree.deinit(allocator);
     const sourceEntry = (try merkle_tree.getItemInfo(&sourceTree, assetPath)).?;
     try std.testing.expectEqualStrings(sourceEntry.hash, targetEntry.?.hash);
+    try std.testing.expectEqual(sourceEntry.length, targetEntry.?.length);
+    try std.testing.expectEqual(sourceEntry.lastModified, targetEntry.?.lastModified);
 }
 
 //
@@ -178,7 +180,13 @@ test "records an original in a partial target's tree when there is nothing to co
     try std.testing.expect(!try target.asStorage().fileExists(allocator, io, assetPath));
     var targetTree = try loadFilesTree(allocator, io, log, &target);
     defer targetTree.deinit(allocator);
-    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, assetPath)) != null);
+    const targetEntry = (try merkle_tree.getItemInfo(&targetTree, assetPath)).?;
+    var sourceTree = try loadFilesTree(allocator, io, log, &source);
+    defer sourceTree.deinit(allocator);
+    const sourceEntry = (try merkle_tree.getItemInfo(&sourceTree, assetPath)).?;
+    try std.testing.expectEqualStrings(sourceEntry.hash, targetEntry.hash);
+    try std.testing.expectEqual(sourceEntry.length, targetEntry.length);
+    try std.testing.expectEqual(sourceEntry.lastModified, targetEntry.lastModified);
 }
 
 //
@@ -215,9 +223,14 @@ test "copies no files into a partial target" {
     try std.testing.expect(!try target.asStorage().fileExists(allocator, io, "README.md"));
     var targetTree = try loadFilesTree(allocator, io, log, &target);
     defer targetTree.deinit(allocator);
-    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, assetPath)) != null);
+    const targetEntry = (try merkle_tree.getItemInfo(&targetTree, assetPath)).?;
     try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, thumbPath)) != null);
     try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, "README.md")) != null);
+    var sourceTree = try loadFilesTree(allocator, io, log, &source);
+    defer sourceTree.deinit(allocator);
+    const sourceEntry = (try merkle_tree.getItemInfo(&sourceTree, assetPath)).?;
+    try std.testing.expectEqual(sourceEntry.length, targetEntry.length);
+    try std.testing.expectEqual(sourceEntry.lastModified, targetEntry.lastModified);
 }
 
 //
@@ -248,5 +261,10 @@ test "copies a root file nowhere when the target is partial" {
     try std.testing.expect(!try target.asStorage().fileExists(allocator, io, "README.md"));
     var targetTree = try loadFilesTree(allocator, io, log, &target);
     defer targetTree.deinit(allocator);
-    try std.testing.expect((try merkle_tree.getItemInfo(&targetTree, "README.md")) != null);
+    const targetEntry = (try merkle_tree.getItemInfo(&targetTree, "README.md")).?;
+    var sourceTree = try loadFilesTree(allocator, io, log, &source);
+    defer sourceTree.deinit(allocator);
+    const sourceEntry = (try merkle_tree.getItemInfo(&sourceTree, "README.md")).?;
+    try std.testing.expectEqual(sourceEntry.length, targetEntry.length);
+    try std.testing.expectEqual(sourceEntry.lastModified, targetEntry.lastModified);
 }

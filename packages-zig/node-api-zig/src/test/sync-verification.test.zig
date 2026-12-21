@@ -261,7 +261,7 @@ test "a target that knows its own hash is not read back" {
     try std.testing.expect(!target.wasReadBack(assetPath));
 }
 
-test "a store that checked the bytes as it wrote them is asked nothing further" {
+test "a store that checked the bytes as it wrote them is not asked for its stored hash" {
     const log = MuteLog.init();
     const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
@@ -275,10 +275,8 @@ test "a store that checked the bytes as it wrote them is asked nothing further" 
     defer allocator.free(workingDir);
     defer temp_dirs.removeTempDir(io, workingDir);
 
-    // Asking cost two more round trips per file on top of the write: one to learn the file is
-    // there and how long it is, another to read back the hash the server had just verified. On a
-    // mobile, where every request is a fresh connection and the response crosses the engine
-    // bridge, those two were a large part of what a file cost.
+    // The store checked the copy as it wrote it, so the sync does not ask it for its own hash
+    // afterwards. It asks once for the stored size and modified time the target tree records.
     const hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
     var reopenedTarget: ICreateStorageResult = undefined;
     const target = try syncOneAsset(allocator, io, log, workingDir, &hashes, true, &reopenedTarget);
@@ -292,7 +290,13 @@ test "a store that checked the bytes as it wrote them is asked nothing further" 
     defer allocator.free(assetPath);
 
     try std.testing.expect(try target.storage().fileExists(allocator, io, assetPath));
-    try std.testing.expect(!target.wasAskedAbout(assetPath));
+    var timesAskedAboutAsset: u32 = 0;
+    for (target.askedAbout.items) |path| {
+        if (std.mem.eql(u8, path, assetPath)) {
+            timesAskedAboutAsset += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 1), timesAskedAboutAsset);
 }
 
 test "the hash the sync already has goes up with the file" {
