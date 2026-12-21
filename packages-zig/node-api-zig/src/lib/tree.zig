@@ -8,6 +8,7 @@ const api = @import("api-zig");
 const merkle_tree = merkle_tree_zig.merkle_tree;
 const errors = utils.errors;
 const IMerkleTree = merkle_tree.IMerkleTree;
+const SortNode = merkle_tree.SortNode;
 const IStorage = storage_zig.storage.IStorage;
 const IDatabaseState = api.database_state.IDatabaseState;
 const js_date = @import("serialization-zig").js_date;
@@ -75,6 +76,37 @@ pub fn saveMerkleTree(allocator: std.mem.Allocator, io: std.Io, log: ILog, merkl
     }
 
     try merkle_tree.saveTree(allocator, io, log, FILES_TREE_PATH, tree, assetStorage, "FTRE");
+}
+
+//
+// Finds a leaf by name, descending the tree's compareNames order. Distinct names that collate equal
+// can sit on either side, so that rare case falls back to the full scan.
+//
+pub fn findLeafInTree(node: ?*SortNode, targetName: []const u8) ?*SortNode {
+    var current = node orelse {
+        return null;
+    };
+    while (current.nodeCount != 1) {
+        const right = current.right orelse {
+            return null;
+        };
+        if (merkle_tree.compareNames(targetName, right.minName) < 0) {
+            current = current.left orelse {
+                return null;
+            };
+        } else {
+            current = right;
+        }
+    }
+    if (current.name) |name| {
+        if (std.mem.eql(u8, name, targetName)) {
+            return current;
+        }
+        if (merkle_tree.compareNames(name, targetName) == 0) {
+            return merkle_tree.findItemInTree(node, targetName);
+        }
+    }
+    return null;
 }
 
 //

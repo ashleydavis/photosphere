@@ -25,7 +25,7 @@ Expected:
 ### 1. Run repair against the clean source using the replica as the recovery source
 
 ```bash
-psi repair --db /tmp/psi-cli-verify-repair-clean-database/source --source /tmp/psi-cli-verify-repair-clean-database/replica --yes
+psi repair --db /tmp/psi-cli-verify-repair-clean-database/source --source /tmp/psi-cli-verify-repair-clean-database/replica --yes --commit
 ```
 
 Expected:

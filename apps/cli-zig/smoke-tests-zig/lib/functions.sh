@@ -813,7 +813,7 @@ test_repair_ok_database() {
 
     # Run repair on the intact database using replica as source
     local repair_output
-    invoke_command "Repair intact database" "$(get_zig_cli_command) repair --db $TEST_DB_DIR --source $replica_dir --yes" 0 "repair_output"
+    invoke_command "Repair intact database" "$(get_zig_cli_command) repair --db $TEST_DB_DIR --source $replica_dir --yes --commit" 0 "repair_output"
     verify_database "$TEST_DB_DIR"
 
     # Check that repair reports no issues found
@@ -1053,7 +1053,7 @@ test_repair_damaged_database() {
     # Run repair to fix the issues
     log_info "Running repair to fix issues..."
     local repair_output
-    invoke_command "Repair damaged database" "$(get_zig_cli_command) repair --db $damaged_dir --source $replica_dir --yes --full" 0 "repair_output"
+    invoke_command "Repair damaged database" "$(get_zig_cli_command) repair --db $damaged_dir --source $replica_dir --yes --full --commit" 0 "repair_output"
     verify_database "$damaged_dir"
 
     # Repair should fix the issues

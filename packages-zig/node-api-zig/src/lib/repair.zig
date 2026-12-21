@@ -43,6 +43,11 @@ pub const IRepairOptions = struct {
     // Enables full verification where all files are re-hashed.
     //
     full: ?bool = null,
+
+    //
+    // Reports what repair would change without writing files, records or the merkle tree.
+    //
+    dryRun: bool = false,
 };
 
 //
@@ -125,8 +130,8 @@ fn reportProgress(io: std.Io, log: ILog, progressCallback: ?ProgressCallback, co
 //
 // Repairs a single file, returning false when it could not be repaired.
 //
-fn repairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, sourceAssetStorage: IStorage, fileName: []const u8, expectedHash: []const u8) !bool {
-    return tryRepairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, expectedHash) catch |err| {
+fn repairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, sourceAssetStorage: IStorage, fileName: []const u8, expectedHash: []const u8, dryRun: bool) !bool {
+    return tryRepairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, expectedHash, dryRun) catch |err| {
         const message = try std.fmt.allocPrint(allocator, "Error repairing file {s}: {s}", .{ fileName, errors.errorMessage(err) });
         defer allocator.free(message);
         log.err(message);
@@ -137,7 +142,7 @@ fn repairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage:
 //
 // The body of repairFile's try block.
 //
-fn tryRepairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, sourceAssetStorage: IStorage, fileName: []const u8, expectedHash: []const u8) !bool {
+fn tryRepairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStorage: IStorage, sourceAssetStorage: IStorage, fileName: []const u8, expectedHash: []const u8, dryRun: bool) !bool {
     // Check if file exists in source
     if (!try sourceAssetStorage.fileExists(allocator, io, fileName)) {
         const message = try std.fmt.allocPrint(allocator, "Source file not found for repair: {s}", .{fileName});
@@ -165,6 +170,10 @@ fn tryRepairFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, assetStora
         defer allocator.free(message);
         log.warn(message);
         return false;
+    }
+
+    if (dryRun) {
+        return true;
     }
 
     // Copy file from source to target
@@ -233,7 +242,7 @@ fn checkFile(
         // File is missing - try to repair.
         reportProgress(io, log, progressCallback, "Repairing missing file: {s}", .{fileName});
 
-        const wasRepaired = try repairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, node.contentHash.?);
+        const wasRepaired = try repairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, node.contentHash.?, options.dryRun);
         if (wasRepaired) {
             try repaired.append(allocator, try allocator.dupe(u8, fileName));
         }
@@ -262,7 +271,7 @@ fn checkFile(
             // File is corrupted - try to repair.
             reportProgress(io, log, progressCallback, "Repairing corrupted file: {s}", .{fileName});
 
-            const wasRepaired = try repairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, node.contentHash.?);
+            const wasRepaired = try repairFile(allocator, io, log, assetStorage, sourceAssetStorage, fileName, node.contentHash.?, options.dryRun);
             if (wasRepaired) {
                 try repaired.append(allocator, try allocator.dupe(u8, fileName));
             }
@@ -295,12 +304,24 @@ fn repairAssetRecord(
     recordsRepaired: *std.ArrayList([]const u8),
     node: *SortNode,
     nodeName: []const u8,
+    dryRun: bool,
 ) !void {
     const assetId = nodeName["asset/".len..];
     const expectedHashHex = try std.fmt.allocPrint(allocator, "{x}", .{node.contentHash.?});
+    const dbHash = recordIdToHash.get(assetId);
+    if (dryRun) {
+        defer allocator.free(expectedHashHex);
+        if (dbHash == null) {
+            reportProgress(io, log, progressCallback, "Repairing missing database record: {s}", .{nodeName});
+            try recordsRepaired.append(allocator, try allocator.dupe(u8, nodeName));
+        } else if (!std.mem.eql(u8, dbHash.?, expectedHashHex)) {
+            reportProgress(io, log, progressCallback, "Repairing database record hash: {s}", .{nodeName});
+            try recordsRepaired.append(allocator, try allocator.dupe(u8, nodeName));
+        }
+        return;
+    }
     // A record the database holds keeps this slice until the commit at the end, so it is freed after that.
     try ownedStrings.append(allocator, expectedHashHex);
-    const dbHash = recordIdToHash.get(assetId);
     if (dbHash == null) {
         //
         // Record missing: synthesize a minimal database record.
@@ -386,6 +407,81 @@ const UpdateOneOperation = struct {
 };
 
 //
+// Recalculates the size of every internal node from its children, walking children first.
+//
+fn recalculateSizes(node: ?*SortNode) void {
+    const current = node orelse {
+        return;
+    };
+    recalculateSizes(current.left);
+    recalculateSizes(current.right);
+    if (current.left == null and current.right == null) {
+        return;
+    }
+    var total: u64 = 0;
+    if (current.left) |left| {
+        total += left.size;
+    }
+    if (current.right) |right| {
+        total += right.size;
+    }
+    current.size = total;
+}
+
+//
+// Streams the database's storage listing and counts leaves whose stored size or modified time
+// differs. When dryRun is false, updates those leaves, recalculates internal sizes and marks the
+// tree dirty so the caller saves it.
+//
+fn refreshTreeMetadata(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    log: ILog,
+    assetStorage: IStorage,
+    merkleTree: *IMerkleTree,
+    progressCallback: ?ProgressCallback,
+    dryRun: bool,
+) !u64 {
+    var updated: u64 = 0;
+    var nextToken: ?[]const u8 = null;
+    defer if (nextToken) |token| allocator.free(token);
+    while (true) {
+        var listOperation: retry_operations.ListInfoOperation() = .{
+            .storage = assetStorage,
+            .next = nextToken,
+        };
+        const page = try retry(allocator, io, log, &listOperation, 3, 1_000, 2, 30_000, "Failed to list the database files");
+        defer page.deinit(allocator);
+        for (page.files) |file| {
+            const leaf = tree.findLeafInTree(merkleTree.sort, file.path) orelse {
+                continue;
+            };
+            if (leaf.size != file.length or leaf.lastModified == null or leaf.lastModified.? != file.lastModified) {
+                updated += 1;
+                if (!dryRun) {
+                    leaf.size = file.length;
+                    leaf.lastModified = file.lastModified;
+                    merkleTree.dirty = true;
+                }
+            }
+        }
+        const nextCopy = if (page.next) |token| try allocator.dupe(u8, token) else null;
+        if (nextToken) |token| {
+            allocator.free(token);
+        }
+        nextToken = nextCopy;
+        reportProgress(io, log, progressCallback, "Checking file metadata... {d} updated", .{updated});
+        if (nextToken == null) {
+            break;
+        }
+    }
+    if (!dryRun and merkleTree.dirty) {
+        recalculateSizes(merkleTree.sort);
+    }
+    return updated;
+}
+
+//
 // Repairs the media file database by restoring corrupted or missing files from a source database.
 // Also checks that each asset in the merkle tree has a database record with the correct id and hash,
 // and repairs wrong or missing hashes and synthesizes missing records.
@@ -457,12 +553,14 @@ pub fn repair(
         if (node.name) |nodeName| {
             try checkFile(allocator, io, log, assetStorage, sourceAssetStorage, options, progressCallback, summary.totalFiles, &result, &modified, &removed, &repaired, &unrepaired, node);
             if (std.mem.startsWith(u8, nodeName, "asset/") and node.contentHash != null) {
-                try repairAssetRecord(allocator, io, log, metadataCollection, progressCallback, &recordIdToHash, &ownedStrings, &ownedValueArrays, &recordsRepaired, node, nodeName);
+                try repairAssetRecord(allocator, io, log, metadataCollection, progressCallback, &recordIdToHash, &ownedStrings, &ownedValueArrays, &recordsRepaired, node, nodeName, options.dryRun);
             }
         }
     }
 
-    try bsonDatabase.commit(io, log);
+    if (!options.dryRun) {
+        try bsonDatabase.commit(io, log);
+    }
     // The records the database held keep the slices written into them until it is committed.
     for (ownedStrings.items) |text| {
         allocator.free(text);
@@ -473,7 +571,12 @@ pub fn repair(
     }
     ownedValueArrays.deinit(allocator);
 
-    if (recordsRepaired.items.len > 0 or repaired.items.len > 0) {
+    _ = try refreshTreeMetadata(allocator, io, log, assetStorage, &merkleTree, progressCallback, options.dryRun);
+    if (!options.dryRun and merkleTree.dirty) {
+        try tree.saveMerkleTree(allocator, io, log, &merkleTree, assetStorage);
+    }
+
+    if (!options.dryRun and (recordsRepaired.items.len > 0 or repaired.items.len > 0)) {
         var now: std.Io.Writer.Allocating = .init(allocator);
         defer now.deinit();
         try js_date.writeIsoString(&now.writer, std.Io.Clock.real.now(io).toMilliseconds());

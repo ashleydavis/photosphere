@@ -196,11 +196,11 @@ pub const COMMAND_EXAMPLES = [_]ICommandExamples{
         .commandName = "repair",
         .examples = &.{
             .{
-                .command = "psi repair --db ./photos --source ./backup",
+                .command = "psi repair --db ./photos --source ./backup --commit",
                 .description = "Repairs corrupted files from a backup database.",
             },
             .{
-                .command = "psi repair --db . --source ./backup --full",
+                .command = "psi repair --db . --source ./backup --full --commit",
                 .description = "Forces full repair verification of all files.",
             },
         },

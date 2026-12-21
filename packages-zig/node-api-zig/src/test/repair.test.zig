@@ -13,6 +13,7 @@ const test_environment = @import("test-environment.zig");
 const progress_recorder = @import("progress-recorder.zig");
 const media_file_database = node_api.media_file_database;
 const repair = node_api.repair.repair;
+const sync_helpers = @import("sync-test-helpers.zig");
 
 //
 // Valid BSON document id (uuid) for tests that hit the real collection implementation.
@@ -248,6 +249,42 @@ fn containsName(names: []const []const u8, name: []const u8) bool {
     return false;
 }
 
+//
+// Sets a leaf's stored size and modified time in a database's files tree and saves the tree.
+//
+fn setLeafMetadata(allocator: std.mem.Allocator, io: std.Io, log: ILog, storage: @import("storage-zig").storage.IStorage, fileName: []const u8, size: u64, lastModified: i64) !void {
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, storage)).?;
+    defer filesTree.deinit(allocator);
+    const leaf = merkle_tree_zig.merkle_tree.findItemInTree(filesTree.sort, fileName).?;
+    leaf.size = size;
+    leaf.lastModified = lastModified;
+    filesTree.dirty = true;
+    try node_api.tree.saveMerkleTree(allocator, io, log, &filesTree, storage);
+}
+
+//
+// True when every internal node's size is the sum of its children's sizes.
+//
+fn sizesMatchChildren(node: *merkle_tree_zig.merkle_tree.SortNode) bool {
+    if (node.left == null and node.right == null) {
+        return true;
+    }
+    var childSize: u64 = 0;
+    if (node.left) |left| {
+        if (!sizesMatchChildren(left)) {
+            return false;
+        }
+        childSize += left.size;
+    }
+    if (node.right) |right| {
+        if (!sizesMatchChildren(right)) {
+            return false;
+        }
+        childSize += right.size;
+    }
+    return node.size == childSize;
+}
+
 test "restores a missing file and a corrupted one from the source database" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
@@ -466,4 +503,270 @@ test "logs a file whose restore fails part way and reports it as unrepaired" {
     try std.testing.expect(containsName(result.unrepaired, thumbPath));
     try std.testing.expect(!containsName(result.repaired, thumbPath));
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Error repairing file " ++ thumbPath ++ ": ") != null);
+}
+
+test "repair refreshes leaf size and modified time from storage and preserves content hashes" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+
+    const assetPath = "asset/" ++ V6_ASSET_ID;
+    const storageInfo = (try target.storage.info(allocator, io, assetPath)).?;
+    defer storageInfo.deinit(allocator);
+    var treeBefore = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
+    defer treeBefore.deinit(allocator);
+    const originalHash = merkle_tree_zig.merkle_tree.findItemInTree(treeBefore.sort, assetPath).?.contentHash.?;
+    try setLeafMetadata(allocator, io, log, target.storage, assetPath, storageInfo.length + 10, storageInfo.lastModified - 1000);
+
+    const result = try repair(allocator, io, log, target.storage, target.storage, target.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+    }, null);
+    defer freeRepairResult(allocator, &result);
+
+    var treeAfter = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
+    defer treeAfter.deinit(allocator);
+    const leaf = merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, assetPath).?;
+    try std.testing.expectEqual(storageInfo.length, leaf.size);
+    try std.testing.expectEqual(storageInfo.lastModified, leaf.lastModified.?);
+    try std.testing.expectEqualSlices(u8, originalHash, leaf.contentHash.?);
+}
+
+test "repair recalculates internal node sizes after refreshing metadata" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+
+    const assetPath = "asset/" ++ V6_ASSET_ID;
+    const thumbPath = "thumb/" ++ V6_ASSET_ID;
+    const assetInfo = (try target.storage.info(allocator, io, assetPath)).?;
+    defer assetInfo.deinit(allocator);
+    const thumbInfo = (try target.storage.info(allocator, io, thumbPath)).?;
+    defer thumbInfo.deinit(allocator);
+    try setLeafMetadata(allocator, io, log, target.storage, assetPath, assetInfo.length + 10, assetInfo.lastModified - 1000);
+    try setLeafMetadata(allocator, io, log, target.storage, thumbPath, thumbInfo.length + 20, thumbInfo.lastModified - 2000);
+
+    const result = try repair(allocator, io, log, target.storage, target.storage, target.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+    }, null);
+    defer freeRepairResult(allocator, &result);
+
+    var treeAfter = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
+    defer treeAfter.deinit(allocator);
+    try std.testing.expectEqual(assetInfo.length, merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, assetPath).?.size);
+    try std.testing.expectEqual(thumbInfo.length, merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, thumbPath).?.size);
+    try std.testing.expect(sizesMatchChildren(treeAfter.sort.?));
+}
+
+test "repair leaves missing leaves untouched and ignores files without a leaf" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+
+    const assetPath = "asset/" ++ V6_ASSET_ID;
+    try setLeafMetadata(allocator, io, log, target.storage, assetPath, 123456, 777);
+    try target.storage.deleteFile(allocator, io, assetPath);
+    try target.storage.write(allocator, io, "stray-file", "application/octet-stream", "stray bytes");
+
+    const result = try repair(allocator, io, log, target.storage, target.storage, target.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+    }, null);
+    defer freeRepairResult(allocator, &result);
+
+    var treeAfter = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
+    defer treeAfter.deinit(allocator);
+    const leaf = merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, assetPath).?;
+    try std.testing.expectEqual(@as(u64, 123456), leaf.size);
+    try std.testing.expectEqual(@as(i64, 777), leaf.lastModified.?);
+    try std.testing.expect(try target.storage.fileExists(allocator, io, "stray-file"));
+}
+
+test "repair does not rewrite the merkle tree when metadata already matches" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try createTestDatabase(allocator, io, log, "repair-no-rewrite");
+    defer allocator.free(target.dir);
+    defer temp_dirs.removeTempDir(io, target.dir);
+    defer target.database.deinit();
+    defer target.created.deinit(allocator);
+    defer {
+        target.generators.uuidGenerator.deinit(allocator);
+        allocator.destroy(target.generators);
+    }
+    const assetPath = "asset/" ++ ASSET_ID;
+    try target.assetStorage.write(allocator, io, assetPath, "application/octet-stream", "fake asset bytes for repair test");
+    const assetInfo = (try target.assetStorage.info(allocator, io, assetPath)).?;
+    defer assetInfo.deinit(allocator);
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, target.assetStorage)).?;
+    defer filesTree.deinit(allocator);
+    filesTree = try merkle_tree_zig.merkle_tree.addItem(allocator, &filesTree, .{
+        .name = assetPath,
+        .hash = &([_]u8{0} ** 32),
+        .length = assetInfo.length,
+        .lastModified = assetInfo.lastModified,
+    });
+    try node_api.tree.saveMerkleTree(allocator, io, log, &filesTree, target.assetStorage);
+
+    var spy: sync_helpers.SpyStorage = .{ .allocator = allocator, .inner = target.assetStorage };
+    defer spy.deinit(allocator);
+    const result = try repair(allocator, io, log, spy.storage(), target.rawStorage, target.assetStorage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+    }, null);
+    defer freeRepairResult(allocator, &result);
+
+    try std.testing.expectEqual(@as(u32, 0), spy.treeWrites);
+}
+
+test "repair dry run reports missing and corrupted files without changing them" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+    var source = try copyV6(allocator, io);
+    defer allocator.free(source.dir);
+    defer source.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(source.dir).?);
+
+    const assetPath = "asset/" ++ V6_ASSET_ID;
+    const displayPath = "display/" ++ V6_ASSET_ID;
+    try target.storage.deleteFile(allocator, io, assetPath);
+    try target.storage.write(allocator, io, displayPath, "image/jpeg", "corrupted bytes");
+
+    const result = try repair(allocator, io, log, target.storage, target.storage, source.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = source.dir,
+        .dryRun = true,
+    }, null);
+    defer freeRepairResult(allocator, &result);
+
+    try std.testing.expect(containsName(result.repaired, assetPath));
+    try std.testing.expect(containsName(result.repaired, displayPath));
+    try std.testing.expectEqual(@as(usize, 0), result.unrepaired.len);
+    try std.testing.expect(!try target.storage.fileExists(allocator, io, assetPath));
+    const targetDisplay = (try target.storage.read(allocator, io, log, displayPath)).?;
+    defer allocator.free(targetDisplay);
+    try std.testing.expectEqualStrings("corrupted bytes", targetDisplay);
+}
+
+test "repair dry run reports wrong and missing records without changing them" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+
+    var updates: @import("serialization-zig").bson.BsonDocument = .empty;
+    defer updates.deinitFields(allocator);
+    try updates.put(allocator, "hash", .{ .string = "0000" });
+    try std.testing.expect(try target.database.metadataCollection.updateOne(io, log, V6_ASSET_ID, updates, .{}));
+    try target.database.bsonDatabase.commit(io, log);
+
+    const wrongHashResult = try repair(allocator, io, log, target.storage, target.storage, target.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+        .dryRun = true,
+    }, null);
+    defer freeRepairResult(allocator, &wrongHashResult);
+
+    try std.testing.expect(containsName(wrongHashResult.recordsRepaired, "asset/" ++ V6_ASSET_ID));
+    var record = (try target.database.metadataCollection.getOne(io, log, V6_ASSET_ID)).?;
+    defer record.deinitFields(allocator);
+    try std.testing.expectEqualStrings("0000", record.get("hash").?.string);
+
+    var missing = try createTestDatabase(allocator, io, log, "repair-dry-run-missing-record");
+    defer allocator.free(missing.dir);
+    defer temp_dirs.removeTempDir(io, missing.dir);
+    defer missing.database.deinit();
+    defer missing.created.deinit(allocator);
+    defer {
+        missing.generators.uuidGenerator.deinit(allocator);
+        allocator.destroy(missing.generators);
+    }
+    const missingAssetPath = "asset/" ++ ASSET_ID;
+    try missing.assetStorage.write(allocator, io, missingAssetPath, "application/octet-stream", "fake asset bytes for repair test");
+    const missingInfo = (try missing.assetStorage.info(allocator, io, missingAssetPath)).?;
+    defer missingInfo.deinit(allocator);
+    const missingStream = try missing.assetStorage.readStream(allocator, io, log, missingAssetPath);
+    const missingHash = try node_api.hash.computeHash(missingStream.reader());
+    missingStream.destroy(allocator, io);
+    var missingTree = (try node_api.tree.loadMerkleTree(allocator, io, log, missing.assetStorage)).?;
+    defer missingTree.deinit(allocator);
+    missingTree = try merkle_tree_zig.merkle_tree.addItem(allocator, &missingTree, .{
+        .name = missingAssetPath,
+        .hash = &missingHash,
+        .length = missingInfo.length,
+        .lastModified = missingInfo.lastModified,
+    });
+    try node_api.tree.saveMerkleTree(allocator, io, log, &missingTree, missing.assetStorage);
+
+    const missingRecordResult = try repair(allocator, io, log, missing.assetStorage, missing.rawStorage, missing.assetStorage, missing.database.bsonDatabase, missing.database.metadataCollection, .{
+        .source = missing.dir,
+        .dryRun = true,
+    }, null);
+    defer freeRepairResult(allocator, &missingRecordResult);
+
+    try std.testing.expect(containsName(missingRecordResult.recordsRepaired, missingAssetPath));
+    try std.testing.expect((try missing.database.metadataCollection.getOne(io, log, ASSET_ID)) == null);
+}
+
+test "repair dry run reports metadata leaves it would update without changing the tree" {
+    const log = utils.mute_log.MuteLog.init();
+    const test_env = try test_environment.setupEnvironment(std.testing.io);
+    defer test_env.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var target = try copyV6(allocator, io);
+    defer allocator.free(target.dir);
+    defer target.deinit(allocator);
+    defer temp_dirs.removeTempDir(io, std.fs.path.dirname(target.dir).?);
+
+    const assetPath = "asset/" ++ V6_ASSET_ID;
+    try setLeafMetadata(allocator, io, log, target.storage, assetPath, 123456, 777);
+    var recorder: progress_recorder.ProgressRecorder = .{ .allocator = allocator };
+    defer recorder.deinit();
+    const result = try repair(allocator, io, log, target.storage, target.storage, target.storage, target.database.bsonDatabase, target.database.metadataCollection, .{
+        .source = target.dir,
+        .dryRun = true,
+    }, .{ .context = &recorder, .function = recordProgress });
+    defer freeRepairResult(allocator, &result);
+
+    var reportedMetadataCheck = false;
+    for (recorder.messages.items) |message| {
+        if (std.mem.startsWith(u8, message, "Checking file metadata... ") and std.mem.endsWith(u8, message, " updated")) {
+            reportedMetadataCheck = true;
+        }
+    }
+    try std.testing.expect(reportedMetadataCheck);
+    var treeAfter = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
+    defer treeAfter.deinit(allocator);
+    const leaf = merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, assetPath).?;
+    try std.testing.expectEqual(@as(u64, 123456), leaf.size);
+    try std.testing.expectEqual(@as(i64, 777), leaf.lastModified.?);
 }

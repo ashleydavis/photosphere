@@ -10,6 +10,7 @@ const bdb = @import("bdb-zig");
 const api = @import("api-zig");
 const media_file_database = @import("media-file-database.zig");
 const retry_operations = @import("retry-operations.zig");
+const tree = @import("tree.zig");
 const verify_worker = @import("verify.worker.zig");
 const errors = utils.errors;
 const retry = utils.retry.retry;
@@ -17,7 +18,6 @@ const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const ProgressCallback = media_file_database.ProgressCallback;
 const SortNode = merkle_tree_zig.merkle_tree.SortNode;
 const IStorage = storage_zig.storage.IStorage;
-const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const TaskStatus = task_queue_zig.types.TaskStatus;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
@@ -325,37 +325,6 @@ fn queueVerifyFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, queue: *
 }
 
 //
-// Finds a leaf by name, descending the tree's compareNames order. Distinct names that collate equal
-// can sit on either side, so that rare case falls back to the full scan.
-//
-fn findLeafInTree(node: ?*SortNode, targetName: []const u8) ?*SortNode {
-    var current = node orelse {
-        return null;
-    };
-    while (current.nodeCount != 1) {
-        const right = current.right orelse {
-            return null;
-        };
-        if (merkle_tree_zig.merkle_tree.compareNames(targetName, right.minName) < 0) {
-            current = current.left orelse {
-                return null;
-            };
-        } else {
-            current = right;
-        }
-    }
-    if (current.name) |name| {
-        if (std.mem.eql(u8, name, targetName)) {
-            return current;
-        }
-        if (merkle_tree_zig.merkle_tree.compareNames(name, targetName) == 0) {
-            return merkle_tree_zig.merkle_tree.findItemInTree(node, targetName);
-        }
-    }
-    return null;
-}
-
-//
 // True for the database's own storage files that are not media files: the .db metadata, the
 // metadata directory, and macOS .DS_Store files. These are what find-orphans ignores too.
 //
@@ -369,24 +338,6 @@ fn isIgnoredStoragePath(filePath: []const u8) bool {
     }
     return std.mem.indexOf(u8, filePath, ".DS_Store") != null;
 }
-
-//
-// The retried call that lists one page of the database files.
-//
-const ListInfoOperation = struct {
-    // The storage to list.
-    storage: IStorage,
-
-    // The continuation token from the previous page, or null for the first page.
-    next: ?[]const u8,
-
-    //
-    // Lists one page.
-    //
-    pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !IListInfoResult {
-        return self.storage.listInfo(allocator, io, "", 1000, self.next);
-    }
-};
 
 //
 // Verifies the media file database.
@@ -491,7 +442,7 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
     var nextToken: ?[]const u8 = null;
     defer if (nextToken) |token| allocator.free(token);
     while (true) {
-        var listOperation: ListInfoOperation = .{
+        var listOperation: retry_operations.ListInfoOperation() = .{
             .storage = databaseStorage,
             .next = nextToken,
         };
@@ -505,7 +456,7 @@ pub fn verify(allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timer
             if (pathFilter != null and !std.mem.startsWith(u8, file.path, pathFilter.?)) {
                 continue;
             }
-            const node = findLeafInTree(merkleTree.sort, file.path) orelse {
+            const node = tree.findLeafInTree(merkleTree.sort, file.path) orelse {
                 // The storage holds a file the tree does not describe.
                 try new.append(allocator, try allocator.dupe(u8, file.path));
                 continue;

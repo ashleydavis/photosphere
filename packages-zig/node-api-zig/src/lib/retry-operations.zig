@@ -11,6 +11,7 @@ const hash = @import("hash.zig");
 const tree = @import("tree.zig");
 const IStorage = storage_zig.storage.IStorage;
 const IFileInfo = storage_zig.storage.IFileInfo;
+const IListInfoResult = storage_zig.storage.IListInfoResult;
 const IMerkleTree = merkle_tree_zig.merkle_tree.IMerkleTree;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -30,6 +31,26 @@ pub fn InfoOperation() type {
         //
         pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !?IFileInfo {
             return self.storage.info(allocator, io, self.fileName);
+        }
+    };
+}
+
+//
+// Lists one page of file info from a storage.
+//
+pub fn ListInfoOperation() type {
+    return struct {
+        // The storage to list.
+        storage: IStorage,
+
+        // The continuation token from the previous page, or null for the first page.
+        next: ?[]const u8,
+
+        //
+        // Lists one page.
+        //
+        pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, _: ILog) !IListInfoResult {
+            return self.storage.listInfo(allocator, io, "", 1000, self.next);
         }
     };
 }

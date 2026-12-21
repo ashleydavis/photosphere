@@ -565,7 +565,7 @@ test "verify reports a file that is in the database but no longer on disk" {
     try expectContains(result.stdout, removedThumb);
     try expectContains(result.stdout, "\u{26A0}\u{FE0F} Asset file verification found issues - see details above");
     // A database with a problem is told to repair itself, not to back itself up.
-    try expectContains(result.stdout, "psi repair --source <backup-db-path>");
+    try expectContains(result.stdout, "psi repair --source <backup-db-path> --commit");
     try expectNotContains(result.stdout, "psi replicate --db <db> --dest <other-db-path>");
 }
 
@@ -613,7 +613,7 @@ test "verify reports a database file it cannot read" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
     try expectContains(result.stdout, verify_invalid_database_file_report_tail);
-    try expectContains(result.stdout, "psi repair --source <backup-db-path>");
+    try expectContains(result.stdout, "psi repair --source <backup-db-path> --commit");
 }
 
 //

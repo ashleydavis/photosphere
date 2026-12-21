@@ -404,7 +404,7 @@ pub fn verifyCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
             log.info("");
         }
         log.info("    # Fix database issues by restoring from source");
-        log.info("    psi repair --source <backup-db-path>");
+        log.info("    psi repair --source <backup-db-path> --commit");
         log.info("");
     }
     else {

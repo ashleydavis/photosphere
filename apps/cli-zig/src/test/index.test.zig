@@ -642,7 +642,7 @@ test "compare command lines parse like commander" {
 test "repair command lines parse like commander" {
     const allocator = std.testing.allocator;
 
-    const parsed = try parse(allocator, &.{ "repair", "--db", "a", "--source", "b", "--key", "k", "--sk", "sk", "--full", "--yes" });
+    const parsed = try parse(allocator, &.{ "repair", "--db", "a", "--source", "b", "--key", "k", "--sk", "sk", "--full", "--yes", "--commit" });
     defer parsed.deinit(allocator);
     try std.testing.expect(parsed.outcome == .repair);
     const options = parsed.outcome.repair;
@@ -651,12 +651,21 @@ test "repair command lines parse like commander" {
     try std.testing.expectEqualStrings("k", options.base.key.?);
     try std.testing.expectEqualStrings("sk", options.sourceKey.?);
     try std.testing.expectEqual(@as(?bool, true), options.full);
+    try std.testing.expectEqual(@as(?bool, true), options.commit);
+    try std.testing.expectEqual(@as(?bool, false), options.dryRun);
 
     const longKey = try parse(allocator, &.{ "repair", "--source-key", "x" });
     defer longKey.deinit(allocator);
     try std.testing.expectEqualStrings("x", longKey.outcome.repair.sourceKey.?);
     try std.testing.expectEqual(@as(?bool, false), longKey.outcome.repair.full);
     try std.testing.expect(longKey.outcome.repair.source == null);
+    try std.testing.expectEqual(@as(?bool, false), longKey.outcome.repair.commit);
+    try std.testing.expectEqual(@as(?bool, false), longKey.outcome.repair.dryRun);
+
+    const dryRun = try parse(allocator, &.{ "repair", "--dry-run" });
+    defer dryRun.deinit(allocator);
+    try std.testing.expectEqual(@as(?bool, true), dryRun.outcome.repair.dryRun);
+    try std.testing.expectEqual(@as(?bool, false), dryRun.outcome.repair.commit);
 }
 
 test "find-orphans command lines parse like commander" {

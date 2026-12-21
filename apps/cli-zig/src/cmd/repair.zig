@@ -40,7 +40,25 @@ pub const IRepairCommandOptions = struct {
     // Force full verification (bypass cached hash optimization).
     //
     full: ?bool = null,
+
+    //
+    // Makes the repair changes.
+    //
+    commit: ?bool = null,
+
+    //
+    // Reports what repair would change without making changes.
+    //
+    dryRun: ?bool = null,
 };
+
+//
+// Logs the usage of the repair command.
+//
+fn printRepairUsage(log: ILog) void {
+    log.info("Usage: psi repair --db <path> --source <path> --dry-run");
+    log.info("       psi repair --db <path> --source <path> --commit");
+}
 
 //
 // Writes each repair progress message to the log.
@@ -120,6 +138,18 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const uuidGenerator = context.uuidGenerator;
     const timestampProvider = context.timestampProvider;
     const sessionId = context.sessionId;
+    const commit = options.commit orelse false;
+    const dryRun = options.dryRun orelse false;
+    if (commit and dryRun) {
+        log.err("Both --dry-run and --commit cannot be used at once.");
+        printRepairUsage(log);
+        exit(io, allocator, log, 1);
+    }
+    if (!commit and !dryRun) {
+        log.err("Specify --dry-run to see what would change or --commit to make the repair.");
+        printRepairUsage(log);
+        exit(io, allocator, log, 1);
+    }
 
     const target = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
     const targetDir = target.databaseDir;
@@ -153,7 +183,11 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const sourceDir = source.databaseDir;
 
     log.info("");
-    log.info("Repairing database:");
+    if (dryRun) {
+        log.info("Checking what repair would change for database:");
+    } else {
+        log.info("Repairing database:");
+    }
     const message_141_1 = try pc.cyan(allocator, sourceDir);
     defer allocator.free(message_141_1);
     const message_141_2 = try std.fmt.allocPrint(allocator, "  Source:    {s}", .{message_141_1});
@@ -166,24 +200,35 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     log.info(message_142_2);
     log.info("");
 
-    writeProgress(log, "\u{1F527} Repairing database...");
+    if (dryRun) {
+        writeProgress(log, "Checking database...");
+    } else {
+        writeProgress(log, "\u{1F527} Repairing database...");
+    }
 
     const result = try repair(allocator, io, log, target.assetStorage, target.rawAssetStorage, source.assetStorage, target.bsonDatabase, target.metadataCollection, .{
         .source = sourcePath.?,
         .sourceKey = options.sourceKey,
         .full = options.full,
+        .dryRun = dryRun,
     }, .{ .context = null, .function = onProgress });
 
     clearProgressMessage(log); // Flush the progress message.
 
     log.info("");
-    const message_156_1 = try std.fmt.allocPrint(allocator, "\u{1F527} Repair completed - processed {d} files.", .{result.totalFiles});
-    defer allocator.free(message_156_1);
-    const message_156_2 = try pc.blue(allocator, message_156_1);
-    defer allocator.free(message_156_2);
-    const message_156_3 = try pc.bold(allocator, message_156_2);
-    defer allocator.free(message_156_3);
-    log.info(message_156_3);
+    if (dryRun) {
+        const message = try std.fmt.allocPrint(allocator, "Repair dry run - processed {d} files.", .{result.totalFiles});
+        defer allocator.free(message);
+        log.info(message);
+    } else {
+        const message_156_1 = try std.fmt.allocPrint(allocator, "\u{1F527} Repair completed - processed {d} files.", .{result.totalFiles});
+        defer allocator.free(message_156_1);
+        const message_156_2 = try pc.blue(allocator, message_156_1);
+        defer allocator.free(message_156_2);
+        const message_156_3 = try pc.bold(allocator, message_156_2);
+        defer allocator.free(message_156_3);
+        log.info(message_156_3);
+    }
     log.info("");
 
     const message_159_1 = try count(allocator, result.totalImports, pc.cyan);
@@ -245,7 +290,11 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     log.info(message_169_2);
 
     // Show details for repaired files
-    try showList(log, allocator, try pc.green(allocator, "Repaired files:"), result.repaired, try pc.green(allocator, "\u{2713}"), false);
+    if (dryRun) {
+        try showList(log, allocator, try pc.green(allocator, "Files that would be repaired:"), result.repaired, try pc.green(allocator, "\u{2713}"), false);
+    } else {
+        try showList(log, allocator, try pc.green(allocator, "Repaired files:"), result.repaired, try pc.green(allocator, "\u{2713}"), false);
+    }
 
     // Show details for unrepaired files
     try showList(log, allocator, try pc.red(allocator, "Unrepaired files:"), result.unrepaired, try pc.red(allocator, "\u{2717}"), false);
@@ -254,10 +303,22 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     try showList(log, allocator, try pc.red(allocator, "Modified files:"), result.modified, try pc.red(allocator, "\u{25CF}"), false);
     try showList(log, allocator, try pc.yellow(allocator, "New files:"), result.new, try pc.yellow(allocator, "+"), false);
     try showList(log, allocator, try pc.red(allocator, "Removed files:"), result.removed, try pc.red(allocator, "-"), false);
-    try showList(log, allocator, try pc.green(allocator, "Database records repaired:"), result.recordsRepaired, try pc.green(allocator, "\u{2713}"), true);
+    if (dryRun) {
+        try showList(log, allocator, try pc.green(allocator, "Records that would be repaired:"), result.recordsRepaired, try pc.green(allocator, "\u{2713}"), true);
+    } else {
+        try showList(log, allocator, try pc.green(allocator, "Database records repaired:"), result.recordsRepaired, try pc.green(allocator, "\u{2713}"), true);
+    }
 
     log.info("");
-    if (result.repaired.len == 0 and result.unrepaired.len == 0 and result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.recordsRepaired.len == 0) {
+    const noIssues = result.repaired.len == 0 and result.unrepaired.len == 0 and result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.recordsRepaired.len == 0;
+    if (dryRun) {
+        if (noIssues) {
+            log.info("Dry run completed - no changes needed");
+        } else {
+            log.info("Dry run completed - no changes were made");
+        }
+    }
+    else if (noIssues) {
         const message_185_1 = try pc.green(allocator, "\u{2705} Database repair completed - no issues found");
         defer allocator.free(message_185_1);
         log.info(message_185_1);
@@ -275,20 +336,22 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
         log.info(message_191_1);
     }
 
-    // Show follow-up commands
-    log.info("");
-    const message_196_1 = try pc.bold(allocator, "Next steps:");
-    defer allocator.free(message_196_1);
-    log.info(message_196_1);
-    log.info("    # Verify the repaired database integrity");
-    const message_198_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{targetDir});
-    defer allocator.free(message_198_1);
-    log.info(message_198_1);
-    log.info("");
-    log.info("    # View database summary and tree hash");
-    const message_201_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{targetDir});
-    defer allocator.free(message_201_1);
-    log.info(message_201_1);
+    if (!dryRun) {
+        // Show follow-up commands
+        log.info("");
+        const message_196_1 = try pc.bold(allocator, "Next steps:");
+        defer allocator.free(message_196_1);
+        log.info(message_196_1);
+        log.info("    # Verify the repaired database integrity");
+        const message_198_1 = try std.fmt.allocPrint(allocator, "    psi verify --db {s}", .{targetDir});
+        defer allocator.free(message_198_1);
+        log.info(message_198_1);
+        log.info("");
+        log.info("    # View database summary and tree hash");
+        const message_201_1 = try std.fmt.allocPrint(allocator, "    psi summary --db {s}", .{targetDir});
+        defer allocator.free(message_201_1);
+        log.info(message_201_1);
+    }
 
     exit(io, allocator, log, 0);
 }

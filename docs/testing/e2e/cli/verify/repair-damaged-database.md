@@ -43,7 +43,7 @@ Expected:
 ### 2. Repair the damaged database from the replica
 
 ```bash
-psi repair --db /tmp/psi-cli-verify-repair-damaged-database/damaged --source /tmp/psi-cli-verify-repair-damaged-database/replica --yes --full
+psi repair --db /tmp/psi-cli-verify-repair-damaged-database/damaged --source /tmp/psi-cli-verify-repair-damaged-database/replica --yes --full --commit
 ```
 
 Expected:

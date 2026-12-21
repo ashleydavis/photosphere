@@ -888,6 +888,8 @@ fn repairAction(state: *IProgramState, args: []const ArgumentValue, options: *co
             .source = textValue(options, "source"),
             .sourceKey = textValue(options, "sourceKey"),
             .full = flagValue(options, "full"),
+            .commit = flagValue(options, "commit"),
+            .dryRun = flagValue(options, "dryRun"),
         },
     };
 }
@@ -2097,6 +2099,8 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(repairDefinition, verboseOption);
     _ = optionFrom(repairDefinition, yesOption);
     _ = repairDefinition.option("--full", "Force full verification (bypass cached hash optimization)", .{ .boolean = false });
+    _ = repairDefinition.option("--commit", "Make the repair changes.", .{ .boolean = false });
+    _ = repairDefinition.option("--dry-run", "Show what repair would change without making any changes.", .{ .boolean = false });
     _ = optionFrom(repairDefinition, cwdOption);
     _ = repairDefinition
         .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "repair"))

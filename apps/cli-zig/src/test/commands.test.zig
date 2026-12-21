@@ -850,7 +850,7 @@ const verify_v6_modified_report =
     \\
     \\Next steps:
     \\    # Fix database issues by restoring from source
-    \\    psi repair --source <backup-db-path>
+    \\    psi repair --source <backup-db-path> --commit
     \\
     \\Temporary files retained for inspection: <session dir>
     \\
@@ -962,8 +962,20 @@ test "repair restores a modified file and prints the report" {
         .sub_path = thumb,
         .data = "changed",
     });
+    const log = utils.mute_log.MuteLog.init();
+    const thumbStorageName = "thumb/89171cd9-a652-4047-b869-1154bf2c95a1";
+    {
+        var storage = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
+        defer storage.deinit(allocator);
+        var filesTree = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storage.storage, "FTRE")).?;
+        defer filesTree.deinit(allocator);
+        const leaf = merkle_tree_zig.merkle_tree.findItemInTree(filesTree.sort, thumbStorageName).?;
+        leaf.size += 100;
+        leaf.lastModified = leaf.lastModified.? + 1000;
+        try merkle_tree_zig.merkle_tree.saveTree(allocator, std.testing.io, log, ".db/files.dat", &filesTree, storage.storage, "FTRE");
+    }
 
-    const result = try normalize(allocator, try normalize(allocator, try runZig(allocator, environment, &.{ "repair", "--db", db, "--source", src, "--yes" }), src, "<src>"), db, "<db>");
+    const result = try normalize(allocator, try normalize(allocator, try runZig(allocator, environment, &.{ "repair", "--db", db, "--source", src, "--yes", "--commit" }), src, "<src>"), db, "<db>");
     try expectResult(result, repair_modified_report, "", 0);
 
     const originalPath = try std.fs.path.join(allocator, &.{ src, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
@@ -973,6 +985,80 @@ test "repair restores a modified file and prints the report" {
     const repaired = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, thumb, allocator, .unlimited);
     defer allocator.free(repaired);
     try std.testing.expectEqualSlices(u8, original, repaired);
+    var storageAfter = try storage_zig.storage_factory.createStorage(allocator, std.testing.io, "", db, null, null);
+    defer storageAfter.deinit(allocator);
+    var filesTreeAfter = (try merkle_tree_zig.merkle_tree.loadTree(allocator, std.testing.io, log, ".db/files.dat", storageAfter.storage, "FTRE")).?;
+    defer filesTreeAfter.deinit(allocator);
+    const leafAfter = merkle_tree_zig.merkle_tree.findItemInTree(filesTreeAfter.sort, thumbStorageName).?;
+    const storageInfo = (try storageAfter.storage.info(allocator, std.testing.io, thumbStorageName)).?;
+    defer storageInfo.deinit(allocator);
+    try std.testing.expectEqual(storageInfo.length, leafAfter.size);
+    try std.testing.expectEqual(storageInfo.lastModified, leafAfter.lastModified.?);
+}
+
+test "repair without --commit or --dry-run prints usage" {
+    const allocator = std.testing.allocator;
+    const root = try setup(allocator, "cmd-repair-no-flags");
+    defer allocator.free(root);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
+    const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+    var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--yes" });
+    defer result.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 1), result.exitCode);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Specify --dry-run to see what would change or --commit to make the repair.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: psi repair --db <path> --source <path> --dry-run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "       psi repair --db <path> --source <path> --commit") != null);
+}
+
+test "repair rejects --dry-run and --commit together" {
+    const allocator = std.testing.allocator;
+    const root = try setup(allocator, "cmd-repair-both-flags");
+    defer allocator.free(root);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
+    const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+    var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--yes", "--dry-run", "--commit" });
+    defer result.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 1), result.exitCode);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Both --dry-run and --commit cannot be used at once.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: psi repair --db <path> --source <path> --dry-run") != null);
+}
+
+test "repair --dry-run reports what it would change without changing the database" {
+    const allocator = std.testing.allocator;
+    const root = try setup(allocator, "cmd-repair-dry-run");
+    defer allocator.free(root);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
+    const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+    const src = try std.fs.path.join(allocator, &.{ root, "src" });
+    defer allocator.free(src);
+    try helpers.copyDirectory(allocator, "../../test/dbs/v6", src);
+    const thumb = try std.fs.path.join(allocator, &.{ db, "thumb", "89171cd9-a652-4047-b869-1154bf2c95a1" });
+    defer allocator.free(thumb);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{
+        .sub_path = thumb,
+        .data = "changed",
+    });
+
+    var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--source", src, "--yes", "--dry-run" });
+    defer result.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 0), result.exitCode);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Checking what repair would change for database:") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Repair dry run - processed 4 files.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Files that would be repaired:") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "thumb/89171cd9-a652-4047-b869-1154bf2c95a1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Dry run completed - no changes were made") != null);
+    const stillChanged = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, thumb, allocator, .unlimited);
+    defer allocator.free(stillChanged);
+    try std.testing.expectEqualStrings("changed", stillChanged);
 }
 
 test "repair without a source or an origin fails" {
@@ -984,7 +1070,7 @@ test "repair without a source or an origin fails" {
     defer helpers.freeEnvironment(allocator, environment);
     const db = try std.fs.path.join(allocator, &.{ root, "db" });
     defer allocator.free(db);
-    var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--yes" });
+    var result = try runZig(allocator, environment, &.{ "repair", "--db", db, "--yes", "--commit" });
     defer result.deinit(allocator);
     try maskResultStdout(allocator, &result);
     try std.testing.expectEqual(@as(u8, 1), result.exitCode);
