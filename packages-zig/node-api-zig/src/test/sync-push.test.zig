@@ -13,7 +13,6 @@ const sync_helpers = @import("sync-test-helpers.zig");
 const media_file_database = node_api.media_file_database;
 const merkle_tree = merkle_tree_zig.merkle_tree;
 const pushFiles = node_api.sync.pushFiles;
-const throughTheDatabases = node_api.sync.throughTheDatabases;
 const errors = utils.errors;
 
 //
@@ -32,7 +31,7 @@ const ASSET_ID = "0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d";
 fn push(allocator: std.mem.Allocator, io: std.Io, log: ILog, source: *MemoryStorage, target: *MemoryStorage) !void {
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
+    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), bsonDatabase.database, source.asStorage(), target.asStorage(), false);
 }
 
 //

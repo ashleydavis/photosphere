@@ -13,7 +13,6 @@ const node_api = @import("node-api-zig");
 const MemoryStorage = @import("memory-storage.zig").MemoryStorage;
 const sync_helpers = @import("sync-test-helpers.zig");
 const pushFiles = node_api.sync.pushFiles;
-const throughTheDatabases = node_api.sync.throughTheDatabases;
 
 //
 // The id of the test databases.
@@ -110,7 +109,7 @@ test "the leaves a push walks without copying print no sync timings" {
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, source.asStorage(), target.asStorage(), false);
 
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
     defer allocator.free(timingLines);
@@ -173,7 +172,7 @@ test "a run of leaves that copy nothing after the twentieth file prints no sync 
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, source.asStorage(), target.asStorage(), false);
 
     // Nothing is said during the push or at the end of it.
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");
@@ -212,7 +211,7 @@ test "a push that copies files prints no sync timings" {
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.asStorage(), bsonDatabase.database, source.asStorage(), target.asStorage(), false);
 
     // Nothing is said during the push or at the end of it, and the push still copies every file.
     const timingLines = try linesStartingWith(allocator, memory.stdout(), "Sync timings:");

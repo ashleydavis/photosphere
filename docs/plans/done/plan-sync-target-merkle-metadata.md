@@ -5,7 +5,7 @@
 
 ## Acceptance criteria
 - After a sync copies a file into the target, the target merkle tree leaf has the target storage's stored size and modified time.
-- Normal copies and verbatim copies between encrypted databases both record the target storage's metadata.
+- Normal copies and direct copies between encrypted databases both record the target storage's metadata.
 - The partial-target branch, which records an origin file without copying it, keeps the source tree's metadata.
 - A second sync does not copy the same file again or change its target metadata.
 - Existing sync tests pass.
@@ -23,7 +23,7 @@ Sync copied the source tree's `length` and `lastModified` into the target tree. 
    - Remove the unused `sourceTreeInfo` lookup from the non-partial copy path; keep the source tree lookup in the partial-target branch that does not write a file.
    - Replace the comment above `upsertItem` with one saying the target tree records the target storage's stored size and modified time.
    - Summary: Updated `copyFile` in `sync.zig` to read `bytes.target.info` once after `writeStreamHashed`, use it for the length check and for the `upsertItem` `length` and `lastModified`, remove the non-partial `sourceTreeInfo` lookup, and updated the comment.
-- [x] 2. Update `packages-zig/node-api-zig/src/test/sync-verbatim-push.test.zig`:
+- [x] 2. Update `packages-zig/node-api-zig/src/test/sync-direct-push.test.zig`:
    - Rename the test `"records the file in the target's tree as the source's tree has it"` to describe target storage metadata.
    - Assert the target tree leaf hash equals the copied hash, and its `length` and `lastModified` equal `target.storage.storage().info(allocator, io, fileName)` values.
    - Add a test where the source tree metadata differs from the target storage metadata and assert the target tree leaf takes the target storage values.
@@ -40,8 +40,8 @@ Sync copied the source tree's `length` and `lastModified` into the target tree. 
    - Summary: Ran the affected sync tests, full `zig build test`, `zig build compile`, `bun run test:cli:zig` and `bun run tev`; all passed. Fetched the WebView2 SDK and built the UI bundle required by `zig build compile`. Evidence is in `tmp/evidence/`.
 
 ## Unit Tests
-- `sync-verbatim-push.test.zig`: target tree leaf has target storage size and modified time after a verbatim copy, and hash is unchanged.
-- `sync-verbatim-push.test.zig`: source tree metadata differing from target storage metadata is replaced by target storage metadata in the target tree.
+- `sync-direct-push.test.zig`: target tree leaf has target storage size and modified time after a direct copy, and hash is unchanged.
+- `sync-direct-push.test.zig`: source tree metadata differing from target storage metadata is replaced by target storage metadata in the target tree.
 - `sync-encrypted-lengths.test.zig`: target tree length equals target storage `info` length; second push does not copy again.
 - `sync-push.test.zig`: partial target branch keeps source tree metadata for files it records without copying.
 
@@ -50,7 +50,7 @@ Sync copied the source tree's `length` and `lastModified` into the target tree. 
 
 ## Verify
 - `zig build test` passes and its output is saved to `tmp/evidence/tests`.
-- `zig build test -Dtest-file=node-api-zig/sync-verbatim-push.test.zig` and the other edited sync test files pass; the output is saved to `tmp/evidence/tests`.
+- `zig build test -Dtest-file=node-api-zig/sync-direct-push.test.zig` and the other edited sync test files pass; the output is saved to `tmp/evidence/tests`.
 - `zig build test -Dtest-file=node-api-zig/sync-encrypted-lengths.test.zig` passes; the output is saved to `tmp/evidence/tests`.
 - `zig build compile` passes and its output is saved to `tmp/evidence/compile`.
 - No CI-only checks are required.

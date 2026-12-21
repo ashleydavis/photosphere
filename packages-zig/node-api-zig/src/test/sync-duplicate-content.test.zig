@@ -24,7 +24,6 @@ const MemoryStorage = @import("memory-storage.zig").MemoryStorage;
 const sync_helpers = @import("sync-test-helpers.zig");
 const merkle_tree = merkle_tree_zig.merkle_tree;
 const pushFiles = node_api.sync.pushFiles;
-const throughTheDatabases = node_api.sync.throughTheDatabases;
 
 //
 // The id of the test databases.
@@ -63,7 +62,7 @@ test "the file arrives at the target under its own name" {
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.asStorage()));
+    try pushFiles(allocator, io, log, source.asStorage(), target.asStorage(), bsonDatabase.database, source.asStorage(), target.asStorage(), false);
 
     try std.testing.expect(try target.asStorage().fileExists(allocator, io, "asset/first-import"));
     var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;

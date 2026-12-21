@@ -23,7 +23,7 @@ const merkle_tree = merkle_tree_zig.merkle_tree;
 const IStorage = storage_zig.storage.IStorage;
 const EncryptedStorage = storage_zig.encrypted_storage.EncryptedStorage;
 const pushFiles = node_api.sync.pushFiles;
-const chooseHowToPushBytes = node_api.sync.chooseHowToPushBytes;
+const isDirectPush = node_api.sync.isDirectPush;
 
 //
 // The id of the test databases.
@@ -165,12 +165,12 @@ test "moves the stored bytes as they are" {
     var target = try makeEncryptedDatabase(allocator, io, log, keys, &.{});
     defer target.deinit(allocator);
 
-    const bytes = try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage());
-    try std.testing.expectEqual(true, bytes.verbatim);
+    const direct = try isDirectPush(allocator, io, log, source.raw.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(true, direct);
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, bytes);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, source.raw.asStorage(), target.raw.asStorage(), direct);
 
     // Byte for byte the source's ciphertext, which it could only be if nothing was decrypted
     // and encrypted again on the way: a fresh encryption draws a fresh key and a fresh IV.
@@ -205,7 +205,9 @@ test "hands the store the hash of the stored bytes, so the store can check them"
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+    const direct = try isDirectPush(allocator, io, log, source.raw.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(true, direct);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, source.raw.asStorage(), target.raw.asStorage(), direct);
 
     const storedBytes = (try source.raw.asStorage().read(allocator, io, log, fileName)).?;
     defer allocator.free(storedBytes);
@@ -231,7 +233,9 @@ test "records the target storage's metadata in the target's tree" {
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+    const direct = try isDirectPush(allocator, io, log, source.raw.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(true, direct);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, source.raw.asStorage(), target.raw.asStorage(), direct);
 
     var sourceTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", source.storage.storage(), "FTRE")).?;
     defer sourceTree.deinit(allocator);
@@ -275,7 +279,9 @@ test "records the target storage's metadata when the source tree records differe
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage()));
+    const direct = try isDirectPush(allocator, io, log, source.raw.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(true, direct);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, source.raw.asStorage(), target.raw.asStorage(), direct);
 
     const targetStorageInfo = (try target.storage.storage().info(allocator, io, fileName)).?;
     defer targetStorageInfo.deinit(allocator);
@@ -307,12 +313,12 @@ test "goes through the databases, decrypting and encrypting on the way" {
     var target = try makeEncryptedDatabase(allocator, io, log, targetKeys, &.{});
     defer target.deinit(allocator);
 
-    const bytes = try chooseHowToPushBytes(allocator, io, log, source.storage.storage(), source.raw.asStorage(), target.storage.storage(), target.raw.asStorage());
-    try std.testing.expectEqual(false, bytes.verbatim);
+    const direct = try isDirectPush(allocator, io, log, source.raw.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(false, direct);
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, bytes);
+    try pushFiles(allocator, io, log, source.storage.storage(), target.storage.storage(), bsonDatabase.database, source.storage.storage(), target.storage.storage(), direct);
 
     const sourceBytes = (try source.raw.asStorage().read(allocator, io, log, fileName)).?;
     defer allocator.free(sourceBytes);
@@ -326,7 +332,7 @@ test "goes through the databases, decrypting and encrypting on the way" {
     try std.testing.expectEqualStrings(contents, targetContents);
 }
 
-test "is never verbatim when either side is not encrypted" {
+test "is never direct when either side is not encrypted" {
     const log = MuteLog.init();
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -342,15 +348,15 @@ test "is never verbatim when either side is not encrypted" {
     defer plain.deinit(allocator);
     try fillDatabase(allocator, io, log, plain.asStorage(), &.{});
 
-    try std.testing.expectEqual(false, (try chooseHowToPushBytes(allocator, io, log, encrypted.storage.storage(), encrypted.raw.asStorage(), plain.asStorage(), plain.asStorage())).verbatim);
-    try std.testing.expectEqual(false, (try chooseHowToPushBytes(allocator, io, log, plain.asStorage(), plain.asStorage(), encrypted.storage.storage(), encrypted.raw.asStorage())).verbatim);
+    try std.testing.expectEqual(false, try isDirectPush(allocator, io, log, encrypted.raw.asStorage(), plain.asStorage()));
+    try std.testing.expectEqual(false, try isDirectPush(allocator, io, log, plain.asStorage(), encrypted.raw.asStorage()));
 }
 
 //
 // Goal: verify that pushing a file from an unencrypted database to an encrypted database commits
 // the file into the target database's merkle tree and stores readable bytes without copy errors.
 // Method: create an unencrypted source holding one asset and an empty encrypted target with the
-// same database id, run pushFiles using chooseHowToPushBytes, and assert no errors were logged,
+// same database id, run pushFiles with the direct choice, and assert no errors were logged,
 // the file is recorded in the target merkle tree and it decrypts back to the original bytes.
 //
 test "pushes a file from an unencrypted database to an encrypted database" {
@@ -377,12 +383,12 @@ test "pushes a file from an unencrypted database to an encrypted database" {
     var target = try makeEncryptedDatabase(allocator, io, memory.log, keys, &.{});
     defer target.deinit(allocator);
 
-    const bytes = try chooseHowToPushBytes(allocator, io, memory.log, source.asStorage(), source.asStorage(), target.storage.storage(), target.raw.asStorage());
-    try std.testing.expectEqual(false, bytes.verbatim);
+    const direct = try isDirectPush(allocator, io, memory.log, source.asStorage(), target.raw.asStorage());
+    try std.testing.expectEqual(false, direct);
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, memory.log, source.asStorage(), target.storage.storage(), bsonDatabase.database, bytes);
+    try pushFiles(allocator, io, memory.log, source.asStorage(), target.storage.storage(), bsonDatabase.database, source.asStorage(), target.storage.storage(), direct);
 
     try std.testing.expectEqualStrings("", memory.stderr());
     var targetTree = (try merkle_tree.loadTree(allocator, io, memory.log, ".db/files.dat", target.storage.storage(), "FTRE")).?;

@@ -611,7 +611,7 @@ Of the 2,308 items in the library, two failed on every pass of every run. One is
 
 ### The first pass that carried the library
 
-The first sync pass after the change to verbatim copies, with the import finishing beside it and the origin missing nearly every original and display version the mobile held:
+The first sync pass after the change to direct copies, with the import finishing beside it and the origin missing nearly every original and display version the mobile held:
 
 | Step | Took |
 |---|---|
@@ -646,7 +646,7 @@ With the read-back gone the fourth build ran at 842MB PSS, of which 736MB was na
 
 ### Still open, in order of what it costs
 
-- **Saving the merkle tree every hundred files is more than half of a big push**: 31 saves of a tree over a megabyte, each encrypted in the engine's JavaScript and sent as a multipart upload, 1,407 of the pass's 2,437 seconds. The save exists so an interrupted push does not start again from nothing, and at verbatim speeds a hundred files is a minute or two of work protected by a forty-five second save. Saving on a clock rather than a count, every few minutes, would bound the loss the same way at a fraction of the cost.
+- **Saving the merkle tree every hundred files is more than half of a big push**: 31 saves of a tree over a megabyte, each encrypted in the engine's JavaScript and sent as a multipart upload, 1,407 of the pass's 2,437 seconds. The save exists so an interrupted push does not start again from nothing, and at direct speeds a hundred files is a minute or two of work protected by a forty-five second save. Saving on a clock rather than a count, every few minutes, would bound the loss the same way at a fraction of the cost.
 - **Six hours a day is all the foreground service gets**, and nothing brings the loops back afterwards until the app is opened again. The platform's rule stands; what is missing is a way back that does not need the user.
 - **AES-256-CBC in pure JavaScript is still every write into an encrypted replica**: seven seconds a photo on import, and every merkle tree save above. Native AES through a host function on both platforms is the lever for what is left.
 - **The record merge and the origin commit are minutes each per pass** even with nothing else running: 5 minutes 53 seconds for 500 records here, and a commit that rewrites index files of ten megabytes and more as multipart uploads.

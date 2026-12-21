@@ -22,7 +22,6 @@ const SpyStorage = sync_helpers.SpyStorage;
 const merkle_tree = @import("merkle-tree-zig").merkle_tree;
 const getFilesImported = node_api.media_file_database.getFilesImported;
 const pushFiles = node_api.sync.pushFiles;
-const throughTheDatabases = node_api.sync.throughTheDatabases;
 
 //
 // The id of the test databases.
@@ -51,7 +50,7 @@ fn pushCountingTreeWrites(allocator: std.mem.Allocator, io: std.Io, log: ILog, s
     target.* = .{ .allocator = allocator, .inner = targetStore.asStorage() };
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.storage()));
+    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), bsonDatabase.database, source.asStorage(), target.storage(), false);
     return target;
 }
 
@@ -269,7 +268,7 @@ test "a push cut off part way through keeps its imported count in step with the 
     defer interrupted.deinit(allocator);
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, interrupted.storage());
     defer bsonDatabase.deinit(allocator);
-    const interruptedPush = pushFiles(allocator, io, log, source.asStorage(), interrupted.storage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), interrupted.storage()));
+    const interruptedPush = pushFiles(allocator, io, log, source.asStorage(), interrupted.storage(), bsonDatabase.database, source.asStorage(), interrupted.storage(), false);
     // The retry around the final save gives up and throws, naming the save it was making.
     try std.testing.expectError(error.Thrown, interruptedPush);
     try std.testing.expect(std.mem.indexOf(u8, utils.errors.lastErrorMessage(), "Failed to save the target merkle tree after a push") != null);

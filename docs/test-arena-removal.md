@@ -296,7 +296,7 @@ The two fixtures files, `packages-zig/bdb-zig/src/test/fixtures.zig` and the oth
 | `packages-zig/node-api-zig/src/test/sync-push.test.zig` | 3 | |
 | `packages-zig/node-api-zig/src/test/sync-timings-log.test.zig` | 3 | |
 | `packages-zig/node-api-zig/src/test/sync-tree-saves.test.zig` | 4 | |
-| `packages-zig/node-api-zig/src/test/sync-verbatim-push.test.zig` | 6 | |
+| `packages-zig/node-api-zig/src/test/sync-direct-push.test.zig` | 6 | |
 | `packages-zig/node-api-zig/src/test/sync-verification.test.zig` | 5 | |
 | `packages-zig/node-api-zig/src/test/task-data-dir.test.zig` | 5 | * |
 | `packages-zig/node-api-zig/src/test/task-handlers.test.zig` | 1 | |

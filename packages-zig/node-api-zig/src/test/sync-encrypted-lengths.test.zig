@@ -22,7 +22,6 @@ const merkle_tree = merkle_tree_zig.merkle_tree;
 const IStorage = @import("storage-zig").storage.IStorage;
 const BsonDocument = @import("serialization-zig").bson.BsonDocument;
 const pushFiles = node_api.sync.pushFiles;
-const throughTheDatabases = node_api.sync.throughTheDatabases;
 
 //
 // The id of the test databases.
@@ -96,7 +95,7 @@ test "a source that cannot say how long it reads has no length declared for it" 
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.storage(), target.storage(), bsonDatabase.database, throughTheDatabases(source.storage(), target.storage()));
+    try pushFiles(allocator, io, log, source.storage(), target.storage(), bsonDatabase.database, source.storage(), target.storage(), false);
 
     try std.testing.expect(target.declaredLengths.contains(fileName));
     try std.testing.expectEqual(@as(?u64, null), target.declaredLengths.get(fileName).?);
@@ -122,7 +121,7 @@ test "a source that reads out what it stores has its own length declared for it"
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.storage());
     defer bsonDatabase.deinit(allocator);
-    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), bsonDatabase.database, throughTheDatabases(source.asStorage(), target.storage()));
+    try pushFiles(allocator, io, log, source.asStorage(), target.storage(), bsonDatabase.database, source.asStorage(), target.storage(), false);
 
     try std.testing.expectEqual(@as(?u64, fileName.len), target.declaredLengths.get(fileName).?);
 }
@@ -147,8 +146,9 @@ test "the target's tree records the target storage's length, so the file is not 
 
     var bsonDatabase = try sync_helpers.makeBsonDatabase(allocator, target.asStorage());
     defer bsonDatabase.deinit(allocator);
-    const bytes = throughTheDatabases(source.storage(), target.asStorage());
-    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, bytes);
+    const sourceContentStorage = source.storage();
+    const targetContentStorage = target.asStorage();
+    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, sourceContentStorage, targetContentStorage, false);
 
     var targetTree = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;
     defer targetTree.deinit(allocator);
@@ -159,7 +159,7 @@ test "the target's tree records the target storage's length, so the file is not 
     try std.testing.expectEqual(targetInfo.lastModified, targetEntry.lastModified);
 
     const readsAfterFirstPush = source.readStreamPaths.items.len;
-    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, bytes);
+    try pushFiles(allocator, io, log, source.storage(), target.asStorage(), bsonDatabase.database, sourceContentStorage, targetContentStorage, false);
     try std.testing.expectEqual(readsAfterFirstPush, source.readStreamPaths.items.len);
 
     var targetTreeAfterSecondPush = (try merkle_tree.loadTree(allocator, io, log, ".db/files.dat", target.asStorage(), "FTRE")).?;

@@ -112,16 +112,9 @@ pub const SyncChangeCallback = struct {
 };
 
 //
-// The current time in milliseconds.
-//
-fn now(io: std.Io) i64 {
-    return std.Io.Clock.real.now(io).toMilliseconds();
-}
-
-//
 // The asset ids a merkle tree records as deleted, in order.
 //
-fn deletedAssetIdsOf(allocator: std.mem.Allocator, merkleTree: ?IMerkleTree) !std.StringArrayHashMapUnmanaged(void) {
+fn treeDeletedAssetIds(allocator: std.mem.Allocator, merkleTree: ?IMerkleTree) !std.StringArrayHashMapUnmanaged(void) {
     var deletedIds: std.StringArrayHashMapUnmanaged(void) = .empty;
     const loadedTree = merkleTree orelse {
         return deletedIds;
@@ -163,14 +156,21 @@ fn PushFilesOperation() type {
         // The database of the storage files are pushed to.
         targetBsonDatabase: *BsonDatabase,
 
-        // Where the push reads each file's bytes from and writes them to.
-        bytes: IPushBytes,
+        // The storage each file's content is read from.
+        sourceContentStorage: IStorage,
+
+        // The storage each file's content is written to.
+        targetContentStorage: IStorage,
+
+        // True when the stored files are copied directly between the raw storages, without
+        // decrypting and encrypting them; false when they are copied through the asset storages.
+        direct: bool,
 
         //
         // Pushes the files.
         //
         pub fn run(self: *@This(), allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
-            return pushFiles(allocator, io, log, self.sourceAssetStorage, self.targetAssetStorage, self.targetBsonDatabase, self.bytes);
+            return pushFiles(allocator, io, log, self.sourceAssetStorage, self.targetAssetStorage, self.targetBsonDatabase, self.sourceContentStorage, self.targetContentStorage, self.direct);
         }
     };
 }
@@ -286,7 +286,7 @@ pub fn syncDatabases(
     // The timestamp both sides record as their last successful sync.
     var syncedAtWriter: std.Io.Writer.Allocating = .init(allocator);
     defer syncedAtWriter.deinit();
-    try js_date.writeIsoString(&syncedAtWriter.writer, now(io));
+    try js_date.writeIsoString(&syncedAtWriter.writer, std.Io.Clock.real.now(io).toMilliseconds());
     const syncedAt = syncedAtWriter.written();
 
     //
@@ -350,12 +350,20 @@ fn pullIncomingFiles(
     // nothing, because the record merge and the commit had no timeout anywhere around them. A
     // pass that fails is ordinary and the loop runs another one; a pass that hangs is the end of
     // syncing until the app is restarted.
-    const pull = try chooseHowToPushBytes(allocator, io, log, targetAssetStorage, targetRawStorage, sourceAssetStorage, sourceRawStorage);
+    const pullDirect = try isDirectPush(allocator, io, log, targetRawStorage, sourceRawStorage);
+    var pullContentSourceStorage = targetAssetStorage;
+    var pullContentTargetStorage = sourceAssetStorage;
+    if (pullDirect) {
+        pullContentSourceStorage = targetRawStorage;
+        pullContentTargetStorage = sourceRawStorage;
+    }
     var pullOperation: PushFilesOperation() = .{
         .sourceAssetStorage = targetAssetStorage,
         .targetAssetStorage = sourceAssetStorage,
         .targetBsonDatabase = sourceBsonDatabase,
-        .bytes = pull,
+        .sourceContentStorage = pullContentSourceStorage,
+        .targetContentStorage = pullContentTargetStorage,
+        .direct = pullDirect,
     };
     try retryOnceNamed(allocator, io, log, &pullOperation, "pulling files from the origin");
     var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
@@ -363,7 +371,7 @@ fn pullIncomingFiles(
     };
     var sourceMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, "Failed to load the source merkle tree");
     defer if (sourceMerkleTree) |*loadedTree| loadedTree.deinit(allocator);
-    var sourceDeletedIds = try deletedAssetIdsOf(allocator, sourceMerkleTree);
+    var sourceDeletedIds = try treeDeletedAssetIds(allocator, sourceMerkleTree);
     defer sourceDeletedIds.deinit(allocator);
     var syncOperation: SyncDatabaseOperation() = .{
         .sourceBsonDatabase = targetBsonDatabase,
@@ -409,14 +417,20 @@ fn pushOutgoingFiles(
     // of work. The copies inside it have their own deadline, one per file, which is where a
     // stuck upload is caught. A deadline here caught nothing but honest progress: thirty minutes
     // in it gave up on a push that was uploading steadily.
-    const push = try chooseHowToPushBytes(allocator, io, log, sourceAssetStorage, sourceRawStorage, targetAssetStorage, targetRawStorage);
-    try pushFiles(allocator, io, log, sourceAssetStorage, targetAssetStorage, targetBsonDatabase, push);
+    const pushDirect = try isDirectPush(allocator, io, log, sourceRawStorage, targetRawStorage);
+    var pushContentSourceStorage = sourceAssetStorage;
+    var pushContentTargetStorage = targetAssetStorage;
+    if (pushDirect) {
+        pushContentSourceStorage = sourceRawStorage;
+        pushContentTargetStorage = targetRawStorage;
+    }
+    try pushFiles(allocator, io, log, sourceAssetStorage, targetAssetStorage, targetBsonDatabase, pushContentSourceStorage, pushContentTargetStorage, pushDirect);
     var loadOperation: retry_operations.LoadMerkleTreeOperation() = .{
         .storage = targetAssetStorage,
     };
     var targetMerkleTree = try retry(allocator, io, log, &loadOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, "Failed to load the target merkle tree");
     defer if (targetMerkleTree) |*loadedTree| loadedTree.deinit(allocator);
-    var targetDeletedIds = try deletedAssetIdsOf(allocator, targetMerkleTree);
+    var targetDeletedIds = try treeDeletedAssetIds(allocator, targetMerkleTree);
     defer targetDeletedIds.deinit(allocator);
     var syncOperation: SyncDatabaseOperation() = .{
         .sourceBsonDatabase = sourceBsonDatabase,
@@ -460,63 +474,19 @@ fn extractAssetId(filePath: []const u8) ?[]const u8 {
 }
 
 //
-// A file the source's tree describes that the target's does not, or does not under the same hash.
+// Whether a push copies the stored files directly between the raw storages.
 //
-const IFileToConsider = struct {
-    // The file's name in both trees.
-    name: []const u8,
-
-    // The hash the source's tree records for it.
-    hash: []const u8,
-};
-
-//
-// Where a push reads each file's bytes from and writes them to.
-//
-// Usually the two asset storages themselves, which hand out and take in what the database holds.
-// When both databases are encrypted under the same key, the raw storages underneath instead: the
-// ciphertext one holds is exactly the ciphertext the other would write, so it goes across as it is,
-// with no decryption on the way out and no encryption on the way in.
+// True when both databases are encrypted under the same key. Each encrypted database carries
+// `.db/encryption.pub` naming the key its files are written under, and it is rewritten only once
+// every file has been re-encrypted under a new one, so two databases whose key files are the same
+// byte for byte hold files either could read. Otherwise the push reads and writes through the asset
+// storages, which decrypt and encrypt on the way as they always have. A database that is not
+// encrypted has no key file, so a pair with one such side is never direct.
 //
 // On a mobile those two are the whole cost of pushing an original, because AES-256-CBC is slow there.
-// The bytes themselves, sent as they are stored, go from the file to the socket natively.
+// The stored bytes, sent as they are, go from the file to the socket natively.
 //
-pub const IPushBytes = struct {
-    // The storage each file's bytes are read from.
-    source: IStorage,
-
-    // The storage each file's bytes are written to.
-    target: IStorage,
-
-    // True when the bytes are the stored ones, going across untouched, rather than what the
-    // databases hold. The hash the target is handed is then of the stored bytes, taken from the
-    // source's copy, since the tree's hash is of what the database holds and would not match.
-    verbatim: bool,
-};
-
-//
-// A push that moves what the databases hold: read out of one asset storage, written into the other.
-//
-pub fn throughTheDatabases(sourceAssetStorage: IStorage, targetAssetStorage: IStorage) IPushBytes {
-    return .{
-        .source = sourceAssetStorage,
-        .target = targetAssetStorage,
-        .verbatim = false,
-    };
-}
-
-//
-// Decides how a push moves each file's bytes between two databases, given the storages they are
-// read through and the raw storages underneath them.
-//
-// Verbatim, between the raw storages, when both databases are encrypted under the same key. Each
-// encrypted database carries `.db/encryption.pub` naming the key its files are written under, and it
-// is rewritten only once every file has been re-encrypted under a new one, so two databases whose
-// key files are the same byte for byte hold files either could read. Otherwise through the asset
-// storages, which decrypt and encrypt on the way as they always have. A database that is not
-// encrypted has no key file, so a pair with one such side is never verbatim.
-//
-pub fn chooseHowToPushBytes(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAssetStorage: IStorage, sourceRawStorage: IStorage, targetAssetStorage: IStorage, targetRawStorage: IStorage) !IPushBytes {
+pub fn isDirectPush(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceRawStorage: IStorage, targetRawStorage: IStorage) !bool {
     var sourceReadOperation: ReadOperation() = .{
         .storage = sourceRawStorage,
         .fileName = ".db/encryption.pub",
@@ -530,14 +500,10 @@ pub fn chooseHowToPushBytes(allocator: std.mem.Allocator, io: std.Io, log: ILog,
     const targetKey = try retry(allocator, io, log, &targetReadOperation, 3, 1_000, 2, 30_000, null);
     defer if (targetKey) |key| allocator.free(key);
     if (sourceKey != null and targetKey != null and std.mem.eql(u8, sourceKey.?, targetKey.?)) {
-        return .{
-            .source = sourceRawStorage,
-            .target = targetRawStorage,
-            .verbatim = true,
-        };
+        return true;
     }
 
-    return throughTheDatabases(sourceAssetStorage, targetAssetStorage);
+    return false;
 }
 
 //
@@ -564,7 +530,9 @@ fn copyFile(
     io: std.Io,
     log: ILog,
     sourceAssetStorage: IStorage,
-    bytes: IPushBytes,
+    sourceContentStorage: IStorage,
+    targetContentStorage: IStorage,
+    direct: bool,
     sourceMerkleTree: *IMerkleTree,
     targetMerkleTree: *IMerkleTree,
     sourceDeletedIds: *const std.StringArrayHashMapUnmanaged(void),
@@ -636,17 +604,17 @@ fn copyFile(
         // the SDK would otherwise hash every byte itself.
         //
         // What is sent, and what the target is told it is. Through the databases the stream is what
-        // the database holds and the hash is the tree's, which is of exactly that. Verbatim, the
+        // the database holds and the hash is the tree's, which is of exactly that. Direct, the
         // stream is the stored bytes themselves and the hash has to be of those, so it is taken from
         // the source's copy, natively where there is a native hasher: the tree's hash is of the
         // plaintext and would not match.
         //
-        const storedInfo: IFileInfo = (if (bytes.verbatim) try bytes.source.info(allocator, io, fileName) else sourceFileInfo) orelse {
+        const storedInfo: IFileInfo = (if (direct) try sourceContentStorage.info(allocator, io, fileName) else sourceFileInfo) orelse {
             return errors.throwError("Failed to find the stored bytes of {s} in the source database.", .{fileName});
         };
         // A store asked for the stored bytes made a second content type, freed here. When the stored bytes are
         // sourceFileInfo, the defer above frees that one.
-        defer if (bytes.verbatim) {
+        defer if (direct) {
             storedInfo.deinit(allocator);
         };
         var hashForTheStore = sourceHash;
@@ -654,8 +622,8 @@ fn copyFile(
         // case this function allocated it and must free it.
         var hashForTheStoreIsAllocated = false;
         defer if (hashForTheStoreIsAllocated) allocator.free(hashForTheStore);
-        if (bytes.verbatim) {
-            const hashStream = try bytes.source.readStream(allocator, io, log, fileName);
+        if (direct) {
+            const hashStream = try sourceContentStorage.readStream(allocator, io, log, fileName);
             defer hashStream.destroy(allocator, io);
             hashForTheStore = (try computeAssetHash(allocator, hashStream.reader(), .{
                 .contentType = storedInfo.contentType,
@@ -664,7 +632,7 @@ fn copyFile(
             })).hash;
             hashForTheStoreIsAllocated = true;
         }
-        const readStream = try bytes.source.readStream(allocator, io, log, fileName);
+        const readStream = try sourceContentStorage.readStream(allocator, io, log, fileName);
         defer readStream.destroy(allocator, io);
         // A store that checked the bytes against the hash as it wrote them has already checked the
         // copy, so its hash is not asked for again. A store that cannot check (a filesystem, or
@@ -683,22 +651,22 @@ fn copyFile(
         // "A timeout occurred while trying to lock a resource, please reduce your request rate",
         // three attempts each, and the sync copied nothing at all for as long as it was left running.
         //
-        const sourceLength = bytes.source.readableLength(storedInfo);
-        const verifiedByTheStore = try bytes.target.writeStreamHashed(allocator, io, fileName, sourceFileInfo.contentType, readStream.reader(), sourceLength, hashForTheStore);
-        const copiedFileInfo = try bytes.target.info(allocator, io, fileName) orelse {
+        const sourceLength = sourceContentStorage.readableLength(storedInfo);
+        const verifiedByTheStore = try targetContentStorage.writeStreamHashed(allocator, io, fileName, sourceFileInfo.contentType, readStream.reader(), sourceLength, hashForTheStore);
+        const copiedFileInfo = try targetContentStorage.info(allocator, io, fileName) orelse {
             return errors.throwError("Failed to copy {s} to target db.", .{fileName});
         };
         // The store allocated the content type for the caller, and this function reads only the length.
         defer copiedFileInfo.deinit(allocator);
 
         if (!verifiedByTheStore) {
-            const storedHash = try bytes.target.storedHash(allocator, io, fileName);
+            const storedHash = try targetContentStorage.storedHash(allocator, io, fileName);
             if (storedHash) |targetHash| {
                 if (!std.mem.eql(u8, targetHash, hashForTheStore)) {
                     return errors.throwError("Hash of copied file {s} is different to the source hash.", .{fileName});
                 }
             }
-            else if (bytes.target.readableLength(copiedFileInfo)) |targetLength| {
+            else if (targetContentStorage.readableLength(copiedFileInfo)) |targetLength| {
                 if (sourceLength) |expectedLength| {
                     if (targetLength != expectedLength) {
                         return errors.throwError("Copied file {s} is {d} bytes at the target and {d} at the source.", .{ fileName, targetLength, expectedLength });
@@ -737,8 +705,15 @@ const CopyFileOperation = struct {
     // The storage files are pushed from.
     sourceAssetStorage: IStorage,
 
-    // Where the push reads each file's bytes from and writes them to.
-    bytes: IPushBytes,
+    // The storage each file's content is read from.
+    sourceContentStorage: IStorage,
+
+    // The storage each file's content is written to.
+    targetContentStorage: IStorage,
+
+    // True when the stored files are copied directly between the raw storages, without decrypting
+    // and encrypting them; false when they are copied through the asset storages.
+    direct: bool,
 
     // The source's merkle tree.
     sourceMerkleTree: *IMerkleTree,
@@ -761,14 +736,17 @@ const CopyFileOperation = struct {
     // The originals copied since the target's imported count was last brought up to date.
     assetsNotYetCounted: *u64,
 
-    // The file to copy.
-    file: IFileToConsider,
+    // The name of the file to copy.
+    fileName: []const u8,
+
+    // The hash the source's tree records for the file.
+    sourceHash: []const u8,
 
     //
     // Copies the file.
     //
     pub fn run(self: *CopyFileOperation, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
-        return copyFile(allocator, io, log, self.sourceAssetStorage, self.bytes, self.sourceMerkleTree, self.targetMerkleTree, self.sourceDeletedIds, self.targetDeletedIds, self.filesCopied, self.filesRecorded, self.assetsNotYetCounted, self.file.name, self.file.hash);
+        return copyFile(allocator, io, log, self.sourceAssetStorage, self.sourceContentStorage, self.targetContentStorage, self.direct, self.sourceMerkleTree, self.targetMerkleTree, self.sourceDeletedIds, self.targetDeletedIds, self.filesCopied, self.filesRecorded, self.assetsNotYetCounted, self.fileName, self.sourceHash);
     }
 };
 
@@ -776,7 +754,7 @@ const CopyFileOperation = struct {
 // Pushes from source db to target db for a particular device based
 // on missing files detected by comparing source and target merkle trees.
 //
-pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAssetStorage: IStorage, targetAssetStorage: IStorage, targetBsonDatabase: *BsonDatabase, bytes: IPushBytes) !void {
+pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAssetStorage: IStorage, targetAssetStorage: IStorage, targetBsonDatabase: *BsonDatabase, sourceContentStorage: IStorage, targetContentStorage: IStorage, direct: bool) !void {
 
     //
     // Load the merkle tree.
@@ -817,9 +795,9 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
     }
 
     // Get deleted asset IDs from source and target
-    var sourceDeletedIds = try deletedAssetIdsOf(allocator, sourceMerkleTree);
+    var sourceDeletedIds = try treeDeletedAssetIds(allocator, sourceMerkleTree);
     defer sourceDeletedIds.deinit(allocator);
-    var targetDeletedIds = try deletedAssetIdsOf(allocator, targetMerkleTree);
+    var targetDeletedIds = try treeDeletedAssetIds(allocator, targetMerkleTree);
     defer targetDeletedIds.deinit(allocator);
 
     // Files that could not be copied this pass. They stay missing at the far end, so the next pass
@@ -855,20 +833,17 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
     defer allocator.free(comparison.onlyInA);
     defer allocator.free(comparison.onlyInB);
     defer allocator.free(comparison.modified);
-    var filesToConsider: std.ArrayList(IFileToConsider) = .empty;
+    var filesToConsider: std.ArrayList([]const u8) = .empty;
     defer filesToConsider.deinit(allocator);
     for ([_][]const []const u8{ comparison.onlyInA, comparison.modified }) |names| {
-        for (names) |name| {
-            const info = try getItemInfo(&sourceMerkleTree, name) orelse {
-                return errors.throwError("The source tree compared as holding {s} and then did not have it.", .{name});
-            };
-            try filesToConsider.append(allocator, .{
-                .name = name,
-                .hash = info.hash,
-            });
+        for (names) |fileName| {
+            try filesToConsider.append(allocator, fileName);
         }
     }
-    for (filesToConsider.items) |file| {
+    for (filesToConsider.items) |fileName| {
+        const sourceInfo = try getItemInfo(&sourceMerkleTree, fileName) orelse {
+            return errors.throwError("The source tree compared as holding {s} and then did not have it.", .{fileName});
+        };
         // The long timeout is the one the import path already uses for streaming large files
         // to S3. Left at retry's thirty second default, every copy of a file that takes
         // longer than that was abandoned and tried again from the start: on a Pixel 6, which
@@ -885,7 +860,9 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
         // difference and tries it again.
         var copyOperation: CopyFileOperation = .{
             .sourceAssetStorage = sourceAssetStorage,
-            .bytes = bytes,
+            .sourceContentStorage = sourceContentStorage,
+            .targetContentStorage = targetContentStorage,
+            .direct = direct,
             .sourceMerkleTree = &sourceMerkleTree,
             .targetMerkleTree = &targetMerkleTree,
             .sourceDeletedIds = &sourceDeletedIds,
@@ -893,13 +870,14 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
             .filesCopied = &filesCopied,
             .filesRecorded = &filesRecorded,
             .assetsNotYetCounted = &assetsNotYetCounted,
-            .file = file,
+            .fileName = fileName,
+            .sourceHash = sourceInfo.hash,
         };
-        const copyErrorContext = try std.fmt.allocPrint(allocator, "Failed to copy file {s}", .{file.name});
+        const copyErrorContext = try std.fmt.allocPrint(allocator, "Failed to copy file {s}", .{fileName});
         defer allocator.free(copyErrorContext);
         retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, copyErrorContext) catch |err| {
             filesLeftBehind += 1;
-            const failureMessage = try std.fmt.allocPrint(allocator, "Failed to copy {s}, carrying on with the rest of the sync", .{file.name});
+            const failureMessage = try std.fmt.allocPrint(allocator, "Failed to copy {s}, carrying on with the rest of the sync", .{fileName});
             defer allocator.free(failureMessage);
             log.exception(failureMessage, err);
             continue;
@@ -1064,9 +1042,9 @@ fn iterateLeaves(allocator: std.mem.Allocator, leaves: *std.ArrayList([]const u8
 }
 
 //
-// The leaf names of MerkleNode arrays, in order.
+// Returns the leaf names of the given Merkle nodes in order.
 //
-fn leavesOf(allocator: std.mem.Allocator, nodes: []const *MerkleNode) ![]const []const u8 {
+fn leafNames(allocator: std.mem.Allocator, nodes: []const *MerkleNode) ![]const []const u8 {
     var leaves: std.ArrayList([]const u8) = .empty;
     errdefer leaves.deinit(allocator);
     try iterateLeaves(allocator, &leaves, nodes);
@@ -1146,14 +1124,14 @@ fn iterateShardDifferences(
     // Extract record IDs from both sets to detect modifications
     var recordIdsInTree1: std.StringArrayHashMapUnmanaged(void) = .empty;
     defer recordIdsInTree1.deinit(allocator);
-    const recordIdsInTree1Leaves = try leavesOf(allocator, diff.onlyInTree1);
+    const recordIdsInTree1Leaves = try leafNames(allocator, diff.onlyInTree1);
     defer allocator.free(recordIdsInTree1Leaves);
     for (recordIdsInTree1Leaves) |recordId| {
         try recordIdsInTree1.put(allocator, recordId, {});
     }
     var recordIdsInTree2: std.StringArrayHashMapUnmanaged(void) = .empty;
     defer recordIdsInTree2.deinit(allocator);
-    const recordIdsInTree2Leaves = try leavesOf(allocator, diff.onlyInTree2);
+    const recordIdsInTree2Leaves = try leafNames(allocator, diff.onlyInTree2);
     defer allocator.free(recordIdsInTree2Leaves);
     for (recordIdsInTree2Leaves) |recordId| {
         try recordIdsInTree2.put(allocator, recordId, {});
@@ -1227,7 +1205,7 @@ fn iterateCollectionDifferences(
     defer seenShardKeys.deinit(allocator);
 
     // Process shards only in source
-    const shardIdsInTree1 = try leavesOf(allocator, diff.onlyInTree1);
+    const shardIdsInTree1 = try leafNames(allocator, diff.onlyInTree1);
     defer allocator.free(shardIdsInTree1);
     for (shardIdsInTree1) |shardId| {
         try seenShardKeys.put(allocator, shardId, {});
@@ -1242,7 +1220,7 @@ fn iterateCollectionDifferences(
     }
 
     // Process shards only in target or modified
-    const shardIdsInTree2 = try leavesOf(allocator, diff.onlyInTree2);
+    const shardIdsInTree2 = try leafNames(allocator, diff.onlyInTree2);
     defer allocator.free(shardIdsInTree2);
     for (shardIdsInTree2) |shardId| {
         if (seenShardKeys.contains(shardId)) {
@@ -1286,7 +1264,7 @@ fn iterateDatabaseDifferences( //todo: todo this could be in the bdb package and
     defer seenCollections.deinit(allocator);
 
     // Process collections only in source
-    const collectionNamesInTree1 = try leavesOf(allocator, diff.onlyInTree1);
+    const collectionNamesInTree1 = try leafNames(allocator, diff.onlyInTree1);
     defer allocator.free(collectionNamesInTree1);
     for (collectionNamesInTree1) |collectionName| {
         try seenCollections.put(allocator, collectionName, {});
@@ -1314,7 +1292,7 @@ fn iterateDatabaseDifferences( //todo: todo this could be in the bdb package and
     }
 
     // Process collections only in target or modified
-    const collectionNamesInTree2 = try leavesOf(allocator, diff.onlyInTree2);
+    const collectionNamesInTree2 = try leafNames(allocator, diff.onlyInTree2);
     defer allocator.free(collectionNamesInTree2);
     for (collectionNamesInTree2) |collectionName| {
         if (seenCollections.contains(collectionName)) {
