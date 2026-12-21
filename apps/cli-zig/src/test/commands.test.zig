@@ -929,6 +929,7 @@ const repair_modified_report =
     \\Repaired:         1
     \\Unrepaired:       0
     \\Records repaired: 0
+    \\Tree metadata:    4 leaves updated.
     \\
     \\Repaired files:
     \\  ✓ thumb/89171cd9-a652-4047-b869-1154bf2c95a1
@@ -3710,6 +3711,23 @@ test "debug merkle-tree prints the trees and records" {
     try std.testing.expect(std.mem.indexOf(u8, all.stdout, "\"...\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, all.stdout, "            \"photoDate\": \"2025-05-27T09:54:16.000Z\",\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, all.stdout, "            \"color\": [\n              112,\n              110,\n              105\n            ]\n") != null);
+}
+
+test "debug merkle-tree --leaf-details prints each leaf's metadata" {
+    const allocator = std.testing.allocator;
+    const root = try setup(allocator, "cmd-debug-leaf-details");
+    defer allocator.free(root);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, root) catch {};
+    const environment = try helpers.cliEnvironment(allocator, root);
+    defer helpers.freeEnvironment(allocator, environment);
+    const db = try std.fs.path.join(allocator, &.{ root, "db" });
+    defer allocator.free(db);
+
+    const result = try runZig(allocator, environment, &.{ "debug", "merkle-tree", "--db", db, "--yes", "--leaf-details" });
+    defer result.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 0), result.exitCode);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "LEAF\tasset/89171cd9-a652-4047-b869-1154bf2c95a1\t2049800\t1762576264035\t426fab8dbdd88ead05220e0a73644b1d77c4591689701090926129af8ba45e7c\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Merkle Trees Visualization") == null);
 }
 
 //

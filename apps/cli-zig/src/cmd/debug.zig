@@ -62,6 +62,9 @@ pub const IDebugMerkleTreeCommandOptions = struct {
 
     // Shows every field of the records, without truncating long strings.
     all: ?bool = null,
+
+    // Prints each files tree leaf's path, size, modified time and hash instead of the tree visualization.
+    leaf_details: ?bool = null,
 };
 
 //
@@ -199,6 +202,34 @@ pub fn debugMerkleTreeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILo
     const loaded = try loadDatabase(allocator, io, log, options.base.db, &options.base, uuidGenerator, timestampProvider, sessionId, false);
     const assetStorage = loaded.assetStorage;
     const bsonDatabase = loaded.bsonDatabase;
+
+    if (options.leaf_details orelse false) {
+        const merkleTree = try loadMerkleTree(allocator, io, log, assetStorage) orelse {
+            log.err("No files merkle tree found.");
+            exit(io, allocator, log, 1);
+        };
+        var ownedTree = merkleTree;
+        defer ownedTree.deinit(allocator);
+        var leaves = iterateLeaves(SortNode, allocator, ownedTree.sort);
+        defer leaves.deinit();
+        while (try leaves.next()) |leaf| {
+            const name = leaf.name orelse {
+                continue;
+            };
+            const contentHash = leaf.contentHash orelse {
+                continue;
+            };
+            const lastModified = leaf.lastModified orelse {
+                continue;
+            };
+            const hashHex = try std.fmt.allocPrint(allocator, "{x}", .{contentHash});
+            defer allocator.free(hashHex);
+            const line = try std.fmt.allocPrint(allocator, "LEAF\t{s}\t{d}\t{d}\t{s}", .{ name, leaf.size, lastModified, hashHex });
+            defer allocator.free(line);
+            log.info(line);
+        }
+        exit(io, allocator, log, 0);
+    }
 
     log.info("");
     const message_196_1 = try pc.blue(allocator, "\u{1F333} Merkle Trees Visualization");

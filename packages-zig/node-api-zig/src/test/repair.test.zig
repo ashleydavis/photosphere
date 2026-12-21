@@ -635,6 +635,7 @@ test "repair does not rewrite the merkle tree when metadata already matches" {
     defer freeRepairResult(allocator, &result);
 
     try std.testing.expectEqual(@as(u32, 0), spy.treeWrites);
+    try std.testing.expectEqual(@as(u64, 0), result.treeLeavesUpdated);
 }
 
 test "repair dry run reports missing and corrupted files without changing them" {
@@ -764,6 +765,7 @@ test "repair dry run reports metadata leaves it would update without changing th
         }
     }
     try std.testing.expect(reportedMetadataCheck);
+    try std.testing.expect(result.treeLeavesUpdated > 0);
     var treeAfter = (try node_api.tree.loadMerkleTree(allocator, io, log, target.storage)).?;
     defer treeAfter.deinit(allocator);
     const leaf = merkle_tree_zig.merkle_tree.findItemInTree(treeAfter.sort, assetPath).?;

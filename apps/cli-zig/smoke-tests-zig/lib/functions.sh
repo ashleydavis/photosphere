@@ -816,8 +816,9 @@ test_repair_ok_database() {
     invoke_command "Repair intact database" "$(get_zig_cli_command) repair --db $TEST_DB_DIR --source $replica_dir --yes --commit" 0 "repair_output"
     verify_database "$TEST_DB_DIR"
 
-    # Check that repair reports no issues found
-    expect_output_string "$repair_output" "Database repair completed - no issues found" "Repair of OK database shows no issues"
+    # Check that repair reports a successful run with no file or record repairs
+    expect_output_string "$repair_output" "Database repair completed successfully" "Repair of OK database completed"
+    expect_output_string "$repair_output" "Tree metadata:" "Repair reports tree metadata"
     expect_output_value "$repair_output" "Repaired:" "0" "No files repaired"
     expect_output_value "$repair_output" "Unrepaired:" "0" "No files unrepaired"
     expect_output_value "$repair_output" "Modified:" "0" "No files modified"

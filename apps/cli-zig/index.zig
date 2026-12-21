@@ -1023,6 +1023,7 @@ fn debugMerkleTreeAction(state: *IProgramState, args: []const ArgumentValue, opt
             .base = baseOptions(options),
             .records = flagValue(options, "records"),
             .all = flagValue(options, "all"),
+            .leaf_details = flagValue(options, "leafDetails"),
         },
     };
 }
@@ -1866,6 +1867,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(debugMerkleTree, cwdOption);
     _ = optionFrom(debugMerkleTree, recordsOption);
     _ = optionFrom(debugMerkleTree, allOption);
+    _ = debugMerkleTree.option("--leaf-details", "Print each files tree leaf's path, size, modified time and hash instead of the tree visualization.", .{ .boolean = false });
     _ = debugMerkleTree.action(state, debugMerkleTreeAction);
 
     const debugFindCollisions = debugCommand

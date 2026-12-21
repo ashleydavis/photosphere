@@ -1056,7 +1056,7 @@ test "the secrets group shows its help like commander" {
 test "debug command lines parse like commander" {
     const allocator = std.testing.allocator;
 
-    const merkleTree = try parse(allocator, &.{ "debug", "merkle-tree", "--db", "a", "--key", "k", "--yes", "--cwd", "c", "--verbose", "--records", "--all" });
+    const merkleTree = try parse(allocator, &.{ "debug", "merkle-tree", "--db", "a", "--key", "k", "--yes", "--cwd", "c", "--verbose", "--records", "--all", "--leaf-details" });
     defer merkleTree.deinit(allocator);
     try std.testing.expect(merkleTree.outcome == .debugMerkleTree);
     try std.testing.expectEqualStrings("a", merkleTree.outcome.debugMerkleTree.base.db.?);
@@ -1066,6 +1066,7 @@ test "debug command lines parse like commander" {
     try std.testing.expectEqual(@as(?bool, true), merkleTree.outcome.debugMerkleTree.base.verbose);
     try std.testing.expectEqual(@as(?bool, true), merkleTree.outcome.debugMerkleTree.records);
     try std.testing.expectEqual(@as(?bool, true), merkleTree.outcome.debugMerkleTree.all);
+    try std.testing.expectEqual(@as(?bool, true), merkleTree.outcome.debugMerkleTree.leaf_details);
     try std.testing.expectEqual(@as(?bool, false), merkleTree.state.notificationsQuiet);
 
     const merkleTreeDefaults = try parse(allocator, &.{ "debug", "merkle-tree" });
@@ -1073,6 +1074,7 @@ test "debug command lines parse like commander" {
     try std.testing.expect(merkleTreeDefaults.outcome.debugMerkleTree.base.db == null);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.records);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.all);
+    try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.leaf_details);
     try std.testing.expectEqual(@as(?bool, false), merkleTreeDefaults.outcome.debugMerkleTree.base.yes);
 
     const recordsOnly = try parse(allocator, &.{ "debug", "merkle-tree", "--records" });

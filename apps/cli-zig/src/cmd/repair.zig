@@ -288,6 +288,15 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     const message_169_2 = try std.fmt.allocPrint(allocator, "Records repaired: {s}", .{message_169_1});
     defer allocator.free(message_169_2);
     log.info(message_169_2);
+    if (dryRun) {
+        const message = try std.fmt.allocPrint(allocator, "Tree metadata:    would update {d} leaves.", .{result.treeLeavesUpdated});
+        defer allocator.free(message);
+        log.info(message);
+    } else {
+        const message = try std.fmt.allocPrint(allocator, "Tree metadata:    {d} leaves updated.", .{result.treeLeavesUpdated});
+        defer allocator.free(message);
+        log.info(message);
+    }
 
     // Show details for repaired files
     if (dryRun) {
@@ -310,7 +319,7 @@ pub fn repairCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, contex
     }
 
     log.info("");
-    const noIssues = result.repaired.len == 0 and result.unrepaired.len == 0 and result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.recordsRepaired.len == 0;
+    const noIssues = result.repaired.len == 0 and result.unrepaired.len == 0 and result.modified.len == 0 and result.new.len == 0 and result.removed.len == 0 and result.recordsRepaired.len == 0 and result.treeLeavesUpdated == 0;
     if (dryRun) {
         if (noIssues) {
             log.info("Dry run completed - no changes needed");

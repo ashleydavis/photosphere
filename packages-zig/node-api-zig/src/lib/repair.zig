@@ -113,6 +113,11 @@ pub const IRepairResult = struct {
     // Asset paths whose database record was repaired (wrong or missing hash, or missing record).
     //
     recordsRepaired: []const []const u8,
+
+    //
+    // The number of tree leaves whose stored size or modified time differs from the storage listing.
+    //
+    treeLeavesUpdated: u64,
 };
 
 //
@@ -514,6 +519,7 @@ pub fn repair(
         .filesProcessed = 0,
         .nodesProcessed = 0,
         .recordsRepaired = &.{},
+        .treeLeavesUpdated = 0,
     };
     var modified: std.ArrayList([]const u8) = .empty;
     var removed: std.ArrayList([]const u8) = .empty;
@@ -571,7 +577,7 @@ pub fn repair(
     }
     ownedValueArrays.deinit(allocator);
 
-    _ = try refreshTreeMetadata(allocator, io, log, assetStorage, &merkleTree, progressCallback, options.dryRun);
+    result.treeLeavesUpdated = try refreshTreeMetadata(allocator, io, log, assetStorage, &merkleTree, progressCallback, options.dryRun);
     if (!options.dryRun and merkleTree.dirty) {
         try tree.saveMerkleTree(allocator, io, log, &merkleTree, assetStorage);
     }
