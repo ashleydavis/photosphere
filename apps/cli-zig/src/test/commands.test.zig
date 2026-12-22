@@ -1326,7 +1326,7 @@ const sync_report =
     \\  Source:    <root>/db
     \\  Target:    <root>/dest
     \\
-    \\Push completed: 0 files copied, 0 left behind for the next pass, 1 deleted from target
+    \\Push completed: 0 files copied, 0 failed to copy after retries, 1 deleted from target
     \\Finding differing records using hierarchical merkle trees...
     \\No differing records found.
     \\Finding differing records using hierarchical merkle trees...

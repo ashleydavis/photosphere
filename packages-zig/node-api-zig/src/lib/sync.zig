@@ -802,7 +802,7 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
 
     // Files that could not be copied this pass. They stay missing at the far end, so the next pass
     // finds them in the difference and tries them again.
-    var filesLeftBehind: u64 = 0;
+    var filesFailed: u64 = 0;
 
     var filesCopied: u64 = 0;
     var filesRecorded: u64 = 0;
@@ -876,8 +876,8 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
         const copyErrorContext = try std.fmt.allocPrint(allocator, "Failed to copy file {s}", .{fileName});
         defer allocator.free(copyErrorContext);
         retry(allocator, io, log, &copyOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, copyErrorContext) catch |err| {
-            filesLeftBehind += 1;
-            const failureMessage = try std.fmt.allocPrint(allocator, "Failed to copy {s}, carrying on with the rest of the sync", .{fileName});
+            filesFailed += 1;
+            const failureMessage = try std.fmt.allocPrint(allocator, "Failed to copy {s} after all retry attempts, carrying on with the rest of the sync: {s}", .{ fileName, errors.errorMessage(err) });
             defer allocator.free(failureMessage);
             log.exception(failureMessage, err);
             continue;
@@ -1008,9 +1008,18 @@ pub fn pushFiles(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceAsse
         try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, LARGE_FILE_TIMEOUT, "Failed to save the target merkle tree after a push");
     }
 
-    const completionMessage = try std.fmt.allocPrint(allocator, "Push completed: {d} files copied, {d} left behind for the next pass, {d} deleted from target", .{ filesCopied, filesLeftBehind, assetsDeleted });
+    const completionMessage = try std.fmt.allocPrint(allocator, "Push completed: {d} files copied, {d} failed to copy after retries, {d} deleted from target", .{ filesCopied, filesFailed, assetsDeleted });
     defer allocator.free(completionMessage);
     log.info(completionMessage);
+    if (filesFailed > 0) {
+        var filesWord: []const u8 = "files";
+        if (filesFailed == 1) {
+            filesWord = "file";
+        }
+        const retryMessage = try std.fmt.allocPrint(allocator, "Try syncing again to pick up {d} {s} that failed to copy", .{ filesFailed, filesWord });
+        defer allocator.free(retryMessage);
+        log.info(retryMessage);
+    }
 }
 
 //

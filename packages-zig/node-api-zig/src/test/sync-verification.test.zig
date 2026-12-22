@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const MuteLog = @import("utils-zig").mute_log.MuteLog;
+const MemoryLog = @import("utils-zig").memory_log.MemoryLog;
 const ILog = @import("utils-zig").log.ILog;
 const merkle_tree_zig = @import("merkle-tree-zig");
 const storage_zig = @import("storage-zig");
@@ -366,7 +367,13 @@ test "a target that does not know its own hash is checked by length, not read ba
 }
 
 test "a file that will not copy is left behind and the rest of the library still goes" {
-    const log = MuteLog.init();
+    const memory = try MemoryLog.init(std.testing.allocator, .{
+        .verbose = false,
+        .debug = false,
+        .tools = false,
+    });
+    defer memory.deinit();
+    const log = memory.log;
     const allocator = std.testing.allocator;
     var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
     virtual_time.initWith(std.testing.allocator, virtual_time_io.VirtualTimeIo.Options.retry);
@@ -409,4 +416,5 @@ test "a file that will not copy is left behind and the rest of the library still
     defer allocator.free(laterAssetPath);
 
     try std.testing.expect(try target.storage().fileExists(allocator, io, laterAssetPath));
+    try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Try syncing again to pick up 1 file that failed to copy") != null);
 }
