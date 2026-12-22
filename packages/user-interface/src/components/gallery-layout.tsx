@@ -90,7 +90,7 @@ function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, galle
                 style={{
                     ...DATE_HEADING_STYLE,
                     position: "sticky",
-                    zIndex: 100,
+                    zIndex: 50,
                     top: `${row.offsetY}px`,
                     marginLeft: "1.35px",
                     width: `${galleryWidth}px`,
@@ -110,12 +110,13 @@ function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, galle
             key={rowIndex}
             style={{
                 position: "absolute",
-                top: `${row.offsetY}px`,
+                top: `${row.offsetY - 1.35}px`,
                 left: "0px",
                 width: `${row.width}px`,
                 height: `${row.height}px`,
+                zIndex: 90,
                 boxSizing: "content-box",
-                border: "1.35px solid yellow",
+                border: "1.35px solid var(--color-border-control)",
             }}
             >
             {row.items.map((item, itemIndex) => {
