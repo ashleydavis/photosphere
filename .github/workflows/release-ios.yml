@@ -280,9 +280,10 @@ jobs:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-zig-app-build-ios-${{ github.sha }}
 
-      - name: Save the Photosphere App build
-        uses: actions/cache/save@v4
+      - name: Upload the Photosphere App build
+        uses: actions/upload-artifact@v4
         with:
+          name: photosphere-app-ios
           path: |
             out/app/xcode/Build/Products/Release-iphonesimulator/Photosphere.app
             .zig-cache
@@ -290,7 +291,7 @@ jobs:
             third-party/zlib-ng/zig-out
             third-party/imagemagick/zig-out
             third-party/ffmpeg/zig-out
-          key: photosphere-app-ios-${{ github.sha }}-${{ github.run_id }}
+          retention-days: 1
 
   app-smoke-tests:
     # The Photosphere App's smoke tests on an iOS simulator, on the simulator build app-build made, which
@@ -349,18 +350,11 @@ jobs:
         run: bun run --filter=ziggy setup:ios
 
       # The CLI that makes the scenarios' fixtures is built for the runner's macOS. app-build saved its libraries with the app.
-      - name: Restore the Photosphere App build
-        uses: actions/cache/restore@v4
+      - name: Download the Photosphere App build
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            out/app/xcode/Build/Products/Release-iphonesimulator/Photosphere.app
-            .zig-cache
-            third-party/aws/zig-out
-            third-party/zlib-ng/zig-out
-            third-party/imagemagick/zig-out
-            third-party/ffmpeg/zig-out
-          key: photosphere-app-ios-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          name: photosphere-app-ios
+          path: .
 
       - name: Run the Photosphere App iOS smoke tests
         timeout-minutes: 75

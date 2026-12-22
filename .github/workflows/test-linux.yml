@@ -173,9 +173,10 @@ jobs:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-zig-app-build-linux-${{ github.sha }}
 
-      - name: Save the Photosphere App build
-        uses: actions/cache/save@v4
+      - name: Upload the Photosphere App build
+        uses: actions/upload-artifact@v4
         with:
+          name: photosphere-app-linux
           path: |
             out/app
             .zig-cache
@@ -183,7 +184,7 @@ jobs:
             third-party/zlib-ng/zig-out
             third-party/imagemagick/zig-out
             third-party/ffmpeg/zig-out
-          key: photosphere-app-linux-${{ github.sha }}-${{ github.run_id }}
+          retention-days: 1
 
   cli-build:
     # Restores the third-party libraries the library jobs built and builds the Zig CLI for Linux x64 on a runner of that platform. Nothing here
@@ -271,9 +272,17 @@ jobs:
           cp apps/cli-zig/bin/x64/linux/psi out/photosphere-cli-zig-linux-x64
           ls -la out
 
-      - name: Save the Zig CLI build
-        uses: actions/cache/save@v4
+      - name: Upload the Zig CLI binary for the app smoke tests
+        uses: actions/upload-artifact@v4
         with:
+          name: photosphere-cli-linux-x64
+          path: out/photosphere-cli-zig-linux-x64
+          retention-days: 1
+
+      - name: Upload the Zig CLI build
+        uses: actions/upload-artifact@v4
+        with:
+          name: photosphere-cli-build-linux
           path: |
             out
             .zig-cache
@@ -281,7 +290,7 @@ jobs:
             third-party/zlib-ng/zig-out
             third-party/imagemagick/zig-out
             third-party/ffmpeg/zig-out
-          key: photosphere-cli-linux-${{ github.sha }}-${{ github.run_id }}
+          retention-days: 1
 
       - name: Save the Zig build cache
         if: always()
@@ -342,18 +351,11 @@ jobs:
       # The smoke suites run the built binary rather than `bun run start`, at the path their common.sh reads. The suites also
       # run the Zig build of the CLI, which links the libraries cli-build saved with the binary, over the Zig build cache saved
       # with them.
-      - name: Restore the Zig CLI build
-        uses: actions/cache/restore@v4
+      - name: Download the Zig CLI build
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            out
-            .zig-cache
-            third-party/aws/zig-out
-            third-party/zlib-ng/zig-out
-            third-party/imagemagick/zig-out
-            third-party/ffmpeg/zig-out
-          key: photosphere-cli-linux-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          name: photosphere-cli-build-linux
+          path: .
 
       - name: Put the Zig CLI where the smoke suites look for it
         shell: bash
@@ -460,33 +462,20 @@ jobs:
           packages: libgtk-3-0 libwebkit2gtk-4.1-0 libgdk-pixbuf-2.0-0 gstreamer1.0-plugins-good gstreamer1.0-libav xvfb imagemagick ffmpeg
           verify: xvfb-run magick|convert ffmpeg ffprobe
 
-      - name: Restore the Photosphere App build
-        uses: actions/cache/restore@v4
+      - name: Download the Photosphere App build
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            out/app
-            .zig-cache
-            third-party/aws/zig-out
-            third-party/zlib-ng/zig-out
-            third-party/imagemagick/zig-out
-            third-party/ffmpeg/zig-out
-          key: photosphere-app-linux-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          name: photosphere-app-linux
+          path: .
 
       # The psi the scenarios run as the other side of a LAN share is the one cli-build built, so the smoke runner does not
-      # build it again. The paths are the ones cli-build saves, since the cache only matches a restore that lists the same.
-      - name: Restore the Zig CLI build
-        uses: actions/cache/restore@v4
+      # build it again. It is downloaded as an artifact rather than restored from the CLI build cache, because app-build can
+      # take long enough for the cache entry to be evicted by other jobs.
+      - name: Download the Zig CLI binary
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            out
-            .zig-cache
-            third-party/aws/zig-out
-            third-party/zlib-ng/zig-out
-            third-party/imagemagick/zig-out
-            third-party/ffmpeg/zig-out
-          key: photosphere-cli-linux-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          name: photosphere-cli-linux-x64
+          path: out
 
       - name: Run the Photosphere App smoke tests
         timeout-minutes: 60

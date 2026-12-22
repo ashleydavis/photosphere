@@ -244,9 +244,10 @@ jobs:
           path: .zig-cache
           key: ${{ runner.os }}-${{ runner.arch }}-zig-app-build-android-${{ github.sha }}
 
-      - name: Save the Photosphere App build
-        uses: actions/cache/save@v4
+      - name: Upload the Photosphere App build
+        uses: actions/upload-artifact@v4
         with:
+          name: photosphere-app-android
           path: |
             out/app
             .zig-cache
@@ -254,7 +255,7 @@ jobs:
             third-party/zlib-ng/zig-out
             third-party/imagemagick/zig-out
             third-party/ffmpeg/zig-out
-          key: photosphere-app-android-${{ github.sha }}-${{ github.run_id }}
+          retention-days: 1
 
   app-smoke-tests:
     # The Photosphere App's smoke tests on an Android emulator. The emulator has no host LAN bridge, so PHOTOSPHERE_NO_LAN_BRIDGE
@@ -331,18 +332,11 @@ jobs:
 
       # The CLI that makes the scenarios' fixtures is built for the runner, and the app for the emulator. app-build saved the
       # libraries for both.
-      - name: Restore the Photosphere App build
-        uses: actions/cache/restore@v4
+      - name: Download the Photosphere App build
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            out/app
-            .zig-cache
-            third-party/aws/zig-out
-            third-party/zlib-ng/zig-out
-            third-party/imagemagick/zig-out
-            third-party/ffmpeg/zig-out
-          key: photosphere-app-android-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          name: photosphere-app-android
+          path: .
 
       # Allow the hardware-accelerated emulator to use KVM on the runner.
       - name: Enable KVM
