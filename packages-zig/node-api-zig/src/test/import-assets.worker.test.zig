@@ -1363,8 +1363,8 @@ test "sends import-skipped message when hash already in database" {
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    // The database already holds this hash. The import loads that once at the start of a run,
-    // rather than asking per file, so this is where a photo becomes already-imported.
+    // The database already holds this hash, so the lookup in the hash sort index finds it and the
+    // photo is treated as already imported.
     try context.holdInDatabase(log, "c0c0c0c0-0000-4000-8000-000000000000", NEW_HASH);
     _ = try context.writePhoto("img1.jpg");
 

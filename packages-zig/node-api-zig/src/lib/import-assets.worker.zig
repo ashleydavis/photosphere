@@ -455,9 +455,9 @@ const ImportRun = struct {
     // The database's storage without encryption, for the write lock and the state file.
     rawStorage: IStorage,
 
-    // Every hash the database already holds, and the asset it belongs to. The keys and values borrow from
-    // the records of the database the handler read; the handler frees that database after the run is destroyed.
-    existingAssetIdsByHash: std.StringHashMapUnmanaged([]const u8),
+    // The database's metadata collection, read for the hash sort index as each file is hashed. The
+    // handler owns it and frees it after the run is destroyed.
+    metadataCollection: *IBsonCollection,
 
     // The import's hash cache.
     localHashCache: HashCache,
@@ -523,10 +523,6 @@ const ImportRun = struct {
     //
     fn deinit(self: *ImportRun) void {
         const allocator = self.allocator;
-
-        // Keys and values both borrow from the reader database's records, which the handler frees
-        // after this run is deinitialized.
-        self.existingAssetIdsByHash.deinit(allocator);
 
         // Both the path and the cache key are the run's own copies, made in visitFile.
         var cacheKeyIterator = self.cacheKeysByPath.iterator();
@@ -871,14 +867,13 @@ const ImportRun = struct {
         const allocator = self.allocator;
         const io = self.io;
 
-        // The run read the database when it started, to work out which files it already held, and
-        // another writer may have committed since. A shard written from that earlier copy loses the
+        // The run reads the database while it runs to answer hash lookups from the hash sort index,
+        // and another writer may have committed since. A shard written from an earlier copy loses the
         // other writer's record, because the commit writes the whole shard. This database is only
         // opened now, with the write lock held, so its collection's cache is empty and every shard
         // it touches is read from storage at that moment. It owns its own shards and is freed when
-        // the batch ends, which is before the lock is released. The database the run read is left
-        // to the handler, which frees it once the run is over and which keeps the records
-        // existingAssetIdsByHash borrows from alive.
+        // the batch ends, which is before the lock is released. The database the run reads is left
+        // to the handler, which keeps it alive for the run's hash lookups and frees it afterwards.
         var writeDatabase = try BsonDatabase.init(allocator, self.storage, ".db/bson", self.services.task.worker.uuid_generator, self.services.task.worker.timestamp_provider);
         defer writeDatabase.deinit();
         const writeCollection = try writeDatabase.collection("metadata");
@@ -1201,20 +1196,36 @@ const ImportRun = struct {
                     self.flushCacheIfDue(log);
                 }
 
-                // Whether the database already holds this hash, answered from a map built once when
-                // the run started.
+                // Whether the database already holds this hash, answered from the hash sort index of
+                // the metadata collection the handler opened for the run. That collection and its
+                // sort index cache live for the whole run, so the index is loaded once and reused
+                // for every file.
                 //
                 // Asked synchronously, and that is not incidental. This is a task completion
                 // callback, and anything awaited here lets the end of the run arrive before the
                 // callback has finished recording what the child did: an upload whose database write
                 // had not been queued yet is dropped on the floor. The comment further down says the
                 // same thing about the upload branch, and it was learned the same way.
-                //
-                // The query this replaces ran inside the hash-file task, which built its own
-                // database object per file, so the collection's sort index cache was fresh every
-                // time and the whole hash index was loaded again to answer one question. That
-                // measured 69% of an import on a Pixel 6.
-                const existingAssetId = self.existingAssetIdsByHash.get(hashResult.hash);
+                const hashIndex = try self.metadataCollection.sortIndex("hash", .asc);
+                const existingRecords = try hashIndex.findByValue(self.io, log, .{
+                    .string = hashResult.hash,
+                }, null);
+                defer {
+                    for (@constCast(existingRecords)) |*record| {
+                        record.deinitFields(hashIndex.allocator);
+                    }
+                    hashIndex.allocator.free(existingRecords);
+                }
+                var existingAssetId: ?[]const u8 = null;
+                if (existingRecords.len > 0) {
+                    const recordId = existingRecords[0].get("_id") orelse {
+                        return errors.throwError("Sort index record has no _id", .{});
+                    };
+                    if (recordId != .string) {
+                        return errors.throwError("Sort index record has a non-string _id", .{});
+                    }
+                    existingAssetId = recordId.string;
+                }
                 const filesAlreadyAdded = existingAssetId != null;
 
                 // The database already holds this file, and now the cache says so too, which is what
@@ -1743,7 +1754,7 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .hashCacheDir = hashCacheDir,
         .storage = created.storage,
         .rawStorage = created.rawStorage,
-        .existingAssetIdsByHash = .empty,
+        .metadataCollection = metadataCollection,
         .localHashCache = try HashCache.init(allocator, hashCacheDir, false),
         .cacheKeysByPath = .empty,
         .hashesQueuedForImport = BufferSet.init(allocator),
@@ -1766,19 +1777,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     // shutdown still read what it frees.
     defer run.deinit();
     defer run.localHashCache.deinit(allocator);
-
-    // Every hash the database already holds, and the asset it belongs to.
-    //
-    // Built once, here, rather than asked per file. The question is "have I already got this photo",
-    // and it used to be answered by an index query inside every hash-file task, each of which built
-    // its own database object so the collection's sort index cache never survived to be used twice.
-    // On a Pixel 6 that was 69% of an import, and it grew as the database did: 373 milliseconds a
-    // file early in a run, 4.3 seconds a file by the end of one.
-    //
-    // A snapshot taken at the start is enough, because anything added during the run is added to
-    // hashesQueuedForImport below, which is checked as well.
-    //
-    try loadExistingHashes(run, log, metadataCollection);
 
     _ = try run.localHashCache.load(allocator, io, log);
 
@@ -1970,46 +1968,4 @@ fn runResult(run: *ImportRun) IImportAssetsResult {
         .skipped = run.skipped.items,
         .failedCount = run.failedCount,
     };
-}
-
-//
-// Reads every record's hash into existingAssetIdsByHash.
-//
-// TODO: this is expensive: it reads and copies every record in the metadata collection at the start of every import,
-// and it should be unnecessary. Look each file's hash up in the metadata collection's hash sort index as it is hashed,
-// instead of building a map of the whole database.
-//
-fn loadExistingHashes(run: *ImportRun, log: ILog, metadataCollection: *IBsonCollection) !void {
-    var next: ?[]const u8 = null;
-    while (true) {
-        const page = try metadataCollection.getAll(run.io, log, next);
-        defer {
-            // The records are copies that borrow their values from the shard's internal records, so only the lists the
-            // collection allocated are freed here.
-            for (@constCast(page.records)) |*record| {
-                record.deinitFields(run.allocator);
-            }
-            run.allocator.free(page.records);
-        }
-        // The token the previous page returned belongs to the caller and is no longer needed once the next page is read.
-        if (next) |token| {
-            run.allocator.free(token);
-        }
-        for (page.records) |record| {
-            const hash = record.get("hash") orelse {
-                continue;
-            };
-            if (hash != .string or hash.string.len == 0) {
-                continue;
-            }
-            const recordId = record.get("_id") orelse {
-                return errors.throwError("Record has no _id", .{});
-            };
-            try run.existingAssetIdsByHash.put(run.allocator, hash.string, recordId.string);
-        }
-        next = page.next;
-        if (next == null) {
-            break;
-        }
-    }
 }
