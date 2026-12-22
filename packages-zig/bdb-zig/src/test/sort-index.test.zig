@@ -3978,6 +3978,38 @@ test "updateRecord removes a page in the middle of the page chain emptied from i
     try expectLinkedPages(log, allocator, index, THREE_PAGE_RECORD_COUNT);
 }
 
+test "splitting a leaf of an index loaded from disk frees each page id once" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+
+    const initialCount: u32 = 1400;
+    const records = try allocator.alloc(IInternalRecord, initialCount);
+    defer allocator.free(records);
+    for (records, 0..) |_, recordIndex| {
+        records[recordIndex] = try makeTestRecord(allocator, @intCast(recordIndex + 1), "Record", @floatFromInt(recordIndex), "A");
+    }
+    const collection = try fixture.collection(log, "test_collection", records);
+    const index = try fixture.sortIndex("test_collection", "score", .asc, .number, null);
+    try index.build(io, log, collection);
+    try std.testing.expectEqual(@as(i64, 1), index.totalPages);
+
+    const loadedIndex = try fixture.sortIndex("test_collection", "score", .asc, .number, null);
+    try std.testing.expect(try loadedIndex.load(io, log));
+    var recordNumber: u32 = initialCount;
+    while (recordNumber < initialCount + 150) : (recordNumber += 1) {
+        var addedRecord = try makeTestRecord(allocator, recordNumber + 1, "Record", @floatFromInt(recordNumber), "A");
+        defer {
+            allocator.free(addedRecord._id);
+            addedRecord.fields.deinitFields(allocator);
+        }
+        try loadedIndex.addRecord(io, log, addedRecord);
+    }
+
+    try std.testing.expectEqual(@as(i64, 2), loadedIndex.totalPages);
+}
+
 test "ensure does nothing for an index that is already loaded" {
     const log = utils.mute_log.MuteLog.init();
     const allocator = std.testing.allocator;

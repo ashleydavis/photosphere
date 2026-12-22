@@ -1848,12 +1848,16 @@ pub const SortIndex = struct {
                             if (isSet(leafNode.?.nextLeaf)) {
                                 const nextLeafNode = self.getNode(leafNode.?.nextLeaf.?);
                                 if (nextLeafNode != null and nextLeafNode.?.children.items.len == 0) {
+                                    var copiedPreviousLeaf = prevLeafId;
+                                    if (isSet(prevLeafId)) {
+                                        copiedPreviousLeaf = try self.allocator.dupe(u8, prevLeafId.?);
+                                    }
                                     if (nextLeafNode.?.previousLeaf) |oldPreviousLeaf| {
                                         if (self.ownsPageId(oldPreviousLeaf)) {
                                             self.allocator.free(oldPreviousLeaf);
                                         }
                                     }
-                                    nextLeafNode.?.previousLeaf = prevLeafId;
+                                    nextLeafNode.?.previousLeaf = copiedPreviousLeaf;
                                     self.markDirty();
                                 }
                             }
@@ -1947,12 +1951,16 @@ pub const SortIndex = struct {
                                         if (isSet(currentNode.?.nextLeaf)) {
                                             const nextNode = self.getNode(currentNode.?.nextLeaf.?);
                                             if (nextNode != null and nextNode.?.children.items.len == 0) {
+                                                var copiedPreviousLeaf = prevNodeId;
+                                                if (isSet(prevNodeId)) {
+                                                    copiedPreviousLeaf = try self.allocator.dupe(u8, prevNodeId.?);
+                                                }
                                                 if (nextNode.?.previousLeaf) |oldPreviousLeaf| {
                                                     if (self.ownsPageId(oldPreviousLeaf)) {
                                                         self.allocator.free(oldPreviousLeaf);
                                                     }
                                                 }
-                                                nextNode.?.previousLeaf = prevNodeId;
+                                                nextNode.?.previousLeaf = copiedPreviousLeaf;
                                                 self.markDirty();
                                             }
                                         }
@@ -2093,12 +2101,16 @@ pub const SortIndex = struct {
                         if (isSet(leafNode.?.nextLeaf)) {
                             const nextLeafNode = self.getNode(leafNode.?.nextLeaf.?);
                             if (nextLeafNode != null and nextLeafNode.?.children.items.len == 0) {
+                                var copiedPreviousLeaf = prevLeafId;
+                                if (isSet(prevLeafId)) {
+                                    copiedPreviousLeaf = try self.allocator.dupe(u8, prevLeafId.?);
+                                }
                                 if (nextLeafNode.?.previousLeaf) |oldPreviousLeaf| {
                                     if (self.ownsPageId(oldPreviousLeaf)) {
                                         self.allocator.free(oldPreviousLeaf);
                                     }
                                 }
-                                nextLeafNode.?.previousLeaf = prevLeafId;
+                                nextLeafNode.?.previousLeaf = copiedPreviousLeaf;
                                 self.markDirty();
                             }
                         }
@@ -2201,12 +2213,16 @@ pub const SortIndex = struct {
                                     if (isSet(currentNode.?.nextLeaf)) {
                                         const nextNode = self.getNode(currentNode.?.nextLeaf.?);
                                         if (nextNode != null and nextNode.?.children.items.len == 0) {
+                                            var copiedPreviousLeaf = prevNodeId;
+                                            if (isSet(prevNodeId)) {
+                                                copiedPreviousLeaf = try self.allocator.dupe(u8, prevNodeId.?);
+                                            }
                                             if (nextNode.?.previousLeaf) |oldPreviousLeaf| {
                                                 if (self.ownsPageId(oldPreviousLeaf)) {
                                                     self.allocator.free(oldPreviousLeaf);
                                                 }
                                             }
-                                            nextNode.?.previousLeaf = prevNodeId;
+                                            nextNode.?.previousLeaf = copiedPreviousLeaf;
                                             self.markDirty();
                                         }
                                     }
@@ -2485,10 +2501,15 @@ pub const SortIndex = struct {
         const newNodeId = try self.uuidGenerator.generate(self.allocator, io);
 
         const newNode = try self.allocator.create(IBTreeNode);
+        errdefer self.allocator.destroy(newNode);
+        // The node owns its leaf pointers: the split page id may also be held by the root id or a parent's children
+        // list, so the new leaf keeps its own copy instead of sharing that allocation.
+        const copiedPreviousLeaf = try self.allocator.dupe(u8, nodeId);
+        errdefer self.allocator.free(copiedPreviousLeaf);
         newNode.* = .{
             // Node is a leaf (children array is empty)
             .nextLeaf = node.nextLeaf,
-            .previousLeaf = nodeId,
+            .previousLeaf = copiedPreviousLeaf,
             .parentId = node.parentId, // Copy parent from original node
         };
         try self.treeNodes.put(self.allocator, newNodeId, newNode);
