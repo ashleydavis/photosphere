@@ -56,8 +56,10 @@ test "a pipe is not a TTY and has no size" {
 
 test "config holds the development version" {
     try std.testing.expectEqualStrings("dev", cli.config.version);
-    try std.testing.expectEqualStrings("dev", cli.config.buildMetadata.commitHash);
+    try std.testing.expect(cli.config.buildMetadata.commitHash.len > 0);
+    try std.testing.expect(cli.config.buildMetadata.buildDate.len > 0);
     try std.testing.expect(!cli.config.buildMetadata.isNightly);
+    try std.testing.expect(cli.config.buildMetadata.isDev);
 }
 
 test "initConsole leaves the terminal alone outside Windows" {

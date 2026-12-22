@@ -64,7 +64,8 @@ export function Gallery() {
     useResizeObserver(containerRef as React.RefObject<HTMLDivElement>, () => {
         const container = containerRef.current!;
         setGalleryGap(readPixelToken(container, "--gallery-gap"));
-        setGalleryWidth(container.clientWidth - readPixelToken(container, "--scrubber-thumb-width") - 2);
+        // Leave room for the scrollbar handle, the border around each row and a 2px margin.
+        setGalleryWidth(container.clientWidth - readPixelToken(container, "--scrubber-thumb-width") - 2 - 2.7);
     });
 
     useEffect(() => {

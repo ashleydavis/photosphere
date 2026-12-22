@@ -186,6 +186,12 @@ const IStandIns = struct {
 //
 pub fn build(b: *std.Build) !void {
     try loadEnvLocal(b);
+    // The commit and date of a local development build, read from git at configure time. A CI build
+    // stamped by scripts/set-build-config.sh uses its stamped values instead, which config-zig and
+    // the CLI keep when the commit is set.
+    const build_metadata_options = b.addOptions();
+    build_metadata_options.addOption([]const u8, "dev_commit_hash", readGitValue(b, &.{"rev-parse", "HEAD"}, "dev"));
+    build_metadata_options.addOption([]const u8, "dev_build_date", readGitValue(b, &.{ "show", "-s", "--format=%cI", "HEAD" }, "development"));
     // The baseline CPU of the machine's architecture, never the building machine's own CPU: a build made for that CPU crashes with
     // "Illegal instruction" on a machine without it. A build for another target, given with -Dtarget, already gets that target's
     // baseline CPU.
@@ -223,7 +229,7 @@ pub fn build(b: *std.Build) !void {
     // CLI and the app all use this one.
     const ziggy = ziggy_build.dependency(b, target, optimize);
     // Null means a lazy dependency is being fetched first: the build runs again once it has been, and this run registers nothing.
-    const modules = (try addPackageModules(b, target, optimize, ziggy.module)) orelse return;
+    const modules = (try addPackageModules(b, target, optimize, ziggy.module, build_metadata_options)) orelse return;
     if (!packages_supported) {
         // An Android, iOS or Windows build here is a cross build of Photosphere's core only: the packages are made for the target, but
         // their tests and the CLI are not, since none can run on the build machine.
@@ -266,7 +272,7 @@ pub fn build(b: *std.Build) !void {
     compile_step.dependOn(&translate_target_tests.step);
     try addOwnProcessTests(b, test_packages_step, compile_step, modules, target, optimize, stand_ins);
     try addStorageIntegrationTests(b, compile_step, modules, target, optimize, coverage_dir);
-    try addCli(b, test_cli_step, compile_step, modules, target, optimize, coverage_dir);
+    try addCli(b, test_cli_step, compile_step, modules, target, optimize, coverage_dir, build_metadata_options);
     try addPhotosphere(b, target, optimize, compile_only, strip, ziggy, modules, compile_step);
 
     // Prints the time the build took after the tests: Zig's summary gives the time of each step and no total.
@@ -295,6 +301,27 @@ pub fn build(b: *std.Build) !void {
 }
 
 //
+// Reads a value from git for the development build metadata. Returns the fallback when git cannot run or prints nothing, so a
+// build from a source archive still works.
+//
+fn readGitValue(b: *std.Build, args: []const []const u8, fallback: []const u8) []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(b.allocator);
+    argv.appendSlice(b.allocator, &.{ "git", "-C", b.pathFromRoot(".") }) catch @panic("out of memory");
+    argv.appendSlice(b.allocator, args) catch @panic("out of memory");
+    var exit_code: u8 = undefined;
+    const output = b.runAllowFail(argv.items, &exit_code, .ignore) catch {
+        std.debug.print("git is unavailable for the build metadata; using {s}.\n", .{fallback});
+        return fallback;
+    };
+    const value = std.mem.trim(u8, output, " \t\r\n");
+    if (value.len == 0) {
+        return fallback;
+    }
+    return b.allocator.dupe(u8, value) catch @panic("out of memory");
+}
+
+//
 // Creates the module of every package over the Ziggy core given, with the libraries the packages need, and returns them by name, with
 // Ziggy's core as "ziggy". Returns null while a lazy dependency is being fetched.
 //
@@ -303,6 +330,7 @@ fn addPackageModules(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     ziggy_core: *std.Build.Module,
+    build_metadata_options: *std.Build.Step.Options,
 ) !?std.StringHashMap(*std.Build.Module) {
     var modules = std.StringHashMap(*std.Build.Module).init(b.allocator);
     try modules.put("ziggy", ziggy_core);
@@ -352,6 +380,10 @@ fn addPackageModules(
         // Ziggy's core, whose task queue the packages queue and run their tasks with. Every module of a program must import the same
         // one, or a registry in it would be two.
         module.addImport("ziggy", ziggy_core);
+        // The local development build metadata read from git, added to the package that carries the version and build metadata.
+        if (std.mem.eql(u8, package.name, "config-zig")) {
+            module.addOptions("build_options", build_metadata_options);
+        }
         try modules.put(package.name, module);
 
         if (std.mem.eql(u8, package.name, "encryption-zig")) {
@@ -1242,12 +1274,14 @@ fn addCli(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     coverage_dir: ?[]const u8,
+    build_metadata_options: *std.Build.Step.Options,
 ) !void {
     const cli = b.addModule("cli-zig", .{
         .root_source_file = b.path("apps/cli-zig/index.zig"),
         .target = target,
         .optimize = optimize,
     });
+    cli.addOptions("build_options", build_metadata_options);
     for (cli_dependency_names) |dependency_name| {
         cli.addImport(dependency_name, modules.get(dependency_name).?);
     }

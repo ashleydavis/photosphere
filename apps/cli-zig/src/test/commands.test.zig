@@ -1890,12 +1890,16 @@ fn expectVersionReport(log: ILog, allocator: std.mem.Allocator, environment: *co
     defer allocator.free(logsDir);
     const cacheDir = try expectedCacheDir(allocator, environment);
     defer allocator.free(cacheDir);
+    const buildVersion = try cli.version_cmd.formatBuildVersion(allocator, cli.config.version, cli.config.buildMetadata);
+    defer allocator.free(buildVersion);
     const expected = try std.fmt.allocPrint(allocator,
         \\
         \\📋 Version Information
         \\
-        \\Photosphere: dev
+        \\Photosphere:      {s}
         \\Database version: 6
+        \\Commit:           {s}
+        \\Date:             {s}
         \\
         \\Dependencies:
         \\  ImageMagick (magick): {s}
@@ -1911,6 +1915,9 @@ fn expectVersionReport(log: ILog, allocator: std.mem.Allocator, environment: *co
         \\  Cache: {s}
         \\
     , .{
+        buildVersion,
+        cli.config.buildMetadata.commitHash,
+        cli.config.buildMetadata.buildDate,
         toolVersions.magick,
         toolVersions.ffmpeg,
         toolVersions.ffprobe,
@@ -1973,11 +1980,48 @@ test "--version prints the version" {
     const environment = try helpers.cliEnvironment(allocator, root);
     defer helpers.freeEnvironment(allocator, environment);
 
-    // The version of the config package, printed by the --version option of the program.
+    // The version and build metadata, printed by the --version option of the program.
+    const buildVersion = try cli.version_cmd.formatBuildVersion(allocator, cli.config.version, cli.config.buildMetadata);
+    defer allocator.free(buildVersion);
+    const expected = try std.fmt.allocPrint(allocator, "{s}\n", .{buildVersion});
+    defer allocator.free(expected);
     for ([_][]const []const u8{ &.{"--version"}, &.{ "ver", "--version" }, &.{ "version", "--version" } }) |args| {
         const result = try runZig(allocator, environment, args);
-        try expectResult(result, "dev\n", "", 0);
+        try expectResult(result, expected, "", 0);
     }
+}
+
+test "formatBuildVersion formats the version and build metadata" {
+    const allocator = std.testing.allocator;
+    const nightlyDevelopment = cli.config.IBuildMetadata{
+        .commitHash = "0123456789abcdef",
+        .buildDate = "2026-12-23T09:30:00Z",
+        .isNightly = true,
+        .isDev = true,
+    };
+    const nightlyLabel = try cli.version_cmd.formatBuildVersion(allocator, "0.0.9", nightlyDevelopment);
+    defer allocator.free(nightlyLabel);
+    try std.testing.expectEqualStrings("v0.0.9 | nightly | dev", nightlyLabel);
+
+    const releaseMetadata = cli.config.IBuildMetadata{
+        .commitHash = "0123456789abcdef",
+        .buildDate = "2026-12-23T09:30:00Z",
+        .isNightly = false,
+        .isDev = false,
+    };
+    const releaseLabel = try cli.version_cmd.formatBuildVersion(allocator, "0.0.9", releaseMetadata);
+    defer allocator.free(releaseLabel);
+    try std.testing.expectEqualStrings("v0.0.9 | release | release", releaseLabel);
+
+    const devMetadata = cli.config.IBuildMetadata{
+        .commitHash = "0123456789abcdef",
+        .buildDate = "2026-12-23T09:30:00Z",
+        .isNightly = false,
+        .isDev = true,
+    };
+    const devLabel = try cli.version_cmd.formatBuildVersion(allocator, "dev", devMetadata);
+    defer allocator.free(devLabel);
+    try std.testing.expectEqualStrings("dev | release | dev", devLabel);
 }
 
 //

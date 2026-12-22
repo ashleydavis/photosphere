@@ -126,8 +126,10 @@ export function GalleryImage({ item, onClick, x, y, width, height }: IGalleryIma
                 top: `${y}px`,
                 width: `${width}px`,
                 height: `${height}px`,
+                boxSizing: "border-box",
                 overflow: "hidden",
                 borderRadius: "var(--radius-photo)",
+                border: "1.35px solid red",
                 backgroundColor: "var(--color-raised)",
             }}
             onMouseEnter={() => setIsHovered(true)}

@@ -22,6 +22,21 @@ fn text(allocator: std.mem.Allocator, comptime fmt: []const u8, args: anytype) !
 }
 
 //
+// Formats the version and build metadata for the version line, such as
+// "v0.0.9 | nightly | dev". A version that starts with a digit gets a "v" prefix.
+//
+pub fn formatBuildVersion(allocator: std.mem.Allocator, versionText: []const u8, metadata: config.IBuildMetadata) ![]const u8 {
+    const displayVersion = if (versionText.len > 0 and std.ascii.isDigit(versionText[0]))
+        try std.fmt.allocPrint(allocator, "v{s}", .{versionText})
+    else
+        try allocator.dupe(u8, versionText);
+    defer allocator.free(displayVersion);
+    const buildType = if (metadata.isNightly) "nightly" else "release";
+    const buildMode = if (metadata.isDev) "dev" else "release";
+    return std.fmt.allocPrint(allocator, "{s} | {s} | {s}", .{ displayVersion, buildType, buildMode });
+}
+
+//
 // Command that displays version information for psi and its dependencies.
 // toolRunner runs the ImageMagick and FFmpeg built into the program, whose versions are shown.
 //
@@ -33,11 +48,13 @@ pub fn versionCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolR
     log.info(message_31_1);
 
     // Show psi version
+    const buildVersion = try formatBuildVersion(allocator, version, buildMetadata);
+    defer allocator.free(buildVersion);
     const message_34_1 = try pc.bold(allocator, "Photosphere");
     defer allocator.free(message_34_1);
-    const message_34_2 = try pc.green(allocator, version);
+    const message_34_2 = try pc.green(allocator, buildVersion);
     defer allocator.free(message_34_2);
-    const message_34_3 = try text(allocator, "{s}: {s}", .{ message_34_1, message_34_2 });
+    const message_34_3 = try text(allocator, "{s}:      {s}", .{ message_34_1, message_34_2 });
     defer allocator.free(message_34_3);
     log.info(message_34_3);
 
@@ -52,34 +69,21 @@ pub fn versionCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolR
     defer allocator.free(message_37_4);
     log.info(message_37_4);
 
-    // Show build information if available
-    if (!std.mem.eql(u8, buildMetadata.commitHash, "dev")) {
-        const message_41_1 = try pc.bold(allocator, "Commit");
-        defer allocator.free(message_41_1);
-        const message_41_2 = try pc.cyan(allocator, buildMetadata.commitHash[0..@min(8, buildMetadata.commitHash.len)]);
-        defer allocator.free(message_41_2);
-        const message_41_3 = try text(allocator, "{s}: {s}", .{ message_41_1, message_41_2 });
-        defer allocator.free(message_41_3);
-        log.info(message_41_3);
-        if (!std.mem.eql(u8, buildMetadata.buildDate, "development")) {
-            const message_43_1 = try pc.bold(allocator, "Built");
-            defer allocator.free(message_43_1);
-            const message_43_2 = try pc.dim(allocator, buildMetadata.buildDate);
-            defer allocator.free(message_43_2);
-            const message_43_3 = try text(allocator, "{s}: {s}", .{ message_43_1, message_43_2 });
-            defer allocator.free(message_43_3);
-            log.info(message_43_3);
-        }
-        if (buildMetadata.isNightly) {
-            const message_46_1 = try pc.bold(allocator, "Type");
-            defer allocator.free(message_46_1);
-            const message_46_2 = try pc.yellow(allocator, "Nightly Build");
-            defer allocator.free(message_46_2);
-            const message_46_3 = try text(allocator, "{s}: {s}", .{ message_46_1, message_46_2 });
-            defer allocator.free(message_46_3);
-            log.info(message_46_3);
-        }
-    }
+    // Show build information
+    const message_41_1 = try pc.bold(allocator, "Commit");
+    defer allocator.free(message_41_1);
+    const message_41_2 = try pc.cyan(allocator, buildMetadata.commitHash);
+    defer allocator.free(message_41_2);
+    const message_41_3 = try text(allocator, "{s}:           {s}", .{ message_41_1, message_41_2 });
+    defer allocator.free(message_41_3);
+    log.info(message_41_3);
+    const message_43_1 = try pc.bold(allocator, "Date");
+    defer allocator.free(message_43_1);
+    const message_43_2 = try pc.dim(allocator, buildMetadata.buildDate);
+    defer allocator.free(message_43_2);
+    const message_43_3 = try text(allocator, "{s}:             {s}", .{ message_43_1, message_43_2 });
+    defer allocator.free(message_43_3);
+    log.info(message_43_3);
 
     // The versions of the tools built into the program
     const toolVersions = try getBuiltInToolVersions(allocator, io, log, toolRunner);

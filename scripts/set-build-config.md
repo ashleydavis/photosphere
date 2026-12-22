@@ -1,12 +1,12 @@
 # Setting the build config
 
-`set-build-config.sh` writes `packages/config/src/index.ts`, the file the app reads its version from. The version is compiled into every frontend, so it runs before a build, never after one.
+`set-build-config.sh` writes `packages/config/src/index.ts`, the file the app reads its version and build metadata from. The version is compiled into every frontend, so it runs before a build, never after one.
 
-It stamps the version, commit hash, build date and nightly flag into the Zig config files, `packages-zig/config-zig/src/index.zig` and `apps/cli-zig/src/lib/config.zig`, so a Zig build reports the same version as the TypeScript one. Only the lines holding the version, commit hash, build date and nightly flag are rewritten, and the script fails if one of them is missing afterwards. It also refuses a version or commit with characters other than letters, digits and `. _ + -`, because they are written into Zig string literals.
+It stamps the version, commit hash, build date, nightly flag and development flag into the Zig config files, `packages-zig/config-zig/src/index.zig` and `apps/cli-zig/src/lib/config.zig`, and into the TypeScript config, so a Zig build and the app report the same values. Only the lines holding those values are rewritten, and the script fails if one of them is missing afterwards. It also refuses a version or commit with characters other than letters, digits and `. _ + -`, because they are written into Zig string literals.
 
 It writes the version into the `.version` of the root `app.zon` as well, which Ziggy writes in the app's log files. The checked-in value is `dev`.
 
-The checked-in files say `dev`, which is what a build made on your machine reports. A build handed to anyone else replaces it: a tagged release reports the version from its tag (the release workflows strip the platform prefix, so `linux-v1.2.3` reports `1.2.3`), and anything else reports `dev-nightly.<UTC timestamp>`, which is how the release workflow versions its nightly builds.
+The checked-in files say `dev`, which is what a build made on your machine reports. A build handed to anyone else replaces it: a tagged release reports the version from its tag (the release workflows strip the platform prefix, so `linux-v1.2.3` reports `1.2.3`), and anything else reports `dev-nightly.<UTC timestamp>`, which is how the release workflow versions its nightly builds. A tagged release has the nightly and development flags false; a nightly build has both flags true. A local build takes its commit hash and build date from git through `build.zig`, keeping the checked-in version and flags.
 
 ## Using it
 

@@ -24,9 +24,21 @@ psi version
 ```
 
 Expected:
-- The psi version is printed, with the versions of the media tools.
+- The `Photosphere:` line shows the version, build type and build mode separated by `|`, such as `v0.0.9 | nightly | dev`.
+- The `Commit:` line shows the full commit hash, and the `Date:` line shows the build date.
+- The columns line up under `Database version:`.
+- The versions of the media tools are printed.
 - The command exits successfully.
+
+### 2. Print the short version
+
+```bash
+psi --version
+```
+
+Expected:
+- The output is the version line alone, such as `v0.0.9 | nightly | dev`.
 
 ## Check
 
-The version output in step 1 is the check.
+The version output in steps 1 and 2 is the check.

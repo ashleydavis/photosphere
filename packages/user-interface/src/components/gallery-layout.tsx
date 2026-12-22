@@ -79,7 +79,7 @@ const DATE_HEADING_STYLE: React.CSSProperties = {
 // starts, less `galleryGap`, so the space the layout adds between photos to fit a row to the
 // gallery's width goes into the photos instead of opening a seam wider than the gap between them.
 //
-function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, onItemClick: ItemClickFn | undefined) {
+function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, galleryWidth: number, onItemClick: ItemClickFn | undefined) {
     if (row.type === "heading") {
         //
         // Renders a heading row.
@@ -92,6 +92,8 @@ function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, onIte
                     position: "sticky",
                     zIndex: 100,
                     top: `${row.offsetY}px`,
+                    marginLeft: "1.35px",
+                    width: `${galleryWidth}px`,
                     height: `${row.height}px`,
                 }}
                 >
@@ -109,9 +111,11 @@ function renderRow(row: IGalleryRow, rowIndex: number, galleryGap: number, onIte
             style={{
                 position: "absolute",
                 top: `${row.offsetY}px`,
-                left: 0,
-                width: "100%",
+                left: "0px",
+                width: `${row.width}px`,
                 height: `${row.height}px`,
+                boxSizing: "content-box",
+                border: "1.35px solid yellow",
             }}
             >
             {row.items.map((item, itemIndex) => {
@@ -312,6 +316,7 @@ export function GalleryLayout({ onItemClick }: IGalleryLayoutProps) {
                         ...DATE_HEADING_STYLE,
                         position: "absolute",
                         top: 0,
+                        left: "1.35px",
                         zIndex: 100,
                         height: `${stickyHeading.current.height}px`,
                         width: `${galleryWidth}px`,
@@ -334,15 +339,15 @@ export function GalleryLayout({ onItemClick }: IGalleryLayoutProps) {
 
                 <div
                     style={{
-                        width: `${galleryWidth}px`,
-                        height: `${rowVirtualizer.getTotalSize()}px`,
+                        width: `${galleryWidth + 2.7}px`,
+                        height: `${rowVirtualizer.getTotalSize() + 4.7}px`,
                         overflowX: "hidden",
                         position: "relative",
                     }}
                     >
 
                     {virtualRows.map(virtualRow => {
-                        return renderRow(layout!.rows[virtualRow.index], virtualRow.index, galleryGap, onItemClick);
+                        return renderRow(layout!.rows[virtualRow.index], virtualRow.index, galleryGap, galleryWidth, onItemClick);
                     })}
                     
                 </div>

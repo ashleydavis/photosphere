@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes packages/config/src/index.ts, the file the app reads its version from, and
-# stamps the version, commit hash, build date and nightly flag into the two Zig config files (packages-zig/config-zig/src/index.zig and
-# apps/cli-zig/src/lib/config.zig), and the version into app.zon.
+# stamps the version, commit hash, build date, nightly flag and development flag into the two Zig config files (packages-zig/config-zig/src/index.zig and
+# apps/cli-zig/src/lib/config.zig) and the TypeScript config, and the version into app.zon.
 # The version is compiled into every frontend at build time, so this runs before a build, not after.
 #
 # The checked-in file says "dev", which is what a local build reports. A build meant for anyone else
@@ -56,9 +56,11 @@ fi
 if [ -n "$TAG" ]; then
     VERSION="${TAG#v}"
     IS_NIGHTLY="false"
+    IS_DEV="false"
 else
     VERSION="dev-nightly.$(date -u +'%Y%m%dT%H%M%S')"
     IS_NIGHTLY="true"
+    IS_DEV="true"
 fi
 
 BUILD_DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
@@ -70,10 +72,26 @@ if ! [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || ! [[ "$COMMIT_HASH" =~ ^[A-Za-z0-
     exit 1
 fi
 
-{
-    echo '// Version is set by the CI build process. "dev" is used for local development.'
-    echo 'export const version = "'"$VERSION"'";'
-} > "$CONFIG_FILE"
+# Stamps a TypeScript config file in place, rewriting only the lines that carry the values.
+sed \
+    -e 's|^export const version = ".*";$|export const version = "'"$VERSION"'";|' \
+    -e 's|^    commitHash: ".*",$|    commitHash: "'"$COMMIT_HASH"'",|' \
+    -e 's|^    buildDate: ".*",$|    buildDate: "'"$BUILD_DATE"'",|' \
+    -e 's|^    isNightly: .*,$|    isNightly: '"$IS_NIGHTLY"',|' \
+    -e 's|^    isDev: .*,$|    isDev: '"$IS_DEV"',|' \
+    "$CONFIG_FILE" > "$CONFIG_FILE.stamp"
+mv "$CONFIG_FILE.stamp" "$CONFIG_FILE"
+for expected_line in \
+    'export const version = "'"$VERSION"'";' \
+    '    commitHash: "'"$COMMIT_HASH"'",' \
+    '    buildDate: "'"$BUILD_DATE"'",' \
+    '    isNightly: '"$IS_NIGHTLY"',' \
+    '    isDev: '"$IS_DEV"','; do
+    if ! grep -qxF -- "$expected_line" "$CONFIG_FILE"; then
+        echo "ERROR: $CONFIG_FILE has no line '$expected_line' after stamping." >&2
+        exit 1
+    fi
+done
 
 # Stamps a Zig config file in place: only the lines that carry the values are rewritten, so the rest of
 # the file (its comments and the metadata struct) stays as checked in. The file is rewritten through a
@@ -87,6 +105,7 @@ stamp_zig_config() {
         -e 's|^    \.commitHash = ".*",$|    .commitHash = "'"$COMMIT_HASH"'",|' \
         -e 's|^    \.buildDate = ".*",$|    .buildDate = "'"$BUILD_DATE"'",|' \
         -e 's|^    \.isNightly = .*,$|    .isNightly = '"$IS_NIGHTLY"',|' \
+        -e 's|^    \.isDev = .*,$|    .isDev = '"$IS_DEV"',|' \
         "$zig_file" > "$scratch_file"
     mv "$scratch_file" "$zig_file"
     local expected_line
@@ -94,7 +113,8 @@ stamp_zig_config() {
         'pub const version = "'"$VERSION"'";' \
         '    .commitHash = "'"$COMMIT_HASH"'",' \
         '    .buildDate = "'"$BUILD_DATE"'",' \
-        '    .isNightly = '"$IS_NIGHTLY"','; do
+        '    .isNightly = '"$IS_NIGHTLY"',' \
+        '    .isDev = '"$IS_DEV"','; do
         if ! grep -qxF -- "$expected_line" "$zig_file"; then
             echo "ERROR: $zig_file has no line '$expected_line' after stamping." >&2
             exit 1
@@ -116,6 +136,6 @@ if ! grep -qxF -- '    .version = "'"$VERSION"'",' "$APP_ZON_FILE"; then
     exit 1
 fi
 
-echo "Build config set to version $VERSION, commit $COMMIT_HASH, nightly $IS_NIGHTLY." >&2
+echo "Build config set to version $VERSION, commit $COMMIT_HASH, nightly $IS_NIGHTLY, dev $IS_DEV." >&2
 
 echo "$VERSION"

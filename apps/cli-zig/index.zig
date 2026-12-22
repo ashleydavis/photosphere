@@ -165,6 +165,7 @@ const IMcpCommandOptions = mcp.IMcpCommandOptions;
 const mcpCommand = mcp.mcpCommand;
 const verifyCommand = verify.verifyCommand;
 const versionCommand = version_cmd.versionCommand;
+const formatBuildVersion = version_cmd.formatBuildVersion;
 const getCommandExamplesHelp = examples.getCommandExamplesHelp;
 const MAIN_EXAMPLES = examples.MAIN_EXAMPLES;
 const examplesCommand = examples_cmd.examplesCommand;
@@ -3170,7 +3171,9 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             try versionCommand(allocator, io, consoleLog, mediaTools.runner(), config_file_path, state_file_path);
         },
         .versionOption => {
-            console.log(config.version);
+            const buildVersion = try formatBuildVersion(allocator, config.version, config.buildMetadata);
+            defer allocator.free(buildVersion);
+            console.log(buildVersion);
             exit(io, allocator, consoleLog,0);
         },
         .examples => {
