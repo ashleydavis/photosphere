@@ -2900,7 +2900,7 @@ const program_help =
     \\
     \\Options:
     \\  --version                                      output the version number
-    \\  --debug                                        Enable debug REST API server
+    \\  --debug                                        Enables debug logging.
     \\  -q, --quiet                                    Suppress optional output (update and news notifications). Give it before the command name.
     \\  -h, --help                                     display help for command
     \\

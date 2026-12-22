@@ -672,6 +672,9 @@ pub const IProgramState = struct {
     // The quiet flag the preAction hook prints the notifications with, or null when the hook did not ask for them.
     notificationsQuiet: ?bool = null,
 
+    // True when --debug was given, so commands log debug lines.
+    debug: bool = false,
+
     // The command the action asks to run (null until an action runs).
     outcome: ?ParseOutcome = null,
 };
@@ -694,6 +697,8 @@ fn versionOption(state: *IProgramState, value: ?[]const u8, previous: ?OptionVal
 // errors are swallowed inside printNotifications(), so the hook never blocks the user.
 //
 fn preActionHook(state: *IProgramState, thisCommand: *Command, actionCommand: *Command) !void {
+    const debugFlag = thisCommand.opts().get("debug");
+    state.debug = debugFlag != null and debugFlag.? == .boolean and debugFlag.?.boolean;
     const skipForCommands = [_][]const u8{ "news", "bug" };
     for (skipForCommands) |skipped| {
         if (std.mem.eql(u8, actionCommand.getName(), skipped)) {
@@ -1633,7 +1638,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
         .name("psi")
         .description("The Photosphere CLI tool for managing your media file database.")
         .optionWithArgParser("--version", "output the version number", state, versionOption)
-        .option("--debug", "Enable debug REST API server", null)
+        .option("--debug", "Enables debug logging.", null)
         .option("-q, --quiet", "Suppress optional output (update and news notifications). Give it before the command name.", null)
         .addOwnedHelpText(.after, try mainHelpText(allocator))
         .exitOverride() // Prevent commander from calling process.exit
@@ -2724,9 +2729,10 @@ fn isQuietCommanderError(code: []const u8) bool {
 // and makes it main's log too, so main reports an error to the same log. Called once, by the command, just before initContext.
 // Commands without a context keep the console log, as in the TypeScript CLI.
 //
-fn commandLog(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ILog, mediaTools: *media_tools.MediaTools, options: IBaseCommandOptions) !ILog {
+fn commandLog(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ILog, mediaTools: *media_tools.MediaTools, debugLogging: bool, options: IBaseCommandOptions) !ILog {
     const log = try log_setup.configureLog(allocator, io, consoleLog, mediaTools.runner(), .{
         .verbose = options.verbose,
+        .debug = debugLogging,
         .tools = options.tools,
     });
     main_log.* = log;
@@ -2773,7 +2779,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try addCommand(allocator, io, log, context, parsed.paths, &options);
         },
@@ -2782,7 +2788,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try checkCommand(allocator, io, log, context, parsed.paths, &options);
         },
@@ -2791,7 +2797,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try repairCommand(allocator, io, log, context, &options);
         },
@@ -2800,7 +2806,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try findOrphansCommand(allocator, io, log, context, &options);
         },
@@ -2809,7 +2815,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try syncCommand(allocator, io, log, context, &options);
         },
@@ -2818,7 +2824,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try consolidateCommand(allocator, io, log, context, parsed.remote, &options);
         },
@@ -2828,7 +2834,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
             // The context is not used, but making it starts the S3 library and the sockets the command needs.
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             _ = try initContext(allocator, io, log, mediaTools, options.base);
             try encryptCommand(allocator, io, log, &options);
         },
@@ -2847,7 +2853,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
             // The context is not used, but making it starts the S3 library and the sockets the command needs.
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             _ = try initContext(allocator, io, log, mediaTools, options.base);
             try decryptCommand(allocator, io, log, &options);
         },
@@ -2856,7 +2862,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugMerkleTreeCommand(allocator, io, log, context, &options);
         },
@@ -2865,7 +2871,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugFindCollisionsCommand(allocator, io, log, context, &options);
         },
@@ -2874,7 +2880,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugFindDuplicatesCommand(allocator, io, log, context, &options);
         },
@@ -2883,7 +2889,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugRemoveDuplicatesCommand(allocator, io, log, context, &options);
         },
@@ -2892,7 +2898,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options);
             const context = try initContext(allocator, io, log, mediaTools, options);
             try debugBuildSortIndexCommand(allocator, io, log, context, &options);
         },
@@ -2901,7 +2907,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options);
             const context = try initContext(allocator, io, log, mediaTools, options);
             try debugBuildFilesTreeCommand(allocator, io, log, context, &options);
         },
@@ -2910,7 +2916,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugRecordCommand(allocator, io, log, context, parsed.recordId, &options);
         },
@@ -2919,7 +2925,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try debugSetFieldCommand(allocator, io, log, context, parsed.recordId, parsed.fieldName, parsed.value, &options);
         },
@@ -2928,7 +2934,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options);
             const context = try initContext(allocator, io, log, mediaTools, options);
             try debugCheckMerkleTreeCommand(allocator, io, log, context, &options);
         },
@@ -2949,7 +2955,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try hashCacheCommand(allocator, io, log, context, &options);
         },
@@ -2958,7 +2964,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try clearCacheCommand(allocator, io, log, context, &options);
         },
@@ -3027,7 +3033,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try upgradeCommand(allocator, io, log, context, &options);
         },
@@ -3036,7 +3042,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try removeOrphansCommand(allocator, io, log, context, &options);
         },
@@ -3045,7 +3051,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try removeCommand(allocator, io, log, context, parsed.assetId, &options);
         },
@@ -3054,7 +3060,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try compareCommand(allocator, io, log, context, &options);
         },
@@ -3063,7 +3069,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try exportCommand(allocator, io, log, context, parsed.assetId, parsed.outputPath, &options);
         },
@@ -3072,7 +3078,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try infoCommand(allocator, io, log, context, parsed.inputs, &options);
         },
@@ -3081,7 +3087,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try replicateCommand(allocator, io, log, context, &options);
         },
@@ -3090,7 +3096,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try listCommand(allocator, io, log, context, &options);
         },
@@ -3099,7 +3105,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try originCommand(allocator, io, log, context, &options);
         },
@@ -3108,7 +3114,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try setOriginCommand(allocator, io, log, context, &options, parsed.path);
         },
@@ -3117,7 +3123,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try rootHashCommand(allocator, io, log, context, &options);
         },
@@ -3126,7 +3132,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try databaseIdCommand(allocator, io, log, context, &options);
         },
@@ -3135,7 +3141,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try summaryCommand(allocator, io, log, context, &options);
         },
@@ -3144,7 +3150,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try verifyCommand(allocator, io, log, context, &options);
         },
@@ -3153,7 +3159,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try initCommand(allocator, io, log, context, &options);
         },
@@ -3307,7 +3313,7 @@ fn run(allocator: std.mem.Allocator, io: std.Io, consoleLog: ILog, main_log: *ut
             if (state.notificationsQuiet) |quiet| {
                 try print_notifications.printNotifications(allocator, io, consoleLog, quiet);
             }
-            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, options.base);
+            const log = try commandLog(allocator, io, consoleLog, main_log, mediaTools, state.debug, options.base);
             const context = try initContext(allocator, io, log, mediaTools, options.base);
             try mcpCommand(allocator, io, consoleLog, context, &options);
         },

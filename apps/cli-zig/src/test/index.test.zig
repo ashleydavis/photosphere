@@ -328,6 +328,13 @@ test "the preAction hook asks for the notifications with the program's quiet fla
     try std.testing.expectEqual(@as(?bool, null), (try parseState(allocator, &.{ "ver", "--help" })).notificationsQuiet);
 }
 
+test "the preAction hook turns on debug logging with the program's debug flag" {
+    const allocator = std.testing.allocator;
+    try std.testing.expect((try parseState(allocator, &.{ "--debug", "ver" })).debug);
+    try std.testing.expect(!(try parseState(allocator, &.{"ver"})).debug);
+    try std.testing.expect((try parseState(allocator, &.{ "ver", "--debug" })).debug);
+}
+
 test "the command definitions match the expected definitions" {
     const allocator = std.testing.allocator;
     var state: cli.IProgramState = .{
