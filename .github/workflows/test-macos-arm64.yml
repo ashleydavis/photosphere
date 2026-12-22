@@ -466,6 +466,10 @@ jobs:
           name: photosphere-app-macos-arm64
           path: .
 
+      - name: Restore executable permissions in the downloaded app
+        shell: bash
+        run: chmod -R +x out/app
+
       # The psi the scenarios run as the other side of a LAN share is the one cli-build built, so the smoke runner does not
       # build it again. It is downloaded as an artifact rather than restored from the CLI build cache, because app-build can
       # take long enough for the cache entry to be evicted by other jobs.

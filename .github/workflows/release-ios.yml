@@ -356,6 +356,10 @@ jobs:
           name: photosphere-app-ios
           path: .
 
+      - name: Restore executable permissions in the downloaded app
+        shell: bash
+        run: chmod -R +x out/app
+
       - name: Run the Photosphere App iOS smoke tests
         timeout-minutes: 75
         env:
