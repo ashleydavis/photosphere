@@ -40,17 +40,17 @@ fn logVerboseError(log: logging.ILog, err: anyerror) void {
 
 //
 // Logs the context of the operation (or "An operation failed" when it has none), then ". Retrying after: " and the message of the error,
-// as a warning.
+// at verbose level so a retry that recovers does not print an error.
 //
-fn logRetryWarning(log: logging.ILog, errorContext: ?[]const u8, err: anyerror) void {
+fn logRetryAttempt(log: logging.ILog, errorContext: ?[]const u8, err: anyerror) void {
     var buffer: [32 * 1024]u8 = undefined;
     var fixed_writer = std.Io.Writer.fixed(&buffer);
     fixed_writer.print("{s}. Retrying after: {s}", .{ errorContext orelse "An operation failed", errors.errorMessage(err) }) catch {};
-    log.warn(fixed_writer.buffered());
+    log.verbose(fixed_writer.buffered());
 }
 
 //
-// Retrys a failing operation a number of times, logging each failure that is retried to the log given.
+// Retrys a failing operation a number of times, logging each failure that is retried at verbose level.
 // Each attempt is raced against a timeout and rejected if it doesn't complete in time.
 //
 pub fn retry(allocator: std.mem.Allocator, io: std.Io, log: logging.ILog, operation: anytype, maxAttempts: u32, waitTimeMS: u64, waitTimeScale: u64, timeoutMS: u64, errorContext: ?[]const u8) anyerror!OperationResult(@TypeOf(operation)) {
@@ -65,11 +65,8 @@ pub fn retry(allocator: std.mem.Allocator, io: std.Io, log: logging.ILog, operat
         else |err| {
             if (attempts_left >= 1) {
                 // What went wrong on an attempt that is about to be tried again, said once, in one
-                // line. It used to be verbose-only, and the last attempt's error was the only one
-                // anyone ever saw: on a mobile that made a failure that takes three attempts and a
-                // minute and a half look like a single event with a single cause, and hid that the
-                // first attempt failed differently from the ones that followed it.
-                logRetryWarning(log, errorContext, err);
+                // line when verbose logging is on.
+                logRetryAttempt(log, errorContext, err);
 
                 if (log.verboseEnabled()) {
                     logVerboseError(log, err);

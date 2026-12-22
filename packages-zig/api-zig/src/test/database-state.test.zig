@@ -265,7 +265,7 @@ test "the state file is byte-identical to the expected file" {
 
 test "updateDatabaseStateLocked releases the lock and passes the error on when the merge fails" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
-        .verbose = false,
+        .verbose = true,
         .debug = false,
         .tools = false,
     });
@@ -295,7 +295,7 @@ test "updateDatabaseStateLocked releases the lock and passes the error on when t
     try std.testing.expect(std.meta.isError(updateDatabaseStateLocked(allocator, backoff_time.io(), memory.log, storage, "session-1", .{
         .lastSyncedAt = "X",
     })));
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to read .db/state.dat") != null);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Failed to read .db/state.dat") != null);
 
     // The lock is released afterwards, so another owner can acquire it.
     try std.testing.expect(try storage.acquireWriteLock(allocator, io, memory.log, LOCK_PATH, "other"));

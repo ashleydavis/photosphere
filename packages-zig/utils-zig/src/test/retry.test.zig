@@ -564,20 +564,16 @@ test "should log the error of a failed attempt when verbose logging is enabled" 
     _ = try retry.retry(std.testing.allocator, io, verbose_log.ilog(), &operation, 2, 1, 2, 30_000, null);
 
     try std.testing.expectEqualStrings(
-        "Error: First failure\n",
+        "An operation failed. Retrying after: First failure\nError: First failure\n",
         verbose_log.messages.written(),
     );
 }
 
 //
-// Every attempt that is going to be tried again says why it failed, once, in one line.
+// Every attempt that is going to be tried again says why it failed at verbose level, once, in one
+// line, and not as a warning.
 //
-// Only the last attempt's error used to be reported, and at verbose level nothing else was said
-// at all. A failure that takes three attempts and a minute and a half then looks like a single
-// event with a single cause, which is how an upload whose first attempt failed one way and whose
-// retries failed another went undiagnosed on a mobile.
-//
-test "each attempt that will be tried again says what went wrong" {
+test "each attempt that will be tried again is logged at verbose level" {
     const io = std.testing.io;
     var warn_log: VerboseLog = .{
         .messages = std.Io.Writer.Allocating.init(std.testing.allocator),
@@ -593,9 +589,9 @@ test "each attempt that will be tried again says what went wrong" {
     try std.testing.expectEqualStrings("success", result);
     try std.testing.expectEqualStrings(
         "Failed to copy a file. Retrying after: First failure\nFailed to copy a file. Retrying after: Second failure\n",
-        warn_log.warnings.written(),
+        warn_log.messages.written(),
     );
-    try std.testing.expectEqualStrings("", warn_log.messages.written());
+    try std.testing.expectEqualStrings("", warn_log.warnings.written());
 }
 
 test "a retried attempt without errorContext says an operation failed" {
@@ -611,7 +607,8 @@ test "a retried attempt without errorContext says an operation failed" {
 
     _ = try retry.retry(std.testing.allocator, io, warn_log.ilog(), &operation, 2, 1, 2, 30_000, null);
 
-    try std.testing.expectEqualStrings("An operation failed. Retrying after: First failure\n", warn_log.warnings.written());
+    try std.testing.expectEqualStrings("An operation failed. Retrying after: First failure\n", warn_log.messages.written());
+    try std.testing.expectEqualStrings("", warn_log.warnings.written());
 }
 
 test "the last error is reported with its own name, as the first line of its stack shows it" {

@@ -1561,7 +1561,7 @@ const FailingStorage = struct {
 
 test "save names the file it could not write once every retry has failed" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
-        .verbose = false,
+        .verbose = true,
         .debug = false,
         .tools = false,
     });
@@ -1581,12 +1581,12 @@ test "save names the file it could not write once every retry has failed" {
 
     const testData: TestDataV1 = .{ .name = "test", .value = 42 };
     try expectThrownContaining(serialization.save(allocator, backoff_io, memory.log, &storage, "data.bin", testData, 1, "TEST", serializeV1), "Failed to write data.bin: cannot write data.bin");
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to write data.bin. Retrying after: cannot write data.bin") != null);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Failed to write data.bin. Retrying after: cannot write data.bin") != null);
 }
 
 test "load names the file it could not read once every retry has failed" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
-        .verbose = false,
+        .verbose = true,
         .debug = false,
         .tools = false,
     });
@@ -1608,12 +1608,12 @@ test "load names the file it could not read once every retry has failed" {
         .{ .version = 1, .deserializer = deserializeV1 },
     };
     try expectThrownContaining(serialization.loadWithBuffer(TestData, allocator, backoff_io, memory.log, &storage, "data.bin", "TEST", {}, &deserializers), "Failed to read data.bin: cannot read data.bin");
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to read data.bin. Retrying after: cannot read data.bin") != null);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Failed to read data.bin. Retrying after: cannot read data.bin") != null);
 }
 
 test "verify names the file it could not read once every retry has failed" {
     const memory = try MemoryLog.init(std.testing.allocator, .{
-        .verbose = false,
+        .verbose = true,
         .debug = false,
         .tools = false,
     });
@@ -1632,7 +1632,7 @@ test "verify names the file it could not read once every retry has failed" {
     defer utils.console.setCapture(null, null);
 
     try expectThrownContaining(serialization.verify(allocator, backoff_io, memory.log, &storage, "data.bin"), "Failed to read data.bin: cannot read data.bin");
-    try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to read data.bin. Retrying after: cannot read data.bin") != null);
+    try std.testing.expect(std.mem.indexOf(u8, memory.stdout(), "Failed to read data.bin. Retrying after: cannot read data.bin") != null);
 }
 
 //
