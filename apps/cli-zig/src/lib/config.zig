@@ -15,11 +15,8 @@ pub const IBuildMetadata = struct {
     // When the CLI was built.
     buildDate: []const u8,
 
-    // True for nightly builds.
-    isNightly: bool,
-
-    // True for development builds.
-    isDev: bool,
+    // The version shown to people, such as "v0.0.9", "nightly" or "dev".
+    displayVersion: []const u8,
 };
 
 // Version is set by the CI build process. "dev" is used for local development.
@@ -30,8 +27,7 @@ pub const version = "dev";
 const stampedBuildMetadata: IBuildMetadata = .{
     .commitHash = "dev",
     .buildDate = "development",
-    .isNightly = false,
-    .isDev = true,
+    .displayVersion = "dev",
 };
 
 //
@@ -41,6 +37,5 @@ const stampedBuildMetadata: IBuildMetadata = .{
 pub const buildMetadata: IBuildMetadata = if (std.mem.eql(u8, stampedBuildMetadata.commitHash, "dev")) .{
     .commitHash = build_options.dev_commit_hash,
     .buildDate = build_options.dev_build_date,
-    .isNightly = stampedBuildMetadata.isNightly,
-    .isDev = stampedBuildMetadata.isDev,
+    .displayVersion = stampedBuildMetadata.displayVersion,
 } else stampedBuildMetadata;

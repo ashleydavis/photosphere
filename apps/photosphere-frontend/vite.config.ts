@@ -47,7 +47,7 @@ async function devBuildMetadata(): Promise<IBuildMetadata | undefined> {
     return undefined;
   }
   const commitHash = await runGit(['rev-parse', 'HEAD']);
-  const buildDate = await runGit(['show', '-s', '--format=%cI', 'HEAD']);
+  const buildDate = await runGit(['show', '-s', '--format=%cd', '--date=format:%d %b %Y %H:%M:%S %z', 'HEAD']);
   if (!commitHash || !buildDate) {
     return undefined;
   }

@@ -257,10 +257,9 @@ pub const FileLogger = struct {
         try writer.print("Node Version: {s}\n", .{processVersion()});
         try writer.writeAll("\n");
         try writer.writeAll("--- Photosphere Version ---\n");
-        try writer.print("{s}\n", .{config.version});
+        try writer.print("{s}\n", .{config.buildMetadata.displayVersion});
         try writer.print("Build Commit: {s}\n", .{config.buildMetadata.commitHash});
         try writer.print("Build Date: {s}\n", .{config.buildMetadata.buildDate});
-        try writer.print("Nightly Build: {}\n", .{config.buildMetadata.isNightly});
         try writer.writeAll("\n");
         try writer.writeAll("--- Tool Versions ---\n");
         const imageMagickVersion = try self.getImageMagickVersion(log);

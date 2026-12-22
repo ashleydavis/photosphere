@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes packages/config/src/index.ts, the file the app reads its version from, and
-# stamps the version, commit hash, build date, nightly flag and development flag into the two Zig config files (packages-zig/config-zig/src/index.zig and
+# stamps the version, commit hash, build date and display version into the two Zig config files (packages-zig/config-zig/src/index.zig and
 # apps/cli-zig/src/lib/config.zig) and the TypeScript config, and the version into app.zon.
 # The version is compiled into every frontend at build time, so this runs before a build, not after.
 #
@@ -55,15 +55,13 @@ fi
 
 if [ -n "$TAG" ]; then
     VERSION="${TAG#v}"
-    IS_NIGHTLY="false"
-    IS_DEV="false"
+    DISPLAY_VERSION="v${VERSION}"
 else
     VERSION="dev-nightly.$(date -u +'%Y%m%dT%H%M%S')"
-    IS_NIGHTLY="true"
-    IS_DEV="true"
+    DISPLAY_VERSION="nightly"
 fi
 
-BUILD_DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+BUILD_DATE="$(date -u +'%d %b %Y %H:%M:%S UTC')"
 
 # The values are written into Zig string literals with sed, so anything that could end the literal or
 # be read by sed as syntax is refused rather than escaped.
@@ -77,16 +75,14 @@ sed \
     -e 's|^export const version = ".*";$|export const version = "'"$VERSION"'";|' \
     -e 's|^    commitHash: ".*",$|    commitHash: "'"$COMMIT_HASH"'",|' \
     -e 's|^    buildDate: ".*",$|    buildDate: "'"$BUILD_DATE"'",|' \
-    -e 's|^    isNightly: .*,$|    isNightly: '"$IS_NIGHTLY"',|' \
-    -e 's|^    isDev: .*,$|    isDev: '"$IS_DEV"',|' \
+    -e 's|^    displayVersion: ".*",$|    displayVersion: "'"$DISPLAY_VERSION"'",|' \
     "$CONFIG_FILE" > "$CONFIG_FILE.stamp"
 mv "$CONFIG_FILE.stamp" "$CONFIG_FILE"
 for expected_line in \
     'export const version = "'"$VERSION"'";' \
     '    commitHash: "'"$COMMIT_HASH"'",' \
     '    buildDate: "'"$BUILD_DATE"'",' \
-    '    isNightly: '"$IS_NIGHTLY"',' \
-    '    isDev: '"$IS_DEV"','; do
+    '    displayVersion: "'"$DISPLAY_VERSION"'",'; do
     if ! grep -qxF -- "$expected_line" "$CONFIG_FILE"; then
         echo "ERROR: $CONFIG_FILE has no line '$expected_line' after stamping." >&2
         exit 1
@@ -104,8 +100,7 @@ stamp_zig_config() {
         -e 's|^pub const version = ".*";$|pub const version = "'"$VERSION"'";|' \
         -e 's|^    \.commitHash = ".*",$|    .commitHash = "'"$COMMIT_HASH"'",|' \
         -e 's|^    \.buildDate = ".*",$|    .buildDate = "'"$BUILD_DATE"'",|' \
-        -e 's|^    \.isNightly = .*,$|    .isNightly = '"$IS_NIGHTLY"',|' \
-        -e 's|^    \.isDev = .*,$|    .isDev = '"$IS_DEV"',|' \
+        -e 's|^    \.displayVersion = ".*",$|    .displayVersion = "'"$DISPLAY_VERSION"'",|' \
         "$zig_file" > "$scratch_file"
     mv "$scratch_file" "$zig_file"
     local expected_line
@@ -113,8 +108,7 @@ stamp_zig_config() {
         'pub const version = "'"$VERSION"'";' \
         '    .commitHash = "'"$COMMIT_HASH"'",' \
         '    .buildDate = "'"$BUILD_DATE"'",' \
-        '    .isNightly = '"$IS_NIGHTLY"',' \
-        '    .isDev = '"$IS_DEV"','; do
+        '    .displayVersion = "'"$DISPLAY_VERSION"'",'; do
         if ! grep -qxF -- "$expected_line" "$zig_file"; then
             echo "ERROR: $zig_file has no line '$expected_line' after stamping." >&2
             exit 1

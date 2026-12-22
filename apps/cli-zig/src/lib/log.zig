@@ -112,10 +112,9 @@ fn headerLines(allocator: std.mem.Allocator, io: std.Io, log: ILog, toolRunner: 
     defer ffprobe.deinit(allocator);
     return try allocator.dupe([]const u8, &.{
         try allocator.dupe(u8, "--- Photosphere Version ---"),
-        try allocator.dupe(u8, config.version),
+        try allocator.dupe(u8, config.buildMetadata.displayVersion),
         try std.fmt.allocPrint(allocator, "Build Commit: {s}", .{config.buildMetadata.commitHash}),
         try std.fmt.allocPrint(allocator, "Build Date: {s}", .{config.buildMetadata.buildDate}),
-        try std.fmt.allocPrint(allocator, "Nightly Build: {}", .{config.buildMetadata.isNightly}),
         try allocator.dupe(u8, ""),
         try allocator.dupe(u8, "--- Tool Versions ---"),
         if (imageMagick.available) try std.fmt.allocPrint(allocator, "ImageMagick: {s}", .{imageMagick.version orelse "undefined"}) else try allocator.dupe(u8, "ImageMagick: not found"),

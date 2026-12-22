@@ -1,6 +1,5 @@
 import React, { useRef, useState } from "react";
-import { version, buildMetadata } from "config";
-import { formatBuildVersion } from "../lib/build-version";
+import { buildMetadata } from "config";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import OutlinedInput from "@mui/material/OutlinedInput";
@@ -38,7 +37,6 @@ export function AboutPage() {
     const { enableDeveloperMode } = useDeveloper();
     const { addToast } = useToast();
     const isMobile = useIsMobile();
-    const buildVersion = formatBuildVersion(version, buildMetadata);
 
     //
     // Running tap state for the hidden developer-mode activation gesture on the version label.
@@ -153,7 +151,7 @@ export function AboutPage() {
                         startIcon={<LocalOffer />}
                         onClick={onVersionTap}
                         >
-                        {`Version ${buildVersion}`}
+                        {`Version ${buildMetadata.displayVersion}`}
                     </Button>
 
                     <Typography

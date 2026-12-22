@@ -12,11 +12,8 @@ export interface IBuildMetadata {
     // When the app was built.
     buildDate: string;
 
-    // True for nightly builds.
-    isNightly: boolean;
-
-    // True for development builds.
-    isDev: boolean;
+    // The version shown to people, such as "v0.0.9", "nightly" or "dev".
+    displayVersion: string;
 }
 
 //
@@ -32,8 +29,7 @@ export const version = "dev";
 const stampedBuildMetadata: IBuildMetadata = {
     commitHash: "dev",
     buildDate: "development",
-    isNightly: false,
-    isDev: true,
+    displayVersion: "dev",
 };
 
 //

@@ -191,7 +191,7 @@ pub fn build(b: *std.Build) !void {
     // the CLI keep when the commit is set.
     const build_metadata_options = b.addOptions();
     build_metadata_options.addOption([]const u8, "dev_commit_hash", readGitValue(b, &.{"rev-parse", "HEAD"}, "dev"));
-    build_metadata_options.addOption([]const u8, "dev_build_date", readGitValue(b, &.{ "show", "-s", "--format=%cI", "HEAD" }, "development"));
+    build_metadata_options.addOption([]const u8, "dev_build_date", readGitValue(b, &.{ "show", "-s", "--format=%cd", "--date=format:%d %b %Y %H:%M:%S %z", "HEAD" }, "development"));
     // The baseline CPU of the machine's architecture, never the building machine's own CPU: a build made for that CPU crashes with
     // "Illegal instruction" on a machine without it. A build for another target, given with -Dtarget, already gets that target's
     // baseline CPU.

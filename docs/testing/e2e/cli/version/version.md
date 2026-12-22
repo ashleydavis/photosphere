@@ -24,9 +24,9 @@ psi version
 ```
 
 Expected:
-- The `Photosphere:` line shows the version, build type and build mode separated by `|`, such as `v0.0.9 | nightly | dev`.
-- The `Commit:` line shows the full commit hash, and the `Date:` line shows the build date.
-- The columns line up under `Database version:`.
+- The `Photosphere:` line shows the display version: `v0.0.9` for a tagged release, `nightly` for a nightly build or `dev` for a local build.
+- The `Commit:` line shows the full commit hash, and the `Date:` line shows the build date in a human-readable form.
+- The `Photosphere:`, `Commit:` and `Date:` values start in the same column.
 - The versions of the media tools are printed.
 - The command exits successfully.
 
@@ -37,7 +37,7 @@ psi --version
 ```
 
 Expected:
-- The output is the version line alone, such as `v0.0.9 | nightly | dev`.
+- The output is the display version alone, such as `v0.0.9`, `nightly` or `dev`.
 
 ## Check
 

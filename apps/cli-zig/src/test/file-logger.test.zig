@@ -89,10 +89,9 @@ test "the file logger writes the headers, entries and footers" {
         else => "linux",
     };
     try std.testing.expect(std.mem.indexOf(u8, logContent, "\n--- System Information ---\nPlatform: " ++ platform ++ "\n") != null);
-    const expectedVersionHeader = try std.fmt.allocPrint(allocator, "\n--- Photosphere Version ---\ndev\nBuild Commit: {s}\nBuild Date: {s}\nNightly Build: {}\n", .{
+    const expectedVersionHeader = try std.fmt.allocPrint(allocator, "\n--- Photosphere Version ---\ndev\nBuild Commit: {s}\nBuild Date: {s}\n", .{
         cli.config.buildMetadata.commitHash,
         cli.config.buildMetadata.buildDate,
-        cli.config.buildMetadata.isNightly,
     });
     defer allocator.free(expectedVersionHeader);
     try std.testing.expect(std.mem.indexOf(u8, logContent, expectedVersionHeader) != null);
