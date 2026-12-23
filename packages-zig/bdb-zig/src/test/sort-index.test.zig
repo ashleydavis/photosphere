@@ -4024,3 +4024,69 @@ test "ensure does nothing for an index that is already loaded" {
     try std.testing.expectEqualStrings(rootPageId, index.rootPageId.?);
     try std.testing.expectEqual(@as(i64, 5), index.totalEntries);
 }
+
+test "flushCaches drops cached leaf pages and a later lookup reloads them" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    const collection = try fixture.collection(log, "test_collection", &.{try makeTestRecord(allocator, 1, "Record 1", 85, "A")});
+    const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
+    try index.build(io, log, collection);
+
+    const first = try index.findByValue(io, log, .{ .number = 85 }, null);
+    defer {
+        for (first) |*record| {
+            record.deinitFields(allocator);
+        }
+        allocator.free(first);
+    }
+    try std.testing.expectEqual(@as(usize, 1), first.len);
+    try std.testing.expect(index.leafCache.count() > 0);
+
+    index.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), index.leafCache.count());
+
+    const second = try index.findByValue(io, log, .{ .number = 85 }, null);
+    defer {
+        for (second) |*record| {
+            record.deinitFields(allocator);
+        }
+        allocator.free(second);
+    }
+    try std.testing.expectEqual(@as(usize, 1), second.len);
+    try std.testing.expect(index.leafCache.count() > 0);
+}
+
+test "flushCaches keeps dirty leaf pages and their updated records" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    const original = try makeTestRecord(allocator, 1, "Record 1", 85, "A");
+    const collection = try fixture.collection(log, "test_collection", &.{original});
+    const index = try fixture.sortIndex("test_collection", "score", .asc, null, null);
+    try index.build(io, log, collection);
+
+    const updated = try makeTestRecord(allocator, 1, "Record 1 Updated", 95, "A");
+    defer {
+        allocator.free(updated._id);
+        var ownedUpdated = updated;
+        ownedUpdated.fields.deinitFields(allocator);
+    }
+    try index.updateRecord(io, log, updated, original);
+    try std.testing.expect(index.dirty());
+
+    index.flushCaches();
+    try std.testing.expect(index.leafCache.count() > 0);
+
+    const result = try index.findByValue(io, log, .{ .number = 95 }, null);
+    defer {
+        for (result) |*record| {
+            record.deinitFields(allocator);
+        }
+        allocator.free(result);
+    }
+    try std.testing.expectEqual(@as(usize, 1), result.len);
+    try std.testing.expectEqualStrings("Record 1 Updated", result[0].get("name").?.string);
+}

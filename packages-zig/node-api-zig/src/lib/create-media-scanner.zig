@@ -155,6 +155,7 @@ const MediaScannerCallbacks = struct {
         self.cacheEntriesRecorded += 1;
         if (self.cacheEntriesRecorded % 100 == 0) {
             saveHashCacheSwallowed(allocator, options.localHashCache, io, log);
+            options.metadataCollection.flushCaches();
         }
 
         return contentHash;

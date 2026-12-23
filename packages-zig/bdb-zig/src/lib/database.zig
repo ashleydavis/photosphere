@@ -104,6 +104,15 @@ pub const BsonDatabase = struct {
     }
 
     //
+    // Frees every cached collection entry that has no uncommitted changes.
+    //
+    pub fn flushCaches(self: *BsonDatabase) void {
+        for (self._collections.values()) |cachedCollection| {
+            cachedCollection.flushCaches();
+        }
+    }
+
+    //
     // Marks the database as having uncommitted changes.
     //
     fn markDirty(self: *BsonDatabase) void {

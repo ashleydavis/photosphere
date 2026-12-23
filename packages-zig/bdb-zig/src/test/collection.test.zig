@@ -199,7 +199,8 @@ test "should iterate through all records" {
     const ids = [_][]const u8{ "123e4567-e89b-12d3-a456-426614174001", "123e4567-e89b-12d3-a456-426614174002", "123e4567-e89b-12d3-a456-426614174003" };
     for (ids) |id| {
         const user = try makeUser(allocator, id, "User", 30, "user");
-        defer allocator.free(user.fields.get("email").?.string);
+        const email = user.fields.get("email").?.string;
+    defer allocator.free(email);
         try collection.setInternalRecord(io, log, user);
     }
 
@@ -1359,4 +1360,35 @@ test "insertOne adds the record to every sort index the collection has, and sort
     const page = try sortIndex.getPage(io, log, null);
     defer freeSortIndexPage(allocator, page);
     try std.testing.expectEqual(@as(usize, 2), page.records.len);
+}
+
+test "flushCaches drops committed shards and leaf pages but keeps uncommitted shards" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
+    const user = try makeUser(allocator, "123e4567-e89b-12d3-a456-426614174000", "John Doe", 30, "user");
+    const email = user.fields.get("email").?.string;
+    defer allocator.free(email);
+    try collection.setInternalRecord(io, log, user);
+    try (try collection.sortIndex("age", .asc)).ensure(io, log, collection, .number);
+
+    collection.flushCaches();
+    try std.testing.expect(collection.shardCache.count() > 0);
+
+    try collection.commit(io, log);
+    try std.testing.expect(collection.shardCache.count() > 0);
+    const age_index = try collection.sortIndex("age", .asc);
+    const page = try age_index.getPage(io, log, null);
+    defer freeSortIndexPage(allocator, page);
+    try std.testing.expect(age_index.leafCache.count() > 0);
+
+    collection.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), collection.shardCache.count());
+    try std.testing.expectEqual(@as(usize, 0), (try collection.sortIndex("age", .asc)).leafCache.count());
+
+    const loaded = try getRecord(collection, log, "123e4567-e89b-12d3-a456-426614174000");
+    try std.testing.expect(loaded != null);
 }

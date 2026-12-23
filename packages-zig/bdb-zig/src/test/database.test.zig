@@ -347,3 +347,51 @@ defer database.deinit();
     try std.testing.expectEqual(productsTree.ptr, storage.getFile("collections/products/collection.dat").?.ptr);
     try std.testing.expect(!users.dirty());
 }
+
+test "flushCaches flushes the caches of the collections loaded in the database" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const database = try newDatabase(allocator, &storage);
+    defer database.deinit();
+    const users = try database.collection("users");
+    try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));
+    try database.commit(io, log);
+    try std.testing.expect(users.shardCache.count() > 0);
+
+    database.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), users.shardCache.count());
+    try std.testing.expect(try database.collection("users") == users);
+}
+
+test "flushCaches leaves dirty collections alone and drops clean ones" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const database = try newDatabase(allocator, &storage);
+    defer database.deinit();
+    const users = try database.collection("users");
+    try users.setInternalRecord(io, log, try makeRecord(allocator, ID1, "name", "Alice"));
+    try database.commit(io, log);
+    const products = try database.collection("products");
+    try products.setInternalRecord(io, log, try makeRecord(allocator, ID2, "title", "Widget"));
+
+    database.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), users.shardCache.count());
+    try std.testing.expect(products.shardCache.count() > 0);
+
+    try database.commit(io, log);
+    database.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), products.shardCache.count());
+}
+
+test "flushCaches does nothing when no collections are loaded" {
+    var storage = MemoryStorage.init(std.testing.allocator);
+    defer storage.deinit(std.testing.allocator);
+    const database = try newDatabase(std.testing.allocator, &storage);
+    defer database.deinit();
+    database.flushCaches();
+    try std.testing.expectEqual(@as(usize, 0), database._collections.count());
+}

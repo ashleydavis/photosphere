@@ -508,6 +508,8 @@ const ImportRun = struct {
     // How many items the scanner recognised as already imported without opening them. Kept so the
     // run can report once more at the end, after the photos it pushed have finished being imported.
     skippedBeforeOpening: u64,
+    // Number of hash-file outcomes since the reader database caches were last flushed.
+    filesCheckedSinceCacheFlush: u64,
 
     // How many files the scan had reported as ignored, so one file-ignored message is sent per newly
     // ignored file (scanPaths reports a cumulative count).
@@ -1125,6 +1127,15 @@ const ImportRun = struct {
     fn onTaskComplete(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, timers: Timers, log: ILog, taskResult: ITaskResult) anyerror!void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
         const outcome = self.recordChildTaskOutcome(log, timers, taskResult);
+        if (std.mem.eql(u8, taskResult.type, "hash-file")) {
+            self.filesCheckedSinceCacheFlush += 1;
+            // TODO: Flushing the reader database cache every 100 files is a workaround to revisit later.
+            // Drop cached index pages and shards periodically so memory does not grow with the number of files.
+            if (self.filesCheckedSinceCacheFlush >= 100) {
+                self.filesCheckedSinceCacheFlush = 0;
+                self.metadataCollection.flushCaches();
+            }
+        }
 
         // In a finally so a slot is released even when handling the outcome threw. A slot leaked
         // here would be leaked for the life of the import, and enough of them would stop the
@@ -1774,6 +1785,7 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .processQueueTimer = null,
         .scanner = undefined,
         .skippedBeforeOpening = 0,
+        .filesCheckedSinceCacheFlush = 0,
         .prevIgnoredCount = 0,
     };
     // Frees the run's lists, maps and the strings they own, on every exit path including an error.

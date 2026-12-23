@@ -439,6 +439,25 @@ pub const SortIndex = struct {
     }
 
     //
+    // Frees every cached leaf page that has no uncommitted changes.
+    //
+    pub fn flushCaches(self: *SortIndex) void {
+        const allocator = self.allocator;
+        var index: usize = self.leafCache.count();
+        while (index > 0) {
+            index -= 1;
+            const pageId = self.leafCache.keys()[index];
+            const entry = self.leafCache.get(pageId) orelse continue;
+            if (entry.dirty) {
+                continue;
+            }
+            if (self.leafCache.fetchOrderedRemove(pageId)) |removed| {
+                freeLeafRecords(allocator, removed.value.records);
+            }
+        }
+    }
+
+    //
     // Frees one leaf page's records: the entries loaded from its file own their data, and an entry added in this
     // session borrows it, so only the loaded ones are freed.
     //

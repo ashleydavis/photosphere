@@ -1798,3 +1798,23 @@ test "writes fewer assets than a batch holds rather than stranding them" {
     try std.testing.expectEqual(@as(u64, 1), node_api.media_file_database.getFilesImported(filesTree.databaseMetadata));
 }
 
+
+test "an import of more than 100 files flushes the reader caches without losing any files" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, newFileUploads);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    var fileNumber: usize = 0;
+    while (fileNumber < 101) : (fileNumber += 1) {
+        const photoName = try std.fmt.allocPrint(allocator, "flush-{d}.jpg", .{fileNumber});
+        defer allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
+    }
+
+    const output_parsed = try context.run(log, try context.makeData(false));
+    defer output_parsed.deinit();
+    var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
+    defer hashFileTasks.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 101), hashFileTasks.values.len);
+}

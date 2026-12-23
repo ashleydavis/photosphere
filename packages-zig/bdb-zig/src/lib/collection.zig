@@ -426,6 +426,30 @@ pub const BsonCollection = struct {
     }
 
     //
+    // Frees every cached sort index leaf page and every cached shard that has no uncommitted changes.
+    //
+    pub fn flushCaches(self: *BsonCollection) void {
+        const allocator = self.allocator;
+        for (self.sortIndexCache.values()) |index| {
+            index.flushCaches();
+        }
+        var shardIndex: usize = self.shardCache.count();
+        while (shardIndex > 0) {
+            shardIndex -= 1;
+            const shardId = self.shardCache.keys()[shardIndex];
+            const cachedShard = self.shardCache.get(shardId) orelse continue;
+            if (cachedShard.dirty()) {
+                continue;
+            }
+            if (self.shardCache.fetchOrderedRemove(shardId)) |removed| {
+                allocator.free(removed.key);
+                removed.value.deinit();
+                allocator.destroy(removed.value);
+            }
+        }
+    }
+
+    //
     // True if this collection has uncommitted changes since the last commit.
     //
     pub fn dirty(self: *const BsonCollection) bool {
