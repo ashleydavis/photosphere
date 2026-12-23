@@ -9,8 +9,8 @@ const create_database_worker = @import("create-database.worker.zig");
 const config_worker = @import("config.worker.zig");
 const databases_config = @import("databases-config.zig");
 const errors = utils.errors;
-const DEFAULT_DATABASE_DISPLAY_NAME = api.auto_import.DEFAULT_DATABASE_DISPLAY_NAME;
-const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
+const DEFAULT_DATABASE_DISPLAY_NAME = api.import.DEFAULT_DATABASE_DISPLAY_NAME;
+const mediaImportSettingsToJson = api.import_settings.mediaImportSettingsToJson;
 const checkDatabaseExists = media_file_database.checkDatabaseExists;
 const createDatabaseHandler = create_database_worker.createDatabaseHandler;
 const readConfig = config_worker.readConfig;
@@ -42,9 +42,9 @@ fn freeJsonContainers(allocator: std.mem.Allocator, value: *std.json.Value) void
 //
 // The task that creates the default private photo database and records it.
 //
-// This is what switching automatic import on does before it imports anything: the user has asked for
+// This is what switching media import on does before it imports anything: the user has asked for
 // somewhere to put their photos and has not chosen it, so the app makes it. It creates the database,
-// writes its path into the automatic import section of config.toml, and adds it to databases.toml,
+// writes its path into the media import section of config.toml, and adds it to databases.toml,
 // which is what makes it appear in the app's database list.
 //
 // All three in one task because they have to happen together: a database recorded as the default but
@@ -72,13 +72,13 @@ pub const ICreateDefaultDatabaseData = struct {
     // The path to create the database at.
     databasePath: []const u8 = "",
 
-    // The path of config.toml, which is told which database automatic import writes to.
+    // The path of config.toml, which is told which database media import writes to.
     configPath: []const u8 = "",
 
     // Whether the app should open this database once it exists.
     //
     // Whoever asks for the database says here whether it is also being asked for on screen, so a
-    // database made because the user switched automatic import on is the one the user ends up
+    // database made because the user switched media import on is the one the user ends up
     // looking at. The task says so by sending the message below; opening it is the interface's.
     open: bool = false,
 };
@@ -195,21 +195,21 @@ pub fn createDefaultDatabaseHandler(
 
     const configRead = try readConfig(allocator, io, log, data.configPath);
     defer configRead.config.deinit(allocator);
-    const autoImportFile = configRead.config.autoImport;
-    // Only the automatic import section is sent, so the syncing settings in the same file are left
+    const mediaImportFile = configRead.config.mediaImport;
+    // Only the media import section is sent, so the syncing settings in the same file are left
     // exactly as they were.
-    var autoImportData: std.json.ObjectMap = .empty;
-    try autoImportData.put(allocator, "settings", try autoImportSettingsToJson(allocator, autoImportFile.settings));
-    try autoImportData.put(allocator, "defaultDatabasePath", .{
+    var mediaImportData: std.json.ObjectMap = .empty;
+    try mediaImportData.put(allocator, "settings", try mediaImportSettingsToJson(allocator, mediaImportFile.settings));
+    try mediaImportData.put(allocator, "defaultDatabasePath", .{
         .string = data.databasePath,
     });
-    try autoImportData.put(allocator, "pauseBetweenRunsMs", autoImportFile.pauseBetweenRunsMs);
+    try mediaImportData.put(allocator, "pauseBetweenRunsMs", mediaImportFile.pauseBetweenRunsMs);
     var writeConfigData: std.json.ObjectMap = .empty;
     try writeConfigData.put(allocator, "configPath", .{
         .string = data.configPath,
     });
-    try writeConfigData.put(allocator, "autoImport", .{
-        .object = autoImportData,
+    try writeConfigData.put(allocator, "mediaImport", .{
+        .object = mediaImportData,
     });
     var writeConfigValue: std.json.Value = .{ .object = writeConfigData };
     defer freeJsonContainers(allocator, &writeConfigValue);

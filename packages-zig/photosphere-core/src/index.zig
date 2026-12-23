@@ -72,7 +72,7 @@ pub const node_api_task_entries = blk: {
     for (entries, 0..) |entry, index| {
         wrapped[index] = .{
             .name = entry.name,
-            .handler = node_api.media_source_registry.withMediaSources(main_state.registerMediaSources, entry.handler),
+            .handler = entry.handler,
             .kind = entry.kind,
         };
     }

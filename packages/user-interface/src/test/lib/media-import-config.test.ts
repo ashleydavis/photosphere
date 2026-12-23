@@ -1,14 +1,14 @@
-import { DEFAULT_AUTO_IMPORT_SETTINGS, IAutoImportSettings } from "api";
+import { DEFAULT_MEDIA_IMPORT_SETTINGS, IMediaImportSettings } from "api";
 import { IConfig } from "../../context/config-store-context";
 import {
-    AUTO_IMPORT_ENABLED_KEY,
-    AUTO_IMPORT_SOURCES_KEY,
+    MEDIA_IMPORT_ENABLED_KEY,
+    MEDIA_IMPORT_SOURCES_KEY,
     DEFAULT_DATABASE_PATH_KEY,
     getDefaultDatabasePath,
-    loadAutoImportSettings,
-    saveAutoImportSettings,
+    loadMediaImportSettings,
+    saveMediaImportSettings,
     setDefaultDatabasePath,
-} from "../../lib/auto-import-config";
+} from "../../lib/media-import-config";
 
 //
 // A config store held in a map, standing in for whatever each platform actually writes to.
@@ -36,55 +36,55 @@ function makeConfig(initial: Map<string, any>): IConfig {
     };
 }
 
-describe("auto-import settings in the config store", () => {
+describe("media-import settings in the config store", () => {
 
     test("an empty config gives the defaults", async () => {
-        const settings = await loadAutoImportSettings(makeConfig(new Map()));
+        const settings = await loadMediaImportSettings(makeConfig(new Map()));
 
-        expect(settings).toEqual(DEFAULT_AUTO_IMPORT_SETTINGS);
+        expect(settings).toEqual(DEFAULT_MEDIA_IMPORT_SETTINGS);
     });
 
     test("settings round-trip", async () => {
         const config = makeConfig(new Map());
-        const settings: IAutoImportSettings = {
-            ...DEFAULT_AUTO_IMPORT_SETTINGS,
+        const settings: IMediaImportSettings = {
+            ...DEFAULT_MEDIA_IMPORT_SETTINGS,
             enabled: true,
             sources: [{ type: "folder", path: "/home/someone/Pictures", recurse: true }],
         };
 
-        await saveAutoImportSettings(config, settings);
+        await saveMediaImportSettings(config, settings);
 
-        expect(await loadAutoImportSettings(config)).toEqual(settings);
+        expect(await loadMediaImportSettings(config)).toEqual(settings);
     });
 
     test("each setting is written under its own key", async () => {
         const config = makeConfig(new Map());
 
-        await saveAutoImportSettings(config, {
-            ...DEFAULT_AUTO_IMPORT_SETTINGS,
+        await saveMediaImportSettings(config, {
+            ...DEFAULT_MEDIA_IMPORT_SETTINGS,
             enabled: true,
             sources: [{ type: "device-album", albumId: "camera" }],
         });
 
-        expect(await config.get(AUTO_IMPORT_ENABLED_KEY)).toBe(true);
-        expect(await config.get(AUTO_IMPORT_SOURCES_KEY)).toEqual([{ type: "device-album", albumId: "camera" }]);
+        expect(await config.get(MEDIA_IMPORT_ENABLED_KEY)).toBe(true);
+        expect(await config.get(MEDIA_IMPORT_SOURCES_KEY)).toEqual([{ type: "device-album", albumId: "camera" }]);
     });
 
     test("a malformed stored source is dropped rather than crashing the load", async () => {
         const config = makeConfig(new Map<string, any>([
-            [AUTO_IMPORT_ENABLED_KEY, true],
-            [AUTO_IMPORT_SOURCES_KEY, [{ type: "folder" }, { type: "folder", path: "/photos", recurse: true }]],
+            [MEDIA_IMPORT_ENABLED_KEY, true],
+            [MEDIA_IMPORT_SOURCES_KEY, [{ type: "folder" }, { type: "folder", path: "/photos", recurse: true }]],
         ]));
 
-        const settings = await loadAutoImportSettings(config);
+        const settings = await loadMediaImportSettings(config);
 
         expect(settings.sources).toEqual([{ type: "folder", path: "/photos", recurse: true }]);
     });
 
     test("a missing value falls back to its default", async () => {
-        const config = makeConfig(new Map<string, any>([[AUTO_IMPORT_ENABLED_KEY, true]]));
+        const config = makeConfig(new Map<string, any>([[MEDIA_IMPORT_ENABLED_KEY, true]]));
 
-        const settings = await loadAutoImportSettings(config);
+        const settings = await loadMediaImportSettings(config);
 
         expect(settings.enabled).toBe(true);
     });

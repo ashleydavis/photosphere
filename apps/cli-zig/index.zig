@@ -1672,7 +1672,7 @@ pub fn createProgram(allocator: std.mem.Allocator, state: *IProgramState) !*Comm
     _ = optionFrom(bugDefinition, verboseOption);
     _ = optionFrom(bugDefinition, yesOption);
     _ = bugDefinition
-        .option("--no-browser", "Don't open the browser automatically", null)
+        .option("--no-browser", "Don't open the browser by itself", null)
         .addOwnedHelpText(.after, try getCommandExamplesHelp(allocator, "bug"))
         .action(state, bugAction);
 

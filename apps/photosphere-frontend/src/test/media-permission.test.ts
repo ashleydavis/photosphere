@@ -8,14 +8,14 @@ import {
 
 describe("resolveMediaPermission", () => {
 
-    test("a granted permission leaves automatic import on, with nothing to say", () => {
+    test("a granted permission leaves media import on, with nothing to say", () => {
         const outcome = resolveMediaPermission("granted");
 
         expect(outcome.enabled).toBe(true);
         expect(outcome.message).toBeUndefined();
     });
 
-    test("a refused permission switches automatic import back off and explains why", () => {
+    test("a refused permission switches media import back off and explains why", () => {
         const outcome = resolveMediaPermission("denied");
 
         expect(outcome.enabled).toBe(false);
@@ -27,7 +27,7 @@ describe("resolveMediaPermission", () => {
         expect(MEDIA_PERMISSION_DENIED_MESSAGE).toMatch(/permission/i);
     });
 
-    test("photos picked one at a time switches automatic import back off and explains why", () => {
+    test("photos picked one at a time switches media import back off and explains why", () => {
         const outcome = resolveMediaPermission("partial");
 
         expect(outcome.enabled).toBe(false);
@@ -40,7 +40,7 @@ describe("resolveMediaPermission", () => {
         expect(MEDIA_PERMISSION_PARTIAL_MESSAGE).not.toBe(MEDIA_PERMISSION_DENIED_MESSAGE);
     });
 
-    test("a device with no photo library switches automatic import off and says so", () => {
+    test("a device with no photo library switches media import off and says so", () => {
         const outcome = resolveMediaPermission("unavailable");
 
         expect(outcome.enabled).toBe(false);
@@ -64,7 +64,7 @@ describe("readPermissionState", () => {
 
     test("a full grant stays granted whatever the partial flag says", () => {
         // Android reports both flags. Granted is the whole library and wins: reading this as partial
-        // would switch automatic import off for a user who allowed everything.
+        // would switch media import off for a user who allowed everything.
         expect(readPermissionState({ granted: true, partial: false })).toBe("granted");
         expect(readPermissionState({ granted: true, partial: true } as any)).toBe("granted");
     });

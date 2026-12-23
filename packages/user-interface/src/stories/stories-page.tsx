@@ -214,7 +214,7 @@ function StoriesBrowser(): React.JSX.Element {
                         style={{ borderColor, background: "transparent", color: "inherit" }}
                         data-testid="stories-play-button"
                         >
-                        ▶ Play on automatic
+                        ▶ Play on media
                     </button>
                 </div>
 
@@ -391,7 +391,7 @@ function StoriesCycle({ stories: cycleStories, durationMs }: IStoriesCycleProps)
     }, [index, steps, setMode]);
 
     //
-    // Lets the interactive "Play on automatic" mode exit back to the story
+    // Lets the interactive "Play on media" mode exit back to the story
     // browser by clearing the cycle query param. The smoke test drives the
     // cycle purely by URL and log events, so it never uses this control.
     //

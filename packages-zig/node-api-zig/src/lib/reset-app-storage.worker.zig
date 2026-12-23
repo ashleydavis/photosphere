@@ -2,7 +2,7 @@
 // Reset-app-storage worker handler.
 //
 // Empties the two directories the app keeps its own files in: the config directory (the databases
-// list, the desktop settings, the automatic-import and sync settings, the news state) and the cache
+// list, the desktop settings, the media-import and sync settings, the news state) and the cache
 // directory (the hash caches and the import records). The directories themselves are left in place,
 // so the app writes into them again exactly as it did on a fresh install.
 //

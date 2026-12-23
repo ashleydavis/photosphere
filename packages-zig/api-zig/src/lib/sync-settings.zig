@@ -1,7 +1,7 @@
 const std = @import("std");
 
 //
-// Platform-neutral settings for automatic syncing.
+// Platform-neutral settings for media syncing.
 //
 // These are read by the app's interface and by the mobile background sync loop, so nothing in this
 // file may depend on a platform runtime or the filesystem. The values arrive from a config
@@ -13,14 +13,14 @@ const std = @import("std");
 //
 
 //
-// The settings that control automatic syncing.
+// The settings that control media syncing.
 //
 pub const ISyncSettings = struct {
-    // Whether automatic syncing runs at all. The master switch: everything else is ignored while
+    // Whether media syncing runs at all. The master switch: everything else is ignored while
     // this is off.
     enabled: bool,
 
-    // Whether automatic syncing is refused while the connection is cellular.
+    // Whether media syncing is refused while the connection is cellular.
     onlyOnWifi: bool,
 };
 
@@ -91,15 +91,15 @@ pub fn normaliseSyncSettings(stored: ?IRawSyncSettings) ISyncSettings {
 // The settings themselves, the database the background loop pushes, and the pacing of that loop.
 //
 pub const ISyncFile = struct {
-    // The settings automatic syncing runs with.
+    // The settings media syncing runs with.
     settings: ISyncSettings,
 
     // The sandbox-relative path of the database the background sync pushes, or undefined when no
     // database has been opened yet.
     //
     // Recorded when a database is opened, so background syncing works for whatever the user is
-    // actually using rather than only for the one automatic import made. Without it the background
-    // sync would have nothing to push until automatic import had been switched on at least once,
+    // actually using rather than only for the one media import made. Without it the background
+    // sync would have nothing to push until media import had been switched on at least once,
     // which would tie two features together that are switched on separately.
     databasePath: ?[]const u8,
 

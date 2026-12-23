@@ -810,7 +810,7 @@ pub const HashCache = struct {
                 //
                 // Why it was needed: a save that could not take the update lock used to be swallowed
                 // here along with contention, so the cache directory sat permanently empty, and every
-                // automatic import re-hashed every photo it had already imported, for ever, with
+                // media import re-hashed every photo it had already imported, for ever, with
                 // nothing to find.
                 //
                 // How it targets the problem: contention keeps the quiet path it has always had,
@@ -1143,7 +1143,7 @@ pub const HashCache = struct {
     //
     // Only source-keyed entries are considered. A file path that is not in the photo library is not
     // a dead entry, it is a manual import, and sweeping those would throw away the desktop's whole
-    // cache the first time automatic import walked a folder.
+    // cache the first time media import walked a folder.
     //
     // The caller has to have walked the whole listing before calling this: a partial listing would
     // read as "everything else is gone" and delete the lot.
@@ -1151,7 +1151,7 @@ pub const HashCache = struct {
     // The live ids are put into the form entries are stored in before they are compared, because a
     // source id is often a file path and a watched folder's paths are absolute. Compared raw, a
     // stored "photos/one.jpg" never matched the live "/photos/one.jpg" on Linux or macOS, nor
-    // "C:/photos/one.jpg" the live "C:\photos\one.jpg" on Windows, so every entry automatic import
+    // "C:/photos/one.jpg" the live "C:\photos\one.jpg" on Windows, so every entry media import
     // had written read as dead and was swept at the end of the very run that wrote it. The desktop
     // and the CLI therefore re-hashed the whole watched folder on every run, while a mobile was
     // unaffected because a photo library id has neither a leading slash nor a backslash in it.

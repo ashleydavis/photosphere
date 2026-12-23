@@ -51,7 +51,7 @@ send_command "$APP_PORT" click '{"dataId":"database-list-item-0"}' || exit 1
 wait_for_log "$TMP_DIR" "Database opened"
 
 # Make an edit to trigger the debounced sync. The sync gate is not forced open by the test: the app's
-# own SyncContext permits automatic syncs here (syncing switched on above and the device is online), so
+# own SyncContext permits media syncs here (syncing switched on above and the device is online), so
 # what runs below is the real gate, not a test override.
 send_command "$APP_PORT" notify-database-edited '{}' || exit 1
 

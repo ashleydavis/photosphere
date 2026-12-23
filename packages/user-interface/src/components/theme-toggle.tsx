@@ -37,7 +37,7 @@ function renderModeIcon(mode: ThemeMode): React.ReactNode {
 //
 // A nav bar control that lets the user switch between light, dark and system themes.
 // The choice is applied live via MUI's color scheme and persisted through the app config
-// so it survives restarts. "System" follows the OS `prefers-color-scheme` and updates automatically.
+// so it survives restarts. "System" follows the OS `prefers-color-scheme` and updates by itself.
 //
 export function ThemeToggle() {
     const [selectedMode, setSelectedMode] = useThemeSetting();

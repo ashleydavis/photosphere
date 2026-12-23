@@ -46,7 +46,7 @@ fn freeFieldValue(comptime T: type, allocator: std.mem.Allocator, value: T) void
         }
         return;
     }
-    if (T == ?[]const config_format.IStoredAutoImportSource) {
+    if (T == ?[]const config_format.IStoredImportSource) {
         if (value) |sources| {
             for (sources) |source| {
                 if (source.@"type") |text| {
@@ -63,7 +63,7 @@ fn freeFieldValue(comptime T: type, allocator: std.mem.Allocator, value: T) void
         }
         return;
     }
-    if (T == ?[]const api.auto_import_settings.IAutoImportSource) {
+    if (T == ?[]const api.import_settings.IImportSource) {
         if (value) |sources| {
             for (sources) |source| {
                 switch (source) {
@@ -106,7 +106,7 @@ fn sampleValue(comptime field_name: []const u8) @FieldType(IAppConfig, field_nam
     if (T == ?[]const []const u8) {
         return &.{ "one", "two" };
     }
-    if (T == ?[]const api.auto_import_settings.IAutoImportSource) {
+    if (T == ?[]const api.import_settings.IImportSource) {
         return &.{.{ .folder = .{ .path = "/pictures", .recurse = true } }};
     }
     @compileError("app-config.test has no sample for " ++ @typeName(T));
@@ -144,7 +144,7 @@ test "loadAppConfig reads every setting from config.toml" {
         \\enabled = false
         \\only_on_wifi = false
         \\
-        \\[auto_import]
+        \\[import]
         \\enabled = true
         \\default_database_path = "/db"
         \\cleanup_enabled = true
@@ -158,10 +158,10 @@ test "loadAppConfig reads every setting from config.toml" {
     try std.testing.expectEqualStrings("beach", config.savedSearches.?[0]);
     try std.testing.expect(!config.syncEnabled.?);
     try std.testing.expect(!config.syncOnlyOnWifi.?);
-    try std.testing.expect(config.autoImportEnabled.?);
+    try std.testing.expect(config.mediaImportEnabled.?);
     try std.testing.expectEqualStrings("/db", config.defaultDatabasePath.?);
-    try std.testing.expect(config.autoImportCleanupEnabled.?);
-    try std.testing.expectEqualStrings("/pictures", config.autoImportSources.?[0].folder.path);
+    try std.testing.expect(config.mediaImportCleanupEnabled.?);
+    try std.testing.expectEqualStrings("/pictures", config.mediaImportSources.?[0].folder.path);
 }
 
 test "loadAppConfig gives one wrong-typed key its default and reads every other key" {
@@ -200,9 +200,9 @@ test "setAppConfig writes every field, config.get reads each key path back and g
     inline for (std.meta.fields(IAppConfig)) |field| {
         const sample = sampleValue(field.name);
         try app_config.setAppConfig(field.name, allocator, std.testing.io, config_path, sample);
-        if (comptime std.mem.eql(u8, field.name, "autoImportSources")) {
-            const stored = try config_state.config.get(?[]const config_format.IStoredAutoImportSource, allocator, std.testing.io, config_path, @field(app_config.APP_CONFIG_PATHS, field.name));
-            freeFieldValue(?[]const config_format.IStoredAutoImportSource, allocator, stored);
+        if (comptime std.mem.eql(u8, field.name, "mediaImportSources")) {
+            const stored = try config_state.config.get(?[]const config_format.IStoredImportSource, allocator, std.testing.io, config_path, @field(app_config.APP_CONFIG_PATHS, field.name));
+            freeFieldValue(?[]const config_format.IStoredImportSource, allocator, stored);
         }
         else {
             const read = try config_state.config.get(field.type, allocator, std.testing.io, config_path, @field(app_config.APP_CONFIG_PATHS, field.name));
@@ -213,7 +213,7 @@ test "setAppConfig writes every field, config.get reads each key path back and g
     }
 }
 
-test "automatic import sources with a folder and a device album round-trip and are written as array-of-table headers" {
+test "media import sources with a folder and a device album round-trip and are written as array-of-table headers" {
     const log = utils.mute_log.MuteLog.init();
     const test_env = try test_environment.setupEnvironment(std.testing.io);
     defer test_env.deinit(log);
@@ -221,19 +221,19 @@ test "automatic import sources with a folder and a device album round-trip and a
     const config_path = try freshConfigPath(allocator, std.testing.io, "app-config-sources");
     defer allocator.free(config_path);
 
-    const sources = [_]api.auto_import_settings.IAutoImportSource{
+    const sources = [_]api.import_settings.IImportSource{
         .{ .folder = .{ .path = "/home/someone/Pictures", .recurse = true } },
         .{ .@"device-album" = .{ .albumId = "all" } },
     };
-    try app_config.setAppConfig("autoImportSources", allocator, std.testing.io, config_path, &sources);
+    try app_config.setAppConfig("mediaImportSources", allocator, std.testing.io, config_path, &sources);
 
     const text = try readConfig(allocator, std.testing.io, config_path);
     defer allocator.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "[[auto_import.sources]]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "[[import.sources]]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "type = \"folder\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "album_id = \"all\"") != null);
-    const loaded = (try app_config.getAppConfig("autoImportSources", allocator, std.testing.io, config_path)).?;
-    defer freeFieldValue(?[]const api.auto_import_settings.IAutoImportSource, allocator, loaded);
+    const loaded = (try app_config.getAppConfig("mediaImportSources", allocator, std.testing.io, config_path)).?;
+    defer freeFieldValue(?[]const api.import_settings.IImportSource, allocator, loaded);
     try std.testing.expectEqual(@as(usize, 2), loaded.len);
     try std.testing.expectEqualStrings("/home/someone/Pictures", loaded[0].folder.path);
     try std.testing.expectEqualStrings("all", loaded[1].@"device-album".albumId);
@@ -250,7 +250,7 @@ test "setAppConfigIn writes two fields inside one update" {
     const Change = struct {
         pub fn run(_: *const @This(), change_allocator: std.mem.Allocator, values: config_state.config.Values) !void {
             try app_config.setAppConfigIn("developerMode", change_allocator, values, true);
-            try app_config.setAppConfigIn("autoImportCleanupEnabled", change_allocator, values, true);
+            try app_config.setAppConfigIn("mediaImportCleanupEnabled", change_allocator, values, true);
         }
     };
     try config_state.config.update(allocator, std.testing.io, config_path, Change{});
@@ -258,7 +258,7 @@ test "setAppConfigIn writes two fields inside one update" {
     const config = try app_config.loadAppConfig(allocator, std.testing.io, log, config_path);
     defer config.deinit(allocator);
     try std.testing.expect(config.developerMode.?);
-    try std.testing.expect(config.autoImportCleanupEnabled.?);
+    try std.testing.expect(config.mediaImportCleanupEnabled.?);
 }
 
 test "loadAppConfig leaves a sync setting absent from the file null, so the UI applies its own default" {

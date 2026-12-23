@@ -43,8 +43,8 @@ pub fn loadAppConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config
     var config: IAppConfig = .{};
     inline for (std.meta.fields(IAppConfig)) |field| {
         const path = @field(APP_CONFIG_PATHS, field.name);
-        if (comptime std.mem.eql(u8, field.name, "autoImportSources")) {
-            const stored = try config_file.readSetting(?[]const config_format.IStoredAutoImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = path });
+        if (comptime std.mem.eql(u8, field.name, "mediaImportSources")) {
+            const stored = try config_file.readSetting(?[]const config_format.IStoredImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = path });
             // The returned sources keep the stored paths and album ids, but not their type strings or the array holding
             // the stored structs.
             defer {
@@ -57,7 +57,7 @@ pub fn loadAppConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config
                     allocator.free(stored_sources);
                 }
             }
-            @field(config, field.name) = try config_format.autoImportSourcesFromStored(allocator, stored);
+            @field(config, field.name) = try config_format.mediaImportSourcesFromStored(allocator, stored);
         }
         else {
             @field(config, field.name) = try config_file.readSetting(field.type, allocator, io, log, .{ .configPath = config_path, .keyPath = path });
@@ -71,13 +71,13 @@ pub fn loadAppConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config
 //
 pub fn setAppConfigIn(comptime field_name: []const u8, allocator: std.mem.Allocator, values: config_state.config.Values, value: @FieldType(IAppConfig, field_name)) !void {
     const path = @field(APP_CONFIG_PATHS, field_name);
-    if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
-        if (try config_format.autoImportSourcesToStored(allocator, value)) |stored| {
+    if (comptime std.mem.eql(u8, field_name, "mediaImportSources")) {
+        if (try config_format.mediaImportSourcesToStored(allocator, value)) |stored| {
             defer allocator.free(stored);
             try values.set(allocator, path, stored);
         }
         else {
-            try values.set(allocator, path, @as(?[]const config_format.IStoredAutoImportSource, null));
+            try values.set(allocator, path, @as(?[]const config_format.IStoredImportSource, null));
         }
         return;
     }

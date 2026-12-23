@@ -241,37 +241,6 @@ test "dryRun true does not change the return value (hash-file is read-only regar
     try std.testing.expectEqual(resultNoDryRun.hashFromCache, resultDryRun.hashFromCache);
 }
 
-test "looks a photo library item up by the identity it was given, not by its temporary path" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: HandlerTest = undefined;
-    try context.init();
-    defer context.deinit(log);
-    // The temporary copy the item was exported to has a path and a modified time that were both
-    // minted by the copy, so looking it up by those would miss every time.
-    var data = context.makeData();
-    data.cacheIdentity = .{
-        .key = "1000000042",
-        .length = 4096,
-        .lastModified = 1700000000000,
-    };
-    const cachedHash = [_]u8{0xbb} ** 32;
-    var cache = try HashCache.init(std.testing.allocator, context.hashCacheDir, false);
-    defer cache.deinit(std.testing.allocator);
-    _ = try cache.load(std.testing.allocator, std.testing.io, log);
-    try cache.addSourceHash(std.testing.allocator, "1000000042", .{
-        .hash = &cachedHash,
-        .length = 4096,
-        .lastModified = 1700000000000,
-    });
-    try cache.save(std.testing.allocator, std.testing.io, log);
-
-    const result_parsed = try context.run(log, data);
-    defer result_parsed.deinit();
-    const result = result_parsed.value;
-
-    try std.testing.expectEqual(true, result.hashFromCache);
-    try std.testing.expectEqualStrings(&std.fmt.bytesToHex(cachedHash, .lower), result.hash);
-}
 
 test "looks an ordinary file up by nothing but its own path, which is what keeps the desktop unchanged" {
     const log = utils.mute_log.MuteLog.init();

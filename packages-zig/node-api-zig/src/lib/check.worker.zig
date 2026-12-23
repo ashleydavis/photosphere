@@ -120,8 +120,7 @@ pub fn checkFileHandler(services: ziggy.task_runner.TaskServices, timers: Timers
     _ = try localHashCache.load(allocator, io, log);
 
     // Check cache first
-    // No cache identity: checking runs over real files, which are identified by their own paths.
-    var hashedFile = try getHashFromCache(allocator, filePath, fileStat, &localHashCache, null);
+    var hashedFile = try getHashFromCache(allocator, filePath, fileStat, &localHashCache);
     const hashFromCache = hashedFile != null;
 
     if (hashedFile == null) {

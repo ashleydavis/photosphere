@@ -61,7 +61,7 @@ export type TaskHandler = (data: any, context: ITaskContext) => Promise<any>;
 //
 // Two levels are enough. Interactive means the user is sitting in front of the app waiting for this
 // to finish (opening a database, reading the database list); background is everything else, and is
-// what automatic import and syncing use. Within a level, arrival order is kept.
+// what media import and syncing use. Within a level, arrival order is kept.
 //
 export enum TaskPriority {
     //

@@ -113,7 +113,7 @@ export interface IDatabaseEntry {
     // Vault secret name for the geocoding API key.
     geocodingKey?: string;
 
-    // Whether this is the database automatic import writes to. Exactly one entry may hold it, and
+    // Whether this is the database media import writes to. Exactly one entry may hold it, and
     // making a second one the default clears the first.
     isDefault?: boolean;
 }
@@ -357,7 +357,7 @@ export interface IPlatformContext {
     copyToClipboard: (blob: Blob, contentType: string) => Promise<void>;
 
     //
-    // One sentence saying what automatic import does while the app is not on screen, shown under the
+    // One sentence saying what media import does while the app is not on screen, shown under the
     // toggle on the settings card.
     //
     // It comes from the platform because what each one can honestly promise differs enormously:
@@ -571,7 +571,7 @@ export interface IPlatformContext {
 
     //
     // Pushes the shared sync gate's decision to the host scheduler. When false
-    // the host must not enqueue automatic syncs. Computed by the shared
+    // the host must not enqueue media syncs. Computed by the shared
     // SyncContext from the user toggles.
     //
     setSyncAllowed: (allowed: boolean) => void;

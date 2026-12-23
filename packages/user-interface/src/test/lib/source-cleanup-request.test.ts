@@ -1,4 +1,4 @@
-import { DEFAULT_AUTO_IMPORT_SETTINGS } from "api/src/lib/auto-import-settings";
+import { DEFAULT_MEDIA_IMPORT_SETTINGS } from "api/src/lib/media-import-settings";
 import { buildCleanupSourcesTaskData, describeCleanupResult, ICleanupSourcesTaskResult } from "../../lib/source-cleanup-request";
 
 //
@@ -17,13 +17,13 @@ function makeResult(overrides: Partial<ICleanupSourcesTaskResult>): ICleanupSour
 describe("buildCleanupSourcesTaskData", () => {
 
     test("names the database to check against", () => {
-        const data = buildCleanupSourcesTaskData("/photos/db", DEFAULT_AUTO_IMPORT_SETTINGS, true);
+        const data = buildCleanupSourcesTaskData("/photos/db", DEFAULT_MEDIA_IMPORT_SETTINGS, true);
 
         expect(data.storageDescriptor.databasePath).toBe("/photos/db");
     });
 
-    test("carries the places to look, which are the ones automatic import watches", () => {
-        const settings = { ...DEFAULT_AUTO_IMPORT_SETTINGS, sources: [{ type: "folder" as const, path: "/photos", recurse: true }] };
+    test("carries the places to look, which are the ones media import watches", () => {
+        const settings = { ...DEFAULT_MEDIA_IMPORT_SETTINGS, sources: [{ type: "folder" as const, path: "/photos", recurse: true }] };
 
         const data = buildCleanupSourcesTaskData("/photos/db", settings, true);
 
@@ -31,8 +31,8 @@ describe("buildCleanupSourcesTaskData", () => {
     });
 
     test("asks for a counting pass or a deleting one, as it was told", () => {
-        expect(buildCleanupSourcesTaskData("/photos/db", DEFAULT_AUTO_IMPORT_SETTINGS, true).dryRun).toBe(true);
-        expect(buildCleanupSourcesTaskData("/photos/db", DEFAULT_AUTO_IMPORT_SETTINGS, false).dryRun).toBe(false);
+        expect(buildCleanupSourcesTaskData("/photos/db", DEFAULT_MEDIA_IMPORT_SETTINGS, true).dryRun).toBe(true);
+        expect(buildCleanupSourcesTaskData("/photos/db", DEFAULT_MEDIA_IMPORT_SETTINGS, false).dryRun).toBe(false);
     });
 });
 

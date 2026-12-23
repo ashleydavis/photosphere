@@ -8,7 +8,7 @@ const hash_cache = @import("hash-cache.zig");
 const file_scanner = @import("file-scanner.zig");
 const media_file_database = @import("media-file-database.zig");
 const check_worker = @import("check.worker.zig");
-const create_auto_import_scanner = @import("create-auto-import-scanner.zig");
+const create_media_scanner = @import("create-media-scanner.zig");
 const errors = utils.errors;
 const retryOrLog = utils.retry_or_log.retryOrLog;
 const swallowError = utils.swallow_error.swallowError;
@@ -26,8 +26,8 @@ const ITaskResult = task_queue_zig.types.ITaskResult;
 const ICheckFileData = check_worker.ICheckFileData;
 const ICheckFileResult = check_worker.ICheckFileResult;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const saveHashCacheSwallowed = create_auto_import_scanner.saveHashCacheSwallowed;
-const saveHashCacheWithRetry = create_auto_import_scanner.saveHashCacheWithRetry;
+const saveHashCacheSwallowed = create_media_scanner.saveHashCacheSwallowed;
+const saveHashCacheWithRetry = create_media_scanner.saveHashCacheWithRetry;
 const parseISOString = storage_zig.storage.parseISOString;
 
 //

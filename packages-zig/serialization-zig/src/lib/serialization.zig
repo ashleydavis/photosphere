@@ -645,7 +645,7 @@ fn serializerVTable(comptime ImplementationT: type) ISerializer.VTable {
 const binary_serializer_vtable = serializerVTable(BinarySerializer);
 
 //
-// CompressedBinarySerializer wraps BinarySerializer and automatically compresses
+// CompressedBinarySerializer wraps BinarySerializer and by itself compresses
 // the data when finished, writing the compressed length and data to the main serializer.
 //
 pub const CompressedBinarySerializer = struct {

@@ -30,7 +30,7 @@ const loadImportRecord = node_api.import_record_storage.loadImportRecord;
 const IMediaSource = node_api.media_source.IMediaSource;
 const IMediaItem = node_api.media_source.IMediaItem;
 const IMediaSourceListPage = node_api.media_source.IMediaSourceListPage;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IImportSource = api.import_settings.IImportSource;
 const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const TaskStatus = task_queue_zig.types.TaskStatus;
 const TaskPriority = task_queue_zig.types.TaskPriority;
@@ -807,20 +807,34 @@ const ImportTest = struct {
         try data.put(allocator, "storageDescriptor", .{ .object = descriptor });
         try data.put(allocator, "sessionId", .{ .string = "session-1" });
         try data.put(allocator, "dryRun", .{ .bool = dryRun });
+        var options: std.json.ObjectMap = .empty;
+        try options.put(allocator, "watch", .{ .bool = false });
+        var sources: std.json.Array = .init(allocator);
+        var folder: std.json.ObjectMap = .empty;
+        try folder.put(allocator, "type", .{ .string = "folder" });
+        try folder.put(allocator, "path", .{ .string = self.photosDir });
+        try folder.put(allocator, "recurse", .{ .bool = true });
+        try sources.append(.{ .object = folder });
+        try options.put(allocator, "sources", .{ .array = sources });
+        try data.put(allocator, "options", .{ .object = options });
         return .{ .object = data };
     }
 
     //
-    // Builds the task data of an automatic import of the photos folder.
+    // Builds the task data of an media import of the photos folder.
     //
-    fn autoImportData(self: *ImportTest) !std.json.Value {
+    fn mediaImportData(self: *ImportTest) !std.json.Value {
         const allocator = std.testing.allocator;
         var data = try self.makeData(false);
         const oldPaths = data.object.getPtr("paths").?;
         oldPaths.array.deinit();
         oldPaths.* = .{ .array = .init(allocator) };
+        if (data.object.getPtr("options")) |oldOptions| {
+            freeBuiltTaskData(allocator, oldOptions);
+        }
         var options: std.json.ObjectMap = .empty;
-        try options.put(allocator, "auto", .{ .bool = true });
+        try options.put(allocator, "watch", .{ .bool = true });
+        try data.object.put(allocator, "importSource", .{ .string = "media" });
         var sources: std.json.Array = .init(allocator);
         var folder: std.json.ObjectMap = .empty;
         try folder.put(allocator, "type", .{ .string = "folder" });
@@ -951,6 +965,13 @@ test "the limit is read from the task data, so a different caller gets a differe
     };
     defer secondBackend.deinit();
     setQueueBackend(secondBackend.queueBackend());
+
+    fileNumber = 0;
+    while (fileNumber < fileCount) : (fileNumber += 1) {
+        const photoName = try std.fmt.allocPrint(allocator, "second{d}.jpg", .{fileNumber});
+        defer allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
+    }
 
     context.context.useMaxConcurrentChildTasks(8);
     {
@@ -1378,29 +1399,8 @@ test "sends import-skipped message when hash already in database" {
     try std.testing.expectEqual(@as(usize, 1), skippedMessages.len);
 }
 
-test "hands each hash-file task the identity supplied for its path" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ImportTest = undefined;
-    try context.init(log, newFileUploads);
-    defer context.deinit(log);
-    const allocator = std.testing.allocator;
-    const filePath = try context.writePhoto("img1.jpg");
 
-    {
-        const ignored = try context.run(log, try context.autoImportData());
-        defer ignored.deinit();
-    }
-
-    var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
-    defer hashFileTasks.deinit(allocator);
-    const hashFileTask = hashFileTasks.values[0];
-    const identity = hashFileTask.object.get("cacheIdentity").?.object;
-    const stat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
-    try std.testing.expectEqualStrings(filePath, identity.get("key").?.string);
-    try std.testing.expectEqual(@as(i64, @intCast(stat.size)), identity.get("length").?.integer);
-}
-
-test "reports an automatic import as a job under its own name" {
+test "reports an media import as a job under its own name" {
     const log = utils.mute_log.MuteLog.init();
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
@@ -1408,59 +1408,19 @@ test "reports an automatic import as a job under its own name" {
     _ = try context.writePhoto("img1.jpg");
 
     {
-        const ignored = try context.run(log, try context.withJob(try context.autoImportData(), "auto-import:/test/db", "Automatic import", "auto-import"));
+        const ignored = try context.run(log, try context.withJob(try context.mediaImportData(), "import:/test/db", "Media import", "import"));
         defer ignored.deinit();
     }
 
-    // Automatic import is a job like any other. It runs the same handler as a manual import, so
+    // Media import is a job like any other. It runs the same handler as a manual import, so
     // the only thing separating them in the list is what the row is called.
     const jobMessages = try eventsOfType(&context.context, std.testing.allocator, "job-progress");
     defer std.testing.allocator.free(jobMessages);
     try std.testing.expect(jobMessages.len > 0);
-    try std.testing.expectEqualStrings("Automatic import", jobMessages[0].get("job").?.object.get("name").?.string);
+    try std.testing.expectEqualStrings("Media import", jobMessages[0].get("job").?.object.get("name").?.string);
 }
 
-test "hands an ordinary file no identity at all, which is what keeps manual import unchanged" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ImportTest = undefined;
-    try context.init(log, newFileUploads);
-    defer context.deinit(log);
-    _ = try context.writePhoto("img1.jpg");
 
-    {
-        const ignored = try context.run(log, try context.makeData(false));
-        defer ignored.deinit();
-    }
-
-    var hashFileTasks = try context.backend.tasksOfType(std.testing.allocator, "hash-file");
-    defer hashFileTasks.deinit(std.testing.allocator);
-    const hashFileTask = hashFileTasks.values[0];
-    try std.testing.expect(hashFileTask.object.get("cacheIdentity") == null);
-}
-
-test "files a photo library item under its source id, against the size and time the library reported" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ImportTest = undefined;
-    try context.init(log, newFileUploads);
-    defer context.deinit(log);
-    const allocator = std.testing.allocator;
-    const filePath = try context.writePhoto("img1.jpg");
-    const stat = try std.Io.Dir.cwd().statFile(std.testing.io, filePath, .{});
-
-    {
-        const ignored = try context.run(log, try context.autoImportData());
-        defer ignored.deinit();
-    }
-
-    var cache = try context.loadHashCache(log);
-    defer cache.deinit(std.testing.allocator);
-    const listing = try cache.getAllEntries(allocator);
-    defer freeEntries(allocator, listing);
-    try std.testing.expectEqual(@as(usize, 1), listing.items.len);
-    try std.testing.expectEqual(true, listing.items[0].keyedBySourceId);
-    try std.testing.expectEqual(@as(u64, stat.size), listing.items[0].size);
-    try std.testing.expectEqual(@as(i64, @intCast(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_ms))), listing.items[0].lastModified);
-}
 
 test "files an ordinary file under its own path and its own stat" {
     const log = utils.mute_log.MuteLog.init();
@@ -1496,7 +1456,7 @@ test "records the asset id against the cache entry once the database write has l
     const allocator = std.testing.allocator;
     const filePath = try context.writePhoto("img1.jpg");
 
-    const output_parsed = try context.run(log, try context.autoImportData());
+    const output_parsed = try context.run(log, try context.mediaImportData());
     defer output_parsed.deinit();
     const output = output_parsed.value;
 
@@ -1522,7 +1482,7 @@ test "records the id of an asset the database already held, so it is not looked 
     const filePath = try context.writePhoto("img1.jpg");
 
     {
-        const ignored = try context.run(log, try context.autoImportData());
+        const ignored = try context.run(log, try context.mediaImportData());
         defer ignored.deinit();
     }
 
@@ -1571,7 +1531,7 @@ fn hashFileSnapshotsImportRecord(backend: *MockBackend, allocator: std.mem.Alloc
 test "writes the import record part way through a long import, not only at the end" {
     const log = utils.mute_log.MuteLog.init();
     // An import of two thousand photos that died at nineteen hundred used to write no record at
-    // all, because the record was only written in the finally at the end of the run. Automatic
+    // all, because the record was only written in the finally at the end of the run. Media
     // import made that worse: a run that goes on until the app quits never reaches the end.
     var context: ImportTest = undefined;
     try context.init(log, hashFileSnapshotsImportRecord);
@@ -1663,7 +1623,7 @@ test "a dry run records nothing, because it changed nothing" {
 // A folder media source that notes each item the import releases in a file beside the session directories. The scanner builds its
 // own media source, so the releases are visible nowhere else.
 
-test "reports what an automatic import is doing, so the panel has something to show" {
+test "reports what an media import is doing, so the panel has something to show" {
     const log = utils.mute_log.MuteLog.init();
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
@@ -1671,7 +1631,7 @@ test "reports what an automatic import is doing, so the panel has something to s
     _ = try context.writePhoto("img1.jpg");
 
     {
-        const ignored = try context.run(log, try context.autoImportData());
+        const ignored = try context.run(log, try context.mediaImportData());
         defer ignored.deinit();
     }
 
@@ -1708,7 +1668,7 @@ test "says how much of what it skipped was recognised without opening the file" 
     cache.deinit(allocator);
 
     {
-        const ignored = try context.run(log, try context.autoImportData());
+        const ignored = try context.run(log, try context.mediaImportData());
         defer ignored.deinit();
     }
 
@@ -1747,17 +1707,17 @@ test "reports what a manual import is doing, through the very same message" {
     }
 }
 
-test "names the database an automatic arrival landed in, which the gallery needs" {
+test "names the database an media arrival landed in, which the gallery needs" {
     const log = utils.mute_log.MuteLog.init();
     var context: ImportTest = undefined;
     try context.init(log, newFileUploads);
     defer context.deinit(log);
-    // Automatic import writes to the default database, which is not necessarily the one on
+    // Media import writes to the default database, which is not necessarily the one on
     // screen. An arrival in another database is not that gallery's to show.
     _ = try context.writePhoto("img1.jpg");
 
     {
-        const ignored = try context.run(log, try context.autoImportData());
+        const ignored = try context.run(log, try context.mediaImportData());
         defer ignored.deinit();
     }
 
@@ -1765,7 +1725,7 @@ test "names the database an automatic arrival landed in, which the gallery needs
     defer std.testing.allocator.free(arrivals);
     try std.testing.expectEqual(@as(usize, 1), arrivals.len);
     try std.testing.expectEqualStrings(context.databaseDir, arrivals[0].get("databasePath").?.string);
-    try std.testing.expectEqualStrings("automatic", arrivals[0].get("source").?.string);
+    try std.testing.expectEqualStrings("media", arrivals[0].get("source").?.string);
 }
 
 test "sends the arrival's asset as the record itself, which the gallery lays out" {
@@ -1825,7 +1785,7 @@ test "writes fewer assets than a batch holds rather than stranding them" {
     // taking in one photo is exactly that run.
     _ = try context.writePhoto("img1.jpg");
 
-    const output_parsed = try context.run(log, try context.autoImportData());
+    const output_parsed = try context.run(log, try context.mediaImportData());
     defer output_parsed.deinit();
     const output = output_parsed.value;
 

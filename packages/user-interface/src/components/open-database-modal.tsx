@@ -35,7 +35,7 @@ export interface IOpenDatabaseModalProps {
 export function OpenDatabaseModal({ open, onClose }: IOpenDatabaseModalProps) {
     // The list comes from the app context rather than a read of its own. The context holds it in
     // memory and re-reads it whenever the platform says the configured databases changed, so a
-    // database created while this dialog is showing (automatic import creates one on a mobile)
+    // database created while this dialog is showing (media import creates one on a mobile)
     // appears in the list instead of the dialog having to be closed and opened again.
     const { dbs, refreshDbs } = useApp();
     const { openDatabase, databasePath, isOpening } = useAssetDatabase();

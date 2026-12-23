@@ -97,6 +97,10 @@ describe("importDirectories", () => {
                 storageDescriptor: { databasePath: "/db" },
                 sessionId: "session-id",
                 dryRun: false,
+                options: {
+                    watch: false,
+                    sources: [{ type: "folder", path: "/photos/import", recurse: true }],
+                },
                 job: {
                     id: "session-id",
                     name: "Importing photos",
@@ -142,6 +146,10 @@ describe("importDirectories", () => {
                 storageDescriptor: { databasePath: "/db" },
                 sessionId: "session-id",
                 dryRun: false,
+                options: {
+                    watch: false,
+                    sources: [{ type: "folder", path: "/passed/in/path", recurse: true }],
+                },
                 job: {
                     id: "session-id",
                     name: "Importing photos",
@@ -204,6 +212,13 @@ describe("importFiles", () => {
                 storageDescriptor: { databasePath: "/db" },
                 sessionId: "session-id",
                 dryRun: false,
+                options: {
+                    watch: false,
+                    sources: [
+                        { type: "folder", path: "/a.jpg", recurse: true },
+                        { type: "folder", path: "/b.jpg", recurse: true },
+                    ],
+                },
                 job: {
                     id: "session-id",
                     name: "Importing photos",
@@ -262,6 +277,13 @@ describe("importFiles", () => {
                 storageDescriptor: { databasePath: "/db" },
                 sessionId: "session-id",
                 dryRun: false,
+                options: {
+                    watch: false,
+                    sources: [
+                        { type: "folder", path: "/passed/file-a.jpg", recurse: true },
+                        { type: "folder", path: "/passed/file-b.jpg", recurse: true },
+                    ],
+                },
                 job: {
                     id: "session-id",
                     name: "Importing photos",

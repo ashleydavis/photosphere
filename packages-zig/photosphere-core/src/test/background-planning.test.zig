@@ -25,27 +25,27 @@ fn addTask(app: *TestApp, task_id: []const u8, task_type: []const u8) !void {
     app.native_app.sendMessage(std.testing.allocator, message);
 }
 
-test "plan-auto-import runs on Ziggy's runner and says not to run when nothing has been set" {
+test "plan-import runs on Ziggy's runner and says not to run when nothing has been set" {
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
 
-    try addTask(&app, "plan-auto-1", "plan-auto-import");
+    try addTask(&app, "plan-media-1", "plan-import");
 
-    try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"taskId\":\"plan-auto-1\",\"status\":\"succeeded\"");
+    try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"taskId\":\"plan-media-1\",\"status\":\"succeeded\"");
     try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"shouldRun\":false");
 }
 
-test "plan-auto-import puts a new default database in the dbs directory of the directory PHOTOSPHERE_DATA_DIR names, where short names resolve" {
+test "plan-import puts a new default database in the dbs directory of the directory PHOTOSPHERE_DATA_DIR names, where short names resolve" {
     var app: TestApp = undefined;
     try app.prepare();
     try app.environ_map.put("PHOTOSPHERE_DATA_DIR", "/scenario/files");
     try app.launch();
     defer app.stop();
 
-    try addTask(&app, "plan-auto-data-dir", "plan-auto-import");
+    try addTask(&app, "plan-media-data-dir", "plan-import");
 
-    try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"taskId\":\"plan-auto-data-dir\",\"status\":\"succeeded\"");
+    try app.native_app.expectMessageContaining(std.testing.io, std.testing.allocator, "\"taskId\":\"plan-media-data-dir\",\"status\":\"succeeded\"");
     // The app joins the data directory with "dbs" using std.fs.path.join, then joins the database name with Ziggy's path
     // helper, which follows Node's path.join and normalises the separators for the platform. The expectation is built the
     // same way so it matches on Windows; joining all three parts with std.fs.path.join expected a mixed path and failed there.

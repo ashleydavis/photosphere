@@ -5,7 +5,7 @@ const api = @import("api-zig");
 const app_config_format = node_api.app_config_format;
 const IAppConfig = app_config_format.IAppConfig;
 const IAppConfigValue = app_config_format.IAppConfigValue;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IImportSource = api.import_settings.IImportSource;
 
 //
 // Parses a JSON literal.
@@ -68,7 +68,7 @@ test "reading and writing one config setting by name: a key is read from and wri
 test "reading and writing one config setting by name: every kind of value is stored in its own field" {
     var config: IAppConfig = .{};
     const searches = [_][]const u8{"beach"};
-    const sources = [_]IAutoImportSource{.{
+    const sources = [_]IImportSource{.{
         .@"device-album" = .{
             .albumId = "all",
         },
@@ -80,16 +80,16 @@ test "reading and writing one config setting by name: every kind of value is sto
     try app_config_format.setAppConfigValue(&config, "defaultDatabasePath", .{
         .string = "/db",
     });
-    try app_config_format.setAppConfigValue(&config, "autoImportSources", .{
+    try app_config_format.setAppConfigValue(&config, "mediaImportSources", .{
         .sources = &sources,
     });
 
     try std.testing.expectEqualStrings("beach", config.savedSearches.?[0]);
     try std.testing.expectEqualStrings("/db", config.defaultDatabasePath.?);
-    try std.testing.expectEqualStrings("all", config.autoImportSources.?[0].@"device-album".albumId);
+    try std.testing.expectEqualStrings("all", config.mediaImportSources.?[0].@"device-album".albumId);
     try std.testing.expectEqualStrings("/db", app_config_format.getAppConfigValue(config, "defaultDatabasePath").?.string);
     try std.testing.expectEqualStrings("beach", app_config_format.getAppConfigValue(config, "savedSearches").?.strings[0]);
-    try std.testing.expectEqualStrings("all", app_config_format.getAppConfigValue(config, "autoImportSources").?.sources[0].@"device-album".albumId);
+    try std.testing.expectEqualStrings("all", app_config_format.getAppConfigValue(config, "mediaImportSources").?.sources[0].@"device-album".albumId);
 }
 
 test "reading and writing one config setting by name: a key nothing has been stored under reads as nothing" {

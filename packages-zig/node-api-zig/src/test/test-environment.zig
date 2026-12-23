@@ -23,12 +23,6 @@ const lan_share_network = @import("lan-share-network-zig");
 threadlocal var environment_allocator: ziggy.utils.thread_allocator.ThreadAllocator = .init;
 
 //
-// Registers the media source builders the tests serve on the calling thread: folders. A test that builds a device source does so
-// through its builder directly.
-//
-fn registerMediaSources(_: ziggy.task_runner.TaskServices) anyerror!void {
-    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
-}
 
 //
 // The task types of the test environment: every task handler of node-api.
@@ -67,17 +61,7 @@ pub const task_entries = [_]ziggy.task_runner.TaskHandlerEntry{
 // The same list as the pool runs it: each handler registers the media source builders on its thread before it runs, which the
 // handlers themselves are not wrapped to do so the list above still names them exactly.
 //
-const pool_task_entries = blk: {
-    var wrapped: [task_entries.len]ziggy.task_runner.TaskHandlerEntry = undefined;
-    for (task_entries, 0..) |entry, index| {
-        wrapped[index] = .{
-            .name = entry.name,
-            .handler = node_api.media_source_registry.withMediaSources(registerMediaSources, entry.handler),
-            .kind = entry.kind,
-        };
-    }
-    break :blk wrapped;
-};
+const pool_task_entries = task_entries;
 
 //
 // The task services a handler test runs with: no running task, whose place the handler does not use, and the test's log.
@@ -234,7 +218,6 @@ pub fn setupEnvironmentWith(io: std.Io, allocator: std.mem.Allocator) !*TestEnvi
     node_utils.process_env.setEnvironMap(map);
 
     // The folder media source builder is per thread, and a test that calls a handler directly runs it on this one.
-    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
 
     const pool = try createPool(allocator, 4, &pool_task_entries);
     task_queue_zig.queue_backend.setQueueBackend(pool.queueBackend());

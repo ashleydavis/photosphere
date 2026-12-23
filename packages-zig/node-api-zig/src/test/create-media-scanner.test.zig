@@ -9,8 +9,8 @@ const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
-const createAutoImportScanner = node_api.create_auto_import_scanner.createAutoImportScanner;
-const IAutoImportScannerProgress = node_api.auto_import_scanner.IAutoImportScannerProgress;
+const createMediaScanner = node_api.create_media_scanner.createMediaScanner;
+const IMediaScannerProgress = node_api.media_scanner.IMediaScannerProgress;
 const HashCache = node_api.hash_cache.HashCache;
 const IScannedImportFile = node_api.import_scanner.IScannedImportFile;
 const ScannerState = node_api.file_scanner.ScannerState;
@@ -40,7 +40,9 @@ const storage_factory = @import("storage-zig").storage_factory;
 //
 // Nothing listening.
 //
-fn ignoreScannerProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IAutoImportScannerProgress) void {
+fn ignoreFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: @import("api-zig").media_source.IMediaItem) void {}
+
+fn ignoreScannerProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IMediaScannerProgress) void {
     _ = context;
     _ = progress;
 }
@@ -73,13 +75,6 @@ const Pushed = struct {
         var copy = result;
         copy.filePath = try self.allocator.dupe(u8, result.filePath);
         copy.logicalPath = try self.allocator.dupe(u8, result.logicalPath);
-        if (result.cacheIdentity) |identity| {
-            copy.cacheIdentity = .{
-                .key = try self.allocator.dupe(u8, identity.key),
-                .length = identity.length,
-                .lastModified = identity.lastModified,
-            };
-        }
         try self.files.append(self.allocator, copy);
     }
 
@@ -90,9 +85,6 @@ const Pushed = struct {
         for (self.files.items) |file| {
             self.allocator.free(file.filePath);
             self.allocator.free(file.logicalPath);
-            if (file.cacheIdentity) |identity| {
-                self.allocator.free(identity.key);
-            }
         }
         self.files.deinit(self.allocator);
     }
@@ -146,7 +138,7 @@ const ScannerTest = struct {
         const io = std.testing.io;
         self.test_env = try test_environment.setupEnvironment(io);
 
-        self.tempDir = try temp_dirs.makeTempDir(allocator, io, "create-auto-import-scanner");
+        self.tempDir = try temp_dirs.makeTempDir(allocator, io, "create-media-scanner");
         self.watchedDir = try path.join(allocator, &.{ self.tempDir, "watched" });
         self.recordStrings = .empty;
         try std.Io.Dir.cwd().createDirPath(io, self.watchedDir);
@@ -231,7 +223,7 @@ const ScannerTest = struct {
     fn runOnePass(self: *ScannerTest, log: ILog) !Pushed {
         const allocator = std.testing.allocator;
         var options: std.json.ObjectMap = .empty;
-        try options.put(allocator, "auto", .{ .bool = true });
+        try options.put(allocator, "watch", .{ .bool = true });
         var sources: std.json.Array = .init(allocator);
         var folder: std.json.ObjectMap = .empty;
         try folder.put(allocator, "type", .{ .string = "folder" });
@@ -242,7 +234,7 @@ const ScannerTest = struct {
         var optionsValue: std.json.Value = .{ .object = options };
         defer test_environment.freeBuiltContainers(allocator, &optionsValue);
 
-        const scanner = try createAutoImportScanner(allocator, .{
+        const scanner = try createMediaScanner(allocator, .{
             .importOptions = optionsValue,
             .storage = self.database.assetStorage,
             .metadataCollection = self.database.metadataCollection,
@@ -250,6 +242,7 @@ const ScannerTest = struct {
             .sessionTempDir = self.tempDir,
             .services = self.context.services(log),
             .nativeCaller = null,
+            .onFileSkipped = .{ .context = null, .function = ignoreFileSkipped },
             .onProgress = .{
                 .context = null,
                 .function = ignoreScannerProgress,
@@ -422,36 +415,20 @@ test "a photo whose modified time no longer matches is pushed" {
     try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].filePath);
 }
 
-test "what the import records is an identity the next listing produces again" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ScannerTest = undefined;
-    try context.init(log);
-    defer context.deinit(log);
-    // The whole thing rests on this. The identity written into the cache when a photo is imported
-    // has to be the one a later listing of the same source reports, or the lookup can never
-    // match and every photo is copied and hashed again on every run.
-    var pushed = try context.runOnePass(log);
-    defer pushed.deinit();
 
-    const identity = try context.photoIdentity();
-    try std.testing.expectEqualStrings(context.photoPath, pushed.files.items[0].cacheIdentity.?.key);
-    try std.testing.expectEqual(identity.length, pushed.files.items[0].cacheIdentity.?.length);
-    try std.testing.expectEqual(identity.lastModified, pushed.files.items[0].cacheIdentity.?.lastModified);
-}
-
-test "an automatic import with no sources is refused rather than run over nothing" {
+test "an media import with no sources is refused rather than run over nothing" {
     const log = utils.mute_log.MuteLog.init();
     var context: ScannerTest = undefined;
     try context.init(log);
     defer context.deinit(log);
     const allocator = std.testing.allocator;
     var options: std.json.ObjectMap = .empty;
-    try options.put(allocator, "auto", .{ .bool = true });
+    try options.put(allocator, "watch", .{ .bool = true });
     try options.put(allocator, "sources", .{ .array = .init(allocator) });
     var optionsValue: std.json.Value = .{ .object = options };
     defer test_environment.freeBuiltContainers(allocator, &optionsValue);
 
-    try std.testing.expectError(error.Thrown, createAutoImportScanner(allocator, .{
+    try std.testing.expectError(error.Thrown, createMediaScanner(allocator, .{
         .importOptions = optionsValue,
         .storage = context.database.assetStorage,
         .metadataCollection = context.database.metadataCollection,
@@ -459,12 +436,13 @@ test "an automatic import with no sources is refused rather than run over nothin
         .sessionTempDir = context.tempDir,
         .services = context.context.services(log),
         .nativeCaller = null,
+        .onFileSkipped = .{ .context = null, .function = ignoreFileSkipped },
         .onProgress = .{
             .context = null,
             .function = ignoreScannerProgress,
         },
     }));
-    try std.testing.expectEqualStrings("Automatic import was started with no sources configured. Nothing would be imported.", utils.errors.lastErrorMessage());
+    try std.testing.expectEqualStrings("Media import was started with no sources configured. Nothing would be imported.", utils.errors.lastErrorMessage());
 }
 
 test "entries of photos no longer in the source are dropped from the cache after a walk" {

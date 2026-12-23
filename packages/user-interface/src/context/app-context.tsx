@@ -209,7 +209,7 @@ export function AppContextProvider({ children }: IProps) {
     //
     // Reload the list when a background task has added a database to it.
     //
-    // A database can be created without anyone asking for it: automatic import makes its own the
+    // A database can be created without anyone asking for it: media import makes its own the
     // first time it runs, and the task that records it writes the database list from inside the
     // worker. Nothing in the interface is on that path, so without this the list only catches up on
     // the next restart, and a user watching the open-database dialog watches it stay empty while the

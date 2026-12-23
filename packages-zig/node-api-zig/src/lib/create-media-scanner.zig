@@ -5,36 +5,45 @@ const api = @import("api-zig");
 const bdb = @import("bdb-zig");
 const storage_zig = @import("storage-zig");
 const ziggy = @import("ziggy");
-const auto_import_scanner = @import("auto-import-scanner.zig");
+const media_scanner = @import("media-scanner.zig");
 const hash_cache = @import("hash-cache.zig");
 const media_source = @import("media-source.zig");
-const media_source_registry = @import("media-source-registry.zig");
+const folder_media_source = @import("folder-media-source.zig");
+const device_media_source = @import("device-media-source.zig");
 const errors = utils.errors;
 const sleep = utils.sleep.sleep;
 const swallowError = utils.swallow_error.swallowError;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const IFolderAutoImportSource = api.auto_import_settings.IFolderAutoImportSource;
-const normaliseAutoImportSettings = api.auto_import_settings.normaliseAutoImportSettings;
-const AutoImportQueue = api.auto_import_queue.AutoImportQueue;
+const IImportSource = api.import_settings.IImportSource;
+const IFolderImportSource = api.import_settings.IFolderImportSource;
+const normaliseImportSettings = api.import_settings.normaliseImportSettings;
+const ImportQueue = api.import_queue.ImportQueue;
 const IBsonCollection = bdb.collection.IBsonCollection;
 const IStorage = storage_zig.storage.IStorage;
-const AutoImportScanner = auto_import_scanner.AutoImportScanner;
-const IAutoImportScannerProgress = auto_import_scanner.IAutoImportScannerProgress;
-const OnAutoImportProgressFn = auto_import_scanner.OnAutoImportProgressFn;
+const MediaScanner = media_scanner.MediaScanner;
+const IMediaScannerProgress = media_scanner.IMediaScannerProgress;
+const OnImportProgressFn = media_scanner.OnImportProgressFn;
+const OnFileSkippedFn = media_scanner.OnFileSkippedFn;
 const HashCache = hash_cache.HashCache;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
-const buildMediaSource = media_source_registry.buildMediaSource;
-const IMediaSourceBuildOptions = media_source_registry.IMediaSourceBuildOptions;
+const FolderMediaSource = folder_media_source.FolderMediaSource;
+const DeviceMediaSource = device_media_source.DeviceMediaSource;
+const Timers = ziggy.timers.Timers;
+const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
+pub const IMediaSourceOptions = struct {
+    sessionTempDir: []const u8,
+    uuidGenerator: IUuidGenerator,
+    nativeCaller: ?utils.native_caller.INativeCaller,
+};
 
 //
-// Builds the scanner that feeds an automatic import, and everything it needs from the database.
+// Builds the scanner that feeds an media import, and everything it needs from the database.
 //
-// This is the part of automatic import that needs storage, a database and a task context. The
-// decisions are in AutoImportScanner, kept apart so they can be tested with no filesystem, no photo
+// This is the part of media import that needs storage, a database and a task context. The
+// decisions are in MediaScanner, kept apart so they can be tested with no filesystem, no photo
 // library and no clock.
 //
-// It used to be a task of its own (`auto-import`), which ran a loop and started a separate
+// It used to be a task of its own (`import`), which ran a loop and started a separate
 // `import-assets` task for every handful of photos the loop released. One import task fed by a
 // scanner replaced both, which is what stopped the scan, the write lock and the hash cache being
 // paid for per handful.
@@ -42,9 +51,9 @@ const IMediaSourceBuildOptions = media_source_registry.IMediaSourceBuildOptions;
 
 //
 // Everything the factory needs to build a scanner.
-// The import options are the raw JSON the import was queued with, which is what normaliseAutoImportSettings reads.
+// The import options are the raw JSON the import was queued with, which is what normaliseImportSettings reads.
 //
-pub const ICreateAutoImportScannerOptions = struct {
+pub const ICreateMediaScannerOptions = struct {
     // How the import runs.
     importOptions: std.json.Value,
 
@@ -69,15 +78,18 @@ pub const ICreateAutoImportScannerOptions = struct {
     nativeCaller: ?utils.native_caller.INativeCaller,
 
     // Reports what the scanner is doing, so the user interface can show it.
-    onProgress: OnAutoImportProgressFn,
+    // Reports an item skipped because it was already imported.
+    onFileSkipped: OnFileSkippedFn,
+
+    onProgress: OnImportProgressFn,
 };
 
 //
 // The state the scanner's callbacks share.
 //
-const AutoImportScannerCallbacks = struct {
+const MediaScannerCallbacks = struct {
     // The options the scanner was built with.
-    options: ICreateAutoImportScannerOptions,
+    options: ICreateMediaScannerOptions,
 
     // How many asset ids this run has recorded in the cache, so the cache is saved every so often
     // rather than only at the end: a run that is killed part way still keeps most of what it learnt.
@@ -99,8 +111,13 @@ const AutoImportScannerCallbacks = struct {
     //    has to be opened, copied and hashed the long way. A photo library may reuse the id of a
     //    deleted item, so all three parts have to agree before an entry is believed.
     //
+    fn onFileSkipped(context: ?*anyopaque, io: std.Io, log: ILog, item: IMediaItem) void {
+        const self: *MediaScannerCallbacks = @ptrCast(@alignCast(context.?));
+        self.options.onFileSkipped.function(self.options.onFileSkipped.context, io, log, item);
+    }
+
     fn alreadyImportedContentHash(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, item: IMediaItem) anyerror!?[]const u8 {
-        const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
+        const self: *MediaScannerCallbacks = @ptrCast(@alignCast(context.?));
         const options = self.options;
         var cacheEntry = try options.localHashCache.getHash(allocator, item.sourceId) orelse {
             return null;
@@ -148,14 +165,14 @@ const AutoImportScannerCallbacks = struct {
     //
     // Only entries filed under a source id are considered, and only those the walk did not see. A
     // file path that is not in the photo library is not a dead entry, it is a manual import, and
-    // sweeping those would throw away the desktop's whole cache the first time automatic import
+    // sweeping those would throw away the desktop's whole cache the first time media import
     // walked a folder.
     //
     fn onLibraryWalked(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, liveSourceIds: []const []const u8) anyerror!void {
-        const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
+        const self: *MediaScannerCallbacks = @ptrCast(@alignCast(context.?));
         const removed = try self.options.localHashCache.removeSourceEntriesNotIn(allocator, liveSourceIds);
         if (removed > 0) {
-            const message = try std.fmt.allocPrint(allocator, "Automatic import dropped {d} hash cache entry/entries for items no longer in the source.", .{removed});
+            const message = try std.fmt.allocPrint(allocator, "Media import dropped {d} hash cache entry/entries for items no longer in the source.", .{removed});
             defer allocator.free(message);
             log.info(message);
             saveHashCacheSwallowed(allocator, self.options.localHashCache, io, log);
@@ -166,7 +183,7 @@ const AutoImportScannerCallbacks = struct {
     // Answers whether the task this scanner runs inside has been cancelled.
     //
     fn isCancelled(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
-        const self: *AutoImportScannerCallbacks = @ptrCast(@alignCast(context.?));
+        const self: *MediaScannerCallbacks = @ptrCast(@alignCast(context.?));
         return self.options.services.isCancelled(io, allocator);
     }
 
@@ -210,54 +227,58 @@ pub fn saveHashCacheWithRetry(allocator: std.mem.Allocator, cache: *HashCache, i
 }
 
 //
-// Builds the scanner for one automatic import.
+// Builds the scanner for one media import.
 // The scanner and its state are allocated with the allocator.
 //
-pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAutoImportScannerOptions) !*AutoImportScanner {
-    const settings = try normaliseAutoImportSettings(allocator, options.importOptions);
+pub fn createMediaScanner(allocator: std.mem.Allocator, options: ICreateMediaScannerOptions) !*MediaScanner {
+    const settings = try normaliseImportSettings(allocator, options.importOptions);
     defer allocator.free(settings.sources);
     if (settings.sources.len == 0) {
-        return errors.throwError("Automatic import was started with no sources configured. Nothing would be imported.", .{});
+        return errors.throwError("Media import was started with no sources configured. Nothing would be imported.", .{});
     }
 
     // Every run reads the source from the beginning. Nothing is carried over from the last one, so
     // a photo that arrived since is found, and one already imported costs a hash cache lookup.
-    const queue = try allocator.create(AutoImportQueue);
-    queue.* = AutoImportQueue.init(allocator);
+    const queue = try allocator.create(ImportQueue);
+    queue.* = ImportQueue.init(allocator);
 
-    const source = try buildMediaSource(allocator, settings.sources, .{
+    const source = try mediaSourceFor(allocator, settings.sources, .{
         .sessionTempDir = options.sessionTempDir,
         .uuidGenerator = options.services.task.worker.uuid_generator,
         .nativeCaller = options.nativeCaller,
     });
 
-    const callbacks = try allocator.create(AutoImportScannerCallbacks);
+    const callbacks = try allocator.create(MediaScannerCallbacks);
     callbacks.* = .{
         .options = options,
         .cacheEntriesRecorded = 0,
     };
 
-    const scanner = try allocator.create(AutoImportScanner);
-    scanner.* = AutoImportScanner.init(allocator, .{
+    const scanner = try allocator.create(MediaScanner);
+    scanner.* = MediaScanner.init(allocator, .{
         .source = source,
         .queue = queue,
         .isCancelled = .{
             .context = callbacks,
-            .function = AutoImportScannerCallbacks.isCancelled,
+            .function = MediaScannerCallbacks.isCancelled,
         },
         .sleep = .{
             .context = callbacks,
-            .function = AutoImportScannerCallbacks.sleepFor,
+            .function = MediaScannerCallbacks.sleepFor,
         },
         .sessionTempDir = options.sessionTempDir,
         .uuidGenerator = options.services.task.worker.uuid_generator,
         .alreadyImportedContentHash = .{
             .context = callbacks,
-            .function = AutoImportScannerCallbacks.alreadyImportedContentHash,
+            .function = MediaScannerCallbacks.alreadyImportedContentHash,
+        },
+        .onFileSkipped = .{
+            .context = callbacks,
+            .function = MediaScannerCallbacks.onFileSkipped,
         },
         .onLibraryWalked = .{
             .context = callbacks,
-            .function = AutoImportScannerCallbacks.onLibraryWalked,
+            .function = MediaScannerCallbacks.onLibraryWalked,
         },
         .onProgress = options.onProgress,
     });
@@ -272,6 +293,117 @@ pub fn createAutoImportScanner(allocator: std.mem.Allocator, options: ICreateAut
 // Frees the callbacks block the scanner was built with.
 //
 fn freeCallbacks(ptr: *anyopaque, allocator: std.mem.Allocator) void {
-    const callbacks: *AutoImportScannerCallbacks = @ptrCast(@alignCast(ptr));
+    const callbacks: *MediaScannerCallbacks = @ptrCast(@alignCast(ptr));
     allocator.destroy(callbacks);
+}
+
+//
+// Creates the media source for the configured import sources. A program without a mobile native
+// caller cannot read device albums, which is an error naming that.
+//
+pub fn mediaSourceFor(allocator: std.mem.Allocator, sources: []const IImportSource, options: IMediaSourceOptions) !IMediaSource {
+    var folderCount: usize = 0;
+    var deviceCount: usize = 0;
+    for (sources) |source| {
+        switch (source) {
+            .folder => folderCount += 1,
+            .@"device-album" => deviceCount += 1,
+        }
+    }
+    if (folderCount > 0 and deviceCount > 0) {
+        return errors.throwError("Media import cannot mix folder and device-album sources on one platform.", .{});
+    }
+    if (deviceCount > 0) {
+        const nativeCaller = options.nativeCaller orelse {
+            return errors.throwError("The device photo library can only be read in the Photosphere app on a mobile.", .{});
+        };
+        const source = try allocator.create(DeviceMediaSource);
+        errdefer allocator.destroy(source);
+        source.* = try DeviceMediaSource.init(allocator, sources, nativeCaller);
+        return source.mediaSource();
+    }
+    const folders = try allocator.alloc(IFolderImportSource, sources.len);
+    errdefer allocator.free(folders);
+    for (sources, 0..) |source, index| {
+        folders[index] = source.folder;
+    }
+    const folderMediaSource = try allocator.create(FolderMediaSource);
+    folderMediaSource.* = FolderMediaSource.init(allocator, folders, options.sessionTempDir, options.uuidGenerator);
+    return folderMediaSource.mediaSource();
+}
+
+//
+// Creates the media scanner for a manual import: a fixed list of files and folders walked once
+// through a folder media source.
+//
+pub fn createPathMediaScanner(allocator: std.mem.Allocator, paths: []const []const u8, sessionTempDir: []const u8, uuidGenerator: IUuidGenerator) !*MediaScanner {
+    const queue = try allocator.create(ImportQueue);
+    errdefer allocator.destroy(queue);
+    queue.* = ImportQueue.init(allocator);
+    const scanner = try allocator.create(MediaScanner);
+    errdefer allocator.destroy(scanner);
+    const folders = try allocator.alloc(IFolderImportSource, paths.len);
+    errdefer allocator.free(folders);
+    for (paths, 0..) |filePath, index| {
+        folders[index] = .{ .path = filePath, .recurse = true };
+    }
+    const folderMediaSource = try allocator.create(FolderMediaSource);
+    errdefer allocator.destroy(folderMediaSource);
+    folderMediaSource.* = FolderMediaSource.init(allocator, folders, sessionTempDir, uuidGenerator);
+    folderMediaSource.reportScanProgress = true;
+    scanner.* = MediaScanner.init(allocator, .{
+        .source = folderMediaSource.mediaSource(),
+        .queue = queue,
+        .isCancelled = .{ .context = null, .function = pathImportIsCancelled },
+        .sleep = .{ .context = null, .function = pathImportSleep },
+        .sessionTempDir = sessionTempDir,
+        .uuidGenerator = uuidGenerator,
+        .alreadyImportedContentHash = .{ .context = null, .function = pathImportAlreadyImportedContentHash },
+        .onFileSkipped = .{ .context = null, .function = pathImportOnFileSkipped },
+        .onLibraryWalked = .{ .context = null, .function = pathImportOnLibraryWalked },
+        .onProgress = .{ .context = null, .function = pathImportOnProgress },
+    });
+    scanner.ownedQueue = queue;
+    scanner.ownedSource = folderMediaSource.mediaSource();
+    return scanner;
+}
+
+fn pathImportIsCancelled(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
+    _ = context;
+    _ = io;
+    _ = allocator;
+    return false;
+}
+
+fn pathImportSleep(context: ?*anyopaque, io: std.Io, milliseconds: u64) anyerror!void {
+    _ = context;
+    _ = io;
+    _ = milliseconds;
+}
+
+fn pathImportAlreadyImportedContentHash(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, item: IMediaItem) anyerror!?[]const u8 {
+    _ = context;
+    _ = allocator;
+    _ = io;
+    _ = log;
+    _ = item;
+    return null;
+}
+
+fn pathImportOnLibraryWalked(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, liveSourceIds: []const []const u8) anyerror!void {
+    _ = context;
+    _ = allocator;
+    _ = io;
+    _ = log;
+    _ = liveSourceIds;
+}
+
+fn pathImportOnFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: IMediaItem) void {}
+
+fn pathImportOnProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, progress: IMediaScannerProgress) void {
+    _ = context;
+    _ = io;
+    _ = timers;
+    _ = log;
+    _ = progress;
 }

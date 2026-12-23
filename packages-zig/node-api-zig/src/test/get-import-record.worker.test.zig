@@ -87,7 +87,7 @@ test "returns what this machine recorded" {
     var recordTest: RecordTest = undefined;
     try recordTest.init();
     defer recordTest.deinit(log);
-    try recordTest.writeRecord("db", "{\"entries\":[{\"assetId\":\"a\",\"logicalPath\":\"one.png\",\"outcome\":\"imported\",\"importedAt\":\"\",\"source\":\"automatic\"}],\"truncated\":true}");
+    try recordTest.writeRecord("db", "{\"entries\":[{\"assetId\":\"a\",\"logicalPath\":\"one.png\",\"outcome\":\"imported\",\"importedAt\":\"\",\"source\":\"media\"}],\"truncated\":true}");
 
     const record_parsed = try recordTest.run(log, "db");
     defer record_parsed.deinit();
@@ -95,7 +95,7 @@ test "returns what this machine recorded" {
 
     const entries = record.object.get("entries").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), entries.len);
-    try std.testing.expectEqualStrings("automatic", entries[0].object.get("source").?.string);
+    try std.testing.expectEqualStrings("media", entries[0].object.get("source").?.string);
     try std.testing.expectEqualStrings("a", entries[0].object.get("assetId").?.string);
     try std.testing.expectEqualStrings("one.png", entries[0].object.get("logicalPath").?.string);
     try std.testing.expectEqualStrings("imported", entries[0].object.get("outcome").?.string);

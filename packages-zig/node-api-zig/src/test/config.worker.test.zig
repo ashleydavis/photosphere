@@ -35,7 +35,7 @@ const writeConfigHandler = config_worker.writeConfigHandler;
 const readConfig = config_worker.readConfig;
 const TestTaskContext = test_task_context.TestTaskContext;
 const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
-const DEFAULT_AUTO_IMPORT_PAUSE_MS = api.auto_import.DEFAULT_AUTO_IMPORT_PAUSE_MS;
+const DEFAULT_MEDIA_IMPORT_PAUSE_MS = api.import.DEFAULT_MEDIA_IMPORT_PAUSE_MS;
 const DEFAULT_SYNC_PAUSE_MS = api.sync_settings.DEFAULT_SYNC_PAUSE_MS;
 
 //
@@ -301,7 +301,7 @@ test "reading a sandbox with no config file reports that neither feature's setti
     const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
-    try expectBool(false, result, "autoImportSettingsWritten");
+    try expectBool(false, result, "mediaImportSettingsWritten");
 }
 
 // The safe answer, and the whole reason the defaults are what they are: a background loop that cannot read its settings
@@ -319,10 +319,10 @@ test "reading a sandbox with no config file yields both loops switched off" {
     try expectBool(false, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, result, "sync.pauseBetweenRunsMs");
-    try expectBool(false, result, "autoImport.settings.enabled");
-    try std.testing.expectEqual(@as(usize, 0), at(result, "autoImport.settings.sources").?.array.items.len);
-    try expectMissing(result, "autoImport.defaultDatabasePath");
-    try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, result, "autoImport.pauseBetweenRunsMs");
+    try expectBool(false, result, "mediaImport.settings.enabled");
+    try std.testing.expectEqual(@as(usize, 0), at(result, "mediaImport.settings.sources").?.array.items.len);
+    try expectMissing(result, "mediaImport.defaultDatabasePath");
+    try expectInteger(DEFAULT_MEDIA_IMPORT_PAUSE_MS, result, "mediaImport.pauseBetweenRunsMs");
 }
 
 // This file is written by the app and never shown to the user, so a copy that cannot be read is a bug somewhere else.
@@ -342,8 +342,8 @@ test "a corrupt config file reads as the defaults rather than throwing" {
     try expectBool(false, result, "sync.settings.enabled");
     try expectBool(true, result, "sync.settings.onlyOnWifi");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, result, "sync.pauseBetweenRunsMs");
-    try expectBool(false, result, "autoImport.settings.enabled");
-    try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, result, "autoImport.pauseBetweenRunsMs");
+    try expectBool(false, result, "mediaImport.settings.enabled");
+    try expectInteger(DEFAULT_MEDIA_IMPORT_PAUSE_MS, result, "mediaImport.pauseBetweenRunsMs");
 }
 
 // Nothing in it parsed, so nothing in it has been chosen: a fresh install must still be seeded rather than left believing
@@ -360,7 +360,7 @@ test "a corrupt config file reports that no section could be read" {
     const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
-    try expectBool(false, result, "autoImportSettingsWritten");
+    try expectBool(false, result, "mediaImportSettingsWritten");
 }
 
 test "writing then reading round-trips the syncing settings and the pacing" {
@@ -382,21 +382,21 @@ test "writing then reading round-trips the syncing settings and the pacing" {
     try expectInteger(60000, result, "sync.pauseBetweenRunsMs");
 }
 
-test "writing then reading round-trips the automatic import settings and the default database" {
+test "writing then reading round-trips the media import settings and the default database" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"},{"type":"folder","path":"/photos/holiday","recurse":false}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"},{"type":"folder","path":"/photos/holiday","recurse":false}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000}}
     );
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer result_parsed.deinit();
     const result = result_parsed.value;
 
-    try expectBool(true, result, "autoImport.settings.enabled");
-    const sources = at(result, "autoImport.settings.sources").?.array.items;
+    try expectBool(true, result, "mediaImport.settings.enabled");
+    const sources = at(result, "mediaImport.settings.sources").?.array.items;
     try std.testing.expectEqual(@as(usize, 2), sources.len);
     try std.testing.expectEqualStrings("device-album", sources[0].object.get("type").?.string);
     try std.testing.expectEqualStrings("all", sources[0].object.get("albumId").?.string);
@@ -405,8 +405,8 @@ test "writing then reading round-trips the automatic import settings and the def
     try std.testing.expectEqualStrings("/photos/holiday", sources[1].object.get("path").?.string);
     try std.testing.expectEqual(false, sources[1].object.get("recurse").?.bool);
     try std.testing.expectEqual(@as(usize, 3), sources[1].object.count());
-    try expectString("photosphere-default", result, "autoImport.defaultDatabasePath");
-    try expectInteger(5000, result, "autoImport.pauseBetweenRunsMs");
+    try expectString("photosphere-default", result, "mediaImport.defaultDatabasePath");
+    try expectInteger(5000, result, "mediaImport.pauseBetweenRunsMs");
 }
 
 test "writing then reading round-trips both sections written together" {
@@ -415,15 +415,15 @@ test "writing then reading round-trips both sections written together" {
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":true,"onlyOnWifi":true},"databasePath":"photosphere-default","pauseBetweenRunsMs":60000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":true,"onlyOnWifi":true},"databasePath":"photosphere-default","pauseBetweenRunsMs":60000}}
     );
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer result_parsed.deinit();
     const result = result_parsed.value;
 
-    try expectBool(true, result, "autoImport.settings.enabled");
-    try expectInteger(5000, result, "autoImport.pauseBetweenRunsMs");
+    try expectBool(true, result, "mediaImport.settings.enabled");
+    try expectInteger(5000, result, "mediaImport.pauseBetweenRunsMs");
     try expectBool(true, result, "sync.settings.enabled");
     try expectInteger(60000, result, "sync.pauseBetweenRunsMs");
 }
@@ -447,13 +447,13 @@ test "writing then reading says a file that is there is there, even when it says
 
 // The hazard that only exists now the two features share a file. They are switched on separately and their settings cards
 // write independently, so a write that replaced the whole document would take the other feature's settings with it.
-test "a write of one section leaves the others alone: writing the syncing settings keeps what automatic import watches" {
+test "a write of one section leaves the others alone: writing the syncing settings keeps what media import watches" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"holiday-album"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"holiday-album"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":5000}}
     );
     try sandbox.writeConfig(log, 
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":true,"onlyOnWifi":false},"pauseBetweenRunsMs":60000}}
@@ -463,14 +463,14 @@ test "a write of one section leaves the others alone: writing the syncing settin
     defer result_parsed.deinit();
     const result = result_parsed.value;
 
-    try expectBool(true, result, "autoImport.settings.enabled");
-    try expectOneAlbum("holiday-album", result, "autoImport.settings.sources");
-    try expectString("photosphere-default", result, "autoImport.defaultDatabasePath");
-    try expectInteger(5000, result, "autoImport.pauseBetweenRunsMs");
+    try expectBool(true, result, "mediaImport.settings.enabled");
+    try expectOneAlbum("holiday-album", result, "mediaImport.settings.sources");
+    try expectString("photosphere-default", result, "mediaImport.defaultDatabasePath");
+    try expectInteger(5000, result, "mediaImport.pauseBetweenRunsMs");
     try expectBool(true, result, "sync.settings.enabled");
 }
 
-test "a write of one section leaves the others alone: writing the automatic import settings keeps the syncing settings" {
+test "a write of one section leaves the others alone: writing the media import settings keeps the syncing settings" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
@@ -479,7 +479,7 @@ test "a write of one section leaves the others alone: writing the automatic impo
         \\{"configPath":"config.toml","sync":{"settings":{"enabled":true,"onlyOnWifi":false},"databasePath":"the-database-being-synced","pauseBetweenRunsMs":60000}}
     );
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000}}
     );
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
@@ -490,7 +490,7 @@ test "a write of one section leaves the others alone: writing the automatic impo
     try expectBool(false, result, "sync.settings.onlyOnWifi");
     try expectString("the-database-being-synced", result, "sync.databasePath");
     try expectInteger(60000, result, "sync.pauseBetweenRunsMs");
-    try expectBool(false, result, "autoImport.settings.enabled");
+    try expectBool(false, result, "mediaImport.settings.enabled");
 }
 
 // A desktop installation sharing this file writes sections this task has no notion of at all. Reading before writing is
@@ -517,27 +517,27 @@ test "a write of one section leaves the others alone: keeps settings the task kn
 // Which settings have been chosen is asked per feature, not of the file.
 //
 // The two used to be files of their own, so "the file is there" answered "have these settings been chosen?". With one file it
-// does not: automatic import writing its own section brings the file into being, and a fresh install would then be told its
+// does not: media import writing its own section brings the file into being, and a fresh install would then be told its
 // syncing settings had already been decided. The interface skips its seeding step on that answer, so the mobile would sit with
 // syncing switched off while both toggles said it was on.
-test "whether a feature's settings have been written: writing only the automatic import settings does not claim the syncing settings were chosen" {
+test "whether a feature's settings have been written: writing only the media import settings does not claim the syncing settings were chosen" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"pauseBetweenRunsMs":5000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"pauseBetweenRunsMs":5000}}
     );
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer result_parsed.deinit();
     const result = result_parsed.value;
 
-    try expectBool(true, result, "autoImportSettingsWritten");
+    try expectBool(true, result, "mediaImportSettingsWritten");
     try expectBool(false, result, "syncSettingsWritten");
 }
 
-test "whether a feature's settings have been written: writing only the syncing settings does not claim the automatic import settings were chosen" {
+test "whether a feature's settings have been written: writing only the syncing settings does not claim the media import settings were chosen" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
@@ -551,7 +551,7 @@ test "whether a feature's settings have been written: writing only the syncing s
     const result = result_parsed.value;
 
     try expectBool(true, result, "syncSettingsWritten");
-    try expectBool(false, result, "autoImportSettingsWritten");
+    try expectBool(false, result, "mediaImportSettingsWritten");
 }
 
 test "whether a feature's settings have been written: a file holding only another platform's settings claims neither" {
@@ -566,7 +566,7 @@ test "whether a feature's settings have been written: a file holding only anothe
     const result = result_parsed.value;
 
     try expectBool(false, result, "syncSettingsWritten");
-    try expectBool(false, result, "autoImportSettingsWritten");
+    try expectBool(false, result, "mediaImportSettingsWritten");
 }
 
 test "whether a feature's settings have been written: both are claimed once both have been written" {
@@ -575,7 +575,7 @@ test "whether a feature's settings have been written: both are claimed once both
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":false,"onlyOnWifi":true},"pauseBetweenRunsMs":60000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":false,"sources":[]},"pauseBetweenRunsMs":5000},"sync":{"settings":{"enabled":false,"onlyOnWifi":true},"pauseBetweenRunsMs":60000}}
     );
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
@@ -583,7 +583,7 @@ test "whether a feature's settings have been written: both are claimed once both
     const result = result_parsed.value;
 
     try expectBool(true, result, "syncSettingsWritten");
-    try expectBool(true, result, "autoImportSettingsWritten");
+    try expectBool(true, result, "mediaImportSettingsWritten");
 }
 
 // Asserted on the file itself, because anything else that opens it (a smoke test seeding settings from outside the app, a
@@ -594,15 +594,15 @@ test "the file on disk is YAML with snake_case keys nested by feature" {
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","autoImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":30000},"sync":{"settings":{"enabled":true,"onlyOnWifi":true},"pauseBetweenRunsMs":300000}}
+        \\{"configPath":"config.toml","mediaImport":{"settings":{"enabled":true,"sources":[{"type":"device-album","albumId":"all"}]},"defaultDatabasePath":"photosphere-default","pauseBetweenRunsMs":30000},"sync":{"settings":{"enabled":true,"onlyOnWifi":true},"pauseBetweenRunsMs":300000}}
     );
 
     const document = try sandbox.readConfigDocument();
 
-    try expectBool(true, document, "auto_import.enabled");
-    try expectString("photosphere-default", document, "auto_import.default_database_path");
-    try expectInteger(30000, document, "auto_import.pause_between_runs_ms");
-    const sources = at(document, "auto_import.sources").?.array.items;
+    try expectBool(true, document, "import.enabled");
+    try expectString("photosphere-default", document, "import.default_database_path");
+    try expectInteger(30000, document, "import.pause_between_runs_ms");
+    const sources = at(document, "import.sources").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), sources.len);
     try std.testing.expectEqual(@as(usize, 2), sources[0].object.count());
     try std.testing.expectEqualStrings("device-album", sources[0].object.get("type").?.string);
@@ -619,20 +619,20 @@ test "values a hand-edited file may hold: a gap of zero or less falls back to th
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
-    try sandbox.writeConfigText("[auto_import]\nenabled = true\npause_between_runs_ms = 0\n\n[sync]\nenabled = true\npause_between_runs_ms = 0\n");
+    try sandbox.writeConfigText("[import]\nenabled = true\npause_between_runs_ms = 0\n\n[sync]\nenabled = true\npause_between_runs_ms = 0\n");
 
     const zeroGap_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer zeroGap_parsed.deinit();
     const zeroGap = zeroGap_parsed.value;
-    try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, zeroGap, "autoImport.pauseBetweenRunsMs");
+    try expectInteger(DEFAULT_MEDIA_IMPORT_PAUSE_MS, zeroGap, "mediaImport.pauseBetweenRunsMs");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, zeroGap, "sync.pauseBetweenRunsMs");
 
-    try sandbox.writeConfigText("[auto_import]\npause_between_runs_ms = -1000\n\n[sync]\npause_between_runs_ms = -1000\n");
+    try sandbox.writeConfigText("[import]\npause_between_runs_ms = -1000\n\n[sync]\npause_between_runs_ms = -1000\n");
 
     const negativeGap_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer negativeGap_parsed.deinit();
     const negativeGap = negativeGap_parsed.value;
-    try expectInteger(DEFAULT_AUTO_IMPORT_PAUSE_MS, negativeGap, "autoImport.pauseBetweenRunsMs");
+    try expectInteger(DEFAULT_MEDIA_IMPORT_PAUSE_MS, negativeGap, "mediaImport.pauseBetweenRunsMs");
     try expectInteger(DEFAULT_SYNC_PAUSE_MS, negativeGap, "sync.pauseBetweenRunsMs");
 }
 
@@ -672,13 +672,13 @@ test "values a hand-edited file may hold: a malformed source is dropped rather t
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
-    try sandbox.writeConfigText("[auto_import]\nenabled = true\n\n[[auto_import.sources]]\ntype = \"device-album\"\nalbum_id = \"all\"\n\n[[auto_import.sources]]\ntype = \"folder\"\n");
+    try sandbox.writeConfigText("[import]\nenabled = true\n\n[[import.sources]]\ntype = \"device-album\"\nalbum_id = \"all\"\n\n[[import.sources]]\ntype = \"folder\"\n");
 
     const result_parsed = try sandbox.readConfig(log, CONFIG_PATH);
     defer result_parsed.deinit();
     const result = result_parsed.value;
 
-    try expectOneAlbum("all", result, "autoImport.settings.sources");
+    try expectOneAlbum("all", result, "mediaImport.settings.sources");
 }
 
 // saveConfigFile is what a host-side script uses to seed a device's settings, so it has to produce exactly the file the
@@ -690,7 +690,7 @@ test "saveConfigFile produces a document the reader reads back as the input" {
     defer sandbox.deinit();
     const allocator = sandbox.arenaAllocator();
     var config = try node_api.config_format.defaultConfigFile(allocator);
-    config.autoImport = .{
+    config.mediaImport = .{
         .settings = .{
             .enabled = true,
             .sources = &.{},
@@ -715,9 +715,9 @@ test "saveConfigFile produces a document the reader reads back as the input" {
     var contents = (try readConfig(allocator, sandbox.io, log, CONFIG_PATH)).config;
     defer contents.deinit(allocator);
 
-    try std.testing.expectEqual(true, contents.autoImport.settings.enabled);
-    try std.testing.expect(contents.autoImport.defaultDatabasePath == null);
-    try std.testing.expectEqual(@as(i64, 1000), contents.autoImport.pauseBetweenRunsMs.integer);
+    try std.testing.expectEqual(true, contents.mediaImport.settings.enabled);
+    try std.testing.expect(contents.mediaImport.defaultDatabasePath == null);
+    try std.testing.expectEqual(@as(i64, 1000), contents.mediaImport.pauseBetweenRunsMs.integer);
     try std.testing.expectEqual(true, contents.sync.settings.enabled);
     try std.testing.expectEqual(false, contents.sync.settings.onlyOnWifi);
     try std.testing.expectEqualStrings("photosphere-default", contents.sync.databasePath.?);
@@ -752,7 +752,7 @@ test "bad input to the handlers: a write with nothing to write fails rather than
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("write-config was given no autoImport section, no sync section and no settings to write, so there is nothing to write.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
+    try expectThrown("write-config was given no mediaImport section, no sync section and no settings to write, so there is nothing to write.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml"}
     )));
 }
@@ -774,8 +774,8 @@ test "bad input to the handlers: a write of a section with no settings fails rat
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("autoImport.settings is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
-        \\{"configPath":"config.toml","autoImport":{"pauseBetweenRunsMs":5000}}
+    try expectThrown("mediaImport.settings is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
+        \\{"configPath":"config.toml","mediaImport":{"pauseBetweenRunsMs":5000}}
     )));
     try expectThrown("sync.settings is required", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":"config.toml","sync":{"pauseBetweenRunsMs":5000}}
@@ -791,7 +791,7 @@ test "bad input to the handlers: a config path that is not a string fails with a
     try expectThrown("The read-config task data is not valid: configPath must be a string", readConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":5}
     )));
-    try expectThrown("The write-config task data is not valid: configPath must be a string, and autoImport, sync and entries must hold their parts", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
+    try expectThrown("The write-config task data is not valid: configPath must be a string, and mediaImport, sync and entries must hold their parts", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
         \\{"configPath":5}
     )));
 }
@@ -892,7 +892,7 @@ test "the settings the interface names: writing a setting does not make it look 
     defer result_parsed.deinit();
     const result = result_parsed.value;
     try expectBool(false, result, "syncSettingsWritten");
-    try expectBool(false, result, "autoImportSettingsWritten");
+    try expectBool(false, result, "mediaImportSettingsWritten");
     try expectMissing(try sandbox.readConfigDocument(), "sync");
 }
 
@@ -930,18 +930,18 @@ test "the settings the interface names: a switch is written as a boolean and rea
     }
 }
 
-test "the settings the interface names: the places automatic import watches are written as sources and read back by name" {
+test "the settings the interface names: the places media import watches are written as sources and read back by name" {
     var sandbox: Sandbox = undefined;
     const log = utils.mute_log.MuteLog.init();
     try sandbox.init();
     defer sandbox.deinit();
     try sandbox.writeConfig(log, 
-        \\{"configPath":"config.toml","entries":[{"key":"autoImportSources","value":[{"type":"folder","path":"/photos","recurse":true}]}]}
+        \\{"configPath":"config.toml","entries":[{"key":"mediaImportSources","value":[{"type":"folder","path":"/photos","recurse":true}]}]}
     );
 
     const read = try sandbox.readConfig(log, CONFIG_PATH);
     defer read.deinit();
-    const sources = at(read.value, "settings.autoImportSources").?.array.items;
+    const sources = at(read.value, "settings.mediaImportSources").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), sources.len);
     try std.testing.expectEqualStrings("folder", sources[0].object.get("type").?.string);
     try std.testing.expectEqualStrings("/photos", sources[0].object.get("path").?.string);
@@ -953,8 +953,8 @@ test "bad input to the handlers: a place to watch that is neither a folder nor a
     try sandbox.init();
     defer sandbox.deinit();
 
-    try expectThrown("The config setting \"autoImportSources\" was given a place to watch that is not a folder or a device album.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
-        \\{"configPath":"config.toml","entries":[{"key":"autoImportSources","value":[{"type":"cloud"}]}]}
+    try expectThrown("The config setting \"mediaImportSources\" was given a place to watch that is not a folder or a device album.", writeConfigHandler(testServices(log), test_timers.timers(), sandbox.io, sandbox.arenaAllocator(), testTaskContext(), try sandbox.json(
+        \\{"configPath":"config.toml","entries":[{"key":"mediaImportSources","value":[{"type":"cloud"}]}]}
     )));
 }
 

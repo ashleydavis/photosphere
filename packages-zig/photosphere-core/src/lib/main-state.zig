@@ -1,6 +1,6 @@
 //
 // What the main process remembers while the app runs: whether a database is open and which one, whether
-// syncing is allowed, whether a sync is running, the debounce and periodic sync timers, what automatic import is doing, the background
+// syncing is allowed, whether a sync is running, the debounce and periodic sync timers, what media import is doing, the background
 // work, and the asset server and MCP server. These are one value, made by onCreate when Ziggy creates the core and freed by onDestroy
 // when Ziggy destroys it. Only the main thread uses it, with the handler services each function is given, so it needs no lock. A task
 // never reaches it: it gets what it needs in its data, and the main thread applies what it sends back (see main-process.zig).
@@ -87,7 +87,7 @@ pub const MainState = struct {
     is_database_open: bool,
     // The path of the database that is open, or null when none is (`currentDatabasePath`). Owned by the state.
     current_database_path: ?[]u8,
-    // Whether the page's computed decision currently allows syncing automatically (`syncAllowed`). Starts false and is set when the
+    // Whether the page's computed decision currently allows syncing by itself (`syncAllowed`). Starts false and is set when the
     // page sends set-sync-allowed.
     sync_allowed: bool,
     // Whether a sync task is queued or running (`isSyncRunning`).
@@ -100,8 +100,8 @@ pub const MainState = struct {
     sync_debounce_ms: u64,
     // How often the periodic sync runs. A field so that a test can shorten it.
     sync_periodic_ms: u64,
-    // The database automatic import is writing to, or null (`autoImportDatabasePath`). Owned by the state.
-    auto_import_database_path: ?[]u8,
+    // The database media import is writing to, or null (`mediaImportDatabasePath`). Owned by the state.
+    import_database_path: ?[]u8,
     // Whether the main window has been created, which happens once.
     main_window_created: bool,
     // Whether the checks made once the page has loaded (for an update and for news) have been queued, which happens once.
@@ -167,7 +167,7 @@ pub const MainState = struct {
             .sync_periodic_timer = null,
             .sync_debounce_ms = SYNC_DEBOUNCE_MS,
             .sync_periodic_ms = SYNC_PERIODIC_MS,
-            .auto_import_database_path = null,
+            .import_database_path = null,
             .main_window_created = false,
             .startup_checks_queued = false,
             .asset_server = null,
@@ -202,7 +202,7 @@ pub const MainState = struct {
     }
 
     //
-    // Does what is needed before the worker pool goes: stops the servers and the periodic sync, cancels the automatic import task if
+    // Does what is needed before the worker pool goes: stops the servers and the periodic sync, cancels the media import task if
     // one is running, clears the debounce, and logs that the app is shutting down. Ziggy clears the timers after this.
     //
     pub fn stop(self: *MainState, services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator) void {
@@ -221,7 +221,7 @@ pub const MainState = struct {
 
     //
     // Switches the background work on, as the page's startBackgroundImport request calls for. Each pass that was off is due at once. Switching on
-    // a pass that is already on changes nothing, and a pass that finished (the import when automatic import was switched off, the
+    // a pass that is already on changes nothing, and a pass that finished (the import when media import was switched off, the
     // prefetch when its replica was complete) is switched on again, which is how switching the feature back on, or opening a database,
     // brings it back.
     //
@@ -414,7 +414,7 @@ pub const MainState = struct {
     //
     pub fn destroy(self: *MainState, io: std.Io, allocator: std.mem.Allocator) void {
         freeOwned(allocator, &self.current_database_path);
-        freeOwned(allocator, &self.auto_import_database_path);
+        freeOwned(allocator, &self.import_database_path);
         // A state that was never stopped still has its servers.
         self.stopMcpServer(io, allocator);
         if (self.asset_server) |server| {
@@ -793,16 +793,6 @@ pub fn current() *MainState {
 }
 
 //
-// Registers, on a task's thread before the task runs, the builders of the media sources automatic import reads: a folder's
-// everywhere, and on a mobile, whose native app is the one that reaches the platform, the photo library's too.
-//
-pub fn registerMediaSources(services: ziggy.task_runner.TaskServices) anyerror!void {
-    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
-    var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
-    if (services.nativeCaller(&native_caller_storage) != null) {
-        try worker.device_media_source.registerDeviceMediaSourceBuilder();
-    }
-}
 
 //
 // Makes the main process's state when Ziggy creates the core, on the core's main thread, before any message or task can reach the app.

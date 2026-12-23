@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Measures a real automatic import on a real device, cold cache and warm.
+# Measures a real media import on a real device, cold cache and warm.
 #
 # This is not part of any normal run. It lives under manual/ so an unfiltered run never sweeps
 # it up, and it is selected only by naming it. It measures the device's own photo library, so how
@@ -118,7 +118,7 @@ KEEP_AWAKE_PID=""
 # Keeps the device awake for the length of the run by waking it every few seconds.
 #
 # A mobile left to itself sleeps within seconds, and a sleeping mobile leaves the app un-resumed, which
-# makes Android refuse the foreground service automatic import is started by and kills the app. The
+# makes Android refuse the foreground service media import is started by and kills the app. The
 # import survives the screen going off once its service is running; it is getting the service started
 # that needs the app in front.
 #
@@ -147,7 +147,7 @@ trap on_exit EXIT
 
 # Refuse to run against a mobile that is already importing on its own: an import running beside this
 # one takes the same photos and throws both sets of numbers out.
-log_info "Measuring automatic import on the attached device, ${PERF_IMPORT_SECONDS}s per pass."
+log_info "Measuring media import on the attached device, ${PERF_IMPORT_SECONDS}s per pass."
 
 start_keeping_device_awake
 
@@ -173,7 +173,7 @@ start_keeping_device_awake
 #
 # Whether the app has already begun importing since this pass opened it.
 #
-# The automatic import setting is remembered across runs, so an app opened with it on starts
+# The media import setting is remembered across runs, so an app opened with it on starts
 # importing without being asked. Answered by waiting a short while for the line the import writes
 # when it starts, rather than by asking the interface, because the setting is the app's and the log
 # is the only thing that says what it did with it. Returns 0 when it has started and 1 when it has
@@ -193,7 +193,7 @@ already_importing() {
     while [ "$ticks" -gt 0 ]; do
         local matched_line
         matched_line=$(awk -v start="$start_line" '
-            NR > start && index($0, "Starting automatic import.") > 0 { print NR; exit }
+            NR > start && index($0, "Starting media import.") > 0 { print NR; exit }
         ' "$TMP_DIR/app.log" 2>/dev/null)
         if [ -n "$matched_line" ]; then
             echo "$matched_line" > "$cursor_file"
@@ -246,7 +246,7 @@ run_one_pass() {
     wait_for_ready "$APP_PORT"
 
     click_sidebar_item "$APP_PORT" configuration || return 1
-    wait_for_log "$TMP_DIR" "Automatic import settings loaded" || return 1
+    wait_for_log "$TMP_DIR" "Media import settings loaded" || return 1
 
     # Android refuses a foreground service started by an app it considers backgrounded, and an app
     # behind a locked keyguard is backgrounded however awake the screen is. The device-idle temporary
@@ -261,8 +261,8 @@ run_one_pass() {
     if already_importing; then
         log_info "$label pass: the app started importing on its own, so the toggle is left alone."
     else
-        send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || return 1
-        wait_for_log "$TMP_DIR" "Starting automatic import." || return 1
+        send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || return 1
+        wait_for_log "$TMP_DIR" "Starting media import." || return 1
     fi
 
     log_info "$label pass starting at $(device_temperature) degrees."
@@ -307,7 +307,7 @@ if [ "${WARM_SKIPPED:-0}" -lt 1 ] 2>/dev/null; then
 fi
 
 echo ""
-echo "===== automatic import, measured ====="
+echo "===== media import, measured ====="
 echo "device:        $(photosphere_adb shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
 echo "seconds/pass:  $PERF_IMPORT_SECONDS"
 echo "cold:          $COLD_TIMINGS"

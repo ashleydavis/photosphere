@@ -22,7 +22,7 @@ const Timers = ziggy.timers.Timers;
 const json = ziggy.json;
 const app_state = node_api.app_state;
 const app_config = node_api.app_config;
-const auto_import_settings = @import("api-zig").auto_import_settings;
+const import_settings = @import("api-zig").import_settings;
 const logExceptions = @import("log-exceptions.zig").logExceptions;
 
 //
@@ -34,11 +34,11 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
         .string => |text| return .{ .string = text },
         .integer, .float, .number_string => return .{ .number = value },
         .array => |array| {
-            if (std.mem.eql(u8, key, "autoImportSources")) {
-                var sources: std.ArrayList(auto_import_settings.IAutoImportSource) = .empty;
+            if (std.mem.eql(u8, key, "mediaImportSources")) {
+                var sources: std.ArrayList(import_settings.IImportSource) = .empty;
                 errdefer sources.deinit(allocator);
                 for (array.items) |item| {
-                    const source = auto_import_settings.normaliseAutoImportSource(item) orelse {
+                    const source = import_settings.normaliseImportSource(item) orelse {
                         return utils.errors.throwError("The config setting \"{s}\" was given a place to watch that is not a folder or a device album.", .{key});
                     };
                     try sources.append(allocator, source);
@@ -83,8 +83,8 @@ fn configValueToJson(allocator: std.mem.Allocator, value: ?app_config.IAppConfig
         .string => |text| try std.json.Stringify.valueAlloc(allocator, text, .{ .emit_null_optional_fields = false }),
         .strings => |strings| try std.json.Stringify.valueAlloc(allocator, strings, .{ .emit_null_optional_fields = false }),
         .sources => |sources| blk: {
-            var sources_json = try auto_import_settings.autoImportSourcesToJson(allocator, sources);
-            defer auto_import_settings.deinitAutoImportJson(allocator, &sources_json);
+            var sources_json = try import_settings.mediaImportSourcesToJson(allocator, sources);
+            defer import_settings.deinitImportJson(allocator, &sources_json);
             break :blk try json.stringify(allocator, sources_json);
         },
     };
@@ -127,7 +127,7 @@ const SetConfigChange = struct {
 
 //
 // set-config: the payload is {key, value}. Writes the setting to config.toml, or removes it when the value is null or left out. A change
-// to a setting that decides what automatic import does takes effect now rather than at the next start. The reply is null.
+// to a setting that decides what media import does takes effect now rather than at the next start. The reply is null.
 //
 fn setConfig(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     // The setting is checked against a config with nothing in it, so a key that is no setting and a value of the wrong type fail

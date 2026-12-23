@@ -1,12 +1,12 @@
 const std = @import("std");
 const api_zig = @import("api-zig");
-const auto_import_settings = api_zig.auto_import_settings;
-const DEFAULT_AUTO_IMPORT_SETTINGS = auto_import_settings.DEFAULT_AUTO_IMPORT_SETTINGS;
-const IAutoImportSettings = auto_import_settings.IAutoImportSettings;
-const IAutoImportSource = auto_import_settings.IAutoImportSource;
-const normaliseAutoImportSettings = auto_import_settings.normaliseAutoImportSettings;
-const normaliseAutoImportSource = auto_import_settings.normaliseAutoImportSource;
-const autoImportSettingsToJson = auto_import_settings.autoImportSettingsToJson;
+const import_settings = api_zig.import_settings;
+const DEFAULT_MEDIA_IMPORT_SETTINGS = import_settings.DEFAULT_MEDIA_IMPORT_SETTINGS;
+const IImportSettings = import_settings.IImportSettings;
+const IImportSource = import_settings.IImportSource;
+const normaliseImportSettings = import_settings.normaliseImportSettings;
+const normaliseImportSource = import_settings.normaliseImportSource;
+const mediaImportSettingsToJson = import_settings.mediaImportSettingsToJson;
 
 //
 // Parses a JSON literal. The caller deinits the parse when it is done with the value.
@@ -16,7 +16,7 @@ fn parseJson(allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(st
 }
 
 //
-// Frees a JSON value built by autoImportSettingsToJson: the maps and lists it holds. The strings in it belong to the
+// Frees a JSON value built by mediaImportSettingsToJson: the maps and lists it holds. The strings in it belong to the
 // settings, not to the value, so they are not freed.
 //
 fn freeJsonValue(allocator: std.mem.Allocator, value: std.json.Value) void {
@@ -43,7 +43,7 @@ fn freeJsonValue(allocator: std.mem.Allocator, value: std.json.Value) void {
 //
 // Asserts that two sources are equal.
 //
-fn expectSource(expected: IAutoImportSource, actual: IAutoImportSource) !void {
+fn expectSource(expected: IImportSource, actual: IImportSource) !void {
     try std.testing.expectEqualStrings(expected.sourceType(), actual.sourceType());
     switch (expected) {
         .folder => |folder| {
@@ -59,7 +59,7 @@ fn expectSource(expected: IAutoImportSource, actual: IAutoImportSource) !void {
 //
 // Asserts that two lists of sources are equal.
 //
-fn expectSources(expected: []const IAutoImportSource, actual: []const IAutoImportSource) !void {
+fn expectSources(expected: []const IImportSource, actual: []const IImportSource) !void {
     try std.testing.expectEqual(expected.len, actual.len);
     for (expected, actual) |expectedSource, actualSource| {
         try expectSource(expectedSource, actualSource);
@@ -69,7 +69,7 @@ fn expectSources(expected: []const IAutoImportSource, actual: []const IAutoImpor
 //
 // Asserts that two settings are equal.
 //
-fn expectSettings(expected: IAutoImportSettings, actual: IAutoImportSettings) !void {
+fn expectSettings(expected: IImportSettings, actual: IImportSettings) !void {
     try std.testing.expectEqual(expected.enabled, actual.enabled);
     try expectSources(expected.sources, actual.sources);
 }
@@ -77,17 +77,17 @@ fn expectSettings(expected: IAutoImportSettings, actual: IAutoImportSettings) !v
 test "returns the defaults when there is nothing stored" {
     const allocator = std.testing.allocator;
 
-    const fromNull = try normaliseAutoImportSettings(allocator, null);
+    const fromNull = try normaliseImportSettings(allocator, null);
     defer allocator.free(fromNull.sources);
-    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, fromNull);
-    const fromJsonNull = try normaliseAutoImportSettings(allocator, .null);
+    try expectSettings(DEFAULT_MEDIA_IMPORT_SETTINGS, fromNull);
+    const fromJsonNull = try normaliseImportSettings(allocator, .null);
     defer allocator.free(fromJsonNull.sources);
-    try expectSettings(DEFAULT_AUTO_IMPORT_SETTINGS, fromJsonNull);
+    try expectSettings(DEFAULT_MEDIA_IMPORT_SETTINGS, fromJsonNull);
 }
 
 test "leaves valid settings untouched" {
     const allocator = std.testing.allocator;
-    const stored: IAutoImportSettings = .{
+    const stored: IImportSettings = .{
         .enabled = true,
         .sources = &.{
             .{
@@ -104,9 +104,9 @@ test "leaves valid settings untouched" {
         },
     };
 
-    const storedJson = try autoImportSettingsToJson(allocator, stored);
+    const storedJson = try mediaImportSettingsToJson(allocator, stored);
     defer freeJsonValue(allocator, storedJson);
-    const normalised = try normaliseAutoImportSettings(allocator, storedJson);
+    const normalised = try normaliseImportSettings(allocator, storedJson);
     defer allocator.free(normalised.sources);
     try expectSettings(stored, normalised);
 }
@@ -115,7 +115,7 @@ test "fills missing fields from the defaults" {
     const allocator = std.testing.allocator;
     var parsed = try parseJson(allocator, "{\"enabled\": true}");
     defer parsed.deinit();
-    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    const normalised = try normaliseImportSettings(allocator, parsed.value);
     defer allocator.free(normalised.sources);
 
     try expectSettings(.{
@@ -128,7 +128,7 @@ test "replaces booleans that are not booleans" {
     const allocator = std.testing.allocator;
     var parsed = try parseJson(allocator, "{\"enabled\": \"yes\"}");
     defer parsed.deinit();
-    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    const normalised = try normaliseImportSettings(allocator, parsed.value);
     defer allocator.free(normalised.sources);
 
     try std.testing.expectEqual(false, normalised.enabled);
@@ -153,7 +153,7 @@ test "drops malformed sources and keeps the good ones" {
         \\}
     );
     defer parsed.deinit();
-    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    const normalised = try normaliseImportSettings(allocator, parsed.value);
     defer allocator.free(normalised.sources);
 
     try expectSources(&.{
@@ -175,7 +175,7 @@ test "drops a sources field that is not a list" {
     const allocator = std.testing.allocator;
     var parsed = try parseJson(allocator, "{\"sources\": \"/photos\"}");
     defer parsed.deinit();
-    const normalised = try normaliseAutoImportSettings(allocator, parsed.value);
+    const normalised = try normaliseImportSettings(allocator, parsed.value);
     defer allocator.free(normalised.sources);
 
     try expectSources(&.{}, normalised.sources);
@@ -191,7 +191,7 @@ test "a folder source with no recurse flag recurses" {
             .path = "/photos",
             .recurse = true,
         },
-    }, normaliseAutoImportSource(parsed.value).?);
+    }, normaliseImportSource(parsed.value).?);
 }
 
 test "a folder source keeps an explicit recurse flag" {
@@ -204,7 +204,7 @@ test "a folder source keeps an explicit recurse flag" {
             .path = "/photos",
             .recurse = false,
         },
-    }, normaliseAutoImportSource(parsed.value).?);
+    }, normaliseImportSource(parsed.value).?);
 }
 
 test "an unrecognised source type is dropped" {
@@ -212,7 +212,7 @@ test "an unrecognised source type is dropped" {
     var parsed = try parseJson(allocator, "{\"type\": \"album\", \"albumId\": \"camera\"}");
     defer parsed.deinit();
 
-    try std.testing.expect(normaliseAutoImportSource(parsed.value) == null);
-    try std.testing.expect(normaliseAutoImportSource(null) == null);
-    try std.testing.expect(normaliseAutoImportSource(.null) == null);
+    try std.testing.expect(normaliseImportSource(parsed.value) == null);
+    try std.testing.expect(normaliseImportSource(null) == null);
+    try std.testing.expect(normaliseImportSource(.null) == null);
 }

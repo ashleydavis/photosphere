@@ -868,7 +868,7 @@ pub const Command = struct {
     }
 
     //
-    // Customise or override default help command. By default a help command is automatically added if your
+    // Customise or override default help command. By default a help command is by itself added if your
     // command has subcommands; `.addHelpCommand(false)` turns it off.
     //
     pub fn addHelpCommand(self: *Command, enable: bool) *Command {
@@ -1892,7 +1892,7 @@ pub const Help = struct {
         try visible.appendSlice(allocator, cmd.options.items);
         // Built-in help option.
         if (cmd.getHelpOption()) |helpOptionValue| {
-            // Automatically hide conflicting flags. Bit dubious but a historical behaviour that is convenient for single-command programs.
+            // By itself hide conflicting flags. Bit dubious but a historical behaviour that is convenient for single-command programs.
             const removeShort = helpOptionValue.short != null and cmd.findOption(helpOptionValue.short.?) != null;
             const removeLong = helpOptionValue.long != null and cmd.findOption(helpOptionValue.long.?) != null;
             if (!removeShort and !removeLong) {

@@ -7,7 +7,8 @@ const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const string_lists = @import("string-lists.zig");
-const AutoImportScanner = node_api.auto_import_scanner.AutoImportScanner;
+const createPathMediaScanner = node_api.create_media_scanner.createPathMediaScanner;
+const MediaScanner = node_api.media_scanner.MediaScanner;
 const IScannedImportFile = node_api.import_scanner.IScannedImportFile;
 const ScannerState = node_api.file_scanner.ScannerState;
 const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
@@ -49,9 +50,11 @@ fn ignoreProgress(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const u8,
 //
 fn scanFiles(log: ILog, allocator: std.mem.Allocator, paths: []const []const u8, sessionTempDir: []const u8) ![]IScannedImportFile {
     var generator: RandomUuidGenerator = .{};
-    var scanner = AutoImportScanner.initForPaths(allocator, paths, .{
-        .ignorePatterns = &.{".db"},
-    }, sessionTempDir, generator.uuidGenerator());
+    const scanner = try createPathMediaScanner(allocator, paths, sessionTempDir, generator.uuidGenerator());
+    defer {
+        scanner.deinit(allocator);
+        allocator.destroy(scanner);
+    }
     var pushed: Pushed = .{
         .allocator = allocator,
     };
@@ -192,7 +195,6 @@ test "identifies a file the user picked by nothing but its own path" {
     const pushed = try scanFiles(log, std.testing.allocator, &.{context.photosDir}, context.tempDir);
     defer freePushed(std.testing.allocator, pushed);
 
-    try std.testing.expect(pushed[0].cacheIdentity == null);
 }
 
 test "has nothing to release, because it materialised nothing" {
@@ -202,9 +204,11 @@ test "has nothing to release, because it materialised nothing" {
     const filePath = try context.writePhoto("a.jpg", "one");
     defer std.testing.allocator.free(filePath);
     var generator: RandomUuidGenerator = .{};
-    var scanner = AutoImportScanner.initForPaths(std.testing.allocator, &.{context.photosDir}, .{
-        .ignorePatterns = &.{".db"},
-    }, context.tempDir, generator.uuidGenerator());
+    const scanner = try createPathMediaScanner(std.testing.allocator, &.{context.photosDir}, context.tempDir, generator.uuidGenerator());
+    defer {
+        scanner.deinit(std.testing.allocator);
+        std.testing.allocator.destroy(scanner);
+    }
 
     try scanner.importScanner().release(std.testing.allocator, std.testing.io, filePath);
 

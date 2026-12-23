@@ -112,7 +112,7 @@ const AddPathsState = struct {
 //
 // Adds media to the database and waits for the import to finish.
 //
-// One import task does the work either way. Without `options.auto` it walks `paths` once and ends,
+// One import task does the work either way. Without `options.watch` it walks `paths` once and ends,
 // which is `psi add`. With it, the same task is fed by a scanner that watches those places and
 // imports what turns up, so it runs until it is cancelled: that is `psi add --watch`. Everything
 // between the two is the same code, which is the point of it.
@@ -179,25 +179,42 @@ pub fn addPaths(
     try taskData.put(allocator, "sessionId", .{ .string = sessionId });
     try taskData.put(allocator, "dryRun", .{ .bool = dryRun });
     var optionsValue: ?std.json.Value = null;
+    var watchImport = false;
     if (options) |importOptions| {
-        optionsValue = try importOptions.toJson(allocator);
+        watchImport = importOptions.watch;
+        if (importOptions.sources.len == 0 and paths.len > 0) {
+            const builtSources = try api.import.foldersAsSources(allocator, paths);
+            defer allocator.free(builtSources);
+            const effective = IImportOptions{ .watch = importOptions.watch, .sources = builtSources };
+            optionsValue = try effective.toJson(allocator);
+        }
+        else {
+            optionsValue = try importOptions.toJson(allocator);
+        }
         try taskData.put(allocator, "options", optionsValue.?);
+        try taskData.put(allocator, "importSource", .{ .string = if (watchImport) "media" else "manual" });
+    }
+    else if (paths.len > 0) {
+        const builtSources = try api.import.foldersAsSources(allocator, paths);
+        defer allocator.free(builtSources);
+        const effective = IImportOptions{ .watch = false, .sources = builtSources };
+        optionsValue = try effective.toJson(allocator);
+        try taskData.put(allocator, "options", optionsValue.?);
+        try taskData.put(allocator, "importSource", .{ .string = "manual" });
     }
     // Tagged even though the CLI has no job list to show it in, so that the rule holds
     // everywhere: work a user would want to watch carries a job tag, and whatever is watching
     // decides what to do with it.
     var job: std.json.ObjectMap = .empty;
     try job.put(allocator, "id", .{ .string = sessionId });
-    try job.put(allocator, "name", .{ .string = if (options != null and options.?.auto) "Automatic import" else "Importing photos" });
+    try job.put(allocator, "name", .{ .string = if (options != null and options.?.watch) "Media import" else "Importing photos" });
     try job.put(allocator, "cancelSource", .{ .string = storageDescriptor.databasePath });
     try taskData.put(allocator, "job", .{ .object = job });
 
     const taskId = try queue.addTask(io, allocator, log, "import-assets", .{ .object = taskData }, null, null);
     defer allocator.free(taskId);
     if (optionsValue) |*value| {
-        if (value.* == .object) {
-            value.object.deinit(allocator);
-        }
+        api.import_settings.deinitImportJson(allocator, value);
     }
     pathValues.deinit();
     descriptor.deinit(allocator);
@@ -205,7 +222,7 @@ pub fn addPaths(
     taskData.deinit(allocator);
 
     // Ctrl-C has to reach the task, not just this process: the task is what holds the temporary
-    // directory, and shutting the queue down is what tells it to stop. An automatic import only ends
+    // directory, and shutting the queue down is what tells it to stop. An media import only ends
     // this way; a one-shot import ends on its own and never needs it.
     try registerTerminationCallback(io, .{
         .context = state,

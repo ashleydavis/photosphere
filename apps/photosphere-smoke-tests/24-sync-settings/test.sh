@@ -16,9 +16,9 @@ trap 'cleanup_apps "$TMP_DIR"' EXIT
 #
 # Prints the indented body of one top-level section of the config.toml the app wrote.
 #
-# The settings are grouped by feature now, and `enabled` appears under both `sync` and `auto_import`, so a match against the whole file
+# The settings are grouped by feature now, and `enabled` appears under both `sync` and `import`, so a match against the whole file
 # cannot say which feature it found. Asserting "syncing is off" against the whole file would pass on an app that had written nothing at
-# all, because automatic import is off in this test throughout.
+# all, because media import is off in this test throughout.
 #
 # The range runs from the section's own line to the next line starting in column one, with both delimiters dropped, so what is left is
 # the section's keys.

@@ -31,7 +31,7 @@ export * from "./context/config-store-context";
 export * from "./context/state-store-context";
 export * from "./lib/clipboard";
 export * from "./lib/bug-report";
-export * from "./lib/auto-import-config";
+export * from "./lib/media-import-config";
 export * from "./lib/sync-config";
 export * from "./lib/recent-arrivals";
 export * from "./lib/test-driver";

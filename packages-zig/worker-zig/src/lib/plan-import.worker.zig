@@ -7,15 +7,16 @@ const node_api = @import("node-api-zig");
 const node_utils = @import("node-utils-zig");
 const ITaskContext = task_queue_zig.types.ITaskContext;
 const IJobTag = task_queue_zig.types.IJobTag;
-const planAutoImport = api.auto_import.planAutoImport;
-const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
+const planImport = api.import.planImport;
+const mediaImportSettingsToJson = api.import_settings.mediaImportSettingsToJson;
+const ImportSource = api.import_record.ImportSource;
 const readConfig = node_api.config_worker.readConfig;
 
 //
-// The task that decides what a background automatic import pass should do.
+// The task that decides what a background media import pass should do.
 //
 // The native background import (the Android foreground service, and the iOS driver) has to know
-// whether automatic import is switched on, which database it writes to, and what it watches. It asks
+// whether media import is switched on, which database it writes to, and what it watches. It asks
 // this task rather than reading the settings file itself, so the file format is defined and parsed in
 // exactly one place rather than once per platform in a native language.
 //
@@ -24,8 +25,8 @@ const readConfig = node_api.config_worker.readConfig;
 // of its own, so what a pass does is decided and tested here, and the two platforms cannot drift
 // apart by assembling it differently.
 //
-// The deciding is planAutoImport, which the app itself uses, so the service and the interface
-// cannot disagree about whether automatic import is running.
+// The deciding is planImport, which the app itself uses, so the service and the interface
+// cannot disagree about whether media import is running.
 //
 // (Zig: the task data and output are JSON values holding the data and result described below, and the settings and the
 // data of a step are std.json.Value, because the settings hold their sources as a tagged union and a step's data is any
@@ -35,7 +36,7 @@ const readConfig = node_api.config_worker.readConfig;
 //
 // One task a pass runs, in the order it is given.
 //
-pub const IAutoImportPassStep = struct {
+pub const IImportPassStep = struct {
     // The task type to queue.
     @"type": []const u8,
 
@@ -44,9 +45,9 @@ pub const IAutoImportPassStep = struct {
 };
 
 //
-// The outputs of the plan-auto-import task: what a pass should do right now.
+// The outputs of the plan-import task: what a pass should do right now.
 //
-pub const IPlanAutoImportResult = struct {
+pub const IPlanImportResult = struct {
     // Whether a pass should run at all. False stops the background import.
     shouldRun: bool,
 
@@ -64,7 +65,7 @@ pub const IPlanAutoImportResult = struct {
     pauseBetweenRunsMs: std.json.Value,
 
     // The tasks the pass runs, in order. Empty when shouldRun is false.
-    steps: []const IAutoImportPassStep,
+    steps: []const IImportPassStep,
 };
 
 //
@@ -105,8 +106,10 @@ const IImportAssetsStepData = struct {
 
     // Whether the import only reports what it would do.
     dryRun: bool,
+    // Whether this run is recorded as media.
+    importSource: ImportSource,
 
-    // The options of the import: that it is automatic, and the settings.
+    // The options of the import: that it is media, and the settings.
     options: std.json.Value,
 
     // The job the import is shown as.
@@ -142,12 +145,12 @@ fn capabilityOf(data: std.json.Value, name: []const u8) bool {
 }
 
 //
-// Handler for the plan-auto-import task.
+// Handler for the plan-import task.
 // (Zig: the input data may name the directory the app's databases go in (the dbs directory of its data directory), in appDataPath. The config file and the databases file are named by
 // their absolute paths in the app's config directory, because the working directory of the program is not the app's data
 // directory.)
 //
-pub fn planAutoImportHandler(
+pub fn planImportHandler(
     allocator: std.mem.Allocator,
     io: std.Io,
     _: Timers,
@@ -157,14 +160,14 @@ pub fn planAutoImportHandler(
 ) anyerror!std.json.Value {
     const read = try readConfig(allocator, io, log, context.configPath);
     defer read.config.deinit(allocator);
-    const contents = read.config.autoImport;
+    const contents = read.config.mediaImport;
     // Where a pass gets its photos when the user has chosen none: the whole photo library where the
     // platform has a device one, and the machine's own photo folders elsewhere. The caller says which,
     // and the folders are resolved only when the settings name no sources, because reading them costs a
     // few filesystem calls a pass would otherwise pay for.
     const has_device_photo_library = capabilityOf(data, "hasDevicePhotoLibrary");
-    var default_sources: []const api.auto_import.IAutoImportSource = &api.auto_import.WHOLE_LIBRARY_SOURCES;
-    var owned_default_sources: ?[]const api.auto_import.IAutoImportSource = null;
+    var default_sources: []const api.import.IImportSource = &api.import.WHOLE_LIBRARY_SOURCES;
+    var owned_default_sources: ?[]const api.import.IImportSource = null;
     var default_folder_paths: ?[]const []const u8 = null;
     defer {
         if (owned_default_sources) |sources| {
@@ -179,12 +182,12 @@ pub fn planAutoImportHandler(
     }
     if (!has_device_photo_library and contents.settings.sources.len == 0) {
         default_folder_paths = try node_utils.photo_folders.getDefaultPhotoFolders(allocator, io);
-        owned_default_sources = try api.auto_import.foldersAsSources(allocator, default_folder_paths.?);
+        owned_default_sources = try api.import.foldersAsSources(allocator, default_folder_paths.?);
         default_sources = owned_default_sources.?;
     }
-    var stored_settings_json = try autoImportSettingsToJson(allocator, contents.settings);
-    defer api.auto_import_settings.deinitAutoImportJson(allocator, &stored_settings_json);
-    var plan = try planAutoImport(allocator, stored_settings_json, contents.defaultDatabasePath, default_sources);
+    var stored_settings_json = try mediaImportSettingsToJson(allocator, contents.settings);
+    defer api.import_settings.deinitImportJson(allocator, &stored_settings_json);
+    var plan = try planImport(allocator, stored_settings_json, contents.defaultDatabasePath, default_sources);
     defer allocator.free(plan.settings.sources);
     // Where the default database is made is a folder of the app's databases directory when the caller names one. A caller whose working
     // directory is not the app's data directory has to, because a relative path would be made wherever that is.
@@ -194,14 +197,14 @@ pub fn planAutoImportHandler(
         if (data == .object) {
             if (data.object.get("appDataPath")) |appDataPath| {
                 if (appDataPath == .string) {
-                    owned_database_path = try node_utils.path.join(allocator, &.{ appDataPath.string, api.auto_import.DEFAULT_DATABASE_FOLDER_NAME });
+                    owned_database_path = try node_utils.path.join(allocator, &.{ appDataPath.string, api.import.DEFAULT_DATABASE_FOLDER_NAME });
                     plan.databasePath = owned_database_path.?;
                 }
             }
         }
     }
 
-    var steps: std.ArrayList(IAutoImportPassStep) = .empty;
+    var steps: std.ArrayList(IImportPassStep) = .empty;
     defer {
         for (steps.items) |*step| {
             node_utils.fs.deinitJsonValue(allocator, &step.data);
@@ -218,7 +221,7 @@ pub fn planAutoImportHandler(
                 .databasePath = plan.databasePath,
                 .configPath = context.configPath,
 
-                // The user switched automatic import on and photos are about to start arriving
+                // The user switched media import on and photos are about to start arriving
                 // in this database, so it is the one they should be looking at.
                 .open = true,
             });
@@ -232,14 +235,14 @@ pub fn planAutoImportHandler(
             };
         }
 
-        // The options of the import: that it is automatic, then the settings (`{ auto: true, ...plan.settings }`).
+        // The options of the import: that it is media, then the settings (`{ auto: true, ...plan.settings }`).
         var options: std.json.ObjectMap = .empty;
         defer options.deinit(allocator);
-        try options.put(allocator, "auto", .{
+        try options.put(allocator, "watch", .{
             .bool = true,
         });
-        var plan_settings_json = try autoImportSettingsToJson(allocator, plan.settings);
-        defer api.auto_import_settings.deinitAutoImportJson(allocator, &plan_settings_json);
+        var plan_settings_json = try mediaImportSettingsToJson(allocator, plan.settings);
+        defer api.import_settings.deinitImportJson(allocator, &plan_settings_json);
         var settingsIterator = plan_settings_json.object.iterator();
         while (settingsIterator.next()) |entry| {
             try options.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
@@ -250,7 +253,7 @@ pub fn planAutoImportHandler(
         // the next one starts.
         const session_id = try context.uuidGenerator.generate(allocator, io);
         defer allocator.free(session_id);
-        const job_id = try std.fmt.allocPrint(allocator, "auto-import:{s}", .{plan.databasePath});
+        const job_id = try std.fmt.allocPrint(allocator, "import:{s}", .{plan.databasePath});
         defer allocator.free(job_id);
         const import_data = try toJsonValue(allocator, IImportAssetsStepData{
             .paths = &.{},
@@ -259,16 +262,17 @@ pub fn planAutoImportHandler(
             },
             .sessionId = session_id,
             .dryRun = false,
+            .importSource = .media,
             .options = .{
                 .object = options,
             },
             // Named here rather than in native code, so a mobile's row reads the same as a
             // desktop's. No cancel source: the pass is queued by the native driver under a
-            // source of its own that the WebView never learns, and automatic import is switched
+            // source of its own that the WebView never learns, and media import is switched
             // off from Settings.
             .job = .{
                 .id = job_id,
-                .name = "Automatic import",
+                .name = "Media import",
             },
         });
         steps.append(allocator, .{
@@ -281,9 +285,9 @@ pub fn planAutoImportHandler(
         };
     }
 
-    var result_settings_json = try autoImportSettingsToJson(allocator, plan.settings);
-    defer api.auto_import_settings.deinitAutoImportJson(allocator, &result_settings_json);
-    return toJsonValue(allocator, IPlanAutoImportResult{
+    var result_settings_json = try mediaImportSettingsToJson(allocator, plan.settings);
+    defer api.import_settings.deinitImportJson(allocator, &result_settings_json);
+    return toJsonValue(allocator, IPlanImportResult{
         .shouldRun = plan.shouldRun,
         .databasePath = plan.databasePath,
         .isNewDefault = plan.isNewDefault,

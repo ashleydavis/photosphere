@@ -1,7 +1,7 @@
 import { TaskQueue, TaskStatus, TaskPriority } from "task-queue";
 import { RandomUuidGenerator } from "utils";
-import { normaliseAutoImportSettings, type IAutoImportSettings } from "api/src/lib/auto-import-settings";
-import { resolveAutoImportPauseMs, type IAutoImportFile } from "api/src/lib/auto-import";
+import { normaliseMediaImportSettings, type IMediaImportSettings } from "api/src/lib/media-import-settings";
+import { resolveMediaImportPauseMs, type IMediaImportFile } from "api/src/lib/media-import";
 import { normaliseSyncSettings, resolveSyncPauseMs, type ISyncFile, type ISyncSettings } from "api/src/lib/sync-settings";
 import { planSyncDatabase, planSyncSeed, type IBackgroundSyncSettings } from "./background-work";
 
@@ -9,7 +9,7 @@ import { planSyncDatabase, planSyncSeed, type IBackgroundSyncSettings } from "./
 // The settings the background work plans from on every platform, read and written through the core's read-config and write-config tasks.
 //
 // The page reaches a single setting through the core's get-config and set-config channels. The background work needs whole sections at
-// once (the automatic import settings with the database they write to, the syncing settings with the database the loop pushes), and
+// once (the media import settings with the database they write to, the syncing settings with the database the loop pushes), and
 // writes the syncing section as a whole, so it asks for them through the tasks that read and write the config file.
 //
 
@@ -23,8 +23,8 @@ const CONFIG_TASK_SOURCE_PREFIX = "config";
 // The outputs of the read-config task.
 //
 interface IReadConfigOutputs {
-    // The automatic import settings, the database they write to and the pacing of the loop.
-    autoImport?: IAutoImportFile;
+    // The media import settings, the database they write to and the pacing of the loop.
+    mediaImport?: IMediaImportFile;
 
     // The syncing settings, the database the loop pushes and its pacing.
     sync?: ISyncFile;
@@ -81,14 +81,14 @@ async function withConfigLock<OperationResult>(operation: () => Promise<Operatio
 }
 
 //
-// Reads the automatic import section, returning the defaults when nothing has been written yet.
+// Reads the media import section, returning the defaults when nothing has been written yet.
 //
-export async function readAutoImportSettings(): Promise<IAutoImportFile> {
-    const autoImport = (await readConfig()).autoImport;
+export async function readMediaImportSettings(): Promise<IMediaImportFile> {
+    const mediaImport = (await readConfig()).mediaImport;
     return {
-        settings: normaliseAutoImportSettings(autoImport?.settings as IAutoImportSettings | undefined),
-        defaultDatabasePath: autoImport?.defaultDatabasePath,
-        pauseBetweenRunsMs: resolveAutoImportPauseMs(autoImport?.pauseBetweenRunsMs),
+        settings: normaliseMediaImportSettings(mediaImport?.settings as IMediaImportSettings | undefined),
+        defaultDatabasePath: mediaImport?.defaultDatabasePath,
+        pauseBetweenRunsMs: resolveMediaImportPauseMs(mediaImport?.pauseBetweenRunsMs),
     };
 }
 

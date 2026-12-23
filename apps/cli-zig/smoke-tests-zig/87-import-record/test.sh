@@ -1,5 +1,5 @@
 #!/bin/bash
-DESCRIPTION="The import record remembers what a database took in, badges manual and automatic apart, stays on this machine and never appears inside a database"
+DESCRIPTION="The import record remembers what a database took in, badges manual and media apart, stays on this machine and never appears inside a database"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/common.sh"
 
@@ -139,9 +139,9 @@ if ! grep -q '"source":"manual"' "$RECORD_FILE"; then
 fi
 log_success "The manual import is recorded and badged manual"
 
-# --- 2. An automatic import is recorded too, and badged automatic. ---
+# --- 2. An media import is recorded too, and badged media. ---
 
-# Only a watch badges what it takes in as automatic, and a watch does not end by itself, so this
+# Only a watch badges what it takes in as media, and a watch does not end by itself, so this
 # starts one, waits for the photo to land, and stops it with Ctrl-C. That is what a watch is: there
 # is no bounded version of it to run instead.
 WATCH_LOG="$TEST_DIR/watch.log"
@@ -163,22 +163,22 @@ stop_watch_command || exit 1
 log_success "The watch command stopped"
 verify_database "$LOCAL_DB"
 
-if ! grep -q '"source":"automatic"' "$RECORD_FILE"; then
-    log_error "An automatically imported photo was not badged automatic"
+if ! grep -q '"source":"media"' "$RECORD_FILE"; then
+    log_error "An by itself imported photo was not badged media"
     exit 1
 fi
 if ! grep -q '"logicalPath":"[^"]*arrived.jpg"' "$RECORD_FILE"; then
-    log_error "The record does not name the photo automatic import took in"
+    log_error "The record does not name the photo media import took in"
     exit 1
 fi
-log_success "The automatic import is recorded and badged automatic"
+log_success "The media import is recorded and badged media"
 
 # Both are in the one record: a user asking what came in should not have to look in two places.
 if ! grep -q '"source":"manual"' "$RECORD_FILE"; then
-    log_error "The manual import was lost when the automatic one was recorded"
+    log_error "The manual import was lost when the media one was recorded"
     exit 1
 fi
-log_success "Manual and automatic imports are in the same record"
+log_success "Manual and media imports are in the same record"
 
 # --- 3. The record is never inside a database, so nothing that copies a database can carry it. ---
 

@@ -33,10 +33,10 @@ const STATE_TYPE_CODE = "DBST";
 //
 // Current on-disk version of the state file (independent of the merkle-tree version).
 //
-// Version 2 added the automatic import backfill cursor. Version 1 is still read, so a database
+// Version 2 added the media import backfill cursor. Version 1 is still read, so a database
 // written by an older build keeps its content hash and sync timestamps instead of losing them and
 // forcing a full comparison on the next sync; it simply comes back with no backfill cursor, which
-// is the same as never having run automatic import.
+// is the same as never having run media import.
 //
 const STATE_VERSION = 2;
 
@@ -108,7 +108,7 @@ fn deserializeCommonDatabaseState(deserializer: IDeserializer) anyerror!IDatabas
 // Deserializes a state file of any version.
 //
 // A file written by an older build may hold more than this reads: version 2 used to carry the
-// automatic import cursor, which is gone because every import now reads its sources from the
+// media import cursor, which is gone because every import now reads its sources from the
 // beginning. Those trailing fields are simply not read, and what such a file says about the database
 // itself, such as its content hash, is still honoured.
 //

@@ -10,14 +10,14 @@ const string_lists = @import("string-lists.zig");
 const FolderMediaSource = node_api.folder_media_source.FolderMediaSource;
 const IMediaItem = node_api.media_source.IMediaItem;
 const MediaSourceDeleteError = node_api.media_source.MediaSourceDeleteError;
-const IFolderAutoImportSource = api.auto_import_settings.IFolderAutoImportSource;
+const IFolderImportSource = api.import_settings.IFolderImportSource;
 const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
 const path = node_utils.path;
 
 //
 // Makes a folder source entry for a path.
 //
-fn folderSource(folderPath: []const u8, recurse: bool) IFolderAutoImportSource {
+fn folderSource(folderPath: []const u8, recurse: bool) IFolderImportSource {
     return .{
         .path = folderPath,
         .recurse = recurse,
@@ -120,9 +120,9 @@ const SourceTest = struct {
     //
     // Makes a source over the given folders.
     //
-    fn source(self: *SourceTest, folders: []const IFolderAutoImportSource) !*FolderMediaSource {
+    fn source(self: *SourceTest, folders: []const IFolderImportSource) !*FolderMediaSource {
         const allocator = std.testing.allocator;
-        const ownedFolders = try allocator.dupe(IFolderAutoImportSource, folders);
+        const ownedFolders = try allocator.dupe(IFolderImportSource, folders);
         errdefer allocator.free(ownedFolders);
         const mediaSource = try allocator.create(FolderMediaSource);
         mediaSource.* = FolderMediaSource.init(allocator, ownedFolders, self.sessionTempDir, self.generator.uuidGenerator());

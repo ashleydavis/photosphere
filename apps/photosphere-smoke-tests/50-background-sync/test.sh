@@ -78,7 +78,7 @@ fi
 
 # The library this run's photos go into, which is a folder of its own and, on a mobile, an album of its own.
 #
-# Its own, because automatic import is pointed at that library and nothing else. Watching the whole library is right on an emulator
+# Its own, because media import is pointed at that library and nothing else. Watching the whole library is right on an emulator
 # with nothing on it; on a mobile it would import somebody's entire photo collection into this scenario's database, and every import
 # pass would take long enough that the sync loop never got a turn.
 LIBRARY_PREFIX="psphere-background-sync"
@@ -129,7 +129,7 @@ wait_for_origin_growth() {
     local elapsed=0
 
     # A mobile's background loop pushes what it imported by itself. A desktop syncs after an edit and on a timer of several minutes, and
-    # an automatic import is neither, so it is told the database was edited, as it is when the user changes something.
+    # an media import is neither, so it is told the database was edited, as it is when the user changes something.
     "${PLATFORM}_request_sync" "$APP_PORT" || return 1
     while [ "$elapsed" -lt "$SYNC_TIMEOUT_SECONDS" ]; do
         local actual
@@ -174,7 +174,7 @@ wait_for_asset_count() {
 
 #
 # Stops the app and starts it again on the data it left, so it reads the settings written from outside since it started: nothing
-# outside the app tells it a settings file has changed, and the loops start when the app finds automatic import on at launch.
+# outside the app tells it a settings file has changed, and the loops start when the app finds media import on at launch.
 #
 restart_app() {
     stop_app "$APP_PORT" "$TMP_DIR"
@@ -285,7 +285,7 @@ fi
 # the database the settings name and need nothing open.
 "${PLATFORM}_open_database_on_launch" "$DB_PATH" || exit 1
 
-# One photo in the scenario's own library before anything else, so the library exists and the device can be asked about it. Automatic
+# One photo in the scenario's own library before anything else, so the library exists and the device can be asked about it. Media
 # import is then pointed at that library alone, and this photo is the first thing it takes in.
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/multiple-files/test-1.jpeg" "$ANCHOR_PHOTO_NAME" || exit 1
 
@@ -298,7 +298,7 @@ fi
 
 # The app starts with both loops off, and is given its credentials before either of them runs.
 #
-# The other way round does not work on a mobile. Automatic import walks the whole photo library's listing on every pass even when it
+# The other way round does not work on a mobile. Media import walks the whole photo library's listing on every pass even when it
 # imports nothing from it, which on a mobile holding a real collection takes several seconds of a pass every few seconds, and the app
 # was busy enough that the first tap of the settings card never got an answer. It is also the wrong order on its own terms: a sync pass
 # that runs before the credentials exist fails, and a scenario should not need failures it does not care about to get to the ones it
@@ -312,12 +312,12 @@ send_command "$APP_PORT" navigate '{"page":"secrets"}' || exit 1
 wait_for_log "$TMP_DIR" "Secrets page loaded"
 add_s3_secret_via_ui "$APP_PORT" "$SECRET_NAME" "$S3_ENDPOINT" "us-east-1" "$S3_EMULATOR_ACCESS_KEY" "$S3_EMULATOR_SECRET_KEY" || exit 1
 
-# Automatic import on, writing into the replica, watching this scenario's album and nothing else. Switching the toggle on through the
+# Media import on, writing into the replica, watching this scenario's album and nothing else. Switching the toggle on through the
 # settings card would make the app create a database of its own, which would have no origin to sync to, so this scenario seeds the
 # setting instead; the auto-import and background-import scenarios are the ones that go through the card. Every one of the three
 # watches an album of its own, because watching the whole library means importing somebody's photo collection on a real mobile. The gap
 # between passes is seeded short so the scenario is not waiting out the thirty second default several times over.
-"${PLATFORM}_seed_library_auto_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 
 # Syncing switched OFF, which is the first thing this scenario asserts. Seeded rather than driven through the settings card because the
 # card writes the same file, and this is the state the app has to start in for the negative case to mean anything.
@@ -325,10 +325,10 @@ add_s3_secret_via_ui "$APP_PORT" "$SECRET_NAME" "$S3_ENDPOINT" "us-east-1" "$S3_
 
 restart_app
 
-# The app finds automatic import already switched on and hands the loop to the core. That service hosts the sync loop as well, which is
+# The app finds media import already switched on and hands the loop to the core. That service hosts the sync loop as well, which is
 # what everything below depends on.
 #
-# Waited for on the device rather than in app.log, because the app says "Starting automatic import." as it launches, which is before
+# Waited for on the device rather than in app.log, because the app says "Starting media import." as it launches, which is before
 # this scenario has done anything: the settings were already on.
 SERVICE_STARTED=0
 for _ in $(seq 1 60); do
@@ -340,7 +340,7 @@ for _ in $(seq 1 60); do
 done
 
 if [ "$SERVICE_STARTED" -ne 1 ]; then
-    log_error "The foreground service is not running while automatic import is switched on. Nothing will be imported or synced once the app leaves the screen."
+    log_error "The foreground service is not running while media import is switched on. Nothing will be imported or synced once the app leaves the screen."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
@@ -397,16 +397,16 @@ log_success "The app and its service are still running with syncing switched off
 wait_for_origin_growth "$ORIGIN_FILES_AT_START" "The photo imported while the app was backgrounded reached the origin" || exit 1
 ORIGIN_FILES_AFTER_FIRST="$(origin_file_count)"
 
-# --- 6. Syncing carries on with automatic import switched off. ---
+# --- 6. Syncing carries on with media import switched off. ---
 #
 # The two features are switched on separately and share one service, and tying them together would mean somebody who imports by hand
-# and syncs gets no background syncing at all. Automatic import goes off here and the sync loop has to keep running: the service stays
+# and syncs gets no background syncing at all. Media import goes off here and the sync loop has to keep running: the service stays
 # up, and it goes on asking whether a sync should run.
 #
 # Before the screen goes off, deliberately. A mobile with a secure lock screen locks itself when the screen goes off, and an app
 # relaunched behind a lock screen is refused its foreground service by the platform, so everything after that point is untestable
 # there. Nothing about this case needs the screen off.
-"${PLATFORM}_seed_library_auto_import_config" "false" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "false" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 
 # Restarted because a settings file changed from outside is only read at launch: the app notices its own writes, not the harness's.
 restart_app
@@ -421,7 +421,7 @@ for _ in $(seq 1 30); do
 done
 
 if [ "$SERVICE_UP" -ne 1 ]; then
-    log_error "The foreground service is not running with automatic import off and syncing on. Background syncing needs it, and the two features are switched on separately."
+    log_error "The foreground service is not running with media import off and syncing on. Background syncing needs it, and the two features are switched on separately."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
@@ -441,21 +441,21 @@ for _ in $(seq 1 30); do
 done
 
 if [ "$SYNC_PASS_SEEN" -ne 1 ]; then
-    log_error "The sync loop stopped when automatic import was switched off. It has to carry on: the two are switched on separately."
+    log_error "The sync loop stopped when media import was switched off. It has to carry on: the two are switched on separately."
     "${PLATFORM}_background_log" | tail -30
     exit 1
 fi
-log_success "Syncing carries on in the background with automatic import switched off"
+log_success "Syncing carries on in the background with media import switched off"
 
-# Automatic import goes back on for the screen-off case below, which is about the import and the sync together.
+# Media import goes back on for the screen-off case below, which is about the import and the sync together.
 #
 # Waited for on the app's own word rather than on a sleep, and with the app left on screen: the photo permission is asked for as the
 # loop starts, and that is a round trip to the platform which a backgrounded app has no reason to answer promptly. Sending it away
 # before it has finished starting is how this step first failed, silently, with nothing importing for the rest of the scenario. The
 # screen going off below is what backgrounds it, which is the state the case is about anyway.
-"${PLATFORM}_seed_library_auto_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 restart_app
-wait_for_log "$TMP_DIR" "$("${PLATFORM}_auto_import_started_log")" 120 || exit 1
+wait_for_log "$TMP_DIR" "$("${PLATFORM}_import_started_log")" 120 || exit 1
 
 # --- 7. And again with the screen off, which is the harder case. ---
 

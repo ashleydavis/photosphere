@@ -11,8 +11,8 @@ const bdb = @import("bdb-zig");
 const resolve_storage_credentials = @import("resolve-storage-credentials.zig");
 const hash_cache = @import("hash-cache.zig");
 const media_source = @import("media-source.zig");
-const media_source_registry = @import("media-source-registry.zig");
-const create_auto_import_scanner = @import("create-auto-import-scanner.zig");
+
+const create_media_scanner = @import("create-media-scanner.zig");
 const errors = utils.errors;
 const swallowError = utils.swallow_error.swallowError;
 const path = node_utils.path;
@@ -20,7 +20,7 @@ const ensureDir = node_utils.fs.ensureDir;
 const remove = node_utils.fs.remove;
 const getProcessTmpDir = node_utils.fs.getProcessTmpDir;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const normaliseAutoImportSettings = api.auto_import_settings.normaliseAutoImportSettings;
+const normaliseImportSettings = api.import_settings.normaliseImportSettings;
 const runSourceCleanup = api.source_cleanup.runSourceCleanup;
 const createStorage = storage_zig.storage_factory.createStorage;
 const database_base_dir = @import("database-base-dir.zig");
@@ -31,15 +31,15 @@ const resolveStorageCredentials = resolve_storage_credentials.resolveStorageCred
 const getHashCacheDir = hash_cache.getHashCacheDir;
 const HashCache = hash_cache.HashCache;
 const IMediaItem = media_source.IMediaItem;
-const buildMediaSource = media_source_registry.buildMediaSource;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const foldersAsSources = api.auto_import.foldersAsSources;
+const media_source_for = @import("create-media-scanner.zig");
+const IImportSource = api.import_settings.IImportSource;
+const foldersAsSources = api.import.foldersAsSources;
 const getDefaultPhotoFolders = node_utils.photo_folders.getDefaultPhotoFolders;
 
 //
 // Deleting the photos a device still holds that the database already has.
 //
-// This used to happen inside automatic import, on whatever one batch had just confirmed. That tied
+// This used to happen inside media import, on whatever one batch had just confirmed. That tied
 // the number of deletions per request to the size of an import batch, and on a mobile every request
 // raises a system confirmation dialog, so the user was asked once per handful of photos. It is now
 // its own operation, run when the user asks for it: one walk, one set of dialogs, at a moment they
@@ -52,7 +52,7 @@ const getDefaultPhotoFolders = node_utils.photo_folders.getDefaultPhotoFolders;
 //
 // What it cannot see: a photo imported on another device and synced into this database. This device
 // never hashed it, so the cache has no entry for it, and finding out would mean copying and hashing
-// every photo in the library, which is the cost automatic import exists to avoid. Such a photo is
+// every photo in the library, which is the cost media import exists to avoid. Such a photo is
 // left on the device.
 //
 
@@ -74,13 +74,13 @@ pub const CLEANUP_PAGE_SIZE = 50;
 //
 // Payload for the cleanup-sources task.
 // (The settings are kept as the raw JSON they were queued as, because the sources in them are told apart by their
-// "type" field, which std.json cannot parse into a tagged union; normaliseAutoImportSettings reads them.)
+// "type" field, which std.json cannot parse into a tagged union; normaliseImportSettings reads them.)
 //
 pub const ICleanupSourcesData = struct {
     // Identifies the database to check against, and its optional encryption key.
     storageDescriptor: IDatabaseDescriptor,
 
-    // Where to look for photos to delete: the same sources automatic import watches.
+    // Where to look for photos to delete: the same sources media import watches.
     settings: std.json.Value,
 
     // When true, nothing is deleted and the result says what would have been. This is what the
@@ -154,13 +154,13 @@ fn isInTheDatabase(allocator: std.mem.Allocator, io: std.Io, log: ILog, localHas
 }
 
 //
-// Where to look when the settings name no sources: the same places automatic import watches then, which is the whole photo
+// Where to look when the settings name no sources: the same places media import watches then, which is the whole photo
 // library on a mobile and the operating system's photo folders on a desktop. No sources is the usual setup, so refusing it made
 // the cleanup button fail for everyone who had not added a folder.
 //
-fn defaultSources(allocator: std.mem.Allocator, io: std.Io) ![]const IAutoImportSource {
+fn defaultSources(allocator: std.mem.Allocator, io: std.Io) ![]const IImportSource {
     if (builtin.os.tag == .ios or builtin.abi.isAndroid()) {
-        return &api.auto_import.WHOLE_LIBRARY_SOURCES;
+        return &api.import.WHOLE_LIBRARY_SOURCES;
     }
     const folderPaths = try getDefaultPhotoFolders(allocator, io);
     // The sources borrow the paths, so only the list is freed here.
@@ -182,7 +182,7 @@ pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: T
     });
     defer parsed.deinit();
     const data = parsed.value;
-    var settings = try normaliseAutoImportSettings(allocator, data.settings);
+    var settings = try normaliseImportSettings(allocator, data.settings);
     defer allocator.free(settings.sources);
     var sourcesOwnPaths = false;
     if (settings.sources.len == 0) {
@@ -232,7 +232,7 @@ pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: T
     defer localHashCache.deinit(allocator);
     _ = try localHashCache.load(allocator, io, log);
 
-    const source = try buildMediaSource(allocator, settings.sources, .{
+    const source = try media_source_for.mediaSourceFor(allocator, settings.sources, .{
         .sessionTempDir = sessionTempDir,
         .uuidGenerator = services.task.worker.uuid_generator,
         .nativeCaller = native_caller,

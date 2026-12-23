@@ -6,11 +6,11 @@ import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 import { Add, CloudUpload, Delete } from "@mui/icons-material";
 // Imported from the module rather than the package barrel, which reaches Node-only code.
-import { IAutoImportSettings, IFolderAutoImportSource } from "api/src/lib/auto-import-settings";
+import { IMediaImportSettings, IFolderMediaImportSource } from "api/src/lib/media-import-settings";
 import { useConfigStore } from "../context/config-store-context";
 import { usePlatform } from "../context/platform-context";
 import { log } from "utils";
-import { getDefaultDatabasePath, loadAutoImportSettings, saveAutoImportSettings } from "../lib/auto-import-config";
+import { getDefaultDatabasePath, loadMediaImportSettings, saveMediaImportSettings } from "../lib/media-import-config";
 import { buildCleanupSourcesTaskData, describeCleanupResult, ICleanupSourcesTaskResult } from "../lib/source-cleanup-request";
 import { TaskQueue, TaskStatus } from "task-queue";
 import { RandomUuidGenerator } from "utils";
@@ -29,7 +29,7 @@ const mutedTextSx = {
 const CLEANUP_TASK_SOURCE = "source-cleanup";
 
 //
-// The "Automatic import" card on the settings page.
+// The "Media import" card on the settings page.
 //
 // Switching it on tells the app to watch the places listed below and import what turns up. The
 // places and the toggle are all this card writes: the pacing and the poll interval are not settings
@@ -37,14 +37,14 @@ const CLEANUP_TASK_SOURCE = "source-cleanup";
 // read back as if they had been chosen.
 //
 // The card also carries the button that deletes photos this device holds that the database already
-// has. That used to be a setting, switched on and off, with automatic import doing the deleting as
+// has. That used to be a setting, switched on and off, with media import doing the deleting as
 // it went: on a mobile every deletion raises a system confirmation, so the user was asked once per
 // handful of photos. A button asks once, when they choose.
 //
-export function AutoImportSettings() {
+export function MediaImportSettings() {
     const config = useConfigStore();
     const platform = usePlatform();
-    const [settings, setSettings] = useState<IAutoImportSettings | undefined>(undefined);
+    const [settings, setSettings] = useState<IMediaImportSettings | undefined>(undefined);
 
     // How many photos the last counting pass found, or undefined when none has run since the last
     // deletion. This is what turns the button from "find them" into "delete them".
@@ -57,21 +57,21 @@ export function AutoImportSettings() {
     const [cleanupRunning, setCleanupRunning] = useState<boolean>(false);
 
     useEffect(() => {
-        loadAutoImportSettings(config)
+        loadMediaImportSettings(config)
             .then(loaded => {
                 setSettings(loaded);
-                log.event("Automatic import settings loaded");
+                log.event("Media import settings loaded");
             })
-            .catch(error => log.exception("Failed to load the automatic import settings", error as Error));
+            .catch(error => log.exception("Failed to load the media import settings", error as Error));
     }, [config]);
 
     //
     // Saves the changed settings and shows them straight away, so the switch does not sit in its old
     // position while the write happens.
     //
-    const applySettings = useCallback(async (updated: IAutoImportSettings): Promise<void> => {
+    const applySettings = useCallback(async (updated: IMediaImportSettings): Promise<void> => {
         setSettings(updated);
-        await saveAutoImportSettings(config, updated);
+        await saveMediaImportSettings(config, updated);
     }, [config]);
 
     if (!settings) {
@@ -82,7 +82,7 @@ export function AutoImportSettings() {
     // The folders being watched. Only folder sources are shown, because a folder is the only kind of
     // place this platform can watch.
     //
-    const folderSources = settings.sources.filter((source): source is IFolderAutoImportSource => source.type === "folder");
+    const folderSources = settings.sources.filter((source): source is IFolderMediaImportSource => source.type === "folder");
 
     //
     // Adds a folder to watch, chosen through the platform's own folder picker.
@@ -100,7 +100,7 @@ export function AutoImportSettings() {
             ...settings!,
             sources: [...settings!.sources, { type: "folder", path: folderPath, recurse: true }],
         });
-        log.event("Automatic import folder added");
+        log.event("Media import folder added");
     }
 
     //
@@ -111,7 +111,7 @@ export function AutoImportSettings() {
             ...settings!,
             sources: settings!.sources.filter(source => source.type !== "folder" || source.path !== folderPath),
         });
-        log.event("Automatic import folder removed");
+        log.event("Media import folder removed");
     }
 
     //
@@ -124,7 +124,7 @@ export function AutoImportSettings() {
     // is decided by exactly the code that then deletes it.
     //
     async function runCleanup(): Promise<void> {
-        // Read now rather than when this card was first shown: the database is created when automatic
+        // Read now rather than when this card was first shown: the database is created when media
         // import is switched on, which is usually after this card is on screen, so a path read at
         // mount is empty exactly when the user first wants this button.
         const databasePath = await getDefaultDatabasePath(config);
@@ -175,11 +175,11 @@ export function AutoImportSettings() {
                 flexDirection: 'column',
                 gap: 'var(--settings-section-gap)',
             }}
-            data-id="auto-import-card"
+            data-id="media-import-card"
             >
             <DialogSection heading="">
                 <Box
-                    data-id="auto-import-toggle"
+                    data-id="media-import-toggle"
                     sx={{
                         display: 'flex',
                         alignItems: 'center',
@@ -191,8 +191,8 @@ export function AutoImportSettings() {
                     onClick={() => {
                         const enabled = !settings.enabled;
                         applySettings({ ...settings, enabled })
-                            .then(() => log.event(`Automatic import ${enabled ? "enabled" : "disabled"}`))
-                            .catch(error => log.exception("Failed to change the automatic import setting", error as Error));
+                            .then(() => log.event(`Media import ${enabled ? "enabled" : "disabled"}`))
+                            .catch(error => log.exception("Failed to change the media import setting", error as Error));
                     }}
                     >
                     <CloudUpload
@@ -229,7 +229,7 @@ export function AutoImportSettings() {
                         Watches the folders below and imports new photos as they appear. The first time this
                         is switched on, a private photo database is created for you.
                     </Typography>
-                    <Typography variant="body2" sx={mutedTextSx} data-id="auto-import-background-description">
+                    <Typography variant="body2" sx={mutedTextSx} data-id="media-import-background-description">
                         {platform.backgroundImportDescription}
                     </Typography>
                 </Box>
@@ -251,7 +251,7 @@ export function AutoImportSettings() {
                         Folders watched
                     </Box>
                     {folderSources.length === 0
-                        && <Typography variant="body2" sx={mutedTextSx} data-id="auto-import-no-folders">
+                        && <Typography variant="body2" sx={mutedTextSx} data-id="media-import-no-folders">
                             None yet. This machine's own photo folders are used until you add one.
                         </Typography>
                     }
@@ -266,7 +266,7 @@ export function AutoImportSettings() {
                                 borderRadius: 'var(--radius-md)',
                                 backgroundColor: 'var(--color-raised)',
                             }}
-                            data-id={`auto-import-folder-${source.path}`}
+                            data-id={`media-import-folder-${source.path}`}
                             >
                             <Box
                                 component="i"
@@ -291,7 +291,7 @@ export function AutoImportSettings() {
                             </Box>
                             <IconButton
                                 size="small"
-                                data-id="auto-import-remove-folder"
+                                data-id="media-import-remove-folder"
                                 onClick={() => {
                                     removeFolder(source.path)
                                         .catch(error => log.exception("Failed to stop watching a folder", error as Error));
@@ -309,7 +309,7 @@ export function AutoImportSettings() {
                         size="small"
                         variant="outlined"
                         startIcon={<Add />}
-                        data-id="auto-import-add-folder"
+                        data-id="media-import-add-folder"
                         sx={{
                             alignSelf: 'flex-start',
                         }}
@@ -340,7 +340,7 @@ export function AutoImportSettings() {
                         variant="outlined"
                         color={cleanupCounted === undefined ? "inherit" : "error"}
                         loading={cleanupRunning}
-                        data-id="auto-import-cleanup-button"
+                        data-id="media-import-cleanup-button"
                         sx={{
                             alignSelf: cleanupCounted === undefined ? 'flex-start' : 'flex-end',
                         }}
@@ -353,7 +353,7 @@ export function AutoImportSettings() {
                             : `Delete ${cleanupCounted} photo(s) from this device`}
                     </Button>
                     {cleanupMessage
-                        && <Typography variant="body2" sx={mutedTextSx} data-id="auto-import-cleanup-message">
+                        && <Typography variant="body2" sx={mutedTextSx} data-id="media-import-cleanup-message">
                             {cleanupMessage}
                         </Typography>
                     }

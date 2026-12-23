@@ -65,13 +65,13 @@ case "$SDK" in
 esac
 
 # A simulator runs an unsigned app, but a device runs only one signed by a development team, so a device build is
-# signed automatically, letting Xcode create the certificate and provisioning profile it needs.
+# signed by itself, letting Xcode create the certificate and provisioning profile it needs.
 case "$SDK" in
     simulator)
         SIGNING=(CODE_SIGNING_ALLOWED=NO)
         ;;
     device)
-        SIGNING=(-allowProvisioningUpdates CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$(apple_pick_team)")
+        SIGNING=(-allowProvisioningUpdates CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Media CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$(apple_pick_team)")
         ;;
     *)
         apple_fail "unknown --sdk '$SDK'. Use simulator or device."

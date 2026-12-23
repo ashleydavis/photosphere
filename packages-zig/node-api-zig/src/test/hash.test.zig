@@ -213,51 +213,18 @@ test "getHashFromCache answers from an entry whose length and date match the fil
         .lastModified = 5000,
     });
 
-    const hit = (try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 10, .lastModified = 5000 }, &cache, null)).?;
+    const hit = (try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 10, .lastModified = 5000 }, &cache)).?;
     defer allocator.free(hit.hash);
     try std.testing.expectEqualSlices(u8, &digest, hit.hash);
     try std.testing.expectEqual(@as(u64, 10), hit.length);
     try std.testing.expectEqual(@as(i64, 5000), hit.lastModified);
 
     // A file that has changed size or date since it was hashed is not answered from the cache.
-    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 11, .lastModified = 5000 }, &cache, null) == null);
-    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 10, .lastModified = 5001 }, &cache, null) == null);
-    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/other.jpg", .{ .length = 10, .lastModified = 5000 }, &cache, null) == null);
+    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 11, .lastModified = 5000 }, &cache) == null);
+    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/a.jpg", .{ .length = 10, .lastModified = 5001 }, &cache) == null);
+    try std.testing.expect(try hash.getHashFromCache(allocator, "/photos/other.jpg", .{ .length = 10, .lastModified = 5000 }, &cache) == null);
 }
 
-test "getHashFromCache looks an item up under its identity and compares against the identity" {
-    const log = utils.mute_log.MuteLog.init();
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const cacheDir = try temp_dirs.makeTempDir(allocator, io, "hash-from-cache-identity");
-    defer allocator.free(cacheDir);
-    defer temp_dirs.removeTempDir(io, cacheDir);
-    var cache = try node_api.hash_cache.HashCache.init(allocator, cacheDir, false);
-    defer cache.deinit(allocator);
-    _ = try cache.load(allocator, io, log);
-    const digest = [_]u8{0x22} ** 32;
-    try cache.addSourceHash(allocator, "library-item-1", .{
-        .hash = &digest,
-        .length = 99,
-        .lastModified = 7000,
-    });
-
-    // The temporary copy has its own path and a modified time minted by the copy: neither matters.
-    const hit = (try hash.getHashFromCache(allocator, "/tmp/copy.jpg", .{ .length = 99, .lastModified = 123456 }, &cache, .{
-        .key = "library-item-1",
-        .length = 99,
-        .lastModified = 7000,
-    })).?;
-    defer allocator.free(hit.hash);
-    try std.testing.expectEqualSlices(u8, &digest, hit.hash);
-    try std.testing.expectEqual(@as(i64, 123456), hit.lastModified);
-
-    try std.testing.expect(try hash.getHashFromCache(allocator, "/tmp/copy.jpg", .{ .length = 99, .lastModified = 7000 }, &cache, .{
-        .key = "library-item-1",
-        .length = 98,
-        .lastModified = 7000,
-    }) == null);
-}
 
 test "validateAndHash hashes a valid image" {
     const log = utils.mute_log.MuteLog.init();

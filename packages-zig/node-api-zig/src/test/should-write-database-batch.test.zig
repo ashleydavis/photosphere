@@ -32,7 +32,7 @@ test "a part-filled batch waits while photos already handed over are still being
 }
 
 test "a part-filled batch is written once the scanner is caught up and nothing is in flight" {
-    // An automatic import that took in a few photos and went quiet: those few have to be written
+    // An media import that took in a few photos and went quiet: those few have to be written
     // rather than held for a batch that may be hours away.
     try std.testing.expectEqual(true, shouldWriteDatabaseBatch(1, true, false));
 }

@@ -9,11 +9,11 @@ import { log } from "utils";
 // Reactive sync configuration: whether syncing is enabled at all and whether it
 // is restricted to Wi-Fi. Both values persist to config so they survive a
 // restart. The provider also watches the network and pushes the combined gate
-// decision to the host scheduler so automatic syncs only run when permitted.
+// decision to the host scheduler so media syncs only run when permitted.
 //
 export interface ISyncContext {
     //
-    // True while automatic syncing is enabled (master switch).
+    // True while media syncing is enabled (master switch).
     //
     syncEnabled: boolean;
 
@@ -23,7 +23,7 @@ export interface ISyncContext {
     toggleSyncEnabled: () => void;
 
     //
-    // True while automatic syncing is restricted to Wi-Fi connections.
+    // True while media syncing is restricted to Wi-Fi connections.
     //
     syncOnlyOnWifi: boolean;
 
@@ -104,14 +104,14 @@ export function SyncContextProvider({ children }: ISyncContextProviderProps) {
 
     //
     // Push the combined gate decision to the host scheduler whenever an input changes (and on mount), so
-    // automatic syncs only run when permitted. The interface does not read the connection type; the
+    // media syncs only run when permitted. The interface does not read the connection type; the
     // core's background passes read it themselves and refuse a sync over a connection it does not allow.
     //
     useEffect(() => {
         // What the decision was made from, said before it is made, so a refusal names its input. The
         // line keeps "Sync gate set to <bool>" as its own message because desktop test 24-sync-settings
         // waits on that exact text.
-        log.info(`Automatic sync decided from: syncEnabled=${syncEnabled}, wifiOnly=${syncOnlyOnWifi}`);
+        log.info(`Media sync decided from: syncEnabled=${syncEnabled}, wifiOnly=${syncOnlyOnWifi}`);
         platform.setSyncAllowed(computeSyncAllowed({
             syncEnabled,
             syncOnlyOnWifi,

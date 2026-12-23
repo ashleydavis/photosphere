@@ -15,8 +15,8 @@ const resolve_storage_credentials = @import("resolve-storage-credentials.zig");
 const tree = @import("tree.zig");
 const hash_cache = @import("hash-cache.zig");
 const import_scanner = @import("import-scanner.zig");
-const create_auto_import_scanner = @import("create-auto-import-scanner.zig");
-const auto_import_scanner = @import("auto-import-scanner.zig");
+const create_media_scanner = @import("create-media-scanner.zig");
+const media_scanner = @import("media-scanner.zig");
 const hash_file_worker = @import("hash-file.worker.zig");
 const upload_asset_worker = @import("upload-asset.worker.zig");
 const bson_json = @import("bson-json.zig");
@@ -33,7 +33,7 @@ const ensureDir = node_utils.fs.ensureDir;
 const remove = node_utils.fs.remove;
 const getProcessTmpDir = node_utils.fs.getProcessTmpDir;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IImportSource = api.import_settings.IImportSource;
 const acquireWriteLock = api.write_lock.acquireWriteLock;
 const releaseWriteLock = api.write_lock.releaseWriteLock;
 const IImportedAsset = api.import_assets_types.IImportedAsset;
@@ -62,10 +62,10 @@ const getHashCacheDir = hash_cache.getHashCacheDir;
 const HashCache = hash_cache.HashCache;
 const IImportScanner = import_scanner.IImportScanner;
 const IScannedImportFile = import_scanner.IScannedImportFile;
-const createAutoImportScanner = create_auto_import_scanner.createAutoImportScanner;
-const saveHashCacheSwallowed = create_auto_import_scanner.saveHashCacheSwallowed;
-const saveHashCacheWithRetry = create_auto_import_scanner.saveHashCacheWithRetry;
-const IAutoImportScannerProgress = auto_import_scanner.IAutoImportScannerProgress;
+const createMediaScanner = create_media_scanner.createMediaScanner;
+const saveHashCacheSwallowed = create_media_scanner.saveHashCacheSwallowed;
+const saveHashCacheWithRetry = create_media_scanner.saveHashCacheWithRetry;
+const IMediaScannerProgress = media_scanner.IMediaScannerProgress;
 const IHashFileData = hash_file_worker.IHashFileData;
 const IHashFileResult = hash_file_worker.IHashFileResult;
 const IUploadAssetData = upload_asset_worker.IUploadAssetData;
@@ -122,7 +122,7 @@ pub const DATABASE_BATCH_SIZE = 250;
 // A batch's worth is the usual answer, because every write pays for a full database commit whatever
 // its size, and a commit rewrites every shard it touches, so it costs more as the database grows.
 //
-// The other answer is a run that has genuinely finished with everything: an automatic import that
+// The other answer is a run that has genuinely finished with everything: an media import that
 // brought in a handful of photos and then went quiet has to write those few rather than hold them
 // for a batch that may be hours away. That is only true when nothing is in flight as well. The
 // scanner reports itself caught up the moment it has read the library to the end, which on a
@@ -148,7 +148,7 @@ pub fn shouldWriteDatabaseBatch(pendingCount: usize, scannerHasNothingLeft: bool
 // needed by downstream hash-file and upload-asset tasks.
 // (The `= null` defaults let std.json parse task data that leaves the optional keys out. The options are kept as
 // the raw JSON they were queued as, because the sources in them are told apart by their "type" field, which
-// std.json cannot parse into a tagged union; normaliseAutoImportSettings reads them.)
+// std.json cannot parse into a tagged union; normaliseImportSettings reads them.)
 //
 pub const IImportAssetsData = struct {
     // Filesystem paths (files or directories) to import.
@@ -169,9 +169,11 @@ pub const IImportAssetsData = struct {
     // How this import runs. Absent is the default: `paths` above is walked once and the import
     // ends, which is what every manual import does.
     options: ?std.json.Value = null,
+    // Whether this run is recorded as manual or media.
+    importSource: ImportSource = .manual,
 
     // Names the job this task belongs to, so the import shows up in the interface's job list.
-    // Automatic and manual imports both carry one; they differ only in what the row is called.
+    // Media and manual imports both carry one; they differ only in what the row is called.
     job: ?IJobTag = null,
 };
 
@@ -198,25 +200,25 @@ pub fn describeImportProgress(allocator: std.mem.Allocator, imported: u64, skipp
 }
 
 //
-// How an import runs, and what it watches when it is an automatic one.
+// How an import runs, and what it watches when it is an media one.
 //
 pub const IImportOptions = struct {
     // Take photos from the sources below rather than walking `paths`. The import is then fed by a
     // scanner that reads those sources to the end, at the pace set below, and the run ends there.
-    auto: bool,
+    watch: bool,
 
     // The places that are watched for new media.
-    sources: []const IAutoImportSource,
+    sources: []const IImportSource,
 
     //
     // Converts the options to the JSON object they are queued as.
     //
     pub fn toJson(self: IImportOptions, allocator: std.mem.Allocator) !std.json.Value {
         var object: std.json.ObjectMap = .empty;
-        try object.put(allocator, "auto", .{
-            .bool = self.auto,
+        try object.put(allocator, "watch", .{
+            .bool = self.watch,
         });
-        try object.put(allocator, "sources", try api.auto_import_settings.autoImportSourcesToJson(allocator, self.sources));
+        try object.put(allocator, "sources", try api.import_settings.mediaImportSourcesToJson(allocator, self.sources));
         return .{
             .object = object,
         };
@@ -332,8 +334,8 @@ fn freeHashFileData(allocator: std.mem.Allocator, hashData: IHashFileData) void 
         allocator.free(contentType);
     }
     allocator.free(hashData.contentType);
-    if (hashData.cacheIdentity) |cacheIdentity| {
-        allocator.free(cacheIdentity.key);
+    if (hashData.sourceId.len > 0) {
+        allocator.free(hashData.sourceId);
     }
     allocator.free(hashData.logicalPath);
     allocator.free(hashData.assetId);
@@ -634,7 +636,7 @@ const ImportRun = struct {
     //
     // Flushed part way through rather than only at the end, because the end used to be the only
     // place it happened: an import of two thousand photos that died at nineteen hundred wrote no
-    // record at all, and an automatic import that runs until the app quits never reached the end.
+    // record at all, and an media import that runs until the app quits never reached the end.
     // Each flush is a full read-modify-write of one local JSON file, which is why it is every
     // hundred rather than every file. A dry run records nothing, because it changed nothing.
     //
@@ -726,7 +728,7 @@ const ImportRun = struct {
     // Tells the scanner the import has finished with a file, whatever it made of it.
     //
     // For a photo library item this is what deletes the temporary copy that had to be made to read
-    // it. Doing it here rather than at the end of the run is what keeps a long automatic import from
+    // it. Doing it here rather than at the end of the run is what keeps a long media import from
     // filling the sandbox with copies of every photo it has ever looked at.
     //
     fn releaseFile(self: *ImportRun, log: ILog, filePath: []const u8) void {
@@ -959,7 +961,7 @@ const ImportRun = struct {
             });
 
             // The database is named on every arrival, because the gallery has to know which one
-            // the photo landed in: automatic import writes to the default database, which is not
+            // the photo landed in: media import writes to the default database, which is not
             // necessarily the one on screen, and an arrival in another one is not that gallery's
             // to show.
             var arrival: std.json.ObjectMap = .empty;
@@ -1171,15 +1173,11 @@ const ImportRun = struct {
                 defer if (hashBufferOwned) allocator.free(hashBuffer);
 
                 if (!hashResult.hashFromCache) {
-                    if (hashFileData.cacheIdentity) |cacheIdentity| {
-                        // Filed under the item's source id, and against the size and created time the
-                        // photo library reported, not the temporary copy's own path and modified time:
-                        // the copy is deleted the moment the import finishes and its modified time was
-                        // minted by the copy, so an entry describing it would never match anything again.
-                        try self.localHashCache.addSourceHash(self.allocator, cacheIdentity.key, .{
+                    if (hashFileData.sourceId.len > 0 and !std.mem.eql(u8, hashFileData.sourceId, hashFileData.filePath)) {
+                        try self.localHashCache.addSourceHash(self.allocator, hashFileData.sourceId, .{
                             .hash = hashBuffer,
-                            .lastModified = cacheIdentity.lastModified,
-                            .length = cacheIdentity.length,
+                            .lastModified = hashFileData.fileStat.lastModified,
+                            .length = hashFileData.fileStat.length,
                         });
                     }
                     else {
@@ -1193,7 +1191,6 @@ const ImportRun = struct {
                     self.pendingCacheWrites += 1;
                     self.flushCacheIfDue(log);
                 }
-
                 // Whether the database already holds this hash, answered from the hash sort index of
                 // the metadata collection the handler opened for the run. That collection and its
                 // sort index cache live for the whole run, so the index is loaded once and reused
@@ -1368,14 +1365,26 @@ const ImportRun = struct {
     // Saves what has been learnt when the scanner says it is caught up, and reports progress.
     // (Runs on the task's thread, which runs the scan.)
     //
-    fn onScannerProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, scannerProgress: IAutoImportScannerProgress) void {
+    fn onFileSkipped(context: ?*anyopaque, _: std.Io, log: ILog, item: api.media_source.IMediaItem) void {
+        const self: *ImportRun = @ptrCast(@alignCast(context.?));
+        self.skippedBeforeOpening += 1;
+        self.sendStringMessage(log, &.{
+            .{ "type", "import-skipped" },
+            .{ "assetId", "" },
+            .{ "logicalPath", item.sourceId },
+        }) catch |err| {
+            log.exception("Failed to report a skipped file", err);
+        };
+    }
+
+    fn onScannerProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, scannerProgress: IMediaScannerProgress) void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
         self.skippedBeforeOpening = scannerProgress.skippedAsAlreadyImported;
 
         // Save the hash cache and the import record once there is nothing left to import.
         //
         // Saving on a count alone only works for an import that ends, and this one may not:
-        // automatic import brings in a handful of photos and then waits, so without this a mobile
+        // media import brings in a handful of photos and then waits, so without this a mobile
         // that imported five photos and stayed running saved none of those entries, and the next run
         // hashed and copied the same photos again. Being caught up is the moment that matters, and
         // the moment it costs nothing: nothing more is coming, and hours may pass before anything is.
@@ -1390,7 +1399,7 @@ const ImportRun = struct {
         if (scannerProgress.caughtUp) {
             // Nudged from here because the escape above waits for the work in flight to finish, and
             // the last of that work finishes inside a completion callback that has already asked the
-            // queue whether it should write. Without this an automatic import that brought in a
+            // queue whether it should write. Without this an media import that brought in a
             // handful of photos and then went quiet would leave them in a part-filled batch, unwritten
             // until something else happened to arrive.
             self.scheduleProcessQueue(io, timers) catch |err| {
@@ -1487,12 +1496,18 @@ const ImportRun = struct {
             return;
         }
 
-        if (result.cacheIdentity) |cacheIdentity| {
-            try self.cacheKeysByPath.put(allocator, try allocator.dupe(u8, result.filePath), try allocator.dupe(u8, cacheIdentity.key));
+
+        if (result.sourceId.len > 0 and !std.mem.eql(u8, result.sourceId, result.filePath)) {
+            const cachePath = try allocator.dupe(u8, result.filePath);
+            errdefer allocator.free(cachePath);
+            const cacheKey = try allocator.dupe(u8, result.sourceId);
+            errdefer allocator.free(cacheKey);
+            try self.cacheKeysByPath.put(allocator, cachePath, cacheKey);
         }
 
         try self.filesAwaitingHash.append(allocator, .{
             .filePath = try allocator.dupe(u8, result.filePath),
+            .sourceId = if (result.sourceId.len > 0) try allocator.dupe(u8, result.sourceId) else "",
             .fileStat = .{
                 .contentType = if (result.fileStat.contentType) |contentType| try allocator.dupe(u8, contentType) else null,
                 .length = result.fileStat.length,
@@ -1501,11 +1516,6 @@ const ImportRun = struct {
             .contentType = try allocator.dupe(u8, result.contentType),
             .storageDescriptor = self.data.storageDescriptor,
             .hashCacheDir = self.hashCacheDir,
-            .cacheIdentity = if (result.cacheIdentity) |cacheIdentity| .{
-                .key = try allocator.dupe(u8, cacheIdentity.key),
-                .length = cacheIdentity.length,
-                .lastModified = cacheIdentity.lastModified,
-            } else null,
             .logicalPath = try allocator.dupe(u8, result.logicalPath),
             .labels = result.labels,
             .googleApiKey = self.data.googleApiKey,
@@ -1555,9 +1565,6 @@ const ImportRun = struct {
             }
         }
 
-        // The same progress a watching run reports. Nothing about it is particular to one
-        // kind of import, so the panel shows either without knowing which it is watching.
-        try self.sendImportProgress(log, currentlyScanning);
     }
 };
 
@@ -1688,7 +1695,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         return errors.throwError("import-assets needs maxConcurrentChildTasks to be a whole number of at least 1, got {d}.", .{maxConcurrentChildTasks});
     }
 
-    const isAuto = isAutoImport(data.options);
 
     const hashCacheDir = try getHashCacheDir(allocator, data.storageDescriptor.databasePath);
     defer allocator.free(hashCacheDir);
@@ -1748,7 +1754,7 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .recordEntries = .empty,
         .flushing = false,
         .pendingCacheWrites = 0,
-        .importSource = if (isAuto) .automatic else .manual,
+        .importSource = data.importSource,
         .hashCacheDir = hashCacheDir,
         .storage = created.storage,
         .rawStorage = created.rawStorage,
@@ -1807,38 +1813,32 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     // The scanner holds the maps of what it pushed until the run has finished with every file, so
     // both its entries and the scanner itself are freed here, after the scan and the last release
     // call.
-    var autoScanner: ?*auto_import_scanner.AutoImportScanner = null;
-    defer if (autoScanner) |scanner| {
+    var mediaScannerInstance: ?*media_scanner.MediaScanner = null;
+    defer if (mediaScannerInstance) |scanner| {
         scanner.deinit(allocator);
         allocator.destroy(scanner);
     };
 
     // Where the files come from. The orchestrator below does not know how the scanner was set up: it
     // asks for files and takes what it is given.
-    if (isAuto) {
-        autoScanner = try createAutoImportScanner(allocator, .{
-            .importOptions = data.options.?,
-            .storage = created.storage,
-            .metadataCollection = metadataCollection,
-            .localHashCache = &run.localHashCache,
-            .sessionTempDir = sessionTempDir,
-            .services = services,
-            .nativeCaller = native_caller,
-            .onProgress = .{
-                .context = run,
-                .function = ImportRun.onScannerProgress,
-            },
-        });
-        run.scanner = autoScanner.?.importScanner();
-    }
-    else {
-        autoScanner = try allocator.create(auto_import_scanner.AutoImportScanner);
-        autoScanner.?.* = auto_import_scanner.AutoImportScanner.initForPaths(allocator, data.paths, .{
-            .ignorePatterns = &.{".db"},
-        }, sessionTempDir, uuidGenerator);
-        run.scanner = autoScanner.?.importScanner();
-    }
-
+    mediaScannerInstance = try createMediaScanner(allocator, .{
+        .importOptions = data.options orelse return errors.throwError("The import was started without any configured media sources.", .{}),
+        .storage = created.storage,
+        .metadataCollection = metadataCollection,
+        .localHashCache = &run.localHashCache,
+        .sessionTempDir = sessionTempDir,
+        .services = services,
+        .nativeCaller = native_caller,
+        .onProgress = .{
+            .context = run,
+            .function = ImportRun.onScannerProgress,
+        },
+        .onFileSkipped = .{
+            .context = run,
+            .function = ImportRun.onFileSkipped,
+        },
+    });
+    run.scanner = mediaScannerInstance.?.importScanner();
     defer {
         run.queue.shutdown(io, allocator, log);
         var removeOperation: RemoveSessionTempDirOperation = .{
@@ -1935,20 +1935,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
 }
 
 //
-// Whether the raw options ask for an automatic import (`options.auto`).
-//
-fn isAutoImport(options: ?std.json.Value) bool {
-    const value = options orelse {
-        return false;
-    };
-    if (value != .object) {
-        return false;
-    }
-    const auto = value.object.get("auto") orelse {
-        return false;
-    };
-    return auto == .bool and auto.bool;
-}
 
 //
 // The result object the handler returns.

@@ -7,14 +7,14 @@
 // screen, find out whether they are switched on at all.
 //
 // One file holds every feature's settings, so a write merges rather than replaces: switching syncing
-// on must not wipe what automatic import is watching. Every section the caller does not send is left
+// on must not wipe what media import is watching. Every section the caller does not send is left
 // exactly as it was on disk.
 //
 // The file contents come from config-format.zig, the same module every reader converts through, so a
 // file written here is readable by anything else that opens it by construction.
 //
 // (Zig: the settings a write sends are the std.json.Value they arrive as, and are turned into the typed settings by
-// normaliseAutoImportSettings and normaliseSyncSettings, because the configuration holds typed settings. The task data
+// normaliseImportSettings and normaliseSyncSettings, because the configuration holds typed settings. The task data
 // and output are JSON values.)
 //
 
@@ -30,15 +30,15 @@ const config_format = @import("config-format.zig");
 const app_config_format = @import("app-config-format.zig");
 const errors = utils.errors;
 const FileStorage = storage_zig.file_storage.FileStorage;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const normaliseAutoImportSettings = api.auto_import_settings.normaliseAutoImportSettings;
-const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
-const autoImportSourcesToJson = api.auto_import_settings.autoImportSourcesToJson;
-const normaliseAutoImportSource = api.auto_import_settings.normaliseAutoImportSource;
-const resolveAutoImportPauseMs = api.auto_import.resolveAutoImportPauseMs;
+const IImportSource = api.import_settings.IImportSource;
+const normaliseImportSettings = api.import_settings.normaliseImportSettings;
+const mediaImportSettingsToJson = api.import_settings.mediaImportSettingsToJson;
+const mediaImportSourcesToJson = api.import_settings.mediaImportSourcesToJson;
+const normaliseImportSource = api.import_settings.normaliseImportSource;
+const resolveImportPauseMs = api.import.resolveImportPauseMs;
 const normaliseSyncSettings = api.sync_settings.normaliseSyncSettings;
 const resolveSyncPauseMs = api.sync_settings.resolveSyncPauseMs;
-const IAutoImportFile = api.auto_import.IAutoImportFile;
+const IImportFile = api.import.IImportFile;
 const ISyncFile = api.sync_settings.ISyncFile;
 const IConfigFile = config_format.IConfigFile;
 const IConfigSectionsPresent = config_format.IConfigSectionsPresent;
@@ -83,14 +83,14 @@ pub const IReadConfigData = struct {
 };
 
 //
-// The automatic import part of a write, sent only when the caller is changing it.
+// The media import part of a write, sent only when the caller is changing it.
 // (Zig: the settings are a std.json.Value; the defaults let std.json parse data that leaves keys out.)
 //
-pub const IWriteConfigAutoImport = struct {
+pub const IWriteConfigImport = struct {
     // The settings to write.
     settings: ?std.json.Value = null,
 
-    // The database automatic import writes to, or undefined when none has been chosen yet.
+    // The database media import writes to, or undefined when none has been chosen yet.
     defaultDatabasePath: ?[]const u8 = null,
 
     // The gap between background import passes, in milliseconds (a number value).
@@ -140,8 +140,8 @@ pub const IWriteConfigData = struct {
     // Sandbox-relative path of config.toml.
     configPath: []const u8 = "",
 
-    // The automatic import settings, when they are what is being changed.
-    autoImport: ?IWriteConfigAutoImport = null,
+    // The media import settings, when they are what is being changed.
+    mediaImport: ?IWriteConfigImport = null,
 
     // The syncing settings, when they are what is being changed.
     sync: ?IWriteConfigSync = null,
@@ -175,7 +175,7 @@ pub fn readConfig(allocator: std.mem.Allocator, io: std.Io, log: ILog, config_pa
     return .{
         .config = try config_file.loadConfigFile(allocator, io, log, config_path),
         .present = .{
-            .autoImport = try config_state.config.has(allocator, io, config_path, "auto_import"),
+            .mediaImport = try config_state.config.has(allocator, io, config_path, "import"),
             .sync = try config_state.config.has(allocator, io, config_path, "sync"),
         },
     };
@@ -204,7 +204,7 @@ fn configValueToJson(allocator: std.mem.Allocator, value: IAppConfigValue) !std.
                 .array = array,
             };
         },
-        .sources => |sources| try autoImportSourcesToJson(allocator, sources),
+        .sources => |sources| try mediaImportSourcesToJson(allocator, sources),
     };
 }
 
@@ -224,11 +224,11 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
             .number = value,
         },
         .array => |array| {
-            if (std.mem.eql(u8, key, "autoImportSources")) {
-                var sources: std.ArrayList(IAutoImportSource) = .empty;
+            if (std.mem.eql(u8, key, "mediaImportSources")) {
+                var sources: std.ArrayList(IImportSource) = .empty;
                 errdefer sources.deinit(allocator);
                 for (array.items) |item| {
-                    const source = normaliseAutoImportSource(item) orelse {
+                    const source = normaliseImportSource(item) orelse {
                         return errors.throwError("The config setting \"{s}\" was given a place to watch that is not a folder or a device album.", .{key});
                     };
                     try sources.append(allocator, source);
@@ -254,17 +254,17 @@ fn configValueFromJson(allocator: std.mem.Allocator, key: []const u8, value: std
 }
 
 //
-// Builds the JSON object of the automatic import part of the configuration, as the read-config task returns it.
+// Builds the JSON object of the media import part of the configuration, as the read-config task returns it.
 //
-fn autoImportFileToJson(allocator: std.mem.Allocator, autoImport: IAutoImportFile) !std.json.Value {
+fn mediaImportFileToJson(allocator: std.mem.Allocator, mediaImport: IImportFile) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
-    try object.put(allocator, "settings", try autoImportSettingsToJson(allocator, autoImport.settings));
-    if (autoImport.defaultDatabasePath) |defaultDatabasePath| {
+    try object.put(allocator, "settings", try mediaImportSettingsToJson(allocator, mediaImport.settings));
+    if (mediaImport.defaultDatabasePath) |defaultDatabasePath| {
         try object.put(allocator, "defaultDatabasePath", .{
             .string = defaultDatabasePath,
         });
     }
-    try object.put(allocator, "pauseBetweenRunsMs", autoImport.pauseBetweenRunsMs);
+    try object.put(allocator, "pauseBetweenRunsMs", mediaImport.pauseBetweenRunsMs);
     return .{
         .object = object,
     };
@@ -340,13 +340,13 @@ pub fn readConfigHandler(
     }
 
     var result: std.json.ObjectMap = .empty;
-    try result.put(allocator, "autoImport", try autoImportFileToJson(allocator, contents.config.autoImport));
+    try result.put(allocator, "mediaImport", try mediaImportFileToJson(allocator, contents.config.mediaImport));
     try result.put(allocator, "sync", try syncFileToJson(allocator, contents.config.sync));
     try result.put(allocator, "syncSettingsWritten", .{
         .bool = contents.present.sync,
     });
-    try result.put(allocator, "autoImportSettingsWritten", .{
-        .bool = contents.present.autoImport,
+    try result.put(allocator, "mediaImportSettingsWritten", .{
+        .bool = contents.present.mediaImport,
     });
     try result.put(allocator, "settings", .{
         .object = settingsObject,
@@ -380,7 +380,7 @@ pub fn writeConfigHandler(
     const parsed = std.json.parseFromValue(IWriteConfigData, allocator, taskData, .{
         .ignore_unknown_fields = true,
     }) catch {
-        return errors.throwError("The write-config task data is not valid: configPath must be a string, and autoImport, sync and entries must hold their parts", .{});
+        return errors.throwError("The write-config task data is not valid: configPath must be a string, and mediaImport, sync and entries must hold their parts", .{});
     };
     defer parsed.deinit();
     const data = parsed.value;
@@ -388,26 +388,26 @@ pub fn writeConfigHandler(
     if (config_path.len == 0) {
         return errors.throwError("configPath is required", .{});
     }
-    if (data.autoImport == null and data.sync == null and data.entries == null) {
-        return errors.throwError("write-config was given no autoImport section, no sync section and no settings to write, so there is nothing to write.", .{});
+    if (data.mediaImport == null and data.sync == null and data.entries == null) {
+        return errors.throwError("write-config was given no mediaImport section, no sync section and no settings to write, so there is nothing to write.", .{});
     }
 
     // The sections the caller gave are normalised as they always were, and each entry is checked against the settings the app knows
     // before anything is written, so a failure writes none of it.
-    var auto_import: ?IAutoImportFile = null;
-    var auto_import_pause: ?std.json.Value = null;
-    if (data.autoImport) |given| {
+    var import: ?IImportFile = null;
+    var import_pause: ?std.json.Value = null;
+    if (data.mediaImport) |given| {
         const settings = given.settings orelse {
-            return errors.throwError("autoImport.settings is required", .{});
+            return errors.throwError("mediaImport.settings is required", .{});
         };
-        auto_import = .{
-            .settings = try normaliseAutoImportSettings(allocator, settings),
+        import = .{
+            .settings = try normaliseImportSettings(allocator, settings),
             .defaultDatabasePath = given.defaultDatabasePath,
-            .pauseBetweenRunsMs = resolveAutoImportPauseMs(given.pauseBetweenRunsMs),
+            .pauseBetweenRunsMs = resolveImportPauseMs(given.pauseBetweenRunsMs),
         };
-        auto_import_pause = given.pauseBetweenRunsMs;
+        import_pause = given.pauseBetweenRunsMs;
     }
-    defer if (auto_import) |file| allocator.free(file.settings.sources);
+    defer if (import) |file| allocator.free(file.settings.sources);
     var sync: ?ISyncFile = null;
     var sync_pause: ?std.json.Value = null;
     if (data.sync) |given| {
@@ -442,8 +442,8 @@ pub fn writeConfigHandler(
     }
 
     const change = WriteConfigChange{
-        .autoImport = auto_import,
-        .autoImportPause = auto_import_pause,
+        .mediaImport = import,
+        .mediaImportPause = import_pause,
         .sync = sync,
         .syncPause = sync_pause,
         .entries = data.entries,
@@ -456,10 +456,10 @@ pub fn writeConfigHandler(
 // The change writeConfigHandler runs: each section it was given, each pause it was given and each setting entry, in one rename.
 //
 const WriteConfigChange = struct {
-    // The automatic import section to write, or null to leave it as it is.
-    autoImport: ?IAutoImportFile,
-    // The automatic import pause the caller gave, or null to leave it as it is.
-    autoImportPause: ?std.json.Value,
+    // The media import section to write, or null to leave it as it is.
+    mediaImport: ?IImportFile,
+    // The media import pause the caller gave, or null to leave it as it is.
+    mediaImportPause: ?std.json.Value,
     // The sync section to write, or null to leave it as it is.
     sync: ?ISyncFile,
     // The sync pause the caller gave, or null to leave it as it is.
@@ -471,18 +471,18 @@ const WriteConfigChange = struct {
     // Writes every key, so a reader sees all of the change or none of it.
     //
     pub fn run(self: *const @This(), allocator: std.mem.Allocator, values: config_state.config.Values) !void {
-        if (self.autoImport) |auto_import| {
-            try values.set(allocator, "auto_import.enabled", auto_import.settings.enabled);
-            if (try config_format.autoImportSourcesToStored(allocator, auto_import.settings.sources)) |stored_sources| {
+        if (self.mediaImport) |import| {
+            try values.set(allocator, "import.enabled", import.settings.enabled);
+            if (try config_format.mediaImportSourcesToStored(allocator, import.settings.sources)) |stored_sources| {
                 defer allocator.free(stored_sources);
-                try values.set(allocator, "auto_import.sources", stored_sources);
+                try values.set(allocator, "import.sources", stored_sources);
             }
             else {
-                try values.set(allocator, "auto_import.sources", &[_]config_format.IStoredAutoImportSource{});
+                try values.set(allocator, "import.sources", &[_]config_format.IStoredImportSource{});
             }
-            try values.set(allocator, "auto_import.default_database_path", auto_import.defaultDatabasePath);
-            if (self.autoImportPause) |pause| {
-                try config_format.setPause(allocator, values, "auto_import.pause_between_runs_ms", pause);
+            try values.set(allocator, "import.default_database_path", import.defaultDatabasePath);
+            if (self.mediaImportPause) |pause| {
+                try config_format.setPause(allocator, values, "import.pause_between_runs_ms", pause);
             }
         }
         if (self.sync) |sync| {

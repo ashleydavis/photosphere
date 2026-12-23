@@ -7,26 +7,24 @@ const file_scanner = @import("file-scanner.zig");
 const import_scanner = @import("import-scanner.zig");
 const media_source = @import("media-source.zig");
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
-const AutoImportQueue = api.auto_import_queue.AutoImportQueue;
-const IFileCacheIdentity = api.import_assets_types.IFileCacheIdentity;
+const ImportQueue = api.import_queue.ImportQueue;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
 const IMediaSourceListPage = media_source.IMediaSourceListPage;
 const ScanProgressCallback = file_scanner.ScanProgressCallback;
+const IScanProgress = media_source.IScanProgress;
 const FileScannedResult = file_scanner.FileScannedResult;
 const IFileStat = file_scanner.IFileStat;
-const ScannerOptions = file_scanner.ScannerOptions;
 const scanPath = file_scanner.scanPath;
-const scanPaths = file_scanner.scanPaths;
 const IImportScanner = import_scanner.IImportScanner;
 const IScannedImportFile = import_scanner.IScannedImportFile;
 const VisitImportFile = import_scanner.VisitImportFile;
 
 //
-// The scanner for automatic import: it reads somewhere media arrives and pushes what it finds.
+// The scanner for media import: it reads somewhere media arrives and pushes what it finds.
 //
-// This is everything the old `auto-import` task's loop did, moved behind IImportScanner so that one
-// long-lived `import-assets` task serves automatic import as well as manual. Before this there were
+// This is everything the old `import` task's loop did, moved behind IImportScanner so that one
+// long-lived `import-assets` task serves media import as well as manual. Before this there were
 // two tasks: a loop that decided what to import, and an `import-assets` task started and torn down
 // for every handful of photos it decided on. Everything `import-assets` amortises over a run (the
 // scan, the write lock, loading and saving the hash cache) was being paid per handful.
@@ -39,7 +37,7 @@ const VisitImportFile = import_scanner.VisitImportFile;
 // How often the scanner wakes up to release whatever the pacing allows. Short enough that a photo
 // the user has just taken appears promptly, long enough that an idle scanner costs nothing.
 //
-pub const AUTO_IMPORT_TICK_MS = 250;
+pub const MEDIA_IMPORT_TICK_MS = 250;
 
 //
 // How many items are fetched from the source at a time. Only decides how often the source is asked,
@@ -50,7 +48,7 @@ pub const SOURCE_PAGE_SIZE = 50;
 //
 // What the scanner is doing, reported so the user interface can show it.
 //
-pub const IAutoImportScannerProgress = struct {
+pub const IMediaScannerProgress = struct {
     // The item most recently pushed to the import.
     currentItem: ?[]const u8,
 
@@ -101,6 +99,17 @@ pub const AlreadyImportedContentHashFn = struct {
 };
 
 //
+// `(item: IMediaItem) => void`: reports an item skipped because it was already imported.
+// (Zig: a closure.)
+pub const OnFileSkippedFn = struct {
+    // The state of the function, passed to function.
+    context: ?*anyopaque,
+
+    // The function.
+    function: *const fn (context: ?*anyopaque, io: std.Io, log: ILog, item: IMediaItem) void,
+};
+
+
 // `(liveSourceIds: Set<string>) => Promise<void>`: reports every source id the library holds.
 // (Zig: a closure; the set is a slice of the ids in the order they were added.)
 //
@@ -113,14 +122,14 @@ pub const OnLibraryWalkedFn = struct {
 };
 
 //
-// `(progress: IAutoImportScannerProgress) => void`: reports what the scanner is doing. (Zig: a closure.)
+// `(progress: IMediaScannerProgress) => void`: reports what the scanner is doing. (Zig: a closure.)
 //
-pub const OnAutoImportProgressFn = struct {
+pub const OnImportProgressFn = struct {
     // The state of the function, passed to function.
     context: ?*anyopaque,
 
     // The function.
-    function: *const fn (context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, progress: IAutoImportScannerProgress) void,
+    function: *const fn (context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, progress: IMediaScannerProgress) void,
 };
 
 //
@@ -130,12 +139,12 @@ pub const OnAutoImportProgressFn = struct {
 // scanner be tested without a filesystem, a photo library or a clock, and lets the pacing be walked
 // forward without waiting for real time to pass.
 //
-pub const IAutoImportScannerDeps = struct {
+pub const IMediaScannerDeps = struct {
     // Where media arrives, already built for the configured sources.
     source: IMediaSource,
 
     // The items this run has been offered and not yet handed to the import.
-    queue: *AutoImportQueue,
+    queue: *ImportQueue,
 
     // True once the caller wants the scan to stop.
     isCancelled: IsCancelledFn,
@@ -157,6 +166,8 @@ pub const IAutoImportScannerDeps = struct {
     // reads that copy back, so a library that is already imported would otherwise cost a full copy
     // and a full hash per photo on every run.
     alreadyImportedContentHash: AlreadyImportedContentHashFn,
+    // Reports an item skipped because it was already imported.
+    onFileSkipped: OnFileSkippedFn,
 
     // Reports every source id the library holds, after a walk that read the whole listing.
     //
@@ -166,7 +177,7 @@ pub const IAutoImportScannerDeps = struct {
     onLibraryWalked: OnLibraryWalkedFn,
 
     // Reports what the scanner is doing, so the user interface can show it.
-    onProgress: OnAutoImportProgressFn,
+    onProgress: OnImportProgressFn,
 };
 
 //
@@ -174,7 +185,7 @@ pub const IAutoImportScannerDeps = struct {
 //
 const PushedItemScan = struct {
     // The scanner the item belongs to.
-    scanner: *AutoImportScanner,
+    scanner: *MediaScanner,
 
     // The item being pushed.
     item: IMediaItem,
@@ -204,8 +215,7 @@ const PushedItemScan = struct {
         }
         exportedEntry.value_ptr.* = item;
 
-        // What this file really is, so the import files its hash under something that
-        // outlives the temporary copy. See IFileCacheIdentity.
+        // The file the scanner found, whose stat is corrected below for a photo library item.
         //
         // For an item that was already a file, the file's own size and modified time are
         // what to record: they are what every later listing of that folder will report, and
@@ -216,11 +226,6 @@ const PushedItemScan = struct {
         // For a photo library item there is no file until the copy, and the copy's own size
         // and time describe the copy rather than the photo, so the library's values are the
         // only ones that mean anything.
-        const cacheIdentity: IFileCacheIdentity = .{
-            .key = item.sourceId,
-            .length = if (self.isAlreadyAFile) result.fileStat.length else item.size,
-            .lastModified = if (self.isAlreadyAFile) result.fileStat.lastModified else item.createdAt,
-        };
 
         // The same correction applied to the stat the rest of the import reads.
         //
@@ -238,77 +243,47 @@ const PushedItemScan = struct {
                 .lastModified = item.createdAt,
             };
 
-        var scannedFile = IScannedImportFile.fromScanned(result, cacheIdentity);
+        var scannedFile = IScannedImportFile.fromScanned(result);
+        scannedFile.sourceId = item.sourceId;
         scannedFile.fileStat = fileStat;
         try self.visitFile.call(log, scannedFile);
     }
 };
 
 //
-// What a scanner over a fixed list of files and folders needs.
 //
-const FixedPathScan = struct {
-    // The files and folders to walk.
-    paths: []const []const u8,
-
-    // What the scan ignores, and where it unpacks a zip to.
-    options: ScannerOptions,
-
-    // The directory a zip's contents are extracted into.
-    sessionTempDir: []const u8,
-
-    // Names the temporary files extracted from a zip.
-    uuidGenerator: IUuidGenerator,
-};
-
+// Forwards source scan progress to the importer progress callback.
 //
-// A scan over fixed paths hands each file on without a cache identity, and frees the paths the
-// scan made for it.
-//
-const FixedPathsVisit = struct {
-    // Frees the paths the scan hands this callback.
-    allocator: std.mem.Allocator,
+const ScanProgressBridge = struct {
+    onProgress: ScanProgressCallback,
 
-    // The import's per-file callback, which only borrows the paths.
-    visitFile: VisitImportFile,
-
-    //
-    // The file-scanner callback.
-    //
-    fn visit(context: ?*anyopaque, log: ILog, result: FileScannedResult) anyerror!void {
-        const self: *FixedPathsVisit = @ptrCast(@alignCast(context.?));
-        defer self.allocator.free(result.filePath);
-        defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) self.allocator.free(result.logicalPath);
-        try self.visitFile.call(log, IScannedImportFile.fromScanned(result, null));
+    fn call(context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, state: *const anyopaque) void {
+        const self: *ScanProgressBridge = @ptrCast(@alignCast(context.?));
+        const scannerState: *const file_scanner.ScannerState = @ptrCast(@alignCast(state));
+        self.onProgress.function(self.onProgress.context, log, currentlyScanning, scannerState);
     }
 };
 
-//
+
 // Pushes photos at the import as they arrive, and as the pacing allows.
 //
-pub const AutoImportScanner = struct {
+pub const MediaScanner = struct {
     //
     // Allocates what the scanner keeps for the run.
     //
     allocator: std.mem.Allocator,
 
     //
-    // Everything the scanner needs from the platform driving it. Null when the scanner walks a
-    // fixed list of paths.
+    // Everything the scanner needs from the platform driving it.
     //
-    deps: ?IAutoImportScannerDeps,
-
-    //
-    // The fixed list of files and folders when this is a manual import, and null for an automatic one.
-    //
-    fixedPaths: ?FixedPathScan = null,
+    deps: IMediaScannerDeps,
 
     //
     //
     // What the creator allocated besides the scanner and its deinit frees: the queue, the source and the
     // callbacks block. Null for a scanner a test made, which owns what it passed in.
     //
-    ownedQueue: ?*AutoImportQueue = null,
+    ownedQueue: ?*ImportQueue = null,
     ownedSource: ?IMediaSource = null,
     ownedCallbacks: ?*anyopaque = null,
     freeOwnedCallbacks: ?*const fn (ptr: *anyopaque, allocator: std.mem.Allocator) void = null,
@@ -358,7 +333,7 @@ pub const AutoImportScanner = struct {
     //
     // Creates the scanner.
     //
-    pub fn init(allocator: std.mem.Allocator, deps: ?IAutoImportScannerDeps) AutoImportScanner {
+    pub fn init(allocator: std.mem.Allocator, deps: IMediaScannerDeps) MediaScanner {
         return .{
             .allocator = allocator,
             .deps = deps,
@@ -374,24 +349,9 @@ pub const AutoImportScanner = struct {
     }
 
     //
-    // Creates a scanner that walks a fixed list of files and folders once, which is what a manual
-    // import uses.
-    //
-    pub fn initForPaths(allocator: std.mem.Allocator, paths: []const []const u8, options: ScannerOptions, sessionTempDir: []const u8, uuidGenerator: IUuidGenerator) AutoImportScanner {
-        var scanner = AutoImportScanner.init(allocator, null);
-        scanner.fixedPaths = .{
-            .paths = paths,
-            .options = options,
-            .sessionTempDir = sessionTempDir,
-            .uuidGenerator = uuidGenerator,
-        };
-        return scanner;
-    }
-
-    //
     // Gets the IImportScanner interface for this scanner (the scanner must not move while it is used).
     //
-    pub fn importScanner(self: *AutoImportScanner) IImportScanner {
+    pub fn importScanner(self: *MediaScanner) IImportScanner {
         return .{
             .ptr = self,
             .vtable = &vtable,
@@ -410,7 +370,7 @@ pub const AutoImportScanner = struct {
     // IImportScanner.scan for this implementation.
     //
     fn scanErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timers, visitFile: VisitImportFile, onProgress: ScanProgressCallback) anyerror!void {
-        const self: *AutoImportScanner = @ptrCast(@alignCast(ptr));
+        const self: *MediaScanner = @ptrCast(@alignCast(ptr));
         return self.scan(allocator, io, log, timers, visitFile, onProgress);
     }
 
@@ -418,16 +378,15 @@ pub const AutoImportScanner = struct {
     // IImportScanner.release for this implementation.
     //
     fn releaseErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) anyerror!void {
-        const self: *AutoImportScanner = @ptrCast(@alignCast(ptr));
+        const self: *MediaScanner = @ptrCast(@alignCast(ptr));
         return self.release(allocator, io, filePath);
     }
 
     //
     // `deps.isCancelled()`.
     //
-    fn isCancelled(self: *AutoImportScanner, io: std.Io, allocator: std.mem.Allocator) bool {
-        const deps = self.deps.?;
-        return deps.isCancelled.function(deps.isCancelled.context, io, allocator);
+    fn isCancelled(self: *MediaScanner, io: std.Io, allocator: std.mem.Allocator) bool {
+        return self.deps.isCancelled.function(self.deps.isCancelled.context, io, allocator);
     }
 
     //
@@ -437,16 +396,11 @@ pub const AutoImportScanner = struct {
     // next run, which the app starts a short while after this one ends. Nothing here watches the
     // filesystem or holds a timer: re-reading the source from the start is what finds new photos.
     //
-    pub fn scan(self: *AutoImportScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timers, visitFile: VisitImportFile, onProgress: ScanProgressCallback) !void {
-        if (self.fixedPaths) |fixed| {
-            var forward: FixedPathsVisit = .{ .allocator = allocator, .visitFile = visitFile };
-            try scanPaths(allocator, io, log, fixed.paths, .{
-                .context = &forward,
-                .function = FixedPathsVisit.visit,
-            }, onProgress, fixed.options, fixed.sessionTempDir, fixed.uuidGenerator);
-            return;
-        }
-        const deps = self.deps.?;
+    pub fn scan(self: *MediaScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, timers: Timers, visitFile: VisitImportFile, onProgress: ScanProgressCallback) !void {
+        var progressBridge: ScanProgressBridge = .{ .onProgress = onProgress };
+        self.deps.source.setProgressCallback(.{ .context = &progressBridge, .function = ScanProgressBridge.call });
+        defer self.deps.source.setProgressCallback(null);
+        const deps = self.deps;
 
         while (!self.isCancelled(io, allocator) and !self.hasNothingLeftToPush()) {
             if (self.queueNeedsAPage()) {
@@ -469,7 +423,7 @@ pub const AutoImportScanner = struct {
             if (item == null) {
                 // Nothing was released, so wait rather than spinning. A tick after an item was
                 // released would only slow the import down, since the next one is ready to go.
-                try deps.sleep.function(deps.sleep.context, io, AUTO_IMPORT_TICK_MS);
+                try deps.sleep.function(deps.sleep.context, io, MEDIA_IMPORT_TICK_MS);
             }
         }
 
@@ -485,12 +439,7 @@ pub const AutoImportScanner = struct {
     // all, and this is what deletes that copy. Called by the import once it has finished with the
     // file, whatever it made of it.
     //
-    pub fn release(self: *AutoImportScanner, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !void {
-        if (self.fixedPaths != null) {
-            // Files from a fixed list were already files before the import looked at them, and a
-            // file the user asked to import is not the import's to delete.
-            return;
-        }
+    pub fn release(self: *MediaScanner, allocator: std.mem.Allocator, io: std.Io, filePath: []const u8) !void {
         const removed = self.itemsByExportedPath.fetchRemove(filePath) orelse {
             // Not one of ours, or already released. Releasing twice would ask the source to delete
             // a copy that is not there, and a scan whose files are all released is the normal end.
@@ -500,7 +449,7 @@ pub const AutoImportScanner = struct {
         // The key is the scanner's own copy of the path, made in PushedItemScan.visit, so it is
         // freed with the entry. The item itself is borrowed from the source and is left alone.
         allocator.free(removed.key);
-        try self.deps.?.source.closeItem(allocator, io, removed.value);
+        try self.deps.source.closeItem(allocator, io, removed.value);
     }
 
     //
@@ -510,7 +459,7 @@ pub const AutoImportScanner = struct {
     // source id), so they are freed here. The map values and the cursor are borrowed from the
     // source or the queue and are left alone.
     //
-    pub fn deinit(self: *AutoImportScanner, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: *MediaScanner, allocator: std.mem.Allocator) void {
         if (self.ownedQueue) |queue| {
             queue.deinit();
             allocator.destroy(queue);
@@ -538,7 +487,7 @@ pub const AutoImportScanner = struct {
     //
     // What the scanner is doing, for the user interface.
     //
-    fn progress(self: *AutoImportScanner) IAutoImportScannerProgress {
+    fn progress(self: *MediaScanner) IMediaScannerProgress {
         return .{
             .currentItem = self.currentItem,
             .skippedAsAlreadyImported = self.skippedAsAlreadyImported,
@@ -551,8 +500,8 @@ pub const AutoImportScanner = struct {
     // Hands one item to the import: asks whether it is already there, copies it out of the source if
     // it is not, and pushes it through the same file scan a manual import uses.
     //
-    fn pushItem(self: *AutoImportScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, item: IMediaItem, visitFile: VisitImportFile, onProgress: ScanProgressCallback) !void {
-        const deps = self.deps.?;
+    fn pushItem(self: *MediaScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, item: IMediaItem, visitFile: VisitImportFile, onProgress: ScanProgressCallback) !void {
+        const deps = self.deps;
 
         self.currentItem = item.displayName;
 
@@ -561,6 +510,7 @@ pub const AutoImportScanner = struct {
         const importedContentHash = try deps.alreadyImportedContentHash.function(deps.alreadyImportedContentHash.context, allocator, io, log, item);
         if (importedContentHash) |contentHash| {
             allocator.free(contentHash);
+            deps.onFileSkipped.function(deps.onFileSkipped.context, io, log, item);
             self.skippedAsAlreadyImported += 1;
             return;
         }
@@ -614,29 +564,26 @@ pub const AutoImportScanner = struct {
     //
     // Reads one page of the source listing.
     //
-    fn listSourcePage(self: *AutoImportScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8) !IMediaSourceListPage {
-        return self.deps.?.source.listPage(allocator, io, log, cursor, SOURCE_PAGE_SIZE);
+    fn listSourcePage(self: *MediaScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8) !IMediaSourceListPage {
+        return self.deps.source.listPage(allocator, io, log, cursor, SOURCE_PAGE_SIZE);
     }
 
     //
     // Whether the queue has run dry and there is another page of the library to fetch.
     //
-    fn queueNeedsAPage(self: *AutoImportScanner) bool {
-        return !self.listingFinished and !self.deps.?.queue.hasPending();
+    fn queueNeedsAPage(self: *MediaScanner) bool {
+        return !self.listingFinished and !self.deps.queue.hasPending();
     }
 
     //
     // Fetches the next page of the existing library into the queue.
     //
-    fn fetchAPage(self: *AutoImportScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
-        const deps = self.deps.?;
+    fn fetchAPage(self: *MediaScanner, allocator: std.mem.Allocator, io: std.Io, log: ILog) !void {
+        const deps = self.deps;
         const page = try self.listSourcePage(allocator, io, log, self.nextPageCursor);
         self.nextPageCursor = page.nextCursor;
         self.listingFinished = page.nextCursor == null;
-        const accepted = try deps.queue.addItems(page.items);
-        const message = try std.fmt.allocPrint(allocator, "Automatic import found {d} item(s) in the source, {d} of them new.", .{ page.items.len, accepted });
-        defer allocator.free(message);
-        log.info(message);
+        _ = try deps.queue.addItems(page.items);
 
         for (page.items) |item| {
             const liveEntry = try self.liveSourceIds.getOrPut(self.allocator, item.sourceId);
@@ -656,7 +603,7 @@ pub const AutoImportScanner = struct {
     //
     // True when there is nothing left to push: the library has been walked and the queue is empty.
     //
-    fn hasNothingLeftToPush(self: *AutoImportScanner) bool {
-        return self.listingFinished and !self.deps.?.queue.hasPending();
+    fn hasNothingLeftToPush(self: *MediaScanner) bool {
+        return self.listingFinished and !self.deps.queue.hasPending();
     }
 };

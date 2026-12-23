@@ -814,7 +814,7 @@ ANDROID_MEDIA_DIR="/sdcard/DCIM/Camera"
 # about them until it is told. `cmd media rescan` is not available on the emulator image (there is no "media" service), so the scan goes
 # through the provider's own scan_file method, which is. A directory can be named to put the photo somewhere other than the camera
 # folder. MediaStore groups items into albums by the directory they sit in, so a scenario that gives its photos their own directory gets
-# its own album, and can point automatic import at that album alone. On a mobile holding somebody else's photo library that is the
+# its own album, and can point media import at that album alone. On a mobile holding somebody else's photo library that is the
 # difference between importing two photos and importing all of them.
 # Usage: android_seed_media <host_file> <remote_name> [remote_dir]
 #
@@ -847,7 +847,7 @@ android_seed_media() {
         if ! android_media_store_has "$remote_name"; then
             # The row is printed when there is one, because "not indexed" and "indexed as something the app does not read" are
             # different faults with the same symptom.
-            echo "MediaStore does not hold $remote_path as an image or a video, so automatic import will never see it. The scan said: $scan_result" >&2
+            echo "MediaStore does not hold $remote_path as an image or a video, so media import will never see it. The scan said: $scan_result" >&2
             echo "MediaStore row: $(android_media_store_row "$remote_name" || echo "none")" >&2
             return 1
         fi
@@ -893,7 +893,7 @@ android_media_store_row() {
 # Prints the album id MediaStore has filed a seeded photo under, or nothing when it has none. An album on Android is a bucket, and a
 # bucket is the directory its items sit in: MediaStore derives BUCKET_ID from the path, so every directory is its own album and there
 # is no separate album to create. This is what a scenario asks after seeding its first photo into a directory of its own, so it can
-# point automatic import at that album and nothing else.
+# point media import at that album and nothing else.
 # Usage: android_media_album_id <remote_name>
 #
 android_media_album_id() {
@@ -1020,25 +1020,25 @@ android_grant_partial_media_permission() {
 }
 
 #
-# Writes the automatic import settings into the auto_import section of the app's config.toml in its settings directory, keeping every
-# other section the file already has. This is how a scenario starts with automatic import already on, writing into a database it
+# Writes the media import settings into the import section of the app's config.toml in its settings directory, keeping every
+# other section the file already has. This is how a scenario starts with media import already on, writing into a database it
 # seeded itself, or off with the album it should watch already chosen. An album id restricts the import to that one album, which is
 # what makes a scenario runnable against a mobile with a real photo library. The default database path must be a path the app can
 # open, so a scenario passes android_app_path of the database. Left out, the app makes its own default database. The pause between
 # passes is left out, so the app's default applies, when none is given.
-# Usage: android_seed_auto_import_config <enabled true|false> [default_database_path] [pause_ms] [album_id]
+# Usage: android_seed_import_config <enabled true|false> [default_database_path] [pause_ms] [album_id]
 #
-android_seed_auto_import_config() {
+android_seed_import_config() {
     local enabled="$1"
     local default_database_path="${2:-}"
     local pause_ms="${3:-}"
     local album_id="${4:-}"
     if [ "$enabled" != "true" ] && [ "$enabled" != "false" ]; then
-        echo "android_seed_auto_import_config takes true or false for enabled, got: $enabled" >&2
+        echo "android_seed_import_config takes true or false for enabled, got: $enabled" >&2
         return 1
     fi
     if [ -n "$pause_ms" ] && ! [[ "$pause_ms" =~ ^[0-9]+$ ]]; then
-        echo "android_seed_auto_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
+        echo "android_seed_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
         return 1
     fi
     photosphere_android_prepare_for_seeding || return 1
@@ -1046,7 +1046,7 @@ android_seed_auto_import_config() {
     local replacement
     replacement="$(mktemp)"
     {
-        echo "[auto_import]"
+        echo "[import]"
         echo "enabled = $enabled"
         if [ -n "$pause_ms" ]; then
             echo "pause_between_runs_ms = $pause_ms"
@@ -1055,7 +1055,7 @@ android_seed_auto_import_config() {
             echo "default_database_path = $(jq -n --arg path "$default_database_path" '$path')"
         fi
         if [ -n "$album_id" ]; then
-            echo "[[auto_import.sources]]"
+            echo "[[import.sources]]"
             echo "type = \"device-album\""
             echo "album_id = $(jq -n --arg album "$album_id" '$album')"
         fi
@@ -1065,14 +1065,14 @@ android_seed_auto_import_config() {
     photosphere_adb exec-out run-as "$ANDROID_APP_ID" cat "$ANDROID_CONFIG_DIR_RELATIVE/config.toml" 2>/dev/null \
         | tr -d '\r' \
         | grep -v ': No such file or directory$' \
-        | replace_config_table auto_import "$replacement" > "$rendered" || true
+        | replace_config_table import "$replacement" > "$rendered" || true
     rm -f "$replacement"
     photosphere_android_put_file "$rendered" "$ANDROID_CONFIG_DIR_RELATIVE/config.toml" || {
         rm -f "$rendered"
         return 1
     }
     rm -f "$rendered"
-    echo "Wrote the app's automatic import settings to $ANDROID_CONFIG_DIR_RELATIVE/config.toml (enabled=$enabled)" >&2
+    echo "Wrote the app's media import settings to $ANDROID_CONFIG_DIR_RELATIVE/config.toml (enabled=$enabled)" >&2
 }
 
 #
@@ -1291,7 +1291,7 @@ android_cancel_next_download() {
 
 #
 # The photo library helpers below are the names a scenario calls to give the app photos to take in, so one scenario body runs on every
-# platform. A "library" is the folder a scenario puts its photos in and points automatic import at, and nothing else: on a mobile watching
+# platform. A "library" is the folder a scenario puts its photos in and points media import at, and nothing else: on a mobile watching
 # the whole library would import somebody's photo collection, and a folder of the scenario's own is an album of its own.
 #
 
@@ -1339,20 +1339,20 @@ android_library_remove() {
 }
 
 #
-# Writes the automatic import settings so the import watches the library and nothing else. The library has to hold the named photo
-# already, because the device only knows an album once something is in it. The other arguments are those of android_seed_auto_import_config.
-# Usage: android_seed_library_auto_import_config <enabled true|false> <default_database_path or ""> <pause_ms> <library> <photo_name_in_it>
+# Writes the media import settings so the import watches the library and nothing else. The library has to hold the named photo
+# already, because the device only knows an album once something is in it. The other arguments are those of android_seed_import_config.
+# Usage: android_seed_library_import_config <enabled true|false> <default_database_path or ""> <pause_ms> <library> <photo_name_in_it>
 #
-android_seed_library_auto_import_config() {
+android_seed_library_import_config() {
     local album_id
     album_id="$(android_media_album_id "$5")"
     if [ -z "$album_id" ]; then
-        log_error "MediaStore did not file $5 under an album, so automatic import cannot be pointed at one."
+        log_error "MediaStore did not file $5 under an album, so media import cannot be pointed at one."
         log_error "MediaStore row: $(android_media_store_row "$5" || echo "none")"
         return 1
     fi
     log_info "This scenario's photos are in album $album_id ($4)"
-    android_seed_auto_import_config "$1" "$2" "$3" "$album_id"
+    android_seed_import_config "$1" "$2" "$3" "$album_id"
 }
 
 #
@@ -1410,10 +1410,10 @@ android_clear_background_log() {
 }
 
 #
-# The log line that says automatic import was started, as this platform's app writes it. Usage: android_auto_import_started_log
+# The log line that says media import was started, as this platform's app writes it. Usage: android_import_started_log
 #
-android_auto_import_started_log() {
-    echo "Starting automatic import."
+android_import_started_log() {
+    echo "Starting media import."
 }
 
 #
@@ -1586,10 +1586,10 @@ android_sync_pass_seen() {
 }
 
 #
-# The log line that says automatic import was switched off, as this platform's app writes it. Usage: android_auto_import_stopped_log
+# The log line that says media import was switched off, as this platform's app writes it. Usage: android_import_stopped_log
 #
-android_auto_import_stopped_log() {
-    echo "Stopping automatic import."
+android_import_stopped_log() {
+    echo "Stopping media import."
 }
 
 #

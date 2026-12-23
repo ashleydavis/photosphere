@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Automatic import carrying on while the app is not on screen, and while the screen is off.
+# Media import carrying on while the app is not on screen, and while the screen is off.
 #
 # This is the whole point of the foreground service. The import used to be driven by a timer in the web view, which the operating
 # system throttles and then stops the moment the app is backgrounded: photos taken after that were backed up only when the app was next
@@ -33,9 +33,9 @@ REOPENED_PHOTO_NAME="psphere-background-import-reopened-$$.png"
 # The library this scenario's photos go in, which is a folder of its own. On a mobile that is an album of its own, because the device
 # files an item under the directory it sits in.
 #
-# That is what makes this scenario run on a real mobile as well as an emulator. Switching automatic import on watches the whole photo
+# That is what makes this scenario run on a real mobile as well as an emulator. Switching media import on watches the whole photo
 # library, and a mobile's library is somebody's photo collection. The counts below are of what the app's database holds, so every one of
-# those would be counted, and the scenario would be waiting for three originals while thousands arrived. Pointing automatic import at
+# those would be counted, and the scenario would be waiting for three originals while thousands arrived. Pointing media import at
 # this library alone means the only photos it can take in are the ones this scenario put there, on any device.
 LIBRARY_PREFIX="psphere-background-import"
 LIBRARY="$("${PLATFORM}_library_dir" "$LIBRARY_PREFIX")"
@@ -44,7 +44,7 @@ LIBRARY="$("${PLATFORM}_library_dir" "$LIBRARY_PREFIX")"
 # off screen.
 PASS_GAP_MS=5000
 
-# The database automatic import makes for itself. Counting the originals in it is how this scenario finds out what was imported without
+# The database media import makes for itself. Counting the originals in it is how this scenario finds out what was imported without
 # asking the app.
 DEFAULT_DATABASE_DIR_NAME="photosphere-default"
 
@@ -111,13 +111,13 @@ trap on_exit EXIT
 # The first photo goes in before the app starts, so it is part of the library the first pass walks.
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/multiple-files/test-1.jpeg" "$FIRST_PHOTO_NAME" || exit 1
 
-# Automatic import is switched OFF here and pointed at that library. Switching it ON is what the scenario does through the settings card
+# Media import is switched OFF here and pointed at that library. Switching it ON is what the scenario does through the settings card
 # below; the card reads these settings and writes back what it read with the switch flipped, so the library survives. No default
 # database path is seeded, because the app creating its own is part of what is under test.
-"${PLATFORM}_seed_library_auto_import_config" "false" "" "$PASS_GAP_MS" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "false" "" "$PASS_GAP_MS" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
 
 # Syncing is off on a fresh install. It is switched on here, because the scenario checks that the service stays up for syncing after
-# automatic import is switched off.
+# media import is switched off.
 "${PLATFORM}_seed_sync_config" "true" "true" || exit 1
 
 # Grant the photo permission from outside the app. The system dialog cannot be tapped by a script, and the app's own request resolves
@@ -131,21 +131,21 @@ trap on_exit EXIT
 start_app "$TMP_DIR"
 wait_for_ready "$APP_PORT"
 
-# Switch automatic import on through the settings card, which is the only thing the user does.
+# Switch media import on through the settings card, which is the only thing the user does.
 click_sidebar_item "$APP_PORT" configuration || exit 1
-wait_for_log "$TMP_DIR" "Automatic import settings loaded"
+wait_for_log "$TMP_DIR" "Media import settings loaded"
 
-send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
+send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
 
 # The app hands the loop to the core, which is what makes the rest of this scenario possible.
-wait_for_log "$TMP_DIR" "$("${PLATFORM}_auto_import_started_log")" || exit 1
+wait_for_log "$TMP_DIR" "$("${PLATFORM}_import_started_log")" || exit 1
 
 # The first photo has to arrive, and the database it arrives in has to be one the app made for itself. Everything after this point
 # happens with the app off screen, so this is the last thing the scenario learns from the app's own log.
 wait_for_log "$TMP_DIR" "Import: 1 imported" 180 || exit 1
 
 if ! "${PLATFORM}_background_work_running"; then
-    log_error "The foreground service is not running while automatic import is switched on. Nothing will be imported once the app leaves the screen."
+    log_error "The foreground service is not running while media import is switched on. Nothing will be imported once the app leaves the screen."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
@@ -220,26 +220,26 @@ wait_for_ready "$APP_PORT"
 # number is what the user sees.
 wait_for_value_matching "$APP_PORT" "database-photo-count" "^3 photos$" 240 || exit 1
 
-# Switching automatic import off stops the import, and leaves the service up for syncing.
+# Switching media import off stops the import, and leaves the service up for syncing.
 #
 # The service hosts both loops and the two features are switched on separately, so it stops when NEITHER is on and not before. Syncing
 # is switched on above and this scenario has opened a database, which is what gives the sync loop something to push, so this first toggle
-# must not take the service down: doing so would stop background syncing for somebody who only switched automatic import off.
+# must not take the service down: doing so would stop background syncing for somebody who only switched media import off.
 #
 # The settings card is still on screen from when the toggle was switched on: nothing in this scenario closed the configuration dialog,
 # and it is drawn over whatever page the app is on rather than belonging to one. Asking for it again would do nothing at all, because
 # the dialog is already open, and the card would not be built again, so the line saying it had read its settings would never come and
 # this would wait for it until it gave up.
-send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
-wait_for_log "$TMP_DIR" "$("${PLATFORM}_auto_import_stopped_log")" || exit 1
+send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
+wait_for_log "$TMP_DIR" "$("${PLATFORM}_import_stopped_log")" || exit 1
 
 sleep 3
 if ! "${PLATFORM}_background_work_running"; then
-    log_error "The foreground service stopped when automatic import was switched off, taking background syncing down with it. They are switched on separately and only both being off may stop it."
+    log_error "The foreground service stopped when media import was switched off, taking background syncing down with it. They are switched on separately and only both being off may stop it."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
-log_info "The foreground service is still running for syncing, with automatic import switched off"
+log_info "The foreground service is still running for syncing, with media import switched off"
 
 # Now with syncing switched off as well, nothing is left to run: no service, and with it no notification.
 send_command "$APP_PORT" click '{"dataId":"sync-enabled-toggle"}' || exit 1
@@ -255,19 +255,19 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 if [ "$STOPPED" -ne 1 ]; then
-    log_error "The foreground service is still running with both automatic import and syncing switched off. Its notification stays up and the mobile keeps working for nothing."
+    log_error "The foreground service is still running with both media import and syncing switched off. Its notification stays up and the mobile keeps working for nothing."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
-log_info "The foreground service stopped once neither automatic import nor syncing was on"
+log_info "The foreground service stopped once neither media import nor syncing was on"
 
 # --- A photo that arrived while the app was closed is taken in when it reopens. ---
 #
 # Everything above ran while the app was running, however hidden the page was. This last photo is added with the app closed
-# altogether, which is a desktop's "not running" and a mobile with its service stopped. Automatic import has to find the photo on its
+# altogether, which is a desktop's "not running" and a mobile with its service stopped. Media import has to find the photo on its
 # own when the app next starts, from the settings on disk, not because a loop that never stopped was still watching.
 stop_app "$APP_PORT" "$TMP_DIR"
-"${PLATFORM}_seed_library_auto_import_config" "true" "" "$PASS_GAP_MS" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "true" "" "$PASS_GAP_MS" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/red.png" "$REOPENED_PHOTO_NAME" || exit 1
 
 reset_log_cursor "$TMP_DIR"

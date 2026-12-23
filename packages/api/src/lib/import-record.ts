@@ -1,7 +1,7 @@
 //
 // What this database has taken in, so a user can ask what came in and get an answer.
 //
-// Manual imports and automatic ones go into the same list, newest first, because a user wanting to
+// Manual imports and media ones go into the same list, newest first, because a user wanting to
 // know what arrived does not care which asked for it, only which photos are now here. Each entry
 // says which it was, so an unexpected one can be told apart at a glance.
 //
@@ -21,7 +21,7 @@
 //
 // Who asked for an import.
 //
-export type ImportSource = "manual" | "automatic";
+export type ImportSource = "manual" | "media";
 
 //
 // What became of one file an import looked at.

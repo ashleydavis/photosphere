@@ -1,5 +1,5 @@
 //
-// The planning tasks the background loop asks of the core: plan-auto-import, plan-sync and plan-prefetch. They work out, from the settings on disk, whether the loop should
+// The planning tasks the background loop asks of the core: plan-import, plan-sync and plan-prefetch. They work out, from the settings on disk, whether the loop should
 // run, with what, and how long to pause.
 //
 // plan-sync and plan-prefetch ask the platform for the connection type. The native app is asked through the core's host request
@@ -104,9 +104,9 @@ fn bridgedContext(services: *const TaskServices, context: TaskContext, native_ca
 }
 
 //
-// plan-auto-import: no payload. The reply is the plan for automatic import.
+// plan-import: no payload. The reply is the plan for media import.
 //
-pub fn planAutoImportTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
+pub fn planImportTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = data;
     // The working directory is not the app's data directory, so the default database is given a place in the dbs directory of it,
     // where short names resolve. Whether this platform has a device photo library is told to the shared task here, the one place that
@@ -126,7 +126,7 @@ pub fn planAutoImportTask(services: TaskServices, timers: Timers, io: std.Io, al
     var uuid_generator: utils.random_uuid_generator.RandomUuidGenerator = .{};
     var timestamp_provider: utils.timestamp_provider.TimestampProvider = .{};
     const task_context = bridgedContext(&services, context, &native_caller_storage, &uuid_generator, &timestamp_provider);
-    var result = try worker.plan_auto_import_worker.planAutoImportHandler(allocator, io, timers, services.log, .{
+    var result = try worker.plan_import_worker.planImportHandler(allocator, io, timers, services.log, .{
         .object = request,
     }, task_context);
     defer node_utils.fs.deinitJsonValue(allocator, &result);
@@ -180,7 +180,7 @@ fn withConfigPath(allocator: std.mem.Allocator, config_path: []const u8, data: s
 }
 
 //
-// read-config: no required payload. The reply is the sections of the config file the background work plans from: the automatic import
+// read-config: no required payload. The reply is the sections of the config file the background work plans from: the media import
 // section, the syncing section and whether each has ever been written, and every setting that has a value under the name the page uses.
 //
 pub fn readConfigTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
@@ -190,7 +190,7 @@ pub fn readConfigTask(services: TaskServices, timers: Timers, io: std.Io, alloca
 }
 
 //
-// write-config: the payload holds the section to write (autoImport, sync) or the settings (entries). Changes only what it is given and
+// write-config: the payload holds the section to write (mediaImport, sync) or the settings (entries). Changes only what it is given and
 // leaves the rest of the config file as it is. The reply is null.
 //
 pub fn writeConfigTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {

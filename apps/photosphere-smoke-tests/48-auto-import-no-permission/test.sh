@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Switching automatic import on without the photo permission.
+# Switching media import on without the photo permission.
 #
 # Without permission the photo library reads nothing, so a toggle left in the on position would be a promise the app cannot keep: it
 # would look as though photos were being backed up while none could even be seen. The setting has to go back off and say why.
@@ -43,17 +43,17 @@ start_app "$TMP_DIR"
 wait_for_ready "$APP_PORT"
 
 click_sidebar_item "$APP_PORT" configuration || exit 1
-wait_for_log "$TMP_DIR" "Automatic import settings loaded"
+wait_for_log "$TMP_DIR" "Media import settings loaded"
 
-send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
+send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
 
 # The setting goes back off, and says why in words a user could act on.
-wait_for_log "$TMP_DIR" "Automatic import switched off: Photosphere needs permission to read your photos" 60 || exit 1
+wait_for_log "$TMP_DIR" "Media import switched off: Photosphere needs permission to read your photos" 60 || exit 1
 
 # And nothing was started. The permission is asked for before the native loop is, so a refusal leaves no service running, no database
 # created and no import queued: everything a pass would have done happens after this point, and it is never reached.
-if grep -q "Starting automatic import." "$TMP_DIR/app.log"; then
-    log_error "Automatic import was started even though the photo permission was refused."
+if grep -q "Starting media import." "$TMP_DIR/app.log"; then
+    log_error "Media import was started even though the photo permission was refused."
     exit 1
 fi
 

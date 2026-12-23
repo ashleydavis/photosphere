@@ -1,5 +1,5 @@
 //
-// Platform-neutral settings for automatic syncing.
+// Platform-neutral settings for media syncing.
 //
 // These are read by the app's interface and by the mobile background sync loop, so nothing in this
 // file may depend on Node.js, Electron, Capacitor or the filesystem. The values arrive from a config
@@ -8,14 +8,14 @@
 //
 
 //
-// The settings that control automatic syncing.
+// The settings that control media syncing.
 //
 export interface ISyncSettings {
-    // Whether automatic syncing runs at all. The master switch: everything else is ignored while
+    // Whether media syncing runs at all. The master switch: everything else is ignored while
     // this is off.
     enabled: boolean;
 
-    // Whether automatic syncing is refused while the connection is cellular.
+    // Whether media syncing is refused while the connection is cellular.
     onlyOnWifi: boolean;
 }
 
@@ -54,10 +54,10 @@ export const INITIAL_SYNC_SETTINGS: ISyncSettings = {
 // hold, before anything has checked it.
 //
 export interface IRawSyncSettings {
-    // Whether automatic syncing runs at all.
+    // Whether media syncing runs at all.
     enabled?: boolean;
 
-    // Whether automatic syncing is refused on a cellular connection.
+    // Whether media syncing is refused on a cellular connection.
     onlyOnWifi?: boolean;
 }
 
@@ -84,15 +84,15 @@ export function normaliseSyncSettings(stored: IRawSyncSettings | undefined): ISy
 // The settings themselves, the database the background loop pushes, and the pacing of that loop.
 //
 export interface ISyncFile {
-    // The settings automatic syncing runs with.
+    // The settings media syncing runs with.
     settings: ISyncSettings;
 
     // The sandbox-relative path of the database the background sync pushes, or undefined when no
     // database has been opened yet.
     //
     // Recorded when a database is opened, so background syncing works for whatever the user is
-    // actually using rather than only for the one automatic import made. Without it the background
-    // sync would have nothing to push until automatic import had been switched on at least once,
+    // actually using rather than only for the one media import made. Without it the background
+    // sync would have nothing to push until media import had been switched on at least once,
     // which would tie two features together that are switched on separately.
     databasePath: string | undefined;
 

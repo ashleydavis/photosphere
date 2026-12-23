@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Exercises automatic import end to end in the real app.
+# Exercises media import end to end in the real app.
 #
 # On a desktop, switching it on creates the default private database, lists it, and marks it as the default; a file dropped into a
 # watched folder is imported without the user doing anything; and the cleanup button deletes the source files the database already
@@ -9,7 +9,7 @@
 # the import.
 #
 # On a mobile, a photo is put into the device photo library from outside the app (pushed to DCIM and scanned into MediaStore), the photo
-# permission is granted from outside the app, and then automatic import is switched on through the settings card. Nothing else is
+# permission is granted from outside the app, and then media import is switched on through the settings card. Nothing else is
 # touched: the app has to create its own default database, notice the photo, and import it. The part that is different on a mobile is
 # that the loop runs natively (a foreground service on Android) rather than as one long-running task, because the task slots are few
 # and the asset server holds one for the life of the app: an orchestrator task in a second slot leaves nothing for the tasks the import
@@ -27,7 +27,7 @@ print_test_header 35 "auto-import"
 # sharing the simulator. Skipping is said out loud rather than passing quietly, because a test that reports success without running is
 # worse than one that is missing.
 if [ "$PLATFORM" = "ios" ]; then
-    log_info "SKIP: automatic import on a mobile is covered on Android only. The iOS simulator has no supported way to remove a seeded photo, so this scenario would leave one behind for every run after it."
+    log_info "SKIP: media import on a mobile is covered on Android only. The iOS simulator has no supported way to remove a seeded photo, so this scenario would leave one behind for every run after it."
     exit "$TEST_SKIPPED_EXIT_CODE"
 fi
 
@@ -41,9 +41,9 @@ case "$PLATFORM" in
         # The album this scenario's photos go in, which is a directory of its own: MediaStore files an item under the directory it sits
         # in, so a directory of our own is an album of our own.
         #
-        # That is what makes this scenario run on a real mobile as well as an emulator. Switching automatic import on watches the whole
+        # That is what makes this scenario run on a real mobile as well as an emulator. Switching media import on watches the whole
         # photo library, and a mobile's library is somebody's photo collection. The scenario would then wait for "Import: 1 imported"
-        # while the app took in thousands, and never see it. Pointing automatic import at this album alone means the only photos it can
+        # while the app took in thousands, and never see it. Pointing media import at this album alone means the only photos it can
         # take in are the ones this scenario put there, on any device.
         TEST_ALBUM_DIR="/sdcard/DCIM/psphere-auto-import-$$"
 
@@ -97,7 +97,7 @@ case "$PLATFORM" in
         trap on_exit EXIT
 
         # Wipe everything the app has stored on the device, so this starts with no databases, no settings and no default database.
-        # Automatic import creating its own is part of what is under test.
+        # Media import creating its own is part of what is under test.
         android_reset_app_state || exit 1
 
         # Sweep up anything a previous run of this scenario left behind. A run killed outright never reaches its exit trap, and a photo
@@ -108,50 +108,50 @@ case "$PLATFORM" in
         android_remove_media_matching "psphere-auto-import-" || true
 
         # Put the photo into the device photo library before the app starts, so it is part of the library the backfill walks rather
-        # than something that arrives mid-run. Into this scenario's own album, which is what automatic import is pointed at below.
+        # than something that arrives mid-run. Into this scenario's own album, which is what media import is pointed at below.
         android_seed_media "$REPO_DIR/test/multiple-files/test-1.jpeg" "$PHOTO_NAME" "$TEST_ALBUM_DIR" || exit 1
 
         # The album exists now that something is in it, so MediaStore can be asked for its id.
         TEST_ALBUM_ID="$(android_media_album_id "$PHOTO_NAME")"
         if [ -z "$TEST_ALBUM_ID" ]; then
-            log_error "MediaStore did not file $PHOTO_NAME under an album, so automatic import cannot be pointed at one."
+            log_error "MediaStore did not file $PHOTO_NAME under an album, so media import cannot be pointed at one."
             log_error "MediaStore row: $(android_media_store_row "$PHOTO_NAME" || echo "none")"
             exit 1
         fi
         log_info "This scenario's photos are in album $TEST_ALBUM_ID ($TEST_ALBUM_DIR)"
 
-        # Automatic import is switched OFF here and pointed at that album. Switching it ON is what the scenario does through the
+        # Media import is switched OFF here and pointed at that album. Switching it ON is what the scenario does through the
         # settings card below, which is the only thing the user does; the card reads these settings and writes back what it read with
         # the switch flipped, so the album survives. No default database path is seeded, because the app creating its own is part of
         # what is under test.
-        android_seed_auto_import_config "false" "" "$PASS_GAP_MS" "$TEST_ALBUM_ID" || exit 1
+        android_seed_import_config "false" "" "$PASS_GAP_MS" "$TEST_ALBUM_ID" || exit 1
 
         # Grant the photo permission from outside the app. The system dialog cannot be tapped by a script, and the app's own request
         # resolves straight away once the permission is already held.
         android_grant_media_permission || exit 1
 
-        # And the notification permission, for the same reason. Switching automatic import on starts a foreground service, which the
+        # And the notification permission, for the same reason. Switching media import on starts a foreground service, which the
         # platform requires to post an ongoing notification, so the app asks for this one too at that moment.
         android_grant_notification_permission || exit 1
 
         start_app "$TMP_DIR"
         wait_for_ready "$APP_PORT"
 
-        # Switch automatic import on through the settings card, which is the only thing the user does.
+        # Switch media import on through the settings card, which is the only thing the user does.
         click_sidebar_item "$APP_PORT" configuration || exit 1
-        wait_for_log "$TMP_DIR" "Automatic import settings loaded"
+        wait_for_log "$TMP_DIR" "Media import settings loaded"
 
-        send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
+        send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
 
-        # The app hands the loop to the native side, which is where automatic import runs. The database is created by the first pass
+        # The app hands the loop to the native side, which is where media import runs. The database is created by the first pass
         # rather than by the page, so there is no line here saying so: what the app knows is that it asked for the loop to start, and
         # the import below is the proof it did.
-        wait_for_log "$TMP_DIR" "Starting automatic import." || exit 1
+        wait_for_log "$TMP_DIR" "Starting media import." || exit 1
 
         # The photo has to actually arrive. This is the line the task slot deadlock never reached: the loop would report zeros forever
         # because the import it queued could not get a slot.
         #
-        # Nothing is waited for between "Starting automatic import." and this. A wait for "Database opened: photosphere-default" would
+        # Nothing is waited for between "Starting media import." and this. A wait for "Database opened: photosphere-default" would
         # be wrong: the making is ordered, but the two log lines are not. The database is opened by the page when it notices, and the
         # import is done by the native pass, so on a fast run the import line is written first. wait_for_log starts from wherever the
         # last wait left its cursor, so waiting for the open first would move the cursor past the import line and then time out waiting
@@ -202,9 +202,9 @@ case "$PLATFORM" in
         send_command "$APP_PORT" navigate '{"page":"/"}' || exit 1
         wait_for_log "$TMP_DIR" "Gallery loaded: 2 assets" 60 || exit 1
 
-        # Restart the app and let automatic import run again over the same two photos.
+        # Restart the app and let media import run again over the same two photos.
         #
-        # This is the whole point of the cache having a home that outlives the process. Automatic import is already switched on and the
+        # This is the whole point of the cache having a home that outlives the process. Media import is already switched on and the
         # setting is stored on the device, so the relaunched app starts its own pass with no help from the scenario.
         stop_app "$APP_PORT" "$TMP_DIR"
         reset_log_cursor "$TMP_DIR"
@@ -234,7 +234,7 @@ case "$PLATFORM" in
         #
         # Prints one top-level table of a TOML config file, without its header.
         #
-        # The settings are grouped by feature now, and `enabled` appears under both `auto_import` and `sync`, so a match against the
+        # The settings are grouped by feature now, and `enabled` appears under both `import` and `sync`, so a match against the
         # whole file cannot say which feature it found.
         #
         # The range runs from the section's own line to the next line starting in column one, with both delimiters dropped, so what is
@@ -305,13 +305,13 @@ case "$PLATFORM" in
 
         mkdir -p "$WATCH_DIR"
 
-        # The folder to watch is written before the app starts, so switching automatic import on has somewhere to look that this
+        # The folder to watch is written before the app starts, so switching media import on has somewhere to look that this
         # scenario controls rather than the machine's own photo folders.
         mkdir -p "$TMP_DIR/config"
         cat > "$CONFIG_TOML" <<TOMLEOF
-[auto_import]
+[import]
 
-[[auto_import.sources]]
+[[import.sources]]
 type = "folder"
 path = "$WATCH_DIR"
 recurse = true
@@ -320,21 +320,21 @@ TOMLEOF
         start_app "$TMP_DIR"
         wait_for_ready "$APP_PORT"
 
-        # --- 1. Switching automatic import on creates the default database. ---
+        # --- 1. Switching media import on creates the default database. ---
 
         click_sidebar_item "$APP_PORT" configuration || exit 1
         wait_for_value "$APP_PORT" "configuration-dialog" "Automatic import"
-        log_success "The automatic import card is on the configuration dialog"
+        log_success "The media import card is on the configuration dialog"
 
-        send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
+        send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
 
-        # Automatic import runs the same background pass on a desktop as on a mobile now, so the page's line is what says the setting took
+        # Media import runs the same background pass on a desktop as on a mobile now, so the page's line is what says the setting took
         # effect; the import pass that follows creates and records the default database, which the config wait below reads rather than a
         # log line, because the create-default-database step writes no log of its own.
-        wait_for_log "$TMP_DIR" "Starting automatic import."
+        wait_for_log "$TMP_DIR" "Starting media import."
 
-        wait_for_config "$CONFIG_TOML" "auto_import" "^enabled[[:space:]]*=[[:space:]]*true"
-        wait_for_config "$CONFIG_TOML" "auto_import" "default_database_path"
+        wait_for_config "$CONFIG_TOML" "import" "^enabled[[:space:]]*=[[:space:]]*true"
+        wait_for_config "$CONFIG_TOML" "import" "default_database_path"
 
         # The default database lives under the application data directory, which is inside this scenario's own directory on every
         # desktop platform, so it is found there. The config file names it, but as a folded scalar that can run over two lines, which
@@ -375,7 +375,7 @@ TOMLEOF
 
         # --- 4. The cleanup button deletes the source files the database already holds. ---
 
-        # This used to be a toggle, with automatic import deleting each file as it confirmed it. On a mobile every deletion raises a
+        # This used to be a toggle, with media import deleting each file as it confirmed it. On a mobile every deletion raises a
         # system confirmation, so that asked the user once per handful of photos. It is a button now: it counts what could go, and
         # deletes it when pressed a second time.
 
@@ -400,11 +400,11 @@ TOMLEOF
         # caught up with the last one.
         COUNT_ATTEMPTS=0
         while true; do
-            send_command "$APP_PORT" click '{"dataId":"auto-import-cleanup-button"}' || exit 1
+            send_command "$APP_PORT" click '{"dataId":"media-import-cleanup-button"}' || exit 1
             wait_for_log "$TMP_DIR" "Source cleanup counted"
             COUNT_FOUND=false
             for _look in $(seq 1 20); do
-                if read_value "$APP_PORT" "auto-import-cleanup-button" | grep -q "^Delete "; then
+                if read_value "$APP_PORT" "media-import-cleanup-button" | grep -q "^Delete "; then
                     COUNT_FOUND=true
                     break
                 fi
@@ -415,12 +415,12 @@ TOMLEOF
             fi
             COUNT_ATTEMPTS=$((COUNT_ATTEMPTS + 1))
             if [ "$COUNT_ATTEMPTS" -ge 30 ]; then
-                log_error "The cleanup button never offered anything to delete. It said: $(read_value "$APP_PORT" "auto-import-cleanup-message")"
+                log_error "The cleanup button never offered anything to delete. It said: $(read_value "$APP_PORT" "media-import-cleanup-message")"
                 exit 1
             fi
             sleep 1
         done
-        wait_for_value "$APP_PORT" "auto-import-cleanup-message" "can be deleted"
+        wait_for_value "$APP_PORT" "media-import-cleanup-message" "can be deleted"
         if [ ! -e "$WATCH_DIR/cleaned-up.jpg" ]; then
             log_error "Counting deleted the source file, when it should only have counted it"
             exit 1
@@ -432,7 +432,7 @@ TOMLEOF
         # photo landing.
         DELETE_ATTEMPTS=0
         while [ -e "$WATCH_DIR/cleaned-up.jpg" ] || [ -e "$WATCH_DIR/arrived.png" ]; do
-            send_command "$APP_PORT" click '{"dataId":"auto-import-cleanup-button"}' || exit 1
+            send_command "$APP_PORT" click '{"dataId":"media-import-cleanup-button"}' || exit 1
             wait_for_log "$TMP_DIR" "Source cleanup"
             DELETE_ATTEMPTS=$((DELETE_ATTEMPTS + 1))
             if [ "$DELETE_ATTEMPTS" -ge 40 ]; then
@@ -468,11 +468,11 @@ TOMLEOF
         fi
         log_success "The imports were recorded at $RECORD_FILE"
 
-        if ! grep -q '"source":"automatic"' "$RECORD_FILE"; then
-            log_error "Photos brought in by automatic import were not recorded as automatic in $RECORD_FILE"
+        if ! grep -q '"source":"media"' "$RECORD_FILE"; then
+            log_error "Photos brought in by media import were not recorded as media in $RECORD_FILE"
             exit 1
         fi
-        log_success "The automatic imports are recorded as automatic"
+        log_success "The media imports are recorded as media"
 
         # The record belongs to the machine, not the database. Nothing may appear inside the database.
         RECORD_INSIDE_DATABASE="$(find "$DEFAULT_DB_DIR" -name "imports.dat" -print -quit 2>/dev/null)"

@@ -121,11 +121,11 @@ test "a later import goes above an earlier one" {
     try expectLogicalPaths(&.{ "two", "one" }, second.entries);
 }
 
-test "manual and automatic imports go into the same list" {
+test "manual and media imports go into the same list" {
     const allocator = std.testing.allocator;
     const askedFor = try makeEntry(allocator, "asked-for", .manual);
     defer allocator.free(askedFor.assetId);
-    const arrived = try makeEntry(allocator, "arrived", .automatic);
+    const arrived = try makeEntry(allocator, "arrived", .media);
     defer allocator.free(arrived.assetId);
     const record = try addImportEntries(allocator, createImportRecord(), &.{
         askedFor,
@@ -134,7 +134,7 @@ test "manual and automatic imports go into the same list" {
     defer allocator.free(record.entries);
 
     try std.testing.expectEqual(@as(usize, 2), record.entries.len);
-    try std.testing.expectEqual(ImportSource.automatic, record.entries[0].source);
+    try std.testing.expectEqual(ImportSource.media, record.entries[0].source);
     try std.testing.expectEqual(ImportSource.manual, record.entries[1].source);
 }
 
@@ -221,7 +221,7 @@ test "a record survives being written and read back" {
     const allocator = std.testing.allocator;
     const one = try makeEntry(allocator, "one", .manual);
     defer allocator.free(one.assetId);
-    const two = try makeEntry(allocator, "two", .automatic);
+    const two = try makeEntry(allocator, "two", .media);
     defer allocator.free(two.assetId);
     const record = try addImportEntries(allocator, createImportRecord(), &.{ one, two });
     defer allocator.free(record.entries);
@@ -307,7 +307,7 @@ test "a record is stored as JSON.stringify writes it" {
             .logicalPath = "two",
             .outcome = .failed,
             .importedAt = "2026-01-01T00:00:00.000Z",
-            .source = .automatic,
+            .source = .media,
         },
     });
     defer allocator.free(record.entries);
@@ -315,7 +315,7 @@ test "a record is stored as JSON.stringify writes it" {
     const stored = try serializeImportRecord(allocator, record);
     defer allocator.free(stored);
     try std.testing.expectEqualStrings(
-        "{\"entries\":[{\"assetId\":\"\",\"logicalPath\":\"two\",\"outcome\":\"failed\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"automatic\"},{\"assetId\":\"asset-one\",\"logicalPath\":\"one\",\"outcome\":\"imported\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"manual\",\"micro\":\"abc\"}],\"truncated\":false}",
+        "{\"entries\":[{\"assetId\":\"\",\"logicalPath\":\"two\",\"outcome\":\"failed\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"media\"},{\"assetId\":\"asset-one\",\"logicalPath\":\"one\",\"outcome\":\"imported\",\"importedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"manual\",\"micro\":\"abc\"}],\"truncated\":false}",
         stored,
     );
 }

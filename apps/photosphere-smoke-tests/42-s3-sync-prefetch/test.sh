@@ -45,6 +45,7 @@ log_info "Origin database on S3: $S3_ORIGIN_PATH"
 # below, so a same-named entry on the machine silently points these commands at a different server.
 export PHOTOSPHERE_CONFIG_DIR="$TMP_DIR/host-config"
 export PHOTOSPHERE_STATE_DIR="$TMP_DIR/host-config"
+export PHOTOSPHERE_CACHE_DIR="$TMP_DIR/host-cache"
 export PHOTOSPHERE_VAULT_DIR="$TMP_DIR/host-vault"
 export PHOTOSPHERE_VAULT_TYPE="plaintext"
 

@@ -142,7 +142,7 @@ pub fn exportTempFolderHandler(services: TaskServices, timers: Timers, io: std.I
 }
 
 //
-// startBackgroundImport: no payload. Starts the background work (automatic import, sync and prefetch), which keeps going with the app
+// startBackgroundImport: no payload. Starts the background work (media import, sync and prefetch), which keeps going with the app
 // off screen. The notification permission is asked for here and nowhere else, because this is the moment the user switches the work on:
 // nothing about it exists before that, and the work starts whatever the answer, because a foreground service without the permission
 // still runs and it is only the notification that is missing. Starting it when it is already started does nothing. The reply is null.
@@ -414,7 +414,7 @@ pub fn stopBackgroundImportMessageHandler(services: HandlerServices, timers: Tim
     };
     _ = request;
     main_state.current().stopBackgroundWork(services, timers, io, main_state.stateAllocator());
-    log.info("Stopped the background automatic import.");
+    log.info("Stopped the background media import.");
     return .{
         .result = .none,
     };

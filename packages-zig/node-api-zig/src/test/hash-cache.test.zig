@@ -1302,7 +1302,7 @@ test "never drops a path-keyed entry, however absent it is from the library" {
     try context.init("hash-cache-asset-id-test");
     defer context.deinit();
     const allocator = std.testing.allocator;
-    // This is the case that would throw away the desktop's whole cache the first time automatic
+    // This is the case that would throw away the desktop's whole cache the first time media
     // import walked a folder: a manual import's entries are not photo library items and cannot be
     // judged by whether the library still lists them.
     _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
@@ -1330,7 +1330,7 @@ test "keeps an entry the walk saw at an absolute path" {
     const allocator = std.testing.allocator;
     // A watched folder's source ids are absolute paths, and an entry is stored with its leading
     // slash taken off. Compared raw, the stored "photos/one.jpg" never matched the live
-    // "/photos/one.jpg", so on Linux and macOS every entry automatic import wrote was swept at
+    // "/photos/one.jpg", so on Linux and macOS every entry media import wrote was swept at
     // the end of the very run that wrote it and the whole folder was hashed again on the next.
     _ = try context.hashCache.load(std.testing.allocator, std.testing.io, log);
     const aHash = try createHash(allocator, "a");

@@ -33,11 +33,11 @@ ios_reset_app_state() {
 }
 
 #
-# The line the app logs when automatic import starts, which the page says once the photo permission has had its say. The same on the
-# simulator and on a connected device, because it is the page's. Usage: ios_auto_import_started_log
+# The line the app logs when media import starts, which the page says once the photo permission has had its say. The same on the
+# simulator and on a connected device, because it is the page's. Usage: ios_import_started_log
 #
-ios_auto_import_started_log() {
-    echo "Starting automatic import."
+ios_import_started_log() {
+    echo "Starting media import."
 }
 
 if [ -n "$(apple_connected_device)" ]; then
@@ -585,23 +585,23 @@ ios_seed_sync_config() {
 }
 
 #
-# Writes the automatic import settings into the auto_import section of the app's config.toml in its settings directory, keeping every
+# Writes the media import settings into the import section of the app's config.toml in its settings directory, keeping every
 # other section the file already has. An album id restricts the import to that one album of the photo library. The default database path
 # must be a path the app can open, so a scenario passes ios_app_path of the database; left out, the app makes its own default database.
 # The pause between passes is left out, so the app's default applies, when none is given.
-# Usage: ios_seed_auto_import_config <enabled true|false> [default_database_path] [pause_ms] [album_id]
+# Usage: ios_seed_import_config <enabled true|false> [default_database_path] [pause_ms] [album_id]
 #
-ios_seed_auto_import_config() {
+ios_seed_import_config() {
     local enabled="$1"
     local default_database_path="${2:-}"
     local pause_ms="${3:-}"
     local album_id="${4:-}"
     if [ "$enabled" != "true" ] && [ "$enabled" != "false" ]; then
-        echo "ios_seed_auto_import_config takes true or false for enabled, got: $enabled" >&2
+        echo "ios_seed_import_config takes true or false for enabled, got: $enabled" >&2
         return 1
     fi
     if [ -n "$pause_ms" ] && ! [[ "$pause_ms" =~ ^[0-9]+$ ]]; then
-        echo "ios_seed_auto_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
+        echo "ios_seed_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
         return 1
     fi
     local config_dir
@@ -611,7 +611,7 @@ ios_seed_auto_import_config() {
     local replacement="$config_dir/config.toml.replacement"
     local rendered="$config_dir/config.toml.seeding"
     {
-        echo "[auto_import]"
+        echo "[import]"
         echo "enabled = $enabled"
         if [ -n "$pause_ms" ]; then
             echo "pause_between_runs_ms = $pause_ms"
@@ -620,20 +620,20 @@ ios_seed_auto_import_config() {
             echo "default_database_path = $(jq -n --arg path "$default_database_path" '$path')"
         fi
         if [ -n "$album_id" ]; then
-            echo "[[auto_import.sources]]"
+            echo "[[import.sources]]"
             echo "type = \"device-album\""
             echo "album_id = $(jq -n --arg album "$album_id" '$album')"
         fi
     } > "$replacement"
     : > "$rendered"
     if [ -f "$file" ]; then
-        tr -d '\r' < "$file" | replace_config_table auto_import "$replacement" > "$rendered" || return 1
+        tr -d '\r' < "$file" | replace_config_table import "$replacement" > "$rendered" || return 1
     else
         cat "$replacement" > "$rendered"
     fi
     rm -f "$replacement"
     mv "$rendered" "$file" || return 1
-    echo "Wrote the app's automatic import settings to $file (enabled=$enabled)" >&2
+    echo "Wrote the app's media import settings to $file (enabled=$enabled)" >&2
 }
 
 #
@@ -678,7 +678,7 @@ ios_refuse_media_permission() {
 }
 
 #
-# Succeeds when the core's background work (automatic import, sync and prefetch) is running. iOS has no foreground service to list, so
+# Succeeds when the core's background work (media import, sync and prefetch) is running. iOS has no foreground service to list, so
 # the work is read from the app's log: the core logs a line when the page starts it and another when the page stops it, and it is
 # running when the last start is later than the last stop. Usage: ios_background_work_running
 #
@@ -686,8 +686,8 @@ ios_background_work_running() {
     local app_log="$TMP_DIR/app.log"
     local started
     local stopped
-    started="$(grep -n "Started the background automatic import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
-    stopped="$(grep -n "Stopped the background automatic import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
+    started="$(grep -n "Started the background media import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
+    stopped="$(grep -n "Stopped the background media import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
     [ -n "$started" ] && [ "$started" -gt "${stopped:-0}" ]
 }
 
@@ -718,9 +718,9 @@ ios_grant_notification_permission() {
 }
 
 #
-# Succeeds when the core's background work (automatic import, sync and prefetch) is switched on in the running app. iOS has no
+# Succeeds when the core's background work (media import, sync and prefetch) is switched on in the running app. iOS has no
 # foreground service: the core runs the passes itself while the app is on screen, from the moment the page asks for them, which it says
-# in the app's log as "Started the background automatic import." and, when both features go off, "Stopped the background automatic
+# in the app's log as "Started the background media import." and, when both features go off, "Stopped the background media
 # import.". The last of the two decides, and an app that is no longer running has no work running whatever its log says.
 # Usage: ios_background_work_running
 #
@@ -730,8 +730,8 @@ ios_background_work_running() {
         return 1
     fi
     local started stopped
-    started="$(grep -n "Started the background automatic import\." "$test_dir/app.log" | tail -1 | cut -d: -f1 || true)"
-    stopped="$(grep -n "Stopped the background automatic import\." "$test_dir/app.log" | tail -1 | cut -d: -f1 || true)"
+    started="$(grep -n "Started the background media import\." "$test_dir/app.log" | tail -1 | cut -d: -f1 || true)"
+    stopped="$(grep -n "Stopped the background media import\." "$test_dir/app.log" | tail -1 | cut -d: -f1 || true)"
     [ -n "$started" ] && [ "$started" -gt "${stopped:-0}" ]
 }
 

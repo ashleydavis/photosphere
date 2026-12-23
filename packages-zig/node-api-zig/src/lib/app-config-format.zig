@@ -2,11 +2,11 @@ const std = @import("std");
 const errors = @import("utils-zig").errors;
 const api = @import("api-zig");
 const config_format = @import("config-format.zig");
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const normaliseAutoImportSource = api.auto_import_settings.normaliseAutoImportSource;
-const IStoredAutoImportSource = config_format.IStoredAutoImportSource;
-const autoImportSourcesFromStored = config_format.autoImportSourcesFromStored;
-const autoImportSourcesToStored = config_format.autoImportSourcesToStored;
+const IImportSource = api.import_settings.IImportSource;
+const normaliseImportSource = api.import_settings.normaliseImportSource;
+const IStoredImportSource = config_format.IStoredImportSource;
+const mediaImportSourcesFromStored = config_format.mediaImportSourcesFromStored;
+const mediaImportSourcesToStored = config_format.mediaImportSourcesToStored;
 const config_state = @import("ziggy").config_state;
 
 //
@@ -51,36 +51,36 @@ pub const IAppConfig = struct {
     savedSearches: ?[]const []const u8 = null,
 
     //
-    // Whether automatic syncing is enabled. Defaults to false when unset (applied by the UI).
+    // Whether media syncing is enabled. Defaults to false when unset (applied by the UI).
     //
     syncEnabled: ?bool = null,
 
     //
-    // Whether automatic syncing is restricted to Wi-Fi. Defaults to true when unset (applied by the UI).
+    // Whether media syncing is restricted to Wi-Fi. Defaults to true when unset (applied by the UI).
     //
     syncOnlyOnWifi: ?bool = null,
 
     //
-    // Whether automatic photo import is switched on. Defaults to false when unset.
+    // Whether media photo import is switched on. Defaults to false when unset.
     //
-    autoImportEnabled: ?bool = null,
+    mediaImportEnabled: ?bool = null,
 
     //
-    // The path of the database automatic import writes to; absent until one has been made the default.
+    // The path of the database media import writes to; absent until one has been made the default.
     //
     defaultDatabasePath: ?[]const u8 = null,
 
     //
-    // The places automatic import watches. On desktop these are folders; the type is the shared
+    // The places media import watches. On desktop these are folders; the type is the shared
     // union so the same settings mean the same thing on every platform.
     //
-    autoImportSources: ?[]const IAutoImportSource = null,
+    mediaImportSources: ?[]const IImportSource = null,
 
     //
     // Whether the source file is deleted once the photo is confirmed in the database. Defaults to
     // false when unset.
     //
-    autoImportCleanupEnabled: ?bool = null,
+    mediaImportCleanupEnabled: ?bool = null,
 
     //
     // Frees everything the configuration owns: the saved searches, the default database path and the watched places,
@@ -96,7 +96,7 @@ pub const IAppConfig = struct {
         if (self.defaultDatabasePath) |defaultDatabasePath| {
             allocator.free(defaultDatabasePath);
         }
-        if (self.autoImportSources) |sources| {
+        if (self.mediaImportSources) |sources| {
             for (sources) |source| {
                 switch (source) {
                     .folder => |folder| allocator.free(folder.path),
@@ -117,10 +117,10 @@ pub const APP_CONFIG_PATHS = .{
     .savedSearches = "saved_searches",
     .syncEnabled = "sync.enabled",
     .syncOnlyOnWifi = "sync.only_on_wifi",
-    .autoImportEnabled = "auto_import.enabled",
-    .defaultDatabasePath = "auto_import.default_database_path",
-    .autoImportSources = "auto_import.sources",
-    .autoImportCleanupEnabled = "auto_import.cleanup_enabled",
+    .mediaImportEnabled = "import.enabled",
+    .defaultDatabasePath = "import.default_database_path",
+    .mediaImportSources = "import.sources",
+    .mediaImportCleanupEnabled = "import.cleanup_enabled",
 };
 
 //
@@ -128,8 +128,8 @@ pub const APP_CONFIG_PATHS = .{
 //
 pub fn getAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, io: std.Io, config_path: []const u8) !@FieldType(IAppConfig, field_name) {
     const path = @field(APP_CONFIG_PATHS, field_name);
-    if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
-        const stored = try config_state.config.get(?[]const IStoredAutoImportSource, arena, io, config_path, path);
+    if (comptime std.mem.eql(u8, field_name, "mediaImportSources")) {
+        const stored = try config_state.config.get(?[]const IStoredImportSource, arena, io, config_path, path);
         // The sources handed back keep the stored paths and album ids, but not their type strings or the array holding
         // the stored structs.
         defer if (stored) |items| {
@@ -140,7 +140,7 @@ pub fn getAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, i
             }
             arena.free(items);
         };
-        return try autoImportSourcesFromStored(arena, stored);
+        return try mediaImportSourcesFromStored(arena, stored);
     }
     return config_state.config.get(@FieldType(IAppConfig, field_name), arena, io, config_path, path);
 }
@@ -150,8 +150,8 @@ pub fn getAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, i
 //
 pub fn setAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, io: std.Io, config_path: []const u8, value: @FieldType(IAppConfig, field_name)) !void {
     const path = @field(APP_CONFIG_PATHS, field_name);
-    if (comptime std.mem.eql(u8, field_name, "autoImportSources")) {
-        const stored = try autoImportSourcesToStored(arena, value);
+    if (comptime std.mem.eql(u8, field_name, "mediaImportSources")) {
+        const stored = try mediaImportSourcesToStored(arena, value);
         defer if (stored) |items| arena.free(items);
         return config_state.config.set(arena, io, config_path, path, stored);
     }
@@ -161,7 +161,7 @@ pub fn setAppConfig(comptime field_name: []const u8, arena: std.mem.Allocator, i
 //
 // A value one of the flat config keys can hold.
 // (Zig: a tagged union with a case for each of the types a config value can be: boolean, number, string, list of strings
-// and list of auto-import sources.)
+// and list of import sources.)
 //
 pub const IAppConfigValue = union(enum) {
     // A boolean setting.
@@ -177,7 +177,7 @@ pub const IAppConfigValue = union(enum) {
     strings: []const []const u8,
 
     // A list of watched places.
-    sources: []const IAutoImportSource,
+    sources: []const IImportSource,
 };
 
 //
@@ -209,7 +209,7 @@ fn fieldValue(comptime FieldType: type, field: FieldType) ?IAppConfigValue {
             .strings = value,
         };
     }
-    if (ValueType == []const IAutoImportSource) {
+    if (ValueType == []const IImportSource) {
         return .{
             .sources = value,
         };
@@ -262,7 +262,7 @@ pub fn setAppConfigValue(config: *IAppConfig, key: []const u8, value: ?IAppConfi
                 @field(config, field.name) = present.strings;
                 return;
             }
-            if (FieldValueType == []const IAutoImportSource and present == .sources) {
+            if (FieldValueType == []const IImportSource and present == .sources) {
                 @field(config, field.name) = present.sources;
                 return;
             }

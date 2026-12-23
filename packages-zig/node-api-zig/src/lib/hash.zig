@@ -14,7 +14,6 @@ const validation = @import("validation.zig");
 const errors = utils.errors;
 const HashCache = hash_cache.HashCache;
 const validateFile = validation.validateFile;
-const IFileCacheIdentity = api.import_assets_types.IFileCacheIdentity;
 
 //
 // The size of the buffer used to feed the stream into the hash.
@@ -123,22 +122,12 @@ pub fn computeAssetHash(allocator: std.mem.Allocator, stream: *std.Io.Reader, fi
 }
 
 //
-// Gets a hash from the cache if it matches what the file is expected to be.
+// Gets a hash from the cache if it matches the file at the path and its stat.
 //
-// With no identity the file is looked up under its own path and compared against its own stat,
-// which is what every manual import does. With one, the item is looked up under the identity the
-// caller supplied and compared against that instead: a photo library item is filed under its source
-// id, and the temporary copy it was exported to has a path and a modified time that were both
-// minted by the copy and match nothing. See IFileCacheIdentity.
-//
-pub fn getHashFromCache(allocator: std.mem.Allocator, filePath: []const u8, fileStat: IFileStat, hashCache: *HashCache, cacheIdentity: ?IFileCacheIdentity) !?IHashedData {
-    const key = if (cacheIdentity) |identity| identity.key else filePath;
-    const expectedLength = if (cacheIdentity) |identity| identity.length else fileStat.length;
-    const expectedLastModified = if (cacheIdentity) |identity| identity.lastModified else fileStat.lastModified;
-
-    const cacheEntry = try hashCache.getHash(allocator, key);
+pub fn getHashFromCache(allocator: std.mem.Allocator, filePath: []const u8, fileStat: IFileStat, hashCache: *HashCache) !?IHashedData {
+    const cacheEntry = try hashCache.getHash(allocator, filePath);
     if (cacheEntry) |entry| {
-        if (entry.length == expectedLength and entry.lastModified == expectedLastModified) {
+        if (entry.length == fileStat.length and entry.lastModified == fileStat.lastModified) {
             // The hash is handed to the caller, which owns it. The asset id is not part of the
             // result, so it is freed here.
             if (entry.assetId) |assetId| {

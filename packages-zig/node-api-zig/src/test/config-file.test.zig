@@ -49,7 +49,7 @@ test "loadConfigFile returns the defaults when the config file does not exist" {
     const config = try config_file.loadConfigFile(allocator, io, log, config_path);
     defer config.deinit(allocator);
 
-    try std.testing.expect(!config.autoImport.settings.enabled);
+    try std.testing.expect(!config.mediaImport.settings.enabled);
     try std.testing.expect(!config.sync.settings.enabled);
     try std.testing.expect(config.sync.settings.onlyOnWifi);
     try std.testing.expect(!test_files.fileExists(io, config_path));
@@ -66,7 +66,7 @@ test "loadConfigFile returns the defaults for an empty config file" {
 
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
     defer config.deinit(allocator);
-    try std.testing.expect(!config.autoImport.settings.enabled);
+    try std.testing.expect(!config.mediaImport.settings.enabled);
 }
 
 test "loadConfigFile reads every key of config.toml" {
@@ -79,13 +79,13 @@ test "loadConfigFile reads every key of config.toml" {
     try writeConfig(std.testing.io, config_path,
         \\saved_searches = ["beach"]
         \\
-        \\[auto_import]
+        \\[import]
         \\enabled = true
         \\default_database_path = "/photos"
         \\pause_between_runs_ms = 5000
         \\cleanup_enabled = true
         \\
-        \\[[auto_import.sources]]
+        \\[[import.sources]]
         \\type = "folder"
         \\path = "/home/me/Pictures"
         \\recurse = false
@@ -100,12 +100,12 @@ test "loadConfigFile reads every key of config.toml" {
     const config = try config_file.loadConfigFile(allocator, std.testing.io, log, config_path);
     defer config.deinit(allocator);
     try std.testing.expectEqualStrings("beach", config.savedSearches.?[0]);
-    try std.testing.expect(config.autoImport.settings.enabled);
-    try std.testing.expectEqualStrings("/photos", config.autoImport.defaultDatabasePath.?);
-    try std.testing.expectEqual(@as(i64, 5000), config.autoImport.pauseBetweenRunsMs.integer);
-    try std.testing.expect(config.autoImportCleanupEnabled.?);
-    try std.testing.expectEqualStrings("/home/me/Pictures", config.autoImport.settings.sources[0].folder.path);
-    try std.testing.expect(!config.autoImport.settings.sources[0].folder.recurse);
+    try std.testing.expect(config.mediaImport.settings.enabled);
+    try std.testing.expectEqualStrings("/photos", config.mediaImport.defaultDatabasePath.?);
+    try std.testing.expectEqual(@as(i64, 5000), config.mediaImport.pauseBetweenRunsMs.integer);
+    try std.testing.expect(config.mediaImportCleanupEnabled.?);
+    try std.testing.expectEqualStrings("/home/me/Pictures", config.mediaImport.settings.sources[0].folder.path);
+    try std.testing.expect(!config.mediaImport.settings.sources[0].folder.recurse);
     try std.testing.expect(config.sync.settings.enabled);
     try std.testing.expect(!config.sync.settings.onlyOnWifi);
     try std.testing.expectEqualStrings("/db", config.sync.databasePath.?);
@@ -180,9 +180,9 @@ test "saveConfigFile round-trips the settings" {
     try std.testing.expectEqualStrings("/db", loaded.sync.databasePath.?);
 }
 
-test "defaultConfigFile has syncing and automatic import switched off" {
+test "defaultConfigFile has syncing and media import switched off" {
     const config = try config_file.defaultConfigFile(std.testing.allocator);
     defer config.deinit(std.testing.allocator);
-    try std.testing.expect(!config.autoImport.settings.enabled);
+    try std.testing.expect(!config.mediaImport.settings.enabled);
     try std.testing.expect(!config.sync.settings.enabled);
 }

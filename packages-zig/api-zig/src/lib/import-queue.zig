@@ -3,7 +3,7 @@ const media_source = @import("media-source.zig");
 const IMediaItem = media_source.IMediaItem;
 
 //
-// Holds the media the auto-import task has been offered and hands it out one item at a time.
+// Holds the media the import task has been offered and hands it out one item at a time.
 //
 // One queue, and nothing in it waits on a clock.
 //
@@ -18,7 +18,7 @@ const IMediaItem = media_source.IMediaItem;
 // So there is one queue and no pacing. New photos are found by the scan reading the source from the
 // start again on its next run, which is the only mechanism there has ever been.
 //
-pub const AutoImportQueue = struct {
+pub const ImportQueue = struct {
     // Allocates the queue's lists (normally an arena).
     allocator: std.mem.Allocator,
 
@@ -35,7 +35,7 @@ pub const AutoImportQueue = struct {
     //
     // Creates an empty queue.
     //
-    pub fn init(allocator: std.mem.Allocator) AutoImportQueue {
+    pub fn init(allocator: std.mem.Allocator) ImportQueue {
         return .{
             .allocator = allocator,
         };
@@ -45,7 +45,7 @@ pub const AutoImportQueue = struct {
     // Frees the queue's own lists and the copies of the source ids it kept. The items themselves belong to the caller that
     // offered them, so it does not free them. Call it when the queue is finished with.
     //
-    pub fn deinit(self: *AutoImportQueue) void {
+    pub fn deinit(self: *ImportQueue) void {
         var sourceIds = self.queuedSourceIds.keyIterator();
         while (sourceIds.next()) |sourceId| {
             self.allocator.free(sourceId.*);
@@ -57,7 +57,7 @@ pub const AutoImportQueue = struct {
     //
     // Offers items to the queue. Returns how many were accepted; the rest were already queued.
     //
-    pub fn addItems(self: *AutoImportQueue, items: []const IMediaItem) !usize {
+    pub fn addItems(self: *ImportQueue, items: []const IMediaItem) !usize {
         var accepted: usize = 0;
         for (items) |item| {
             if (self.queuedSourceIds.contains(item.sourceId)) {
@@ -74,7 +74,7 @@ pub const AutoImportQueue = struct {
     //
     // Returns the item that should be imported next, or undefined when nothing is waiting.
     //
-    pub fn nextItem(self: *AutoImportQueue) ?IMediaItem {
+    pub fn nextItem(self: *ImportQueue) ?IMediaItem {
         if (self.waitingHead >= self.waiting.items.len) {
             return null;
         }
@@ -87,14 +87,14 @@ pub const AutoImportQueue = struct {
     // True while there are items waiting to be released. The scan uses this to know when to ask the
     // source for its next page, so the cursor does not run ahead of what has been imported.
     //
-    pub fn hasPending(self: *const AutoImportQueue) bool {
+    pub fn hasPending(self: *const ImportQueue) bool {
         return self.pendingCount() > 0;
     }
 
     //
     // How many items are waiting and not yet released.
     //
-    pub fn pendingCount(self: *const AutoImportQueue) usize {
+    pub fn pendingCount(self: *const ImportQueue) usize {
         return self.waiting.items.len - self.waitingHead;
     }
 };

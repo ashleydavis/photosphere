@@ -9,12 +9,15 @@ const media_source = @import("media-source.zig");
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const path = node_utils.path;
 const localeCompare = bdb.locale_compare.localeCompare;
-const IFolderAutoImportSource = api.auto_import_settings.IFolderAutoImportSource;
+const IFolderImportSource = api.import_settings.IFolderImportSource;
 const scanPaths = file_scanner.scanPaths;
 const FileScannedResult = file_scanner.FileScannedResult;
+const ScanProgressCallback = file_scanner.ScanProgressCallback;
+const ScannerState = file_scanner.ScannerState;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
 const IMediaSourceListPage = media_source.IMediaSourceListPage;
+const IScanProgress = media_source.IScanProgress;
 const MediaSourceDeleteError = media_source.MediaSourceDeleteError;
 
 //
@@ -29,7 +32,7 @@ const MediaSourceDeleteError = media_source.MediaSourceDeleteError;
 // disk path of its own, which is what stops the cleanup deleting it.
 //
 const IScannedItem = struct {
-    // The item as the auto-import task sees it.
+    // The item as the import task sees it.
     item: IMediaItem,
 
     // The file on disk backing the item, or undefined when it came out of a zip archive.
@@ -70,18 +73,38 @@ fn scannedItemLessThan(context: void, left: IScannedItem, right: IScannedItem) b
 //
 // What the callback FolderMediaSource.scan passes to scanPaths needs.
 //
+//
+// Forwards file scanner progress to the media source progress callback.
+//
+const FolderProgressAdapter = struct {
+    upstream: ?IScanProgress,
+
+    fn call(context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, state: *const ScannerState) void {
+        const self: *FolderProgressAdapter = @ptrCast(@alignCast(context.?));
+        if (self.upstream) |upstream| {
+            upstream.function(upstream.context, log, currentlyScanning, @ptrCast(state));
+        }
+    }
+};
+
+
 const FolderScan = struct {
     // Allocates the scanned items.
     allocator: std.mem.Allocator,
 
     // The folder being walked.
-    folder: IFolderAutoImportSource,
+    folder: IFolderImportSource,
 
     // The folder being walked, resolved to an absolute path.
     folderPath: []const u8,
 
     // Everything found so far.
     scanned: *std.ArrayList(IScannedItem),
+
+    // True when listing reports scan progress to the importer.
+    reportScanProgress: bool = true,
+    // Progress callback for the current listing.
+    progress: ?IScanProgress = null,
 
     //
     // Keeps each file the folder's recurse flag allows.
@@ -100,9 +123,10 @@ const FolderScan = struct {
             return;
         }
 
+        const sourceId = try allocator.dupe(u8, result.logicalPath);
         try self.scanned.append(allocator, .{
             .item = .{
-                .sourceId = try allocator.dupe(u8, result.logicalPath),
+                .sourceId = sourceId,
                 .filePath = try allocator.dupe(u8, result.filePath),
                 .displayName = try allocator.dupe(u8, path.basename(result.logicalPath)),
                 .contentType = try allocator.dupe(u8, result.contentType),
@@ -122,7 +146,7 @@ pub const FolderMediaSource = struct {
     allocator: std.mem.Allocator,
 
     // The folders being watched, each with its own recurse flag.
-    folders: []const IFolderAutoImportSource,
+    folders: []const IFolderImportSource,
 
     // Temporary directory the scanner extracts zip members into.
     sessionTempDir: []const u8,
@@ -141,11 +165,15 @@ pub const FolderMediaSource = struct {
     // The cached scan as the items a reader lists, rebuilt for each page from scannedItems. The items
     // it holds borrow the scan's strings, so the reader must not free them.
     pageItems: ?[]IMediaItem,
+    // True when listing reports scan progress to the importer.
+    reportScanProgress: bool = true,
+    // Progress callback for the current listing.
+    progress: ?IScanProgress = null,
 
     //
     // Creates the source.
     //
-    pub fn init(allocator: std.mem.Allocator, folders: []const IFolderAutoImportSource, sessionTempDir: []const u8, uuidGenerator: IUuidGenerator) FolderMediaSource {
+    pub fn init(allocator: std.mem.Allocator, folders: []const IFolderImportSource, sessionTempDir: []const u8, uuidGenerator: IUuidGenerator) FolderMediaSource {
         return .{
             .allocator = allocator,
             .folders = folders,
@@ -190,10 +218,16 @@ pub const FolderMediaSource = struct {
         .openItem = openItemErased,
         .closeItem = closeItemErased,
         .deleteItems = deleteItemsErased,
+        .setProgressCallback = setProgressCallbackErased,
         .deinit = deinitErased,
     };
 
     //
+    fn setProgressCallbackErased(ptr: *anyopaque, callback: ?IScanProgress) void {
+        const self: *FolderMediaSource = @ptrCast(@alignCast(ptr));
+        self.progress = callback;
+    }
+
     // IMediaSource.deinit for this implementation.
     //
     fn deinitErased(ptr: *anyopaque, allocator: std.mem.Allocator) void {
@@ -258,6 +292,11 @@ pub const FolderMediaSource = struct {
                 .folderPath = folderPath,
                 .scanned = &scanned,
             };
+            var progressAdapter: FolderProgressAdapter = .{ .upstream = self.progress };
+            const progressCallback: ?ScanProgressCallback = if (self.reportScanProgress and self.progress != null) .{
+                .context = &progressAdapter,
+                .function = FolderProgressAdapter.call,
+            } else null;
             try scanPaths(
                 allocator,
                 io,
@@ -267,7 +306,7 @@ pub const FolderMediaSource = struct {
                     .context = &folderScan,
                     .function = FolderScan.visit,
                 },
-                null,
+                progressCallback,
                 .{
                     .ignorePatterns = &.{".db"},
                 },

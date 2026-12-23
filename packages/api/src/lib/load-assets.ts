@@ -7,7 +7,7 @@ import type { ILoadAssetsData } from "./load-assets.types";
 // The task will stream batches of assets to the client via task messages.
 //
 // Interactive, because this is what a tap on a database is waiting for: until it has streamed its
-// first page the user is looking at an empty gallery. Queued behind an automatic import's backlog it
+// first page the user is looking at an empty gallery. Queued behind an media import's backlog it
 // took two minutes and eight seconds to open a database of 2,300 photos on a Pixel 6.
 //
 // loadId identifies this one load, and the caller must also build the queue it passes with this id as

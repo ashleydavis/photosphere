@@ -3,10 +3,10 @@ import { INITIAL_SYNC_SETTINGS, normaliseSyncSettings, resolveSyncPauseMs } from
 
 //
 // What a mobile runs in the background, and the decisions the page takes about it: whether to start the work, whether the photo
-// library permission lets automatic import stay on, and what the syncing settings of a fresh install and of a newly opened database
+// library permission lets media import stay on, and what the syncing settings of a fresh install and of a newly opened database
 // should be. They are plain functions so they can be tested.
 //
-// Two features run in the background and they are switched on separately: automatic import takes photos in, and syncing pushes what is
+// Two features run in the background and they are switched on separately: media import takes photos in, and syncing pushes what is
 // in the database to its origin. Either one on is a reason to run the background work; both off is the only reason not to.
 //
 
@@ -14,8 +14,8 @@ import { INITIAL_SYNC_SETTINGS, normaliseSyncSettings, resolveSyncPauseMs } from
 // The two settings the decision is made from.
 //
 export interface IBackgroundWorkInputs {
-    // Whether automatic import is switched on.
-    autoImportEnabled: boolean;
+    // Whether media import is switched on.
+    mediaImportEnabled: boolean;
 
     // Whether syncing is switched on.
     syncEnabled: boolean;
@@ -33,7 +33,7 @@ export interface IBackgroundWorkDecision {
     // Whether the background work should be running at all. False means stop it.
     shouldRun: boolean;
 
-    // Whether the photo library permission has to be granted before it starts. Only automatic import reads the photo library. Syncing
+    // Whether the photo library permission has to be granted before it starts. Only media import reads the photo library. Syncing
     // moves what is already in the database, so a mobile that only syncs is never asked for access to its photos.
     needsMediaPermission: boolean;
 }
@@ -45,8 +45,8 @@ export function planBackgroundWork(inputs: IBackgroundWorkInputs): IBackgroundWo
     const syncingHasWork = inputs.syncEnabled && inputs.hasDatabaseToSync;
 
     return {
-        shouldRun: inputs.autoImportEnabled || syncingHasWork,
-        needsMediaPermission: inputs.autoImportEnabled,
+        shouldRun: inputs.mediaImportEnabled || syncingHasWork,
+        needsMediaPermission: inputs.mediaImportEnabled,
     };
 }
 
@@ -59,7 +59,7 @@ export type MediaPermissionState = "granted" | "partial" | "denied" | "unavailab
 // What the app should do about a permission answer.
 //
 export interface IMediaPermissionOutcome {
-    // Whether automatic import may stay switched on.
+    // Whether media import may stay switched on.
     enabled: boolean;
 
     // What to tell the user, or undefined when there is nothing to say because it was granted.
@@ -70,18 +70,18 @@ export interface IMediaPermissionOutcome {
 // What to tell a user whose device cannot offer the photo library at all.
 //
 export const MEDIA_PERMISSION_UNAVAILABLE_MESSAGE =
-    "This device does not offer access to a photo library, so automatic import cannot watch one.";
+    "This device does not offer access to a photo library, so media import cannot watch one.";
 
 //
 // What to tell a user who refused the photo library permission.
 //
 export const MEDIA_PERMISSION_DENIED_MESSAGE =
-    "Photosphere needs permission to read your photos before it can import them automatically. "
+    "Photosphere needs permission to read your photos before it can import them by itself. "
     + "Grant photo access in your device settings, under Apps, Photosphere, Permissions.";
 
 //
 // What to tell a user who let the app see only the photos they picked. Android 14 and later offer that as a third answer. It is not
-// enough for automatic import, which is there to back the library up rather than a handful of photos, so it is said separately from a
+// enough for media import, which is there to back the library up rather than a handful of photos, so it is said separately from a
 // refusal: the user has granted something, and what they have to change is which photos rather than whether the app may see any.
 //
 export const MEDIA_PERMISSION_PARTIAL_MESSAGE =
@@ -89,7 +89,7 @@ export const MEDIA_PERMISSION_PARTIAL_MESSAGE =
     + "Choose \"Allow all\" for photo access in your device settings, under Apps, Photosphere, Permissions.";
 
 //
-// Decides whether automatic import may stay on, and what to say about it. A refusal switches the setting back off rather than leaving
+// Decides whether media import may stay on, and what to say about it. A refusal switches the setting back off rather than leaving
 // it on and silently importing nothing: a user who sees the switch in the on position is entitled to believe their photos are being
 // backed up.
 //
@@ -172,7 +172,7 @@ export interface IBackgroundSyncSettings {
     // The gap between background sync passes, in milliseconds.
     pauseBetweenRunsMs: number;
 
-    // Whether the syncing settings have ever been written. It is the section and not the file: automatic import writing its own
+    // Whether the syncing settings have ever been written. It is the section and not the file: media import writing its own
     // section brings the file into being, and answering for the file would tell a fresh install that its syncing settings had already
     // been chosen, so the fresh-install settings would never be recorded.
     written: boolean;

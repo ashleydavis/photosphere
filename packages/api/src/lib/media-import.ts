@@ -1,12 +1,12 @@
 import {
     ALL_DEVICE_MEDIA_ALBUM_ID,
-    IAutoImportSettings,
-    IAutoImportSource,
-    normaliseAutoImportSettings,
-} from "./auto-import-settings";
+    IMediaImportSettings,
+    IMediaImportSource,
+    normaliseMediaImportSettings,
+} from "./media-import-settings";
 
 //
-// What the app should do about automatic import on every platform, worked out from its settings alone.
+// What the app should do about media import on every platform, worked out from its settings alone.
 //
 // The decisions live here as plain functions so they can be unit tested, and the caller is left with the parts
 // that need the app (creating the database, starting the task, asking for a permission the platform has).
@@ -17,18 +17,18 @@ import {
 //
 
 //
-// Everything the mobile automatic import settings file holds.
+// Everything the mobile media import settings file holds.
 //
 // The settings themselves, the database they are imported into, and the pacing of the background
 // loop. It is here rather than beside the file's TOML conversion because the WebView holds these
 // values and cannot reach the code that opens the file, so the type has to sit in a package with no
 // platform of its own.
 //
-export interface IAutoImportFile {
-    // The settings automatic import runs with.
-    settings: IAutoImportSettings;
+export interface IMediaImportFile {
+    // The settings media import runs with.
+    settings: IMediaImportSettings;
 
-    // The sandbox-relative path of the database automatic import writes to, or undefined when no
+    // The sandbox-relative path of the database media import writes to, or undefined when no
     // default database has been chosen yet.
     defaultDatabasePath: string | undefined;
 
@@ -44,7 +44,7 @@ export interface IAutoImportFile {
 // enough that a mobile is not scanning its library continuously, short enough that a photo taken now
 // is backed up in the next minute or so.
 //
-export const DEFAULT_AUTO_IMPORT_PAUSE_MS = 30000;
+export const DEFAULT_MEDIA_IMPORT_PAUSE_MS = 30000;
 
 //
 // The gap between background import passes, in milliseconds.
@@ -53,9 +53,9 @@ export const DEFAULT_AUTO_IMPORT_PAUSE_MS = 30000;
 // The value is read from a file the user may edit, and a gap of zero is a loop that starts a fresh
 // pass the instant the last one ends, which on a mobile is a flat battery rather than a fast backup.
 //
-export function resolveAutoImportPauseMs(pauseMs: number | undefined): number {
+export function resolveMediaImportPauseMs(pauseMs: number | undefined): number {
     if (typeof pauseMs !== "number" || !Number.isFinite(pauseMs) || pauseMs <= 0) {
-        return DEFAULT_AUTO_IMPORT_PAUSE_MS;
+        return DEFAULT_MEDIA_IMPORT_PAUSE_MS;
     }
     return pauseMs;
 }
@@ -71,39 +71,39 @@ export const DEFAULT_DATABASE_FOLDER_NAME = "photosphere-default";
 //
 // The whole device photo library, which is what is watched before the user chooses albums.
 //
-export const WHOLE_LIBRARY_SOURCES: IAutoImportSource[] = [
+export const WHOLE_LIBRARY_SOURCES: IMediaImportSource[] = [
     { type: "device-album", albumId: ALL_DEVICE_MEDIA_ALBUM_ID },
 ];
 
 //
-// What the app should do about automatic import right now.
+// What the app should do about media import right now.
 //
-export interface IAutoImportPlan {
-    // Whether the automatic import task should be running at all.
+export interface IMediaImportPlan {
+    // Whether the media import task should be running at all.
     shouldRun: boolean;
 
-    // The sandbox-relative path of the database automatic import writes to.
+    // The sandbox-relative path of the database media import writes to.
     databasePath: string;
 
     // True when no default database has been chosen yet, so the path above is where a new one goes.
     isNewDefault: boolean;
 
     // The settings the task should run with.
-    settings: IAutoImportSettings;
+    settings: IMediaImportSettings;
 }
 
 //
-// Decides what the app should do about automatic import.
+// Decides what the app should do about media import.
 //
-// When the user has switched automatic import on but named no albums, the whole photo library is
+// When the user has switched media import on but named no albums, the whole photo library is
 // watched. Running with no sources at all would import nothing while looking like it was working,
 // which is the worst of both.
 //
-export function planAutoImport(
-    storedSettings: IAutoImportSettings | undefined,
+export function planMediaImport(
+    storedSettings: IMediaImportSettings | undefined,
     defaultDatabasePath: string | undefined
-): IAutoImportPlan {
-    const settings = normaliseAutoImportSettings(storedSettings);
+): IMediaImportPlan {
+    const settings = normaliseMediaImportSettings(storedSettings);
 
     if (settings.sources.length === 0) {
         settings.sources = WHOLE_LIBRARY_SOURCES;

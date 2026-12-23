@@ -1045,6 +1045,7 @@ run_zig_cli() {
     PHOTOSPHERE_VAULT_DIR="$tmp_dir/cli-vault" \
     PHOTOSPHERE_CONFIG_DIR="$tmp_dir/cli-config" \
     PHOTOSPHERE_STATE_DIR="$tmp_dir/cli-state" \
+    PHOTOSPHERE_CACHE_DIR="$tmp_dir/cli-cache" \
     run_with_timeout 90 "$PHOTOSPHERE_ZIG_CLI" "$@" </dev/null
 }
 
@@ -1455,11 +1456,11 @@ damaged_vault_errors_pattern() {
 }
 
 #
-# Prints the path of the database automatic import writes to, as the app recorded it in its settings, or nothing when none is recorded.
+# Prints the path of the database media import writes to, as the app recorded it in its settings, or nothing when none is recorded.
 # The settings file holds one such path, so it can name only one database. Usage: read_default_database_path
 #
 read_default_database_path() {
-    read_toml_string config.toml auto_import default_database_path
+    read_toml_string config.toml import default_database_path
 }
 
 #

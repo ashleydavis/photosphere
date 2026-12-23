@@ -627,14 +627,14 @@ fn evictOriginalsTask(services: ziggy.task_runner.TaskServices, timers: ziggy.ti
     return try allocator.dupe(u8, "null");
 }
 
-test "a sync that succeeded queues the eviction of originals only for the database automatic import fills" {
+test "a sync that succeeded queues the eviction of originals only for the database media import fills" {
     var app: TestApp = undefined;
     try app.startWithTasks(&[_]ziggy.task_runner.TaskHandlerEntry{.{ .name = "evict-originals", .handler = evictOriginalsTask }});
     defer app.stop();
     try waitForStartupCheck(&app);
     try app.onState(@as(u8, 0), struct {
         fn check(_: u8, state: *main_state.MainState, _: ziggy.core.HandlerServices, _: ziggy.timers.Timers, _: std.Io) anyerror!void {
-            try main_state.setOwned(main_state.stateAllocator(), &state.auto_import_database_path, "/the/default/db");
+            try main_state.setOwned(main_state.stateAllocator(), &state.import_database_path, "/the/default/db");
         }
     }.check);
     try endTask(&app, .{
@@ -700,7 +700,7 @@ test "a sync of a database with an empty path queues no eviction, and an empty o
     defer app.stop();
     try app.onState(@as(u8, 0), struct {
         fn check(_: u8, state: *main_state.MainState, _: ziggy.core.HandlerServices, _: ziggy.timers.Timers, _: std.Io) anyerror!void {
-            try main_state.setOwned(main_state.stateAllocator(), &state.auto_import_database_path, "");
+            try main_state.setOwned(main_state.stateAllocator(), &state.import_database_path, "");
             state.sync_allowed = true;
             try main_state.setOwned(main_state.stateAllocator(), &state.current_database_path, "");
         }

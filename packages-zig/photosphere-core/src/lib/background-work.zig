@@ -1,5 +1,5 @@
 //
-// The background work: the automatic import, the sync and the prefetch of a partial replica. Each is a pass that asks a planning task
+// The background work: the media import, the sync and the prefetch of a partial replica. Each is a pass that asks a planning task
 // what to do, runs the tasks the plan hands back one after another, and ends. A pass with nothing to do ends straight away.
 //
 // A pass never waits for the next one: it holds a worker thread only while it works. The core's timer starts the next pass when the gap
@@ -30,7 +30,7 @@ const Timers = ziggy.timers.Timers;
 const json = ziggy.json;
 
 //
-// The gap between automatic import or prefetch passes when no plan has said what it should be, in milliseconds.
+// The gap between media import or prefetch passes when no plan has said what it should be, in milliseconds.
 //
 // Only reached when a plan cannot be read, because every plan carries a gap that the settings file resolves. It exists because a gap
 // of zero is not a gap: the timer would start a pass, the pass would fail to read a plan, and the next would start as fast as it could.
@@ -46,7 +46,7 @@ pub const SYNC_FALLBACK_PAUSE_MS: u64 = 5 * 60 * 1000;
 // The three passes.
 //
 pub const Pass = enum {
-    // Automatic import: takes new photos from the device library into the default database.
+    // Media import: takes new photos from the device library into the default database.
     import,
     // Sync: pushes the database the user works in to its origin.
     sync,
@@ -58,7 +58,7 @@ pub const Pass = enum {
     //
     pub fn taskType(self: Pass) []const u8 {
         return switch (self) {
-            .import => "background-auto-import",
+            .import => "background-import",
             .sync => "background-sync",
             .prefetch => "background-prefetch",
         };
@@ -69,7 +69,7 @@ pub const Pass = enum {
     //
     pub fn source(self: Pass) []const u8 {
         return switch (self) {
-            .import => "auto-import",
+            .import => "import",
             .sync => "background-sync",
             .prefetch => "background-prefetch",
         };
@@ -111,7 +111,7 @@ pub const PASS_COUNT = std.meta.fields(Pass).len;
 pub const IPassResult = struct {
     // How long to wait before the next pass, in milliseconds.
     gap_ms: u64,
-    // Whether the work is over until it is switched on again: automatic import is switched off, or the replica is complete.
+    // Whether the work is over until it is switched on again: media import is switched off, or the replica is complete.
     finished: bool,
     // The database the pass works on, for the import pass, whose database the main thread records so it can drop the
     // originals a sync of it has pushed. Empty for the other passes.
@@ -388,15 +388,15 @@ fn runSteps(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_servi
 }
 
 //
-// One pass of the automatic import: asks the plan-auto-import task what to do and runs the tasks it hands back. Finished when the plan
-// says automatic import is switched off.
+// One pass of the media import: asks the plan-import task what to do and runs the tasks it hands back. Finished when the plan
+// says media import is switched off.
 //
 // A pass that fails does not finish the work. The next one runs anyway: an import can fail for a reason that has since gone (no space
-// at that moment, a file being written as it was read), and giving up would leave automatic import switched on in the interface and
+// at that moment, a file being written as it was read), and giving up would leave media import switched on in the interface and
 // doing nothing.
 //
 pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, pass_services: PassServices) !IPassResult {
-    const plan = readPlanOrReport(io, allocator, timers, pass_services, "plan-auto-import", .null, FALLBACK_PAUSE_MS, "what automatic import should do") orelse {
+    const plan = readPlanOrReport(io, allocator, timers, pass_services, "plan-import", .null, FALLBACK_PAUSE_MS, "what media import should do") orelse {
         return .{
             .gap_ms = FALLBACK_PAUSE_MS,
             .finished = false,
@@ -413,7 +413,7 @@ pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, p
         .database_path = database_path,
     };
     if (!plan.should_run) {
-        pass_services.report(io, allocator, timers, "Automatic import is switched off.");
+        pass_services.report(io, allocator, timers, "Media import is switched off.");
         return .{
             .gap_ms = plan.pause_ms,
             .finished = true,
@@ -421,7 +421,7 @@ pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, p
         };
     }
     pass_services.holdAwake(io, allocator, timers, true) catch |err| {
-        const text = std.fmt.allocPrint(allocator, "Could not keep the mobile awake for automatic import: {s}", .{describe(err)}) catch null;
+        const text = std.fmt.allocPrint(allocator, "Could not keep the mobile awake for media import: {s}", .{describe(err)}) catch null;
         defer {
             if (text) |owned| {
                 allocator.free(owned);
@@ -431,7 +431,7 @@ pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, p
         return ran;
     };
     defer pass_services.holdAwake(io, allocator, timers, false) catch |err| {
-        const text = std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after automatic import: {s}", .{describe(err)}) catch null;
+        const text = std.fmt.allocPrint(allocator, "Could not let the mobile sleep again after media import: {s}", .{describe(err)}) catch null;
         defer {
             if (text) |owned| {
                 allocator.free(owned);
@@ -439,16 +439,16 @@ pub fn runImportPass(io: std.Io, allocator: std.mem.Allocator, timers: Timers, p
         }
         pass_services.reportError(io, allocator, timers, text orelse "Could not let the mobile sleep again.");
     };
-    const running = std.fmt.allocPrint(allocator, "Automatic import running into \"{s}\".", .{plan.database_path}) catch null;
+    const running = std.fmt.allocPrint(allocator, "Media import running into \"{s}\".", .{plan.database_path}) catch null;
     defer {
         if (running) |owned| {
             allocator.free(owned);
         }
     }
-    pass_services.report(io, allocator, timers, running orelse "Automatic import running.");
+    pass_services.report(io, allocator, timers, running orelse "Media import running.");
     var results: std.ArrayList(IStepResult) = .empty;
     defer results.deinit(allocator);
-    _ = runSteps(io, allocator, timers, pass_services, .import, plan, "Automatic import", &results);
+    _ = runSteps(io, allocator, timers, pass_services, .import, plan, "Media import", &results);
     return ran;
 }
 
@@ -945,9 +945,9 @@ fn runPass(services: TaskServices, timers: Timers, io: std.Io, allocator: std.me
 }
 
 //
-// The task that is one pass of the automatic import.
+// The task that is one pass of the media import.
 //
-pub fn autoImportPassTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
+pub fn mediaImportPassTask(services: TaskServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, context: TaskContext, data: std.json.Value) anyerror!?[]const u8 {
     _ = context;
     return try runPass(services, timers, io, allocator, data, .import);
 }

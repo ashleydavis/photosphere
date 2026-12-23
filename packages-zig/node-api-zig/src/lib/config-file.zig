@@ -56,17 +56,17 @@ pub fn loadConfigFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, confi
         .database_path = try readSetting(?[]const u8, allocator, io, log, .{ .configPath = config_path, .keyPath = "sync.database_path" }),
         .pause_between_runs_ms = try readSetting(?f64, allocator, io, log, .{ .configPath = config_path, .keyPath = "sync.pause_between_runs_ms" }),
     };
-    const loaded_auto_import = config_format.IStoredAutoImportSection{
-        .enabled = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.enabled" }),
-        .default_database_path = try readSetting(?[]const u8, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.default_database_path" }),
-        .pause_between_runs_ms = try readSetting(?f64, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.pause_between_runs_ms" }),
-        .cleanup_enabled = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.cleanup_enabled" }),
-        .sources = try readSetting(?[]const config_format.IStoredAutoImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = "auto_import.sources" }),
+    const loaded_import = config_format.IStoredImportSection{
+        .enabled = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "import.enabled" }),
+        .default_database_path = try readSetting(?[]const u8, allocator, io, log, .{ .configPath = config_path, .keyPath = "import.default_database_path" }),
+        .pause_between_runs_ms = try readSetting(?f64, allocator, io, log, .{ .configPath = config_path, .keyPath = "import.pause_between_runs_ms" }),
+        .cleanup_enabled = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "import.cleanup_enabled" }),
+        .sources = try readSetting(?[]const config_format.IStoredImportSource, allocator, io, log, .{ .configPath = config_path, .keyPath = "import.sources" }),
     };
     // The returned settings keep the paths and album ids of the stored sources, but not their type strings or the array
     // that held the structs.
     defer {
-        if (loaded_auto_import.sources) |stored_sources| {
+        if (loaded_import.sources) |stored_sources| {
             for (stored_sources) |source| {
                 if (source.@"type") |sourceType| {
                     allocator.free(sourceType);
@@ -79,8 +79,8 @@ pub fn loadConfigFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, confi
         .developerMode = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "developer_mode" }),
         .showFpsIndicator = try readSetting(?bool, allocator, io, log, .{ .configPath = config_path, .keyPath = "show_fps_indicator" }),
         .savedSearches = try readSetting(?[]const []const u8, allocator, io, log, .{ .configPath = config_path, .keyPath = "saved_searches" }),
-        .autoImport = try config_format.autoImportFileFromStored(allocator, loaded_auto_import),
-        .autoImportCleanupEnabled = loaded_auto_import.cleanup_enabled,
+        .mediaImport = try config_format.mediaImportFileFromStored(allocator, loaded_import),
+        .mediaImportCleanupEnabled = loaded_import.cleanup_enabled,
         .sync = config_format.syncFileFromStored(allocator, loaded_sync),
     };
 }
@@ -111,17 +111,17 @@ const SaveConfigChange = struct {
         try values.set(allocator, "sync.only_on_wifi", sync.settings.onlyOnWifi);
         try values.set(allocator, "sync.database_path", sync.databasePath);
         try config_format.setPause(allocator, values, "sync.pause_between_runs_ms", sync.pauseBetweenRunsMs);
-        const auto_import = self.config.autoImport;
-        try values.set(allocator, "auto_import.enabled", auto_import.settings.enabled);
-        try values.set(allocator, "auto_import.default_database_path", auto_import.defaultDatabasePath);
-        try config_format.setPause(allocator, values, "auto_import.pause_between_runs_ms", auto_import.pauseBetweenRunsMs);
-        try values.set(allocator, "auto_import.cleanup_enabled", self.config.autoImportCleanupEnabled);
-        if (try config_format.autoImportSourcesToStored(allocator, auto_import.settings.sources)) |stored_sources| {
+        const import = self.config.mediaImport;
+        try values.set(allocator, "import.enabled", import.settings.enabled);
+        try values.set(allocator, "import.default_database_path", import.defaultDatabasePath);
+        try config_format.setPause(allocator, values, "import.pause_between_runs_ms", import.pauseBetweenRunsMs);
+        try values.set(allocator, "import.cleanup_enabled", self.config.mediaImportCleanupEnabled);
+        if (try config_format.mediaImportSourcesToStored(allocator, import.settings.sources)) |stored_sources| {
             defer allocator.free(stored_sources);
-            try values.set(allocator, "auto_import.sources", stored_sources);
+            try values.set(allocator, "import.sources", stored_sources);
         }
         else {
-            try values.set(allocator, "auto_import.sources", &[_]config_format.IStoredAutoImportSource{});
+            try values.set(allocator, "import.sources", &[_]config_format.IStoredImportSource{});
         }
     }
 };

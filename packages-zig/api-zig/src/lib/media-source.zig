@@ -1,8 +1,8 @@
 //
-// The abstraction the auto-import task scans through.
+// The abstraction the media-import task scans through.
 //
 // A media source is somewhere media arrives: a folder on a desktop machine, or the device photo
-// library on a mobile. The auto-import task only ever talks to this interface, so the same task runs
+// library on a mobile. The media-import task only ever talks to this interface, so the same task runs
 // unchanged on the CLI, on the desktop and on mobile, and adding a new kind of source does not touch
 // the task at all.
 //
@@ -19,7 +19,7 @@ const errors = utils.errors;
 pub const IMediaItem = struct {
     // Identifies this item within its source and does not change between listings. A folder source
     // uses the file's logical path; a device library uses the platform's asset identifier. The
-    // auto-import cursor is recorded in terms of these, so it has to be stable across a restart.
+    // media-import cursor is recorded in terms of these, so it has to be stable across a restart.
     sourceId: []const u8,
 
     // Where the importer can read the bytes. Absolute on desktop, sandbox-relative on mobile. For a
@@ -53,7 +53,7 @@ pub const IMediaSourceListPage = struct {
 };
 
 //
-// Somewhere media arrives that automatic import lists and imports from.
+// Somewhere media arrives that media import lists and imports from.
 //
 pub const IMediaSource = struct {
     // Pointer to the implementation.
@@ -79,6 +79,8 @@ pub const IMediaSource = struct {
         deleteItems: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void,
 
         // Frees the source and everything it owns.
+        // Sets or clears the progress callback called while listing items.
+        setProgressCallback: ?*const fn (ptr: *anyopaque, callback: ?IScanProgress) void = null,
         deinit: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator) void,
     };
 
@@ -117,6 +119,15 @@ pub const IMediaSource = struct {
     //
     // Frees the source and everything it owns.
     //
+    //
+    // Sets the progress callback called while listing items.
+    //
+    pub fn setProgressCallback(self: IMediaSource, callback: ?IScanProgress) void {
+        if (self.vtable.setProgressCallback) |setCallback| {
+            setCallback(self.ptr, callback);
+        }
+    }
+
     pub fn deinit(self: IMediaSource, allocator: std.mem.Allocator) void {
         self.vtable.deinit(self.ptr, allocator);
     }
@@ -172,4 +183,15 @@ pub const MediaSourceDeleteError = struct {
     pub fn sourceIds() []const []const u8 {
         return lastDeleteErrorSourceIds.items;
     }
+};
+
+//
+// A progress callback supplied by a source while it lists items.
+//
+pub const IScanProgress = struct {
+    // The callback's state.
+    context: ?*anyopaque,
+
+    // Receives the current item name and the scanner state.
+    function: *const fn (context: ?*anyopaque, log: ILog, currentlyScanning: ?[]const u8, state: *const anyopaque) void,
 };

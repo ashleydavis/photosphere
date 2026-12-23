@@ -203,14 +203,14 @@ wait_for_log "$TMP_DIR" "Database imported"
 send_command "$APP_PORT" click '{"dataId":"receive-database-close-button"}' || exit 1
 log_success "The device keychain now holds the bucket's credentials and the database's encryption key"
 
-# --- 4. Put the replica on the mobile, with syncing on and automatic import off. ---
+# --- 4. Put the replica on the mobile, with syncing on and media import off. ---
 
 "${PLATFORM}_seed_database" "$LOCAL_REPLICA" "$DB_NAME" || exit 1
 
 # The notification permission, from outside the app. The service the loops live in is a foreground
 # service, so the app asks for this before starting one, and a test cannot tap the system dialog.
 #
-# The photo library permission is deliberately NOT granted: automatic import stays off here and it is
+# The photo library permission is deliberately NOT granted: media import stays off here and it is
 # the only thing that reads the library.
 "${PLATFORM}_grant_notification_permission" || exit 1
 
@@ -222,7 +222,7 @@ DATABASE_APP_PATH="$("${PLATFORM}_app_path" "$DB_NAME")"
 "${PLATFORM}_seed_databases_config" "[{\"name\":\"$DB_NAME\",\"path\":\"$DATABASE_APP_PATH\",\"encryptionKey\":\"$ENC_KEY_NAME\"},{\"name\":\"$ORIGIN_ENTRY_NAME\",\"path\":\"$S3_ORIGIN_PATH\",\"s3Key\":\"$S3_SECRET_NAME\",\"encryptionKey\":\"$ENC_KEY_NAME\"}]" || exit 1
 
 # Syncing on, naming the replica, with a short gap so the test is not waiting out the five minute
-# default several times over. Automatic import stays off: the service comes up for either feature.
+# default several times over. Media import stays off: the service comes up for either feature.
 "${PLATFORM}_seed_sync_config" "true" "false" "5000" "$DATABASE_APP_PATH" || exit 1
 
 # Restarted because a settings file changed from outside is only read at launch: the app notices its

@@ -286,8 +286,8 @@ linux_grant_media_permission() {
 
 #
 # The photo library helpers below are the names a scenario calls to give the app photos to take in, so one scenario body runs on every
-# platform. A "library" is the folder a scenario puts its photos in and points automatic import at. On a desktop that is a folder
-# inside the scenario's own directory, which automatic import watches as it would any folder the user chose.
+# platform. A "library" is the folder a scenario puts its photos in and points media import at. On a desktop that is a folder
+# inside the scenario's own directory, which media import watches as it would any folder the user chose.
 #
 
 #
@@ -328,35 +328,35 @@ linux_library_remove() {
 }
 
 #
-# Writes the automatic import settings into the auto_import section of the app's config.toml, keeping every other section the file
+# Writes the media import settings into the import section of the app's config.toml, keeping every other section the file
 # already has, so the import watches the library and nothing else. The last argument names a photo the library holds on a mobile, where
 # the device must know an album before it can be watched, and is not needed here.
-# Usage: linux_seed_library_auto_import_config <enabled true|false> <default_database_path or ""> <pause_ms> <library> <photo_name_in_it>
+# Usage: linux_seed_library_import_config <enabled true|false> <default_database_path or ""> <pause_ms> <library> <photo_name_in_it>
 #
-linux_seed_library_auto_import_config() {
+linux_seed_library_import_config() {
     local enabled="$1"
     local default_database_path="$2"
     local pause_ms="$3"
     local library="$4"
     if [ "$enabled" != "true" ] && [ "$enabled" != "false" ]; then
-        echo "linux_seed_library_auto_import_config takes true or false for enabled, got: $enabled" >&2
+        echo "linux_seed_library_import_config takes true or false for enabled, got: $enabled" >&2
         return 1
     fi
     if ! [[ "$pause_ms" =~ ^[0-9]+$ ]]; then
-        echo "linux_seed_library_auto_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
+        echo "linux_seed_library_import_config takes a whole number of milliseconds for the pause, got: $pause_ms" >&2
         return 1
     fi
     mkdir -p "$TMP_DIR/config" "$library" || return 1
     local replacement
     replacement="$(mktemp)"
     {
-        echo "[auto_import]"
+        echo "[import]"
         echo "enabled = $enabled"
         echo "pause_between_runs_ms = $pause_ms"
         if [ -n "$default_database_path" ]; then
             echo "default_database_path = $(jq -n --arg path "$default_database_path" '$path')"
         fi
-        echo "[[auto_import.sources]]"
+        echo "[[import.sources]]"
         echo "type = \"folder\""
         echo "path = $(jq -n --arg path "$library" '$path')"
         echo "recurse = true"
@@ -364,7 +364,7 @@ linux_seed_library_auto_import_config() {
     local rendered
     rendered="$(mktemp)"
     if [ -f "$TMP_DIR/config/config.toml" ]; then
-        replace_config_table auto_import "$replacement" < "$TMP_DIR/config/config.toml" > "$rendered"
+        replace_config_table import "$replacement" < "$TMP_DIR/config/config.toml" > "$rendered"
     else
         cat "$replacement" > "$rendered"
     fi
@@ -403,11 +403,11 @@ linux_pull_database() {
 }
 
 #
-# The log line that says automatic import was started, as this platform's app writes it: the page's own line, written once the photo
-# permission has had its say. Usage: linux_auto_import_started_log
+# The log line that says media import was started, as this platform's app writes it: the page's own line, written once the photo
+# permission has had its say. Usage: linux_import_started_log
 #
-linux_auto_import_started_log() {
-    echo "Starting automatic import."
+linux_import_started_log() {
+    echo "Starting media import."
 }
 
 #
@@ -446,7 +446,7 @@ linux_may_wipe_app_data() {
 }
 
 #
-# A desktop's app has no screen that goes off or back on, and no state that a Home key puts it in: the core runs automatic import and
+# A desktop's app has no screen that goes off or back on, and no state that a Home key puts it in: the core runs media import and
 # syncing for as long as the process lives, whether or not the window is showing. These say so rather than pretending: the window is
 # left as it is, which is the state a desktop's work always runs in. Usage: linux_send_app_to_background, linux_bring_app_to_front,
 # linux_screen_on
@@ -464,7 +464,7 @@ linux_screen_on() {
 }
 
 #
-# Succeeds when the core's background work (automatic import, sync and prefetch) is running. Automatic import and syncing run the same
+# Succeeds when the core's background work (media import, sync and prefetch) is running. Media import and syncing run the same
 # passes on a desktop as on a mobile now, so the work is read from the core's own lines: the core logs one line when the page starts the
 # work and another when the page stops it, and it is running when the last start is later than the last stop. Syncing is also allowed on
 # a desktop while the page's last word on it (the "Sync gate set to" line) was true and a database is open, which is the desktop's own
@@ -475,8 +475,8 @@ linux_background_work_running() {
     local app_log="$TMP_DIR/app.log"
     local background_work_started
     local background_work_stopped
-    background_work_started="$(grep -n "Started the background automatic import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
-    background_work_stopped="$(grep -n "Stopped the background automatic import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
+    background_work_started="$(grep -n "Started the background media import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
+    background_work_stopped="$(grep -n "Stopped the background media import\." "$app_log" | tail -1 | cut -d: -f1 || true)"
     if [ -n "$background_work_started" ] && [ "$background_work_started" -gt "${background_work_stopped:-0}" ]; then
         return 0
     fi
@@ -602,16 +602,16 @@ linux_app_database_dir() {
 }
 
 #
-# The log line that says automatic import was switched off, as this platform's app writes it: the page's own line. Usage:
-# linux_auto_import_stopped_log
+# The log line that says media import was switched off, as this platform's app writes it: the page's own line. Usage:
+# linux_import_stopped_log
 #
-linux_auto_import_stopped_log() {
-    echo "Stopping automatic import."
+linux_import_stopped_log() {
+    echo "Stopping media import."
 }
 
 #
 # Asks for the open database to be synced soon, by telling the app the database was edited, which is what makes a desktop schedule a
-# sync. A desktop syncs after an edit and on a timer of several minutes, and an automatic import is neither, so a photo it took in
+# sync. A desktop syncs after an edit and on a timer of several minutes, and an media import is neither, so a photo it took in
 # reaches the origin at the next timer tick unless this is sent. Usage: linux_request_sync <port>
 #
 linux_request_sync() {

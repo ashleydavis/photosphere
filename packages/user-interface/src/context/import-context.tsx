@@ -68,6 +68,14 @@ export function startImportWithPaths(deps: IImportOrchestrationDeps, paths: stri
         storageDescriptor: { databasePath: deps.databasePath },
         sessionId,
         dryRun: false,
+        options: {
+            watch: false,
+            sources: paths.map((path) => ({
+                type: "folder",
+                path,
+                recurse: true,
+            })),
+        },
         job: {
             id: sessionId,
             name: "Importing photos",
@@ -154,7 +162,7 @@ export interface IImportContext {
     status: ImportStatus;
 
     // Everything this database has taken in, newest first: what is happening now, then what the
-    // database recorded before the app opened. Manual and automatic imports are in the same list.
+    // database recorded before the app opened. Manual and media imports are in the same list.
     importItems: IImportItem[];
 
     // True when older imports than these were dropped for being past the cap.
@@ -439,7 +447,7 @@ export function ImportContextProvider({ children }: IImportContextProviderProps)
     // Loads what this database has imported before, so opening it shows its history rather than only
     // what has happened while the app has been running.
     //
-    // Manual and automatic imports come back in the same list, newest first. It is capped, and
+    // Manual and media imports come back in the same list, newest first. It is capped, and
     // `recordTruncated` says whether anything older was dropped, so the interface can say that what
     // it is showing is not everything.
     //

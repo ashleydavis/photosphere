@@ -2,7 +2,6 @@ const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const api = @import("api-zig");
 const file_scanner = @import("file-scanner.zig");
-const IFileCacheIdentity = api.import_assets_types.IFileCacheIdentity;
 const FileScannedResult = file_scanner.FileScannedResult;
 const IFileStat = file_scanner.IFileStat;
 const ScanProgressCallback = file_scanner.ScanProgressCallback;
@@ -13,12 +12,13 @@ const Timers = @import("ziggy").timers.Timers;
 //
 // It is a scanned file plus, for a photo library item, what that file really is. The file itself is
 // a temporary copy with a path and a modified time that were both minted by the copy, so it is the
-// identity rather than the path that the hash is filed under. See IFileCacheIdentity.
 // The fields of FileScannedResult are written out, as Zig has no interface inheritance.
 //
 pub const IScannedImportFile = struct {
     // Actual file path (temporary file path if extracted from zip, otherwise the original file path)
     filePath: []const u8,
+    // The stable id the media source gives the item, used as the hash cache key.
+    sourceId: []const u8,
 
     // The size and modified time of the file.
     fileStat: IFileStat,
@@ -31,22 +31,17 @@ pub const IScannedImportFile = struct {
 
     // Logical path showing root zip file, parent zip names, and file name (always set - equals filePath for non-zip files)
     logicalPath: []const u8,
-
-    // What this file is identified as in the hash cache, or undefined when its own path identifies
-    // it, which is the case for every file a manual import walks.
-    cacheIdentity: ?IFileCacheIdentity,
-
     //
-    // A scanned file with the identity it is filed under.
+    // Builds a scanned file from the result of scanning the file on disk.
     //
-    pub fn fromScanned(result: FileScannedResult, cacheIdentity: ?IFileCacheIdentity) IScannedImportFile {
+    pub fn fromScanned(result: FileScannedResult) IScannedImportFile {
         return .{
             .filePath = result.filePath,
+            .sourceId = result.logicalPath,
             .fileStat = result.fileStat,
             .contentType = result.contentType,
             .labels = result.labels,
             .logicalPath = result.logicalPath,
-            .cacheIdentity = cacheIdentity,
         };
     }
 };

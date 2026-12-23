@@ -1,25 +1,25 @@
 import {
-    DEFAULT_AUTO_IMPORT_SETTINGS,
-    IAutoImportSettings,
-    normaliseAutoImportSettings,
-    normaliseAutoImportSource,
+    DEFAULT_MEDIA_IMPORT_SETTINGS,
+    IMediaImportSettings,
+    normaliseMediaImportSettings,
+    normaliseMediaImportSource,
 } from "api";
 
-describe("auto-import-settings", () => {
+describe("media-import-settings", () => {
 
     test("returns the defaults when there is nothing stored", () => {
-        expect(normaliseAutoImportSettings(undefined)).toEqual(DEFAULT_AUTO_IMPORT_SETTINGS);
-        expect(normaliseAutoImportSettings(null)).toEqual(DEFAULT_AUTO_IMPORT_SETTINGS);
+        expect(normaliseMediaImportSettings(undefined)).toEqual(DEFAULT_MEDIA_IMPORT_SETTINGS);
+        expect(normaliseMediaImportSettings(null)).toEqual(DEFAULT_MEDIA_IMPORT_SETTINGS);
     });
 
     test("does not hand out the shared defaults object", () => {
-        const settings = normaliseAutoImportSettings(undefined);
+        const settings = normaliseMediaImportSettings(undefined);
         settings.sources.push({ type: "device-album", albumId: "camera" });
-        expect(DEFAULT_AUTO_IMPORT_SETTINGS.sources).toEqual([]);
+        expect(DEFAULT_MEDIA_IMPORT_SETTINGS.sources).toEqual([]);
     });
 
     test("leaves valid settings untouched", () => {
-        const stored: IAutoImportSettings = {
+        const stored: IMediaImportSettings = {
             enabled: true,
             sources: [
                 { type: "folder", path: "/home/someone/Pictures", recurse: false },
@@ -27,11 +27,11 @@ describe("auto-import-settings", () => {
             ],
         };
 
-        expect(normaliseAutoImportSettings(stored)).toEqual(stored);
+        expect(normaliseMediaImportSettings(stored)).toEqual(stored);
     });
 
     test("fills missing fields from the defaults", () => {
-        const normalised = normaliseAutoImportSettings({ enabled: true });
+        const normalised = normaliseMediaImportSettings({ enabled: true });
 
         expect(normalised).toEqual({
             enabled: true,
@@ -41,7 +41,7 @@ describe("auto-import-settings", () => {
 
     test("replaces booleans that are not booleans", () => {
         const stored = { enabled: "yes" } as any;
-        const normalised = normaliseAutoImportSettings(stored);
+        const normalised = normaliseMediaImportSettings(stored);
 
         expect(normalised.enabled).toBe(false);
     });
@@ -60,7 +60,7 @@ describe("auto-import-settings", () => {
             ],
         } as any;
 
-        expect(normaliseAutoImportSettings(stored).sources).toEqual([
+        expect(normaliseMediaImportSettings(stored).sources).toEqual([
             { type: "folder", path: "/photos", recurse: true },
             { type: "device-album", albumId: "camera" },
         ]);
@@ -68,22 +68,22 @@ describe("auto-import-settings", () => {
 
     test("drops a sources field that is not a list", () => {
         const stored = { sources: "/photos" } as any;
-        expect(normaliseAutoImportSettings(stored).sources).toEqual([]);
+        expect(normaliseMediaImportSettings(stored).sources).toEqual([]);
     });
 
     test("a folder source with no recurse flag recurses", () => {
-        expect(normaliseAutoImportSource({ type: "folder", path: "/photos" }))
+        expect(normaliseMediaImportSource({ type: "folder", path: "/photos" }))
             .toEqual({ type: "folder", path: "/photos", recurse: true });
     });
 
     test("a folder source keeps an explicit recurse flag", () => {
-        expect(normaliseAutoImportSource({ type: "folder", path: "/photos", recurse: false }))
+        expect(normaliseMediaImportSource({ type: "folder", path: "/photos", recurse: false }))
             .toEqual({ type: "folder", path: "/photos", recurse: false });
     });
 
     test("an unrecognised source type is dropped", () => {
-        expect(normaliseAutoImportSource({ type: "album", albumId: "camera" })).toBeUndefined();
-        expect(normaliseAutoImportSource(undefined)).toBeUndefined();
-        expect(normaliseAutoImportSource(null)).toBeUndefined();
+        expect(normaliseMediaImportSource({ type: "album", albumId: "camera" })).toBeUndefined();
+        expect(normaliseMediaImportSource(undefined)).toBeUndefined();
+        expect(normaliseMediaImportSource(null)).toBeUndefined();
     });
 });

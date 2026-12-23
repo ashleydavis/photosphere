@@ -5,11 +5,11 @@
 const std = @import("std");
 const utils = @import("utils-zig");
 const api = @import("api-zig");
-const worker = @import("worker-zig");
+const node_api = @import("node-api-zig");
 
-const DeviceMediaSource = worker.device_media_source.DeviceMediaSource;
+const DeviceMediaSource = node_api.device_media_source.DeviceMediaSource;
 const INativeCaller = utils.native_caller.INativeCaller;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IImportSource = api.import_settings.IImportSource;
 const MediaSourceDeleteError = api.media_source.MediaSourceDeleteError;
 const errors = utils.errors;
 
@@ -111,7 +111,7 @@ fn newNativeCaller(allocator: std.mem.Allocator) CannedNativeCaller {
 //
 // A device album source for the album.
 //
-fn albumSource(album_id: []const u8) IAutoImportSource {
+fn albumSource(album_id: []const u8) IImportSource {
     return .{
         .@"device-album" = .{
             .albumId = album_id,
@@ -313,7 +313,7 @@ test "DeviceMediaSource: deleteItems names the items the shell did not delete" {
 
 test "buildDeviceMediaSource: without a host requester it is an error naming the mobile" {
     var generator: utils.test_uuid_generator.TestUuidGenerator = .{};
-    try std.testing.expectError(error.Thrown, worker.device_media_source.buildDeviceMediaSource(std.testing.allocator, &.{albumSource("all")}, .{
+    try std.testing.expectError(error.Thrown, node_api.create_media_scanner.mediaSourceFor(std.testing.allocator, &.{albumSource("all")}, .{
         .sessionTempDir = "/tmp/session",
         .uuidGenerator = generator.uuidGenerator(),
         .nativeCaller = null,
@@ -541,7 +541,7 @@ test "buildDeviceMediaSource: the source it builds lists, opens, closes and dele
     var native_caller = newNativeCaller(allocator);
     defer native_caller.deinit();
     var generator: utils.test_uuid_generator.TestUuidGenerator = .{};
-    const source = try worker.device_media_source.buildDeviceMediaSource(allocator, &.{albumSource("cam")}, .{
+    const source = try node_api.create_media_scanner.mediaSourceFor(allocator, &.{albumSource("cam")}, .{
         .sessionTempDir = "/tmp/session",
         .uuidGenerator = generator.uuidGenerator(),
         .nativeCaller = native_caller.nativeCaller(),

@@ -1,7 +1,7 @@
 //
 // Which photos have just arrived on their own, so the gallery can show them landing.
 //
-// A photo the user imported is something they are already watching happen. One that automatic
+// A photo the user imported is something they are already watching happen. One that media
 // import brought in arrives with no warning, and without something to catch the eye it is
 // indistinguishable from a gallery that has not changed. This records the arrivals for as long as
 // the animation lasts and then forgets them, so scrolling back to an old photo later does not

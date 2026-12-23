@@ -1,11 +1,11 @@
-import { IAutoImportSettings } from "api/src/lib/auto-import-settings";
+import { IMediaImportSettings } from "api/src/lib/media-import-settings";
 
 //
 // Asking for the photos this device still holds that the database already has to be deleted.
 //
 // Deleting them raises a system confirmation on both mobile platforms, so it happens when the user
 // asks for it rather than while photos are being imported: one walk, one set of dialogs, at a
-// moment they chose. It used to happen inside automatic import, after every batch, which meant the
+// moment they chose. It used to happen inside media import, after every batch, which meant the
 // user was asked once per handful of photos.
 //
 // The counting pass and the deleting pass are the same task with a flag, so what the button says it
@@ -36,8 +36,8 @@ export interface ICleanupSourcesTaskData {
     // The database to check against.
     storageDescriptor: IStorageDescriptor;
 
-    // Where to look: the same places automatic import watches.
-    settings: IAutoImportSettings;
+    // Where to look: the same places media import watches.
+    settings: IMediaImportSettings;
 
     // When true, count what could go without deleting any of it.
     dryRun: boolean;
@@ -55,7 +55,7 @@ export interface IStorageDescriptor {
 //
 // Builds the task data for one cleanup run.
 //
-export function buildCleanupSourcesTaskData(databasePath: string, settings: IAutoImportSettings, dryRun: boolean): ICleanupSourcesTaskData {
+export function buildCleanupSourcesTaskData(databasePath: string, settings: IMediaImportSettings, dryRun: boolean): ICleanupSourcesTaskData {
     return {
         storageDescriptor: { databasePath },
         settings,

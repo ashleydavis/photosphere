@@ -26,7 +26,7 @@ import { ViewDatabaseDialog } from '../../components/view-database-dialog';
 import { ReplicateDatabaseDialog } from '../../components/replicate-database-dialog';
 import { ConsolidateDatabaseDialog } from '../../components/consolidate-database-dialog';
 import { useConfigStore } from '../../context/config-store-context';
-import { getDefaultDatabasePath, setDefaultDatabasePath } from '../../lib/auto-import-config';
+import { getDefaultDatabasePath, setDefaultDatabasePath } from '../../lib/media-import-config';
 import Chip from '@mui/material/Chip';
 import { LIST_TABLE_SX } from '../../lib/list-table-styles';
 
@@ -86,7 +86,7 @@ export function DatabasesPage() {
     // The database entry being connected to a remote (undefined when the dialog is closed).
     const [consolidatingEntry, setConsolidatingEntry] = useState<IDatabaseEntry | undefined>(undefined);
 
-    // The path of the database automatic import writes to, or undefined when none has been chosen.
+    // The path of the database media import writes to, or undefined when none has been chosen.
     const [defaultDatabasePath, setDefaultDatabasePathState] = useState<string | undefined>(undefined);
 
     useEffect(() => {
@@ -118,7 +118,7 @@ export function DatabasesPage() {
     }
 
     //
-    // Makes this the database automatic import writes to.
+    // Makes this the database media import writes to.
     //
     // Exactly one database may hold it, which is what writing a single path achieves: whichever was
     // the default before simply stops being it.
@@ -450,7 +450,7 @@ export function DatabasesPage() {
                                         <IconButton
                                             data-id="set-default-database-button"
                                             size="small"
-                                            title="Set as the database automatic import writes to"
+                                            title="Set as the database media import writes to"
                                             onClick={() => {
                                                 makeDefault(entry).catch(error => log.exception('Failed to set the default database', error as Error));
                                             }}

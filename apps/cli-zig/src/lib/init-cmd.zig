@@ -1190,11 +1190,6 @@ pub fn jsNumber(textValue: []const u8) f64 {
 const MAX_CONCURRENT_CHILD_TASKS = 10;
 
 //
-// Registers the media source builders the CLI serves on the task's thread. The CLI has no native app, so it serves folders only.
-//
-fn registerMediaSources(_: ziggy.task_runner.TaskServices) anyerror!void {
-    try node_api.media_source_registry.registerFolderMediaSourceBuilder();
-}
 
 //
 // The task types the workers run: every task handler of the application. Each task that runs ImageMagick or FFmpeg makes the tools
@@ -1234,7 +1229,7 @@ const task_types = blk: {
     for (entries, 0..) |entry, index| {
         wrapped[index] = .{
             .name = entry.name,
-            .handler = node_api.media_source_registry.withMediaSources(registerMediaSources, entry.handler),
+            .handler = entry.handler,
             .kind = entry.kind,
         };
     }
@@ -1337,7 +1332,7 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
     storage_zig.s3_client.startLibrary();
     lan_share_network.socket.startSockets();
 
-    // Test providers are automatically configured when NODE_ENV === "testing"
+    // Test providers are by itself configured when NODE_ENV === "testing"
     const isTesting = std.mem.eql(u8, node_utils.process_env.getEnv("NODE_ENV") orelse "", "testing");
     var uuidGenerator: IUuidGenerator = undefined;
     if (isTesting) {

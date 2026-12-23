@@ -50,7 +50,7 @@ const DATABASE_PATH = "photosphere-default";
 
 //
 // Writes the syncing settings into the temporary sandbox's config.toml, exactly as the app would,
-// putting back only the syncing section so whatever automatic import was told to watch survives.
+// putting back only the syncing section so whatever media import was told to watch survives.
 //
 fn writeSyncSettings(sandbox: *Sandbox, log: ILog, enabled: bool, onlyOnWifi: bool, pauseBetweenRunsMs: i64) !void {
     const allocator = sandbox.arenaAllocator();
@@ -69,16 +69,16 @@ fn writeSyncSettings(sandbox: *Sandbox, log: ILog, enabled: bool, onlyOnWifi: bo
 }
 
 //
-// Writes the automatic import section naming the database the prefetch falls back to, leaving the
+// Writes the media import section naming the database the prefetch falls back to, leaving the
 // syncing settings as they are.
 //
 fn writeDefaultDatabase(sandbox: *Sandbox, log: ILog, defaultDatabasePath: ?[]const u8) !void {
     const allocator = sandbox.arenaAllocator();
     var config = (try readConfig(allocator, sandbox.io, log, "config.toml")).config;
-    config.autoImport = .{
+    config.mediaImport = .{
         .settings = .{
             .enabled = true,
-            .sources = &[_]api.auto_import_settings.IAutoImportSource{
+            .sources = &[_]api.import_settings.IImportSource{
                 .{
                     .@"device-album" = .{
                         .albumId = "all",

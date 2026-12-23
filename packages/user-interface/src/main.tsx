@@ -256,7 +256,7 @@ function __Main() {
     // has made a database the user asked for says so here and this is the one place that opens it.
     // A database the user already has open is left alone: taking them out of what they are looking at
     // is worse than not opening anything, and nothing is lost, since the new database is in the list
-    // and is recorded as the one automatic import writes to.
+    // and is recorded as the one media import writes to.
     //
     useEffect(() => {
         const unsubscribeTaskMessage = platform.onTaskMessage((_taskId, message) => {

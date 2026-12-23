@@ -276,7 +276,7 @@ test "addPaths queues the Google API key, the options and the encryption key it 
         .databasePath = fixture.databaseDir,
         .encryptionKey = fixture_dirs.KEYS_DIR ++ "/ts-private.pem",
     }, &.{fixture.photosDir}, "a-google-api-key", "options-session-1", false, null, .{
-        .auto = false,
+        .watch = false,
         .sources = &.{},
     });
 

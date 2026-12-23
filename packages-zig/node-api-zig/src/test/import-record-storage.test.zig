@@ -99,7 +99,7 @@ test "what was recorded is what comes back" {
 
     recordImports(allocator, io, log, context.databasePath, &.{
         try makeEntry(allocator, "one", .manual),
-        try makeEntry(allocator, "two", .automatic),
+        try makeEntry(allocator, "two", .media),
     });
 
     const record = try loadImportRecord(allocator, io, context.databasePath);
@@ -107,7 +107,7 @@ test "what was recorded is what comes back" {
     try std.testing.expectEqual(@as(usize, 2), record.entries.len);
     try std.testing.expectEqualStrings("two", record.entries[0].logicalPath);
     try std.testing.expectEqualStrings("one", record.entries[1].logicalPath);
-    try std.testing.expectEqual(ImportSource.automatic, record.entries[0].source);
+    try std.testing.expectEqual(ImportSource.media, record.entries[0].source);
     try std.testing.expectEqual(ImportSource.manual, record.entries[1].source);
 }
 

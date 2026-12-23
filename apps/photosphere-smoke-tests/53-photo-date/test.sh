@@ -2,7 +2,7 @@
 
 # The date on an imported photo is the date the photo was taken.
 #
-# Two photos go into the device library: one carrying an EXIF capture date, one carrying none at all. Automatic import takes both in,
+# Two photos go into the device library: one carrying an EXIF capture date, one carrying none at all. Media import takes both in,
 # and then the database the app wrote is read back with the CLI and the recorded dates are checked.
 #
 # The rule being tested: the date comes from the photo's own metadata, and failing that from the date of the photo itself. Never from
@@ -23,7 +23,7 @@ if [ "$PLATFORM" = "ios" ]; then
     exit "$TEST_SKIPPED_EXIT_CODE"
 fi
 
-# The folder the photos go in, which is the only place automatic import looks. Named so a parallel run cannot collide with it.
+# The folder the photos go in, which is the only place media import looks. Named so a parallel run cannot collide with it.
 LIBRARY_PREFIX="psphere-photo-date"
 LIBRARY="$("${PLATFORM}_library_dir" "$LIBRARY_PREFIX")"
 
@@ -73,7 +73,7 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# No databases, no settings and no default database: automatic import makes its own, and the photos it takes in are the two seeded
+# No databases, no settings and no default database: media import makes its own, and the photos it takes in are the two seeded
 # below and nothing else.
 "${PLATFORM}_reset_app_state" || exit 1
 
@@ -93,9 +93,9 @@ SEEDED_FROM_SECONDS=$(date -u +%s)
 
 SEEDED_UNTIL_SECONDS=$(date -u +%s)
 
-# Automatic import is pointed at the folder and nothing else, switched off: switching it on is what the scenario does below. Watching
+# Media import is pointed at the folder and nothing else, switched off: switching it on is what the scenario does below. Watching
 # the whole photo library of a mobile would import somebody's collection and never reach a state this can read.
-"${PLATFORM}_seed_library_auto_import_config" "false" "" "5000" "$LIBRARY" "$DATED_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "false" "" "5000" "$LIBRARY" "$DATED_PHOTO_NAME" || exit 1
 
 "${PLATFORM}_grant_media_permission" || exit 1
 "${PLATFORM}_grant_notification_permission" || exit 1
@@ -103,11 +103,11 @@ SEEDED_UNTIL_SECONDS=$(date -u +%s)
 start_app "$TMP_DIR"
 wait_for_ready "$APP_PORT"
 
-# Switch automatic import on, which is the only thing the user does.
+# Switch media import on, which is the only thing the user does.
 click_sidebar_item "$APP_PORT" configuration || exit 1
-wait_for_log "$TMP_DIR" "Automatic import settings loaded"
-send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
-wait_for_log "$TMP_DIR" "$("${PLATFORM}_auto_import_started_log")" || exit 1
+wait_for_log "$TMP_DIR" "Media import settings loaded"
+send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
+wait_for_log "$TMP_DIR" "$("${PLATFORM}_import_started_log")" || exit 1
 
 # Both photos have to be in the database before there is anything to read.
 #

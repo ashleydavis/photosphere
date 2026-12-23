@@ -1,7 +1,7 @@
 //
 // The device photo library, presented as a media source.
 //
-// This is what lets the automatic import task run unchanged on a mobile: the task only ever talks to IMediaSource, and this is the
+// This is what lets the media import task run unchanged on a mobile: the task only ever talks to IMediaSource, and this is the
 // mobile's implementation of it, as FolderMediaSource is the desktop's. The library is reached through the native calls
 // mediaLibraryList, mediaLibraryOpen, mediaLibraryClose and mediaLibraryDelete, which the mobile's native app handles.
 //
@@ -10,16 +10,14 @@ const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
 const api = @import("api-zig");
-const node_api = @import("node-api-zig");
 
 const errors = utils.errors;
 const INativeCaller = utils.native_caller.INativeCaller;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
+const IImportSource = api.import_settings.IImportSource;
 const IMediaItem = api.media_source.IMediaItem;
 const IMediaSource = api.media_source.IMediaSource;
 const IMediaSourceListPage = api.media_source.IMediaSourceListPage;
 const MediaSourceDeleteError = api.media_source.MediaSourceDeleteError;
-const IMediaSourceBuildOptions = node_api.media_source_registry.IMediaSourceBuildOptions;
 
 //
 // One item in the library, as the native app describes it.
@@ -83,12 +81,12 @@ pub const DeviceMediaSource = struct {
     //
     // The caller owns the returned source's albumIds list and frees it by calling deinit with the same allocator.
     //
-    pub fn init(allocator: std.mem.Allocator, sources: []const IAutoImportSource, nativeCaller: INativeCaller) !DeviceMediaSource {
+    pub fn init(allocator: std.mem.Allocator, sources: []const IImportSource, nativeCaller: INativeCaller) !DeviceMediaSource {
         var wantedAlbumIds: std.ArrayList([]const u8) = .empty;
         defer wantedAlbumIds.deinit(allocator);
         for (sources) |source| {
             const albumId = source.@"device-album".albumId;
-            if (std.mem.eql(u8, albumId, api.auto_import_settings.ALL_DEVICE_MEDIA_ALBUM_ID)) {
+            if (std.mem.eql(u8, albumId, api.import_settings.ALL_DEVICE_MEDIA_ALBUM_ID)) {
                 return .{
                     .albumIds = &.{},
                     .nativeCaller = nativeCaller,
@@ -318,26 +316,3 @@ pub const DeviceMediaSource = struct {
         allocator.destroy(self);
     }
 };
-
-//
-// Builds the media source covering every configured device source. It needs the native caller of the task, and a program without
-// one (every desktop) has no photo library to read, which is an error naming that.
-//
-// The built source is one the caller frees through its IMediaSource interface.
-//
-pub fn buildDeviceMediaSource(allocator: std.mem.Allocator, sources: []const IAutoImportSource, options: IMediaSourceBuildOptions) anyerror!IMediaSource {
-    const nativeCaller = options.nativeCaller orelse {
-        return errors.throwError("The device photo library can only be read in the Photosphere app on a mobile.", .{});
-    };
-    const source = try allocator.create(DeviceMediaSource);
-    errdefer allocator.destroy(source);
-    source.* = try DeviceMediaSource.init(allocator, sources, nativeCaller);
-    return source.mediaSource();
-}
-
-//
-// Registers the builder for the device photo library, for the platform that can serve it.
-//
-pub fn registerDeviceMediaSourceBuilder() !void {
-    try node_api.media_source_registry.registerMediaSourceBuilder("device-album", buildDeviceMediaSource);
-}

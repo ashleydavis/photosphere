@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Switching automatic import on with access to only the photos the user picked.
+# Switching media import on with access to only the photos the user picked.
 #
 # Android 14 added a third answer to the photo permission, between allow and deny: the user picks individual photos and the app sees
 # those and nothing else. That is not the backup the toggle promises, so it is treated as a refusal is treated, and the setting goes
@@ -57,16 +57,16 @@ start_app "$TMP_DIR"
 wait_for_ready "$APP_PORT"
 
 click_sidebar_item "$APP_PORT" configuration || exit 1
-wait_for_log "$TMP_DIR" "Automatic import settings loaded"
+wait_for_log "$TMP_DIR" "Media import settings loaded"
 
-send_command "$APP_PORT" click '{"dataId":"auto-import-toggle"}' || exit 1
+send_command "$APP_PORT" click '{"dataId":"media-import-toggle"}' || exit 1
 
 # The app asks for photo access again, which is the user's one way to allow all photos. On Android 14 the platform answers that by
 # opening the photo picker so the user can pick more, and the app waits for it to close. The user here picks nothing more and closes
 # it, which leaves the access as partial as it was. A platform that answers without the picker never opens it, and the loop ends when
 # the app's answer is logged.
 for _attempt in $(seq 1 60); do
-    if grep -q "Automatic import switched off" "$TMP_DIR/app.log" 2>/dev/null; then
+    if grep -q "Media import switched off" "$TMP_DIR/app.log" 2>/dev/null; then
         break
     fi
     if android_photo_picker_is_open; then
@@ -78,23 +78,23 @@ for _attempt in $(seq 1 60); do
 done
 
 # The setting goes back off, saying what a user can act on: which photos, not whether.
-wait_for_log "$TMP_DIR" "Automatic import switched off: Photosphere can see only the photos you picked" 60 || exit 1
+wait_for_log "$TMP_DIR" "Media import switched off: Photosphere can see only the photos you picked" 60 || exit 1
 
 # And it is not reported as a flat refusal. A partial grant sent through the denied path would tell the user to grant a permission they
 # have already granted.
-if grep -q "Automatic import switched off: Photosphere needs permission to read your photos" "$TMP_DIR/app.log"; then
+if grep -q "Media import switched off: Photosphere needs permission to read your photos" "$TMP_DIR/app.log"; then
     log_error "Partial photo access was reported as a refusal, so the user is told to grant a permission they have already granted."
     exit 1
 fi
 
 # Nothing was started. The permission is asked for before the native loop is, so this leaves no service running, no database created
 # and no import queued.
-if grep -q "Starting automatic import." "$TMP_DIR/app.log"; then
-    log_error "Automatic import was started even though the app can see only the photos the user picked."
+if grep -q "Starting media import." "$TMP_DIR/app.log"; then
+    log_error "Media import was started even though the app can see only the photos the user picked."
     exit 1
 fi
 
-# A service left running by automatic import would still be listed after the wait.
+# A service left running by media import would still be listed after the wait.
 if ! android_wait_for_background_service_gone 30; then
     log_error "The background work service is still running even though the app can see only the photos the user picked."
     exit 1

@@ -20,7 +20,7 @@ const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
 const recording_task_context = @import("recording-task-context.zig");
 const errors = utils.errors;
-const DEFAULT_DATABASE_DISPLAY_NAME = api.auto_import.DEFAULT_DATABASE_DISPLAY_NAME;
+const DEFAULT_DATABASE_DISPLAY_NAME = api.import.DEFAULT_DATABASE_DISPLAY_NAME;
 const createDefaultDatabaseHandler = node_api.create_default_database_worker.createDefaultDatabaseHandler;
 const readConfigHandler = node_api.config_worker.readConfigHandler;
 const buildConfigYaml = node_api.config_worker.buildConfigYaml;
@@ -135,15 +135,15 @@ const Sandbox = struct {
     }
 
     //
-    // Writes a config.toml holding the given automatic import and syncing settings.
+    // Writes a config.toml holding the given media import and syncing settings.
     //
-    fn writeConfig(self: *Sandbox, albumId: []const u8, autoImportPauseMs: i64, syncEnabled: bool, syncOnlyOnWifi: bool, syncDatabasePath: ?[]const u8, syncPauseMs: i64) !void {
+    fn writeConfig(self: *Sandbox, albumId: []const u8, mediaImportPauseMs: i64, syncEnabled: bool, syncOnlyOnWifi: bool, syncDatabasePath: ?[]const u8, syncPauseMs: i64) !void {
         const allocator = std.testing.allocator;
         var config = try defaultConfigFile(allocator);
         // defaultConfigFile allocates the empty sources list, which the settings below replace with a literal one.
-        const defaultSources = config.autoImport.settings.sources;
+        const defaultSources = config.mediaImport.settings.sources;
         defer allocator.free(defaultSources);
-        config.autoImport = .{
+        config.mediaImport = .{
             .settings = .{
                 .enabled = true,
                 .sources = &.{.{
@@ -154,7 +154,7 @@ const Sandbox = struct {
             },
             .defaultDatabasePath = null,
             .pauseBetweenRunsMs = .{
-                .integer = autoImportPauseMs,
+                .integer = mediaImportPauseMs,
             },
         };
         config.sync = .{
@@ -211,7 +211,7 @@ test "records the database as the default and adds it to the database list" {
     const settings_parsed = try sandbox.readSettings(log);
     defer settings_parsed.deinit();
     const settings = settings_parsed.value.object;
-    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
+    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("mediaImport").?.object.get("defaultDatabasePath").?.string);
 
     const entries = try sandbox.readDatabases();
     defer {
@@ -238,7 +238,7 @@ test "records the database when there is no settings file and no database list y
     const settings_parsed = try sandbox.readSettings(log);
     defer settings_parsed.deinit();
     const settings = settings_parsed.value.object;
-    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
+    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("mediaImport").?.object.get("defaultDatabasePath").?.string);
     const entries = try sandbox.readDatabases();
     defer {
         var databases_config: IDatabasesConfig = .{ .databases = entries };
@@ -265,13 +265,13 @@ test "leaves the rest of the settings exactly as it found them" {
     const settings_parsed = try sandbox.readSettings(log);
     defer settings_parsed.deinit();
     const settings = settings_parsed.value.object;
-    const autoImport = settings.get("autoImport").?.object;
-    try std.testing.expectEqual(true, autoImport.get("settings").?.object.get("enabled").?.bool);
-    const sources = autoImport.get("settings").?.object.get("sources").?.array.items;
+    const mediaImport = settings.get("mediaImport").?.object;
+    try std.testing.expectEqual(true, mediaImport.get("settings").?.object.get("enabled").?.bool);
+    const sources = mediaImport.get("settings").?.object.get("sources").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), sources.len);
     try std.testing.expectEqualStrings("device-album", sources[0].object.get("type").?.string);
     try std.testing.expectEqualStrings("holiday-album", sources[0].object.get("albumId").?.string);
-    try std.testing.expectEqual(@as(i64, 1500), autoImport.get("pauseBetweenRunsMs").?.integer);
+    try std.testing.expectEqual(@as(i64, 1500), mediaImport.get("pauseBetweenRunsMs").?.integer);
 
     // The syncing settings share the file and must survive this write untouched.
     const sync = settings.get("sync").?.object;
@@ -432,7 +432,7 @@ test "does not create the database again when one is already there" {
     const settings_parsed = try sandbox.readSettings(log);
     defer settings_parsed.deinit();
     const settings = settings_parsed.value.object;
-    try std.testing.expectEqualStrings(databaseDir, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
+    try std.testing.expectEqualStrings(databaseDir, settings.get("mediaImport").?.object.get("defaultDatabasePath").?.string);
     const databases = try sandbox.readDatabases();
     defer {
         var databases_config: IDatabasesConfig = .{ .databases = databases };
@@ -480,7 +480,7 @@ test "says nothing when the database was not asked for on screen" {
     const settings_parsed = try sandbox.readSettings(log);
     defer settings_parsed.deinit();
     const settings = settings_parsed.value.object;
-    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("autoImport").?.object.get("defaultDatabasePath").?.string);
+    try std.testing.expectEqualStrings(sandbox.databasePath, settings.get("mediaImport").?.object.get("defaultDatabasePath").?.string);
 }
 
 test "still says so for a database that was already listed" {

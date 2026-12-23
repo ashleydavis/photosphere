@@ -1,5 +1,5 @@
 //
-// The operating system's photo locations, for use as the starting source list for automatic
+// The operating system's photo locations, for use as the starting source list for media
 // import. The candidate list is separated from the existence check so the per-platform decision can
 // be unit tested on any machine, rather than only on the platform it describes.
 //

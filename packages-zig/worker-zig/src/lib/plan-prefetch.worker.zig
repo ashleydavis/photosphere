@@ -27,7 +27,7 @@ const readNetworkConnectionType = network_status.readNetworkConnectionType;
 // the difference between two merkle trees shows and a partial replica's tree is already identical to
 // its origin's: a missing file is invisible to it.
 //
-// This is the same division of labour as plan-sync and plan-auto-import. The native loop asks what to
+// This is the same division of labour as plan-sync and plan-import. The native loop asks what to
 // do and forwards the tasks it is handed, so the settings format is parsed in one place and the two
 // platforms cannot drift apart by assembling a payload differently.
 //
@@ -172,14 +172,14 @@ pub fn planPrefetchHandler(
         return toJsonValue(allocator, refuse(reason, settings, pauseBetweenRunsMs));
     }
 
-    // The database the app last opened, and failing that the one automatic import writes to. The
+    // The database the app last opened, and failing that the one media import writes to. The
     // same resolution plan-sync makes, for the same reasons.
-    const autoImportConfig = config.autoImport;
+    const mediaImportConfig = config.mediaImport;
     const recordedPath = syncConfig.databasePath;
     const databasePath = if (recordedPath != null and recordedPath.?.len > 0)
         recordedPath
     else
-        autoImportConfig.defaultDatabasePath;
+        mediaImportConfig.defaultDatabasePath;
     if (databasePath == null or databasePath.?.len == 0) {
         return toJsonValue(allocator, refuse("no database has been opened to fill in", settings, pauseBetweenRunsMs));
     }

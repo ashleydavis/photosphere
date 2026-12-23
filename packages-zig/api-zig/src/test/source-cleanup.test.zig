@@ -65,6 +65,7 @@ const RecordingMediaSource = struct {
     //
     // IMediaSource.deinit for this test source, which the test owns rather than the caller of the interface.
     //
+
     fn ignoreDeinit(ptr: *anyopaque, allocator: std.mem.Allocator) void {
         _ = ptr;
         _ = allocator;

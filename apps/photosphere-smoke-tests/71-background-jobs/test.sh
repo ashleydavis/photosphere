@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Automatic import and syncing report as jobs, so while they run the navbar's background jobs indicator counts them and, once the work
+# Media import and syncing report as jobs, so while they run the navbar's background jobs indicator counts them and, once the work
 # is done, drops back to none. The desktop runs the same background pass as a mobile now, so a job that already showed there has to show
 # here too.
 
@@ -45,8 +45,8 @@ trap on_exit EXIT
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/test.png" "$THIRD_PHOTO_NAME" || exit 1
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/test.jpg" "$FOURTH_PHOTO_NAME" || exit 1
 
-# Automatic import on before launch, pointed at this library and nothing else, with a short gap between passes.
-"${PLATFORM}_seed_library_auto_import_config" "true" "" "1000" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
+# Media import on before launch, pointed at this library and nothing else, with a short gap between passes.
+"${PLATFORM}_seed_library_import_config" "true" "" "1000" "$LIBRARY" "$FIRST_PHOTO_NAME" || exit 1
 
 # The photo and notification permissions, from outside the app, which a mobile needs before the pass can read the library or hold the
 # foreground service.
@@ -58,7 +58,7 @@ wait_for_ready "$APP_PORT"
 
 # The import is reported as a job: the navbar's machine-readable count rises above zero while it runs.
 wait_for_value_matching "$APP_PORT" "navbar-jobs-count" "^[1-9][0-9]*$" 60
-log_success "Automatic import was counted as a background job while it ran"
+log_success "Media import was counted as a background job while it ran"
 
 # And the job ends once the import is done, leaving the count at none.
 wait_for_value_matching "$APP_PORT" "navbar-jobs-count" "^0$" 60

@@ -157,7 +157,7 @@ pub fn hashCacheSetCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, 
 
 //
 // Command to record a hash in the hash cache against the source id of a photo library item, which
-// is how automatic import files what it has hashed.
+// is how media import files what it has hashed.
 //
 pub fn hashCacheSetSourceCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, sourceId: []const u8, hashHex: []const u8, length: []const u8, options: IHashCacheToolOptions) !void {
     const hashCache = try openHashCache(allocator, io, log, options);

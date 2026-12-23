@@ -2,9 +2,9 @@
 
 # Joining a mobile to a database that already exists, and then importing and syncing into it.
 #
-# The other way round from the other automatic import and background scenarios, which all start from a mobile with nothing and build its
+# The other way round from the other media import and background scenarios, which all start from a mobile with nothing and build its
 # database up. Here the database exists first, in a bucket, with photos already in it, and the mobile joins it by taking a copy: the
-# credentials go in, the app replicates the remote down as a partial replica, and automatic import and background syncing then run
+# credentials go in, the app replicates the remote down as a partial replica, and media import and background syncing then run
 # against that copy. This is what somebody who already has a Photosphere database does when they install the app on a mobile.
 #
 # The replication is driven through the app's own Replicate dialog rather than being done from the host with the CLI, which is what the
@@ -23,13 +23,13 @@ source "$TEST_DIR/../lib/common.sh"
 print_test_header 55 "existing-remote-auto-import"
 
 # Not on iOS. The photo permission can be granted from outside the app there (ios_grant_media_permission), but what this scenario counts
-# cannot be pinned to its own photos. The iOS native app lists every library item with no album, so automatic import there cannot be
+# cannot be pinned to its own photos. The iOS native app lists every library item with no album, so media import there cannot be
 # pointed at the scenario's photos and imports the whole library, which already holds the simulator's own photos: the replica would pass
 # both of its asset counts before either of this scenario's photos was imported. And the simulator has no supported way to take a seeded
 # photo back out of its library, so every run would leave its photos for the next. Many of the helpers this scenario calls have no iOS
 # version either.
 if [ "$PLATFORM" = "ios" ]; then
-    log_info "SKIP: on iOS automatic import cannot be pointed at this scenario's own photos, so its counts could not fail, and a seeded photo cannot be removed from the simulator's library."
+    log_info "SKIP: on iOS media import cannot be pointed at this scenario's own photos, so its counts could not fail, and a seeded photo cannot be removed from the simulator's library."
     exit "$TEST_SKIPPED_EXIT_CODE"
 fi
 
@@ -66,7 +66,7 @@ else
     NEW_PHOTO_SOURCE="$REPO_DIR/test/test.jpg"
 fi
 
-# The scenario's own library, which automatic import is pointed at and nothing else. Watching the whole library would import somebody's
+# The scenario's own library, which media import is pointed at and nothing else. Watching the whole library would import somebody's
 # entire photo collection into this scenario's database on a mobile.
 LIBRARY_PREFIX="psphere-existing-remote"
 LIBRARY="$("${PLATFORM}_library_dir" "$LIBRARY_PREFIX")"
@@ -105,7 +105,7 @@ wait_for_origin_growth() {
     local elapsed=0
 
     # A mobile's background loop pushes what it imported by itself. A desktop syncs after an edit and on a timer of several minutes, and
-    # an automatic import is neither, so it is told the database was edited, as it is when the user changes something.
+    # an media import is neither, so it is told the database was edited, as it is when the user changes something.
     "${PLATFORM}_request_sync" "$APP_PORT" || return 1
     while [ "$elapsed" -lt "$SYNC_TIMEOUT_SECONDS" ]; do
         local actual
@@ -150,7 +150,7 @@ wait_for_asset_count() {
 
 #
 # Stops the app and starts it again on the data it left, so it reads the settings written from outside since it started: nothing
-# outside the app tells it a settings file has changed, and the loops start when the app finds automatic import on at launch.
+# outside the app tells it a settings file has changed, and the loops start when the app finds media import on at launch.
 #
 restart_app() {
     stop_app "$APP_PORT" "$TMP_DIR"
@@ -202,7 +202,7 @@ export AWS_REGION="us-east-1"
 # None of these may be a photo this scenario later puts into the device photo library. An import recognises a photo the database already
 # holds and does not take it in again, which is correct and is what the counts below would then be waiting forever for: seeding the
 # mobile the same file as the origin's first photo left the replica at zero originals through every pass, because there was nothing for
-# automatic import to do.
+# media import to do.
 log_info "Creating the database in the bucket with the CLI, with photos already in it"
 run_zig_cli "$TMP_DIR" init --db "$S3_ORIGIN_PATH" --yes || exit 1
 run_zig_cli "$TMP_DIR" add "$REPO_DIR/test/duplicate-images/a.png" --db "$S3_ORIGIN_PATH" --yes || exit 1
@@ -308,12 +308,12 @@ send_command "$APP_PORT" navigate '{"page":"/"}' || exit 1
 wait_for_value_matching "$APP_PORT" database-photo-count "[1-9][0-9]* photos" "$PREFETCH_TIMEOUT_SECONDS"
 log_success "The photos already in the remote are showing on the mobile"
 
-# --- 6. Automatic import and syncing, into the replica. ---
+# --- 6. Media import and syncing, into the replica. ---
 #
 # Seeded rather than driven through the settings card: the card would make the app create a database of its own and watch the whole
 # library, which has no origin to sync to and, on a mobile, would import somebody's entire photo collection. The gaps are seeded short so
 # the scenario is not waiting out the defaults several times over.
-"${PLATFORM}_seed_library_auto_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "true" "$DB_PATH" "5000" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 "${PLATFORM}_seed_sync_config" "true" "false" "1000" "$DB_PATH" || exit 1
 
 # A desktop syncs the database that is open, so the replica is the one it opens when it starts. A mobile's background loops work on the
@@ -332,7 +332,7 @@ for _ in $(seq 1 60); do
 done
 
 if [ "$SERVICE_STARTED" -ne 1 ]; then
-    log_error "The foreground service is not running while automatic import is switched on. Nothing will be imported or synced."
+    log_error "The foreground service is not running while media import is switched on. Nothing will be imported or synced."
     "${PLATFORM}_dump_background_diagnostics"
     exit 1
 fi
@@ -341,7 +341,7 @@ log_info "The foreground service is running"
 # The anchor photo, which is the first thing a pass takes in. The replica holds the remote's records but none of its originals, so every
 # original in it is one this device imported.
 wait_for_asset_count 1 || exit 1
-log_success "Automatic import wrote into the replica rather than making a database of its own"
+log_success "Media import wrote into the replica rather than making a database of its own"
 
 # --- 7. A photo taken now reaches the database that existed before the mobile did. ---
 

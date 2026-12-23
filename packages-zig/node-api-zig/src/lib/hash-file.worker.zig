@@ -10,7 +10,6 @@ const file_scanner = @import("file-scanner.zig");
 const node_utils = @import("node-utils-zig");
 const errors = utils.errors;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const IFileCacheIdentity = api.import_assets_types.IFileCacheIdentity;
 const IFileStat = file_scanner.IFileStat;
 const loadSharedHashCache = hash_cache.loadSharedHashCache;
 const getHashFromCache = hash.getHashFromCache;
@@ -25,6 +24,9 @@ pub const IHashFileData = struct {
     // Actual path to the file on disk.
     filePath: []const u8,
 
+    // The stable id the media source gave the item, or empty for a plain file path.
+    sourceId: []const u8 = "",
+
     // File size and modification time.
     fileStat: IFileStat,
 
@@ -37,9 +39,6 @@ pub const IHashFileData = struct {
     // Directory for the hash cache.
     hashCacheDir: []const u8,
 
-    // How this file is identified in the hash cache, when it is not identified by its own path.
-    // Only automatic import from a device photo library supplies one. See IFileCacheIdentity.
-    cacheIdentity: ?IFileCacheIdentity = null,
 
     // Path used in UI (e.g. path inside a zip).
     logicalPath: []const u8,
@@ -120,7 +119,6 @@ pub fn hashFileHandler(services: ziggy.task_runner.TaskServices, timers: Timers,
     const contentType = data.contentType;
     const hashCacheDir = data.hashCacheDir;
     const logicalPath = data.logicalPath;
-    const cacheIdentity = data.cacheIdentity;
 
     // When this task started, so the whole of it can be reported alongside the part of it that was
     // hashing. Read here rather than in the caller because the caller only sees when the task was
@@ -135,7 +133,8 @@ pub fn hashFileHandler(services: ziggy.task_runner.TaskServices, timers: Timers,
 
     // Try to retrieve the hash from the cache first.
     const cacheLookupStartedAt = dateNow(io);
-    const cachedHash = try getHashFromCache(allocator, filePath, fileStat, localHashCache, cacheIdentity);
+    const cacheKey = if (data.sourceId.len > 0) data.sourceId else filePath;
+    const cachedHash = try getHashFromCache(allocator, cacheKey, fileStat, localHashCache);
     const cacheLookupMs = dateNow(io) - cacheLookupStartedAt;
 
     var hashFromCache: bool = undefined;

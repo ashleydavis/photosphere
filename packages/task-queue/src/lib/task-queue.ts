@@ -11,7 +11,7 @@ export interface ITaskQueue {
     // If taskId is provided, it will be used instead of generating a new one.
     //
     // Pass TaskPriority.Interactive when the user is sitting there waiting for the result, so the
-    // task is dispatched ahead of automatic work that is already queued. Leaving the priority out
+    // task is dispatched ahead of media work that is already queued. Leaving the priority out
     // means the backend decides: a task queued from inside a running task runs at its parent's
     // priority, and anything else runs in the background.
     //

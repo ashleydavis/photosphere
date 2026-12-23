@@ -381,9 +381,9 @@ test "a deleting pass leaves the photos it did not offer" {
     try std.testing.expect(!test_files.fileExists(std.testing.io, deletedPath));
 }
 
-// No sources is the usual setup: automatic import then watches the operating system's photo folders on a desktop, so this does
+// No sources is the usual setup: media import then watches the operating system's photo folders on a desktop, so this does
 // too. Refusing it made the cleanup button fail for everyone who had not added a folder.
-test "with no sources configured, looks in the photo folders automatic import watches" {
+test "with no sources configured, looks in the photo folders media import watches" {
     const log = utils.mute_log.MuteLog.init();
     var context: CleanupTest = undefined;
     try context.init(log);

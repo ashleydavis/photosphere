@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Both off switches hold: with automatic import off, a photo copied into the watched folder stays out of the database, and with
+# Both off switches hold: with media import off, a photo copied into the watched folder stays out of the database, and with
 # syncing off, nothing reaches the origin. Each is the negative case a scenario that only checked the "on" side would pass on an app
 # that ignored the setting, and the sync one is checked from the origin so a quiet app cannot hide work it did anyway.
 #
@@ -24,12 +24,12 @@ fi
 S3_STATE_DIR="$TMP_DIR/s3"
 SECRET_NAME="switches-off-smoke-test-s3"
 
-# The database automatic import writes into, named for the scenario rather than "photosphere-default" so a real mobile is never pushed
+# The database media import writes into, named for the scenario rather than "photosphere-default" so a real mobile is never pushed
 # into its own database. The path is the absolute one in the app's files directory.
 DB_NAME="switches-off-test-db"
 DB_PATH="$("${PLATFORM}_app_path" "$DB_NAME")"
 
-# The watched folder, which automatic import is pointed at and nothing else.
+# The watched folder, which media import is pointed at and nothing else.
 LIBRARY_PREFIX="psphere-switches-off"
 LIBRARY="$("${PLATFORM}_library_dir" "$LIBRARY_PREFIX")"
 
@@ -107,7 +107,7 @@ export AWS_ENDPOINT_URL="http://127.0.0.1:$S3_EMULATOR_PORT"
 export AWS_REGION="us-east-1"
 
 run_zig_cli "$TMP_DIR" init --db "$S3_ORIGIN_PATH" --yes || exit 1
-# Not the photo automatic import later takes in: an import recognises a photo the database already holds and does not take it in again.
+# Not the photo media import later takes in: an import recognises a photo the database already holds and does not take it in again.
 run_zig_cli "$TMP_DIR" add "$REPO_DIR/test/duplicate-images/a.png" --db "$S3_ORIGIN_PATH" --yes || exit 1
 
 # A replica rather than a fresh database, because sync moves content between two databases that are copies of each other.
@@ -119,7 +119,7 @@ printf '{"origin":"%s"}\n' "$S3_ORIGIN_PATH" > "$LOCAL_REPLICA/.db/config.json"
 ORIGIN_FILES_AT_START="$(origin_file_count)"
 log_info "The origin holds $ORIGIN_FILES_AT_START file(s) before the app runs"
 
-# --- 2. The replica into the app, with automatic import on and syncing off. ---
+# --- 2. The replica into the app, with media import on and syncing off. ---
 
 "${PLATFORM}_reset_app_state" || exit 1
 "${PLATFORM}_library_sweep" "$LIBRARY_PREFIX" || exit 1
@@ -138,8 +138,8 @@ log_info "The origin holds $ORIGIN_FILES_AT_START file(s) before the app runs"
 "${PLATFORM}_grant_media_permission" || exit 1
 "${PLATFORM}_grant_notification_permission" || exit 1
 
-# Automatic import on, syncing off, both at the short gap.
-"${PLATFORM}_seed_library_auto_import_config" "true" "$DB_PATH" "$PASS_GAP_MS" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+# Media import on, syncing off, both at the short gap.
+"${PLATFORM}_seed_library_import_config" "true" "$DB_PATH" "$PASS_GAP_MS" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 "${PLATFORM}_seed_sync_config" "false" "false" "$PASS_GAP_MS" "$DB_PATH" || exit 1
 
 start_app "$TMP_DIR"
@@ -168,10 +168,10 @@ while [ "$ELAPSED" -lt "$ABSENT_WINDOW_SECONDS" ]; do
 done
 log_success "Nothing reached the origin while syncing was switched off"
 
-# --- 4. With automatic import off, a new photo stays out of the database. ---
+# --- 4. With media import off, a new photo stays out of the database. ---
 
 stop_app "$APP_PORT" "$TMP_DIR"
-"${PLATFORM}_seed_library_auto_import_config" "false" "$DB_PATH" "$PASS_GAP_MS" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
+"${PLATFORM}_seed_library_import_config" "false" "$DB_PATH" "$PASS_GAP_MS" "$LIBRARY" "$ANCHOR_PHOTO_NAME" || exit 1
 "${PLATFORM}_library_add" "$LIBRARY" "$REPO_DIR/test/multiple-files/test-2.png" "$OFF_PHOTO_NAME" || exit 1
 
 reset_log_cursor "$TMP_DIR"
@@ -181,13 +181,13 @@ wait_for_ready "$APP_PORT"
 ELAPSED=0
 while [ "$ELAPSED" -lt "$ABSENT_WINDOW_SECONDS" ]; do
     if [ "$(asset_count)" -gt 1 ]; then
-        log_error "A new photo was imported while automatic import was switched off: the database grew to $(asset_count) original(s)."
+        log_error "A new photo was imported while media import was switched off: the database grew to $(asset_count) original(s)."
         exit 1
     fi
     sleep 2
     ELAPSED=$((ELAPSED + 2))
 done
-log_success "A photo copied into the watched folder stayed out while automatic import was switched off"
+log_success "A photo copied into the watched folder stayed out while media import was switched off"
 
 check_no_errors "$TMP_DIR" 'Failed to load asset: thumb:|Network Error' || exit 1
 

@@ -5,7 +5,7 @@
 //
 // Every way a sync can be refused is a test here, because each one is a promise the app makes: the
 // master switch is what a user reaches for when they want syncing to stop, and the Wi-Fi-only
-// restriction is what stands between an automatic backup and somebody's mobile data bill. The rule
+// restriction is what stands between an media backup and somebody's mobile data bill. The rule
 // itself is computeSyncAllowed and is covered in packages/api; what is covered here is that this task
 // reads the right settings, asks the platform for the connection type, and applies that rule rather
 // than a second copy of it.
@@ -37,7 +37,7 @@ const buildConfigYaml = node_api.config_worker.buildConfigYaml;
 const at = @import("sandbox.zig").at;
 
 //
-// The database the tests use, which stands in for the one automatic import creates.
+// The database the tests use, which stands in for the one media import creates.
 //
 const DATABASE_PATH = "photosphere-default";
 
@@ -46,7 +46,7 @@ const DATABASE_PATH = "photosphere-default";
 //
 // It reads what is already there and puts back only the syncing section, because the two features
 // share one file now: rebuilding the document from the syncing settings alone would delete whatever
-// automatic import had been told to watch.
+// media import had been told to watch.
 //
 fn writeSyncSettings(sandbox: *Sandbox, log: ILog, enabled: bool, onlyOnWifi: bool, pauseBetweenRunsMs: i64) !void {
     const allocator = sandbox.arenaAllocator();
@@ -65,16 +65,16 @@ fn writeSyncSettings(sandbox: *Sandbox, log: ILog, enabled: bool, onlyOnWifi: bo
 }
 
 //
-// Writes the automatic import section naming the database background sync falls back to, exactly as
+// Writes the media import section naming the database background sync falls back to, exactly as
 // the app would, leaving the syncing settings as they are.
 //
 fn writeDefaultDatabase(sandbox: *Sandbox, log: ILog, defaultDatabasePath: ?[]const u8) !void {
     const allocator = sandbox.arenaAllocator();
     var config = (try readConfig(allocator, sandbox.io, log, "config.toml")).config;
-    config.autoImport = .{
+    config.mediaImport = .{
         .settings = .{
             .enabled = true,
-            .sources = &[_]api.auto_import_settings.IAutoImportSource{
+            .sources = &[_]api.import_settings.IImportSource{
                 .{
                     .@"device-album" = .{
                         .albumId = "all",

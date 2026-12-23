@@ -22,8 +22,8 @@ pub const NetworkConnectionType = enum {
 };
 
 //
-// Inputs to the automatic sync check: the two persisted user toggles plus the current
-// network state. Used to decide whether an automatic sync may run right now.
+// Inputs to the media sync check: the two persisted user toggles plus the current
+// network state. Used to decide whether an media sync may run right now.
 //
 pub const ISyncGateInputs = struct {
     //
@@ -32,7 +32,7 @@ pub const ISyncGateInputs = struct {
     syncEnabled: bool,
 
     //
-    // Whether the user has restricted automatic syncing to Wi-Fi or wired connections.
+    // Whether the user has restricted media syncing to Wi-Fi or wired connections.
     //
     syncOnlyOnWifi: bool,
 
@@ -48,7 +48,7 @@ pub const ISyncGateInputs = struct {
 };
 
 //
-// Computes whether an automatic sync is currently allowed. Returns false when
+// Computes whether an media sync is currently allowed. Returns false when
 // syncing is disabled, when offline, or when the Wi-Fi-or-wired restriction is
 // on and the connection is cellular. A connectionType of "wifi", "wired" or
 // "unknown" is permitted under the restriction (a platform that cannot detect

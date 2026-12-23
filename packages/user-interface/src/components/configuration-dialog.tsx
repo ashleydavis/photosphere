@@ -14,7 +14,7 @@ import { useThemeSetting } from "../lib/use-theme-setting";
 import { useGalleryLayout } from "../context/gallery-layout-context";
 import { useSync } from "../context/sync-context";
 import { createDialogKeyHandler } from "../lib/dialog-keys";
-import { AutoImportSettings } from "./auto-import-settings";
+import { MediaImportSettings } from "./media-import-settings";
 import { ResetDeviceDialog } from "./reset-device-dialog";
 import { DialogIconBadge } from "./dialog-icon-badge";
 import { DialogSection, SectionRow } from "./dialog-section";
@@ -193,7 +193,7 @@ export function ConfigurationDialog({ open, onClose }: IConfigurationDialogProps
                             </Box>
                         </DialogSection>
 
-                        <AutoImportSettings />
+                        <MediaImportSettings />
 
                         {/* Last in the dialog: the one setting nobody should land on by accident. */}
                         <DialogSection heading="Reset device">

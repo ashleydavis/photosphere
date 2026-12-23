@@ -100,13 +100,13 @@ pub const app = withNodeApiTasks(ziggy.core.App(.{
         .secureStoreKeys = core.mobile_requests.secureStoreKeysHandler,
         .@"check-for-update" = core.update_and_news.checkForUpdateTask,
         .@"check-for-news" = core.update_and_news.checkForNewsTask,
-        .@"plan-auto-import" = core.background_planning.planAutoImportTask,
+        .@"plan-import" = core.background_planning.planImportTask,
         .@"plan-sync" = core.background_planning.planSyncTask,
         .@"plan-prefetch" = core.background_planning.planPrefetchTask,
         .@"read-config" = core.background_planning.readConfigTask,
         .@"write-config" = core.background_planning.writeConfigTask,
-        .@"background-auto-import" = .{
-            .handler = core.background_work.autoImportPassTask,
+        .@"background-import" = .{
+            .handler = core.background_work.mediaImportPassTask,
             .kind = .keep_alive,
         },
         .@"background-sync" = .{

@@ -39,12 +39,12 @@ test "every file of the package compiles" {
     std.testing.refAllDecls(node_api.import_scanner);
     std.testing.refAllDecls(node_api.media_source);
     std.testing.refAllDecls(node_api.source_cleanup);
-    std.testing.refAllDecls(node_api.media_source_registry);
     std.testing.refAllDecls(node_api.folder_media_source);
+    std.testing.refAllDecls(node_api.device_media_source);
     std.testing.refAllDecls(node_api.folder_media_source.FolderMediaSource);
-    std.testing.refAllDecls(node_api.auto_import_scanner);
-    std.testing.refAllDecls(node_api.auto_import_scanner.AutoImportScanner);
-    std.testing.refAllDecls(node_api.create_auto_import_scanner);
+    std.testing.refAllDecls(node_api.media_scanner);
+    std.testing.refAllDecls(node_api.media_scanner.MediaScanner);
+    std.testing.refAllDecls(node_api.create_media_scanner);
     std.testing.refAllDecls(node_api.hash_file_worker);
     std.testing.refAllDecls(node_api.upload_asset_worker);
     std.testing.refAllDecls(node_api.import_assets_worker);

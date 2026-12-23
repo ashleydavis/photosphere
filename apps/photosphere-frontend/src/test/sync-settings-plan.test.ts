@@ -70,7 +70,7 @@ describe("seeding the syncing settings", () => {
     });
 
     test("keeps the database and the pacing already recorded", () => {
-        // Automatic import can have recorded a database before syncing was ever seeded, and seeding
+        // Media import can have recorded a database before syncing was ever seeded, and seeding
         // must not lose it.
         expect(planSyncSeed({ ...neverWritten(), databasePath: "recorded-earlier", pauseBetweenRunsMs: 90000 }))
             .toEqual({

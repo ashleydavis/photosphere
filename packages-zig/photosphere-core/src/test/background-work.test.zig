@@ -168,13 +168,13 @@ fn expectResult(expected_gap_ms: u64, expected_finished: bool, result: IPassResu
     try std.testing.expectEqual(expected_finished, result.finished);
 }
 
-test "an import pass finishes the work when the plan says automatic import is switched off" {
+test "an import pass finishes the work when the plan says media import is switched off" {
     var pass_services = newPassServices(&.{"{\"shouldRun\":false,\"pauseBetweenRunsMs\":1000,\"steps\":[]}"}, &.{});
     defer pass_services.deinit();
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
-        "plan plan-auto-import",
-        "report Automatic import is switched off.",
+        "plan plan-import",
+        "report Media import is switched off.",
     });
     try expectResult(1000, true, result);
 }
@@ -185,9 +185,9 @@ test "an import pass runs the steps in order with the mobile held awake, and ask
     defer pass_services.deinit();
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
-        "plan plan-auto-import",
+        "plan plan-import",
         "awake true",
-        "report Automatic import running into \"photos\".",
+        "report Media import running into \"photos\".",
         "step create-default-database",
         "step import-assets",
         "awake false",
@@ -201,8 +201,8 @@ test "an import pass whose plan could not be read does not finish the work, and 
     defer pass_services.deinit();
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
-        "plan plan-auto-import",
-        "error Could not work out what automatic import should do: PlanTaskFailed",
+        "plan plan-import",
+        "error Could not work out what media import should do: PlanTaskFailed",
     });
     try expectResult(background_work.FALLBACK_PAUSE_MS, false, result);
 }
@@ -213,11 +213,11 @@ test "an import pass abandons the rest of its steps when one does not succeed, a
     defer pass_services.deinit();
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try expectEvents(&pass_services, &.{
-        "plan plan-auto-import",
+        "plan plan-import",
         "awake true",
-        "report Automatic import running into \"photos\".",
+        "report Media import running into \"photos\".",
         "step first",
-        "error Automatic import step \"first\" did not succeed.",
+        "error Media import step \"first\" did not succeed.",
         "awake false",
     });
     try expectResult(10, false, result);
@@ -333,11 +333,11 @@ test "an import pass reports a step that did not succeed while it was being stop
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     std.testing.allocator.free(result.database_path);
     try expectEvents(&pass_services, &.{
-        "plan plan-auto-import",
+        "plan plan-import",
         "awake true",
-        "report Automatic import running into \"photos\".",
+        "report Media import running into \"photos\".",
         "step first",
-        "error Automatic import step \"first\" did not succeed.",
+        "error Media import step \"first\" did not succeed.",
         "awake false",
     });
 }
@@ -408,7 +408,7 @@ test "the counts of a prefetch step are read from its outputs, and a step with n
 }
 
 test "a task type is matched to its pass" {
-    try std.testing.expectEqual(background_work.Pass.import, background_work.Pass.fromTaskType("background-auto-import").?);
+    try std.testing.expectEqual(background_work.Pass.import, background_work.Pass.fromTaskType("background-import").?);
     try std.testing.expectEqual(background_work.Pass.sync, background_work.Pass.fromTaskType("background-sync").?);
     try std.testing.expectEqual(background_work.Pass.prefetch, background_work.Pass.fromTaskType("background-prefetch").?);
     try std.testing.expect(background_work.Pass.fromTaskType("sync-database") == null);
@@ -422,9 +422,9 @@ test "an import pass whose mobile cannot be held awake reports the error and run
 
     const result = try background_work.runImportPass(std.testing.io, pass_services.passAllocator(), test_timers.timers(), pass_services.passServices());
     try std.testing.expectEqual(@as(usize, 3), pass_services.events.items.len);
-    try std.testing.expectEqualStrings("plan plan-auto-import", pass_services.events.items[0]);
+    try std.testing.expectEqualStrings("plan plan-import", pass_services.events.items[0]);
     try std.testing.expectEqualStrings("awake true", pass_services.events.items[1]);
-    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[2], "error Could not keep the mobile awake for automatic import"));
+    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[2], "error Could not keep the mobile awake for media import"));
     try expectResult(7000, false, result);
 }
 
@@ -439,6 +439,6 @@ test "an import pass whose mobile cannot be let sleep again reports the error af
     try std.testing.expectEqualStrings("awake true", pass_services.events.items[1]);
     try std.testing.expectEqualStrings("step import-assets", pass_services.events.items[3]);
     try std.testing.expectEqualStrings("awake false", pass_services.events.items[4]);
-    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[5], "error Could not let the mobile sleep again after automatic import"));
+    try std.testing.expect(std.mem.startsWith(u8, pass_services.events.items[5], "error Could not let the mobile sleep again after media import"));
     try expectResult(7000, false, result);
 }

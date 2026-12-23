@@ -28,10 +28,10 @@ const readNetworkConnectionType = network_status.readNetworkConnectionType;
 // It hands back the task a pass has to run, ready to queue, rather than the pieces a caller would
 // assemble it from. Native code then forwards it unchanged and never builds a task payload of its
 // own, so what a pass does is decided and tested here, and the two platforms cannot drift apart by
-// assembling it differently. The same division as plan-auto-import.
+// assembling it differently. The same division as plan-import.
 //
 // The deciding is computeSyncAllowed, which the app's own interface uses, so the background loop and
-// the interface cannot disagree about whether an automatic sync is permitted. A second copy of that
+// the interface cannot disagree about whether an media sync is permitted. A second copy of that
 // rule would be a second thing to keep in step, and the failure when they drift is somebody's mobile
 // data bill.
 //
@@ -205,7 +205,7 @@ pub fn planSyncHandler(
     host: INetworkStatusHost,
 ) anyerror!std.json.Value {
     // One read for both sections. They used to be two files, so resolving which database to push
-    // meant opening sync.toml and then auto-import.toml; the merged file costs one read per pass.
+    // meant opening sync.toml and then media-import.toml; the merged file costs one read per pass.
     const read = try readConfig(allocator, io, log, context.configPath);
     defer read.config.deinit(allocator);
     const config = read.config;
@@ -252,18 +252,18 @@ pub fn planSyncHandler(
         return toJsonValue(allocator, refuse("a prefetch is still filling this database in", settings, pauseBetweenRunsMs));
     }
 
-    // The database the app last opened, and failing that the one automatic import writes to.
+    // The database the app last opened, and failing that the one media import writes to.
     //
     // The opened one comes first because it is what the user is using, and because syncing
-    // must not need automatic import switched on to have anything to push: the two are switched on
+    // must not need media import switched on to have anything to push: the two are switched on
     // separately. The import's database is the fallback for a mobile that has imported in the
     // background without anybody opening it.
-    const autoImportConfig = config.autoImport;
+    const mediaImportConfig = config.mediaImport;
     const recordedPath = syncConfig.databasePath;
     const databasePath = if (recordedPath != null and recordedPath.?.len > 0)
         recordedPath
     else
-        autoImportConfig.defaultDatabasePath;
+        mediaImportConfig.defaultDatabasePath;
     if (databasePath == null or databasePath.?.len == 0) {
         return toJsonValue(allocator, refuse("no database has been opened to sync", settings, pauseBetweenRunsMs));
     }

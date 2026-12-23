@@ -13,7 +13,7 @@
 # interactive path and would fill the replica in whether or not the loop worked, so this test asserts
 # on a replica nothing has opened: the files can only have arrived through the background loop.
 #
-# Automatic import is left switched OFF and only syncing is switched on, which is enough to bring the
+# Media import is left switched OFF and only syncing is switched on, which is enough to bring the
 # foreground service up (test 50 covers that on its own). That keeps the photo library, the album and
 # the media permission out of a test that is about neither.
 #
@@ -114,7 +114,7 @@ if [ -d "$LOCAL_REPLICA/thumb" ]; then
 fi
 log_info "The partial replica holds no thumbnails, which is what the background loop has to fix"
 
-# --- 3. Put it on the mobile, with syncing on and automatic import off. ---
+# --- 3. Put it on the mobile, with syncing on and media import off. ---
 
 # Wipe everything the app has stored on the device, so this test starts from a known state and, in
 # particular, from a state where no database has ever been opened.
@@ -128,7 +128,7 @@ log_info "The partial replica holds no thumbnails, which is what the background 
 # already held the app waits on it for ever and no service is ever started: the whole of this test
 # then fails on a missing service rather than on anything it is about.
 #
-# The photo library permission is deliberately NOT granted. Automatic import stays off here, and it is
+# The photo library permission is deliberately NOT granted. Media import stays off here, and it is
 # the only thing that reads the library.
 "${PLATFORM}_grant_notification_permission" || exit 1
 
@@ -150,7 +150,7 @@ wait_for_log "$TMP_DIR" "Secrets page loaded"
 add_s3_secret_via_ui "$APP_PORT" "$SECRET_NAME" "$S3_ENDPOINT" "us-east-1" "$S3_EMULATOR_ACCESS_KEY" "$S3_EMULATOR_SECRET_KEY" || exit 1
 
 # Syncing on, naming the replica, with a short gap so the test is not waiting out the five minute
-# default several times over. Automatic import stays off: the service comes up for either feature, and
+# default several times over. Media import stays off: the service comes up for either feature, and
 # leaving the import off keeps the photo library out of this.
 "${PLATFORM}_seed_sync_config" "true" "false" "5000" "$DATABASE_APP_PATH" || exit 1
 

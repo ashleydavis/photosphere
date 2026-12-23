@@ -3,14 +3,14 @@ import eruda from "eruda";
 import { PlatformContextProvider, ConfigStoreContextProvider, StateStoreContextProvider, createConfig, convertToPng, TEST_OPEN_DATABASE_EVENT, TEST_SEED_NEWS_EVENT, TEST_STAGE_EXPORT_EVENT, TEST_NOTIFY_DATABASE_EDITED_EVENT, type IConfigChangedEvent, type IPlatformContext, type IPlatformEvent, type IShowNotificationData, type IUpdateAvailableData, type IDatabaseEntry, type ISharedSecretEntry, type IPickFolderOptions, type ISaveDownloadResult, type ISeedNewsItem, type NetworkConnectionType, type Unsubscribe, UuidGeneratorProvider } from "user-interface";
 import { TaskQueue, type ITaskResult } from "task-queue";
 import { log, RandomUuidGenerator, TestUuidGenerator, type IUuidGenerator, type ILogDetails } from "utils";
-import { planAutoImport } from "api/src/lib/auto-import";
+import { planMediaImport } from "api/src/lib/media-import";
 import type { IImportProgressEvent } from "api/src/lib/import-assets.types";
-import { AUTO_IMPORT_ENABLED_KEY } from "user-interface";
+import { MEDIA_IMPORT_ENABLED_KEY } from "user-interface";
 import type { ISaveAssetItem } from "api";
 import type { IConflictResolution } from "user-interface/src/lib/lan-share";
 import type { IJsonValue, IMenuEvent, IPlatformInfo, ITaskCompletedEvent, IZiggyBridge } from "ziggy";
 import { planBackgroundWork, readPermissionState, resolveMediaPermission, type IRawPermissionResult } from "./background-work";
-import { readAutoImportSettings, readSyncSettings, recordSyncDatabase, seedSyncSettings } from "./background-settings";
+import { readMediaImportSettings, readSyncSettings, recordSyncDatabase, seedSyncSettings } from "./background-settings";
 import { resolveDroppedFilePath, type IDroppedFile } from "./dropped-file-path";
 import { interpretMenuAction, logDirectoryOf, type MenuEffect } from "./menu-actions";
 import { buildExportFileRequest, buildExportFilesRequest, saveDownloadsViaShareSheet, type ExportTestOutcome, type IExportFileReply, type IExportFilesReply, type IExportFolderReply, type ISaveAssetTaskData, type ISaveAssetsBatchTaskData } from "./mobile-export";
@@ -99,7 +99,7 @@ interface IErudaState {
 // on a mobile is decided by the platform kind the core reported.
 //
 export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformProviderZiggyProps) {
-    // What the automatic import card says about importing while the app is not on screen. A desktop imports while it is open, iOS
+    // What the media import card says about importing while the app is not on screen. A desktop imports while it is open, iOS
     // decides for itself when a background import runs, and Android keeps importing with the screen off.
     let backgroundImportDescription: string;
     if (platform.platformKind === "desktop") {
@@ -153,13 +153,13 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
     });
 
     // What each background feature was last known to be doing, so a change in either is said out loud once rather than on every
-    // settings write. They change independently: automatic import can be switched off while syncing carries on.
+    // settings write. They change independently: media import can be switched off while syncing carries on.
     const importRunningRef = useRef<boolean>(false);
     const syncRunningRef = useRef<boolean>(false);
 
     // Called when one of the settings the background work depends on is written, or a database is opened, so the work is told to start
     // or stop straight away rather than finding out later.
-    const autoImportChangedRef = useRef<(() => void) | undefined>(undefined);
+    const mediaImportChangedRef = useRef<(() => void) | undefined>(undefined);
 
     // Writes the syncing settings a fresh installation starts from, if nobody has written them yet. The background sync loop reads
     // config.toml, and a section it cannot read means syncing off, which is the safe answer for a loop that would otherwise push photos
@@ -170,7 +170,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             .catch(error => log.exception("Failed to write the initial syncing settings", error as Error));
     }, []);
 
-    // Starts the background work when automatic import or syncing is switched on, and stops it when both are off. The work runs in the
+    // Starts the background work when media import or syncing is switched on, and stops it when both are off. The work runs in the
     // core, as keep-alive tasks, so it carries on with the app off screen; this is reduced to telling the core to start or stop and
     // asking for the photo permission first. Nothing here queues an import, so there is never a second driver to race the core's.
     useEffect(() => {
@@ -185,7 +185,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
         // off in the meantime would otherwise leave the app believing it had started something it had not.
         let changedWhileActing = false;
 
-        const ensureAutoImport = async (): Promise<void> => {
+        const ensureMediaImport = async (): Promise<void> => {
             if (acting) {
                 changedWhileActing = true;
                 return;
@@ -195,7 +195,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             try {
                 do {
                     changedWhileActing = false;
-                    await ensureAutoImportOnce();
+                    await ensureMediaImportOnce();
                 }
                 while (changedWhileActing && !cancelled);
             }
@@ -204,9 +204,9 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             }
         };
 
-        const ensureAutoImportOnce = async (): Promise<void> => {
-            const contents = await readAutoImportSettings();
-            const importPlan = planAutoImport(contents.settings, contents.defaultDatabasePath);
+        const ensureMediaImportOnce = async (): Promise<void> => {
+            const contents = await readMediaImportSettings();
+            const importPlan = planMediaImport(contents.settings, contents.defaultDatabasePath);
             const syncSettings = await readSyncSettings();
 
             if (cancelled) {
@@ -214,12 +214,12 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             }
 
             // Either feature is a reason to run the background work. They are switched on separately, and syncing must not need
-            // automatic import switched on as well: somebody who imports by hand and wants their edits pushed is not asking for their
+            // media import switched on as well: somebody who imports by hand and wants their edits pushed is not asking for their
             // photo library to be scanned.
             const syncEnabled = syncSettings.written && syncSettings.settings.enabled;
             const syncDatabasePath = syncSettings.databasePath ?? contents.defaultDatabasePath;
             const decision = planBackgroundWork({
-                autoImportEnabled: importPlan.shouldRun,
+                mediaImportEnabled: importPlan.shouldRun,
                 syncEnabled,
                 hasDatabaseToSync: syncDatabasePath !== undefined && syncDatabasePath.length > 0,
             });
@@ -227,7 +227,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             const syncWanted = decision.shouldRun && syncEnabled;
             let importWanted = importPlan.shouldRun;
 
-            // The photo permission, for automatic import only, and before anything is said about it starting: without it the library
+            // The photo permission, for media import only, and before anything is said about it starting: without it the library
             // reads nothing, and the setting has to go back off rather than looking as though photos are being backed up when none
             // can even be seen. Syncing never asks, because it moves what is already in the database.
             if (decision.needsMediaPermission && !importRunningRef.current) {
@@ -235,8 +235,8 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
                 const outcome = resolveMediaPermission(permission);
                 if (!outcome.enabled) {
                     importWanted = false;
-                    await ziggy.invoke('set-config', { key: AUTO_IMPORT_ENABLED_KEY, value: false });
-                    log.info(`Automatic import switched off: ${outcome.message}`);
+                    await ziggy.invoke('set-config', { key: MEDIA_IMPORT_ENABLED_KEY, value: false });
+                    log.info(`Media import switched off: ${outcome.message}`);
                 }
             }
 
@@ -251,7 +251,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             // about to be switched off.
             if (importWanted !== importRunningRef.current) {
                 importRunningRef.current = importWanted;
-                log.info(importWanted ? "Starting automatic import." : "Stopping automatic import.");
+                log.info(importWanted ? "Starting media import." : "Stopping media import.");
             }
             if (syncWanted !== syncRunningRef.current) {
                 syncRunningRef.current = syncWanted;
@@ -265,29 +265,29 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
                 return;
             }
 
-            // The core works out the rest for itself, pass by pass, by asking the plan-auto-import, plan-sync and plan-prefetch tasks:
+            // The core works out the rest for itself, pass by pass, by asking the plan-media-import, plan-sync and plan-prefetch tasks:
             // which database each one works on, whether it should run at all, and how long to wait between passes. Asked for every
             // time either feature is wanted, not only the first time: a loop that ended has to be started again when its feature
             // comes back, and starting one that is already running does nothing.
             await ziggy.invoke('startBackgroundImport', null);
         };
 
-        ensureAutoImport().catch(error => log.exception("Failed to start automatic import", error as Error));
+        ensureMediaImport().catch(error => log.exception("Failed to start media import", error as Error));
 
-        autoImportChangedRef.current = () => {
-            ensureAutoImport().catch(error => log.exception("Failed to update automatic import", error as Error));
+        mediaImportChangedRef.current = () => {
+            ensureMediaImport().catch(error => log.exception("Failed to update media import", error as Error));
         };
 
         return () => {
             cancelled = true;
-            autoImportChangedRef.current = undefined;
+            mediaImportChangedRef.current = undefined;
 
             // The background work is deliberately left running. It is the whole point of it: the page going away, which is what
             // happens when the app leaves the screen, must not stop photos being backed up.
         };
     }, [platform.platformKind, ziggy]);
 
-    // What automatic import is doing is only visible through the progress it streams back. Logged rather than only shown on
+    // What media import is doing is only visible through the progress it streams back. Logged rather than only shown on
     // screen, because an import doing nothing and one quietly failing look the same in the interface. On every platform: a mobile
     // streams it from the background work, and a desktop from the import task its core runs.
     useEffect(() => {
@@ -302,7 +302,7 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             const line = `Import: ${progress.imported} imported, ${progress.skipped} already there, ${progress.failed} failed, ${progress.skippedBeforeOpening} recognised before opening.`;
 
             // Only when it says something it did not say last time. A pass reports its running totals as it goes and the next pass
-            // starts a short while later, for as long as automatic import is on, so logging every message buries everything else in
+            // starts a short while later, for as long as media import is on, so logging every message buries everything else in
             // the app log under the same line repeated.
             if (line === lastProgressLine) {
                 return;
@@ -572,8 +572,8 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
         // whether to run it is worth taking again.
         recordSyncDatabase(databasePath)
             .then(() => {
-                if (autoImportChangedRef.current) {
-                    autoImportChangedRef.current();
+                if (mediaImportChangedRef.current) {
+                    mediaImportChangedRef.current();
                 }
             })
             .catch(error => log.exception("Failed to record the database to sync", error as Error));
@@ -991,8 +991,8 @@ export function PlatformProviderZiggy({ children, ziggy, platform }: IPlatformPr
             //
             // TODO: Move this re-check of the background work to the core, which already receives every set-config.
             //
-            if (autoImportChangedRef.current) {
-                autoImportChangedRef.current();
+            if (mediaImportChangedRef.current) {
+                mediaImportChangedRef.current();
             }
         }
     );

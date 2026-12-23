@@ -24,10 +24,10 @@ const ICommandContext = init_cmd.ICommandContext;
 const formatBytes = format.formatBytes;
 const defaultFormatBytesOptions = format.defaultFormatBytesOptions;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
-const IAutoImportSettings = api.auto_import_settings.IAutoImportSettings;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const DEFAULT_AUTO_IMPORT_SETTINGS = api.auto_import_settings.DEFAULT_AUTO_IMPORT_SETTINGS;
-const autoImportSettingsToJson = api.auto_import_settings.autoImportSettingsToJson;
+const IImportSettings = api.import_settings.IImportSettings;
+const IImportSource = api.import_settings.IImportSource;
+const DEFAULT_MEDIA_IMPORT_SETTINGS = api.import_settings.DEFAULT_MEDIA_IMPORT_SETTINGS;
+const mediaImportSettingsToJson = api.import_settings.mediaImportSettingsToJson;
 const addPaths = node_api.import.addPaths;
 const AddPathsProgressCallback = node_api.import.AddPathsProgressCallback;
 const IAddSummary = node_api.media_file_database.IAddSummary;
@@ -199,13 +199,13 @@ pub fn addCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: 
     // what turns up, instead of walking them once. That is the only difference between the two:
     // everything below is shared, so `psi add` exercises nearly all of what a watch does.
     const watch = options.watch orelse false;
-    var watchSettingsValue: ?IAutoImportSettings = null;
+    var watchSettingsValue: ?IImportSettings = null;
     const importOptions: ?IImportOptions = if (watch)
         blk: {
             const settings = try watchSettings(allocator, io, paths);
             watchSettingsValue = settings;
             break :blk .{
-                .auto = true,
+                .watch = true,
                 .sources = settings.sources,
             };
         }
@@ -376,7 +376,7 @@ pub fn addCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, context: 
 // The pacing and the poll interval are not offered as options, so they stay at the shared defaults
 // rather than being invented here: a watch from the CLI behaves exactly as the app's does.
 //
-pub fn watchSettings(allocator: std.mem.Allocator, io: std.Io, folders: []const []const u8) !IAutoImportSettings {
+pub fn watchSettings(allocator: std.mem.Allocator, io: std.Io, folders: []const []const u8) !IImportSettings {
     var defaultFolders: ?[]const []const u8 = null;
     const watchedFolders = if (folders.len > 0) folders else blk: {
         const found = try getDefaultPhotoFolders(allocator, io);
@@ -389,7 +389,7 @@ pub fn watchSettings(allocator: std.mem.Allocator, io: std.Io, folders: []const 
         }
         allocator.free(found);
     };
-    const sources = try allocator.alloc(IAutoImportSource, watchedFolders.len);
+    const sources = try allocator.alloc(IImportSource, watchedFolders.len);
     errdefer allocator.free(sources);
     for (watchedFolders, 0..) |folderPath, index| {
         sources[index] = .{
@@ -399,7 +399,7 @@ pub fn watchSettings(allocator: std.mem.Allocator, io: std.Io, folders: []const 
             },
         };
     }
-    var settings = DEFAULT_AUTO_IMPORT_SETTINGS;
+    var settings = DEFAULT_MEDIA_IMPORT_SETTINGS;
     settings.enabled = true;
     settings.sources = sources;
     return settings;
@@ -408,7 +408,7 @@ pub fn watchSettings(allocator: std.mem.Allocator, io: std.Io, folders: []const 
 //
 // Frees the sources watchSettings allocated, when the settings were enabled by it.
 //
-pub fn deinitWatchSettings(allocator: std.mem.Allocator, settings: IAutoImportSettings) void {
+pub fn deinitWatchSettings(allocator: std.mem.Allocator, settings: IImportSettings) void {
     for (settings.sources) |source| {
         allocator.free(source.folder.path);
     }
@@ -424,7 +424,7 @@ fn cleanUpImportedSources(
     log: ILog,
     uuidGenerator: IUuidGenerator,
     storageDescriptor: IDatabaseDescriptor,
-    settings: IAutoImportSettings,
+    settings: IImportSettings,
     sessionId: []const u8,
 ) !usize {
     const queueSource = try std.mem.concat(allocator, u8, &.{ "cleanup-", sessionId });
@@ -443,7 +443,7 @@ fn cleanUpImportedSources(
         try descriptor.put(allocator, "encryptionKey", .{ .string = encryptionKey });
     }
     try taskData.put(allocator, "storageDescriptor", .{ .object = descriptor });
-    var settingsJson = try autoImportSettingsToJson(allocator, settings);
+    var settingsJson = try mediaImportSettingsToJson(allocator, settings);
     defer {
         if (settingsJson == .object) {
             settingsJson.object.deinit(allocator);

@@ -11,7 +11,7 @@ test_sync_copy_to_original() {
     
     local test_dir=$(get_test_dir "$test_number")
     mkdir -p "$test_dir"
-    # TODO: This test is temporarily disabled in automatic runs until sync bidirectional functionality is working
+    # TODO: This test is temporarily disabled in media runs until sync bidirectional functionality is working
     # It can still be run individually with: ./smoke-tests.sh 34 or ./smoke-tests.sh sync-copy-to-original
     
     local v6_db_dir="../../test/dbs/v6"

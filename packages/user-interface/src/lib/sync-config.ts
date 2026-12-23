@@ -8,11 +8,11 @@
 //
 
 //
-// Config key holding whether automatic syncing is switched on.
+// Config key holding whether media syncing is switched on.
 //
 export const SYNC_ENABLED_CONFIG_KEY = "syncEnabled";
 
 //
-// Config key holding whether automatic syncing is restricted to Wi-Fi.
+// Config key holding whether media syncing is restricted to Wi-Fi.
 //
 export const SYNC_ONLY_ON_WIFI_CONFIG_KEY = "syncOnlyOnWifi";

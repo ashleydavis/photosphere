@@ -288,7 +288,7 @@ pub fn upgradeCommand(allocator: std.mem.Allocator, io: std.Io, log: ILog, conte
     var shouldProceed: bool = undefined;
 
     if (options.base.yes orelse false) {
-        // Non-interactive mode: proceed automatically
+        // Non-interactive mode: proceed by itself
         const message_274_1 = try pc.blue(allocator, "\u{2713} Non-interactive mode: proceeding with database upgrade");
         defer allocator.free(message_274_1);
         log.info(message_274_1);

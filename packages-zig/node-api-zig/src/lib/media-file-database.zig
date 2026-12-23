@@ -1453,7 +1453,7 @@ const OpenAndCheckMerkleTreeOperation = struct {
 //
 // This answers existence, not connectivity: it is reached through the check-database-exists task and
 // its answer decides whether the app opens a database or tells the user there is none there. Whether
-// an automatic sync may run is a separate question, decided by computeSyncAllowed from the platform's
+// an media sync may run is a separate question, decided by computeSyncAllowed from the platform's
 // reported network status.
 //
 pub fn checkDatabaseExists(allocator: std.mem.Allocator, io: std.Io, log: ILog, baseDir: []const u8, databasePath: []const u8, host: ?utils.native_caller.INativeCaller) !bool {

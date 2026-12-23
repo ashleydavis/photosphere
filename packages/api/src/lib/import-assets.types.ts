@@ -1,7 +1,7 @@
 //
 // What an import run reports back to whoever asked for it.
 //
-// These live here rather than beside the import task itself because automatic import reads them on
+// These live here rather than beside the import task itself because media import reads them on
 // both sides of the divide: from a worker on the CLI and the desktop, and from the WebView on
 // mobile, where the import runs in the embedded engine and the loop that drives it does not.
 //
@@ -10,7 +10,7 @@
 // Streamed as an import works, so the interface can show what is happening without waiting for the
 // run to end.
 //
-// One event covers both kinds of import. There used to be a second one that only an automatic
+// One event covers both kinds of import. There used to be a second one that only an media
 // import sent, carrying the same counts plus how far through the photo library it was.
 //
 export interface IImportProgressEvent {

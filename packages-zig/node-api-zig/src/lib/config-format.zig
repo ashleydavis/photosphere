@@ -2,14 +2,14 @@ const std = @import("std");
 const node_utils = @import("node-utils-zig");
 const errors = @import("utils-zig").errors;
 const api = @import("api-zig");
-const auto_import_settings = api.auto_import_settings;
-const IAutoImportSource = auto_import_settings.IAutoImportSource;
-const IRawAutoImportSource = auto_import_settings.IRawAutoImportSource;
-const IRawAutoImportSettings = auto_import_settings.IRawAutoImportSettings;
-const normaliseAutoImportSettings = auto_import_settings.normaliseAutoImportSettings;
-const normaliseAutoImportSource = auto_import_settings.normaliseAutoImportSource;
-const IAutoImportFile = api.auto_import.IAutoImportFile;
-const resolveAutoImportPauseMs = api.auto_import.resolveAutoImportPauseMs;
+const import_settings = api.import_settings;
+const IImportSource = import_settings.IImportSource;
+const IRawImportSource = import_settings.IRawImportSource;
+const IRawImportSettings = import_settings.IRawImportSettings;
+const normaliseImportSettings = import_settings.normaliseImportSettings;
+const normaliseImportSource = import_settings.normaliseImportSource;
+const IImportFile = api.import.IImportFile;
+const resolveImportPauseMs = api.import.resolveImportPauseMs;
 const ISyncFile = api.sync_settings.ISyncFile;
 const IRawSyncSettings = api.sync_settings.IRawSyncSettings;
 const normaliseSyncSettings = api.sync_settings.normaliseSyncSettings;
@@ -32,11 +32,11 @@ const config_state = @import("ziggy").config_state;
 // only one of them is worth documenting, hand-editing or carrying to another machine.
 //
 // The settings themselves are not defined here. The normalisers in `api` own what a valid setting is
-// (normaliseSyncSettings, normaliseAutoImportSettings and the two pause resolvers), because the
+// (normaliseSyncSettings, normaliseImportSettings and the two pause resolvers), because the
 // interface applies the same rules to values that never came from this file. This module is only
 // about the document: which section a setting sits in, and what its key is called on disk.
 //
-// (Zig: the YAML documents (IYamlConfigFile, IYamlAutoImportSection, IYamlAutoImportSource and IYamlSyncSection) are
+// (Zig: the YAML documents (IYamlConfigFile, IYamlImportSection, IYamlImportSource and IYamlSyncSection) are
 // std.json.Value objects, which is what node-utils-zig's YAML reader and writer work in, so they have no separate struct
 // types. A number the file holds (the pacing) is a std.json.Value that is a number, so an integer stays an integer when
 // it is written back.)
@@ -45,7 +45,7 @@ const config_state = @import("ziggy").config_state;
 //
 // Everything config.toml holds, in memory, with camelCase fields.
 //
-// The auto-import and sync sections are the already-resolved types the rest of the app works with
+// The import and sync sections are the already-resolved types the rest of the app works with
 // (settings plus pacing plus the database path), not raw stored blobs: anything reading this type
 // has values that have been through the normalisers.
 //
@@ -67,14 +67,14 @@ pub const IConfigFile = struct {
     savedSearches: ?[]const []const u8 = null,
 
     //
-    // What automatic photo import watches, where it puts what it finds, and how often it looks.
+    // What media photo import watches, where it puts what it finds, and how often it looks.
     //
-    autoImport: IAutoImportFile,
+    mediaImport: IImportFile,
 
     //
     // Whether the source file is deleted once the photo is confirmed in the database.
     //
-    autoImportCleanupEnabled: ?bool = null,
+    mediaImportCleanupEnabled: ?bool = null,
 
     //
     // The two syncing toggles, the database the background loop pushes, and how often it runs.
@@ -95,19 +95,19 @@ pub const IConfigFile = struct {
             }
             allocator.free(savedSearches);
         }
-        if (self.autoImport.defaultDatabasePath) |defaultDatabasePath| {
+        if (self.mediaImport.defaultDatabasePath) |defaultDatabasePath| {
             allocator.free(defaultDatabasePath);
         }
         if (self.sync.databasePath) |databasePath| {
             allocator.free(databasePath);
         }
-        for (self.autoImport.settings.sources) |source| {
+        for (self.mediaImport.settings.sources) |source| {
             switch (source) {
                 .folder => |folder| allocator.free(folder.path),
                 .@"device-album" => |album| allocator.free(album.albumId),
             }
         }
-        allocator.free(self.autoImport.settings.sources);
+        allocator.free(self.mediaImport.settings.sources);
     }
 };
 
@@ -133,14 +133,14 @@ fn copyField(allocator: std.mem.Allocator, target: *std.json.ObjectMap, source: 
 //
 // Converts one on-disk source to the raw source the normaliser checks.
 //
-// It goes to the raw type rather than straight to IAutoImportSource because a hand-edited or older
-// file may hold anything at all, and normaliseAutoImportSettings is the only supported way to turn
+// It goes to the raw type rather than straight to IImportSource because a hand-edited or older
+// file may hold anything at all, and normaliseImportSettings is the only supported way to turn
 // that into settings.
 //
 // (Zig: a source that is null throws here with a TypeError message
 // instead of being dropped; any other value that is not an object has no fields.)
 //
-fn yamlSourceToRawSource(allocator: std.mem.Allocator, yamlSource: std.json.Value) !IRawAutoImportSource {
+fn yamlSourceToRawSource(allocator: std.mem.Allocator, yamlSource: std.json.Value) !IRawImportSource {
     if (yamlSource == .null) {
         return errors.throwError("Cannot read properties of null (reading 'type')", .{});
     }
@@ -160,7 +160,7 @@ fn yamlSourceToRawSource(allocator: std.mem.Allocator, yamlSource: std.json.Valu
 //
 // Converts one watched place to its on-disk contents, writing only the fields its kind uses.
 //
-fn sourceToYaml(allocator: std.mem.Allocator, source: IAutoImportSource) !std.json.Value {
+fn sourceToYaml(allocator: std.mem.Allocator, source: IImportSource) !std.json.Value {
     var yamlSource: std.json.ObjectMap = .empty;
     switch (source) {
         .folder => |folder| {
@@ -213,14 +213,14 @@ fn nonEmptyStringField(section: std.json.ObjectMap, key: []const u8) ?[]const u8
 }
 
 //
-// Turns the `auto_import` section into the settings, the database path and the pacing.
+// Turns the `import` section into the settings, the database path and the pacing.
 //
-fn yamlToAutoImportFile(allocator: std.mem.Allocator, section: ?std.json.Value) !IAutoImportFile {
+fn yamlToImportFile(allocator: std.mem.Allocator, section: ?std.json.Value) !IImportFile {
     if (!isSection(section)) {
         return .{
-            .settings = try normaliseAutoImportSettings(allocator, null),
+            .settings = try normaliseImportSettings(allocator, null),
             .defaultDatabasePath = null,
-            .pauseBetweenRunsMs = resolveAutoImportPauseMs(null),
+            .pauseBetweenRunsMs = resolveImportPauseMs(null),
         };
     }
     const fields = section.?.object;
@@ -238,14 +238,14 @@ fn yamlToAutoImportFile(allocator: std.mem.Allocator, section: ?std.json.Value) 
     try rawSettingsFields.put(allocator, "sources", .{
         .array = rawSources,
     });
-    const rawSettings: IRawAutoImportSettings = .{
+    const rawSettings: IRawImportSettings = .{
         .object = rawSettingsFields,
     };
 
     return .{
-        .settings = try normaliseAutoImportSettings(allocator, rawSettings),
+        .settings = try normaliseImportSettings(allocator, rawSettings),
         .defaultDatabasePath = nonEmptyStringField(fields, "default_database_path"),
-        .pauseBetweenRunsMs = resolveAutoImportPauseMs(fields.get("pause_between_runs_ms")),
+        .pauseBetweenRunsMs = resolveImportPauseMs(fields.get("pause_between_runs_ms")),
     };
 }
 
@@ -280,7 +280,7 @@ fn yamlToSyncFile(allocator: std.mem.Allocator, section: ?std.json.Value) !ISync
 // Turns the parsed document into the configuration the app works with.
 //
 // A file that is not there arrives here as undefined and comes back as the defaults, which have both
-// automatic import and syncing switched off. That is the whole point of the defaults being what they
+// media import and syncing switched off. That is the whole point of the defaults being what they
 // are: a mobile that cannot read its settings must not start pushing over a metered connection.
 //
 // A section that is malformed falls back to that section's own defaults without discarding the
@@ -289,7 +289,7 @@ fn yamlToSyncFile(allocator: std.mem.Allocator, section: ?std.json.Value) !ISync
 //
 pub fn defaultConfigFile(allocator: std.mem.Allocator) !IConfigFile {
     return .{
-        .autoImport = try autoImportFileFromStored(allocator, null),
+        .mediaImport = try mediaImportFileFromStored(allocator, null),
         .sync = syncFileFromStored(allocator, null),
     };
 }
@@ -311,7 +311,7 @@ pub const IStoredSyncSection = struct {
 //
 // One watched place as the config file holds it, with every field optional and named by its key.
 //
-pub const IStoredAutoImportSource = struct {
+pub const IStoredImportSource = struct {
     // The kind of place, "folder" or "device-album".
     @"type": ?[]const u8 = null,
     // The folder's path, for a folder.
@@ -323,19 +323,19 @@ pub const IStoredAutoImportSource = struct {
 };
 
 //
-// The automatic import section as the config file holds it, with every field optional and named by its key.
+// The media import section as the config file holds it, with every field optional and named by its key.
 //
-pub const IStoredAutoImportSection = struct {
-    // Whether automatic import is on.
+pub const IStoredImportSection = struct {
+    // Whether media import is on.
     enabled: ?bool = null,
-    // The database automatic import writes to.
+    // The database media import writes to.
     default_database_path: ?[]const u8 = null,
-    // How long automatic import waits between runs.
+    // How long media import waits between runs.
     pause_between_runs_ms: ?f64 = null,
     // Whether the source file is deleted once its photo is in the database.
     cleanup_enabled: ?bool = null,
     // The watched places.
-    sources: ?[]const IStoredAutoImportSource = null,
+    sources: ?[]const IStoredImportSource = null,
 };
 
 //
@@ -372,10 +372,10 @@ pub fn syncFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredSyncSect
 }
 
 //
-// Builds the automatic import settings from the section the file holds.
+// Builds the media import settings from the section the file holds.
 //
-pub fn autoImportFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredAutoImportSection) !IAutoImportFile {
-    const section = stored orelse IStoredAutoImportSection{};
+pub fn mediaImportFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredImportSection) !IImportFile {
+    const section = stored orelse IStoredImportSection{};
     var raw: std.json.ObjectMap = .empty;
     // The normaliser reads the map and the source maps inside it, and the returned settings keep only the strings
     // the stored section owns, so the maps and the array holding them are temporaries.
@@ -414,9 +414,9 @@ pub fn autoImportFileFromStored(allocator: std.mem.Allocator, stored: ?IStoredAu
     try raw.put(allocator, "sources", .{ .array = sources });
     const pause: ?std.json.Value = if (section.pause_between_runs_ms) |pauseMs| pauseValue(pauseMs) else null;
     return .{
-        .settings = try normaliseAutoImportSettings(allocator, .{ .object = raw }),
+        .settings = try normaliseImportSettings(allocator, .{ .object = raw }),
         .defaultDatabasePath = section.default_database_path,
-        .pauseBetweenRunsMs = resolveAutoImportPauseMs(pause),
+        .pauseBetweenRunsMs = resolveImportPauseMs(pause),
     };
 }
 
@@ -432,10 +432,10 @@ pub fn syncFileToStored(file: ISyncFile) IStoredSyncSection {
 }
 
 //
-// The automatic import section as the file holds it. The pause is left null, because a pause is never written through a stored section.
+// The media import section as the file holds it. The pause is left null, because a pause is never written through a stored section.
 //
-pub fn autoImportFileToStored(allocator: std.mem.Allocator, file: IAutoImportFile) !IStoredAutoImportSection {
-    var sources: std.ArrayList(IStoredAutoImportSource) = .empty;
+pub fn mediaImportFileToStored(allocator: std.mem.Allocator, file: IImportFile) !IStoredImportSection {
+    var sources: std.ArrayList(IStoredImportSource) = .empty;
     for (file.settings.sources) |source| {
         switch (source) {
             .folder => |folder| try sources.append(allocator, .{ .@"type" = "folder", .path = folder.path, .recurse = folder.recurse }),
@@ -453,9 +453,9 @@ pub fn autoImportFileToStored(allocator: std.mem.Allocator, file: IAutoImportFil
 //
 // The watched places as the file holds them, from the settings the app works with.
 //
-pub fn autoImportSourcesToStored(allocator: std.mem.Allocator, sources: ?[]const IAutoImportSource) !?[]const IStoredAutoImportSource {
+pub fn mediaImportSourcesToStored(allocator: std.mem.Allocator, sources: ?[]const IImportSource) !?[]const IStoredImportSource {
     const present = sources orelse return null;
-    var stored: std.ArrayList(IStoredAutoImportSource) = .empty;
+    var stored: std.ArrayList(IStoredImportSource) = .empty;
     for (present) |source| {
         switch (source) {
             .folder => |folder| try stored.append(allocator, .{ .@"type" = "folder", .path = folder.path, .recurse = folder.recurse }),
@@ -468,9 +468,9 @@ pub fn autoImportSourcesToStored(allocator: std.mem.Allocator, sources: ?[]const
 //
 // The watched places the app works with, from the ones the file holds, each through the shared normaliser.
 //
-pub fn autoImportSourcesFromStored(allocator: std.mem.Allocator, sources: ?[]const IStoredAutoImportSource) !?[]const IAutoImportSource {
+pub fn mediaImportSourcesFromStored(allocator: std.mem.Allocator, sources: ?[]const IStoredImportSource) !?[]const IImportSource {
     const present = sources orelse return null;
-    var normalised: std.ArrayList(IAutoImportSource) = .empty;
+    var normalised: std.ArrayList(IImportSource) = .empty;
     for (present) |source| {
         var raw: std.json.ObjectMap = .empty;
         defer raw.deinit(allocator);
@@ -486,7 +486,7 @@ pub fn autoImportSourcesFromStored(allocator: std.mem.Allocator, sources: ?[]con
         if (source.album_id) |albumId| {
             try raw.put(allocator, "albumId", .{ .string = albumId });
         }
-        if (normaliseAutoImportSource(.{ .object = raw })) |found| {
+        if (normaliseImportSource(.{ .object = raw })) |found| {
             try normalised.append(allocator, found);
         }
     }
@@ -513,14 +513,14 @@ pub fn setPause(allocator: std.mem.Allocator, values: config_state.config.Values
 // downstream has to check. A caller sometimes has to tell "nobody has written this yet" from
 // "somebody switched it off", and the settings alone cannot say which it is because both read as
 // switched off. When the sections lived in files of their own the file's existence answered that;
-// with one file it does not, because automatic import writing its section brings the file into being
+// with one file it does not, because media import writing its section brings the file into being
 // for syncing as well.
 //
 pub const IConfigSectionsPresent = struct {
     //
-    // Whether the document carried an `auto_import` section.
+    // Whether the document carried an `import` section.
     //
-    autoImport: bool,
+    mediaImport: bool,
 
     //
     // Whether the document carried a `sync` section.

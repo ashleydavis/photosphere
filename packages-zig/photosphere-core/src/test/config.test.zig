@@ -40,15 +40,15 @@ test "set-config of the places to watch keeps each folder with whether it is sea
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    try expectReply(&app, "set-config", "{\"key\":\"autoImportSources\",\"value\":[{\"type\":\"folder\",\"path\":\"/photos\",\"recurse\":false}]}", "null");
-    try expectReply(&app, "get-config", "\"autoImportSources\"", "[{\"type\":\"folder\",\"path\":\"/photos\",\"recurse\":false}]");
+    try expectReply(&app, "set-config", "{\"key\":\"mediaImportSources\",\"value\":[{\"type\":\"folder\",\"path\":\"/photos\",\"recurse\":false}]}", "null");
+    try expectReply(&app, "get-config", "\"mediaImportSources\"", "[{\"type\":\"folder\",\"path\":\"/photos\",\"recurse\":false}]");
 }
 
 test "set-config of a place to watch that is not one is an error reply" {
     var app: TestApp = undefined;
     try app.start();
     defer app.stop();
-    const reply = try app.requestError("set-config", "{\"key\":\"autoImportSources\",\"value\":[{\"type\":\"banana\"}]}");
+    const reply = try app.requestError("set-config", "{\"key\":\"mediaImportSources\",\"value\":[{\"type\":\"banana\"}]}");
     defer std.testing.allocator.free(reply);
     try std.testing.expect(std.mem.indexOf(u8, reply, "not a folder or a device album") != null);
 }

@@ -8,11 +8,11 @@ const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const string_lists = @import("string-lists.zig");
-const auto_import_scanner = node_api.auto_import_scanner;
-const AutoImportScanner = auto_import_scanner.AutoImportScanner;
-const IAutoImportScannerDeps = auto_import_scanner.IAutoImportScannerDeps;
-const IAutoImportScannerProgress = auto_import_scanner.IAutoImportScannerProgress;
-const AutoImportQueue = api.auto_import_queue.AutoImportQueue;
+const media_scanner = node_api.media_scanner;
+const MediaScanner = media_scanner.MediaScanner;
+const IMediaScannerDeps = media_scanner.IMediaScannerDeps;
+const IMediaScannerProgress = media_scanner.IMediaScannerProgress;
+const ImportQueue = api.import_queue.ImportQueue;
 const IMediaItem = node_api.media_source.IMediaItem;
 const IMediaSource = node_api.media_source.IMediaSource;
 const IMediaSourceListPage = node_api.media_source.IMediaSourceListPage;
@@ -22,7 +22,7 @@ const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
 const path = node_utils.path;
 
 //
-// These are the old auto-import loop's tests, moved onto the scanner that replaced it. The loop
+// These are the old import loop's tests, moved onto the scanner that replaced it. The loop
 // decided what to import and handed batches to a separate import task; the scanner decides the same
 // things and pushes files at the one import task that now feeds on it.
 //
@@ -88,6 +88,7 @@ const FakeMediaSource = struct {
     //
     // IMediaSource.deinit for this test source, which the test owns rather than the caller of the interface.
     //
+
     fn ignoreDeinit(ptr: *anyopaque, allocator: std.mem.Allocator) void {
         _ = ptr;
         _ = allocator;
@@ -254,7 +255,9 @@ const Hooks = struct {
     //
     // Records the progress.
     //
-    fn onProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IAutoImportScannerProgress) void {
+    fn onFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: IMediaItem) void {}
+
+    fn onProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IMediaScannerProgress) void {
         const self: *Hooks = @ptrCast(@alignCast(context.?));
         self.progressReports.append(self.allocator, progress.skippedAsAlreadyImported) catch |err| {
             std.debug.panic("The progress report could not be kept: {s}", .{@errorName(err)});
@@ -292,7 +295,7 @@ const ScannerTest = struct {
     // Makes the directory.
     //
     fn init(self: *ScannerTest) !void {
-        self.tempDir = try temp_dirs.makeTempDir(std.testing.allocator, std.testing.io, "auto-import-scanner");
+        self.tempDir = try temp_dirs.makeTempDir(std.testing.allocator, std.testing.io, "media-scanner");
         self.generator = .{};
         self.hooks = .{
             .allocator = std.testing.allocator,
@@ -323,7 +326,7 @@ const ScannerTest = struct {
     // The deps a test starts from: a single pass over the given source, recognising nothing as
     // already imported, with each hook overridable through `hooks`.
     //
-    fn makeDeps(self: *ScannerTest, source: *FakeMediaSource, queue: *AutoImportQueue) IAutoImportScannerDeps {
+    fn makeDeps(self: *ScannerTest, source: *FakeMediaSource, queue: *ImportQueue) IMediaScannerDeps {
         // Nothing here cancels a scan. The scanner ends its own run once it has read the source to
         // the end, and a test that hangs is a test proving it no longer does.
         return .{
@@ -343,6 +346,10 @@ const ScannerTest = struct {
                 .context = &self.hooks,
                 .function = Hooks.alreadyImportedContentHash,
             },
+            .onFileSkipped = .{
+                .context = &self.hooks,
+                .function = Hooks.onFileSkipped,
+            },
             .onLibraryWalked = .{
                 .context = &self.hooks,
                 .function = Hooks.onLibraryWalked,
@@ -357,11 +364,11 @@ const ScannerTest = struct {
     //
     // Makes a scanner over a source with a fresh queue.
     //
-    fn makeScanner(self: *ScannerTest, source: *FakeMediaSource) !AutoImportScanner {
+    fn makeScanner(self: *ScannerTest, source: *FakeMediaSource) !MediaScanner {
         const allocator = std.testing.allocator;
-        const queue = try allocator.create(AutoImportQueue);
-        queue.* = AutoImportQueue.init(allocator);
-        var scanner = AutoImportScanner.init(allocator, self.makeDeps(source, queue));
+        const queue = try allocator.create(ImportQueue);
+        queue.* = ImportQueue.init(allocator);
+        var scanner = MediaScanner.init(allocator, self.makeDeps(source, queue));
         scanner.ownedQueue = queue;
         return scanner;
     }
@@ -412,7 +419,7 @@ fn ignoreProgress(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const u8,
 //
 // Runs a scan to completion and returns the files it pushed.
 //
-fn runScan(log: ILog, allocator: std.mem.Allocator, scanner: *AutoImportScanner) !Pushed {
+fn runScan(log: ILog, allocator: std.mem.Allocator, scanner: *MediaScanner) !Pushed {
     var pushed: Pushed = .{
         .allocator = allocator,
     };
@@ -469,33 +476,6 @@ test "a single pass pushes the whole library and returns" {
     try std.testing.expectEqual(@as(usize, 3), pushed.files.items.len);
 }
 
-test "tells the import what each pushed file really is" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ScannerTest = undefined;
-    try context.init();
-    defer context.deinit();
-    const allocator = std.testing.allocator;
-    // The exported copy has a path and a modified time that were both minted by the copy, so the
-    // identity is what the import files the hash under.
-    var source = context.sourceWithPages(&.{.{
-        .cursor = "",
-        .page = .{
-            .items = &.{makeItem("one", 1)},
-            .nextCursor = null,
-        },
-    }});
-    defer source.deinit();
-
-    var scanner = try context.makeScanner(&source);
-    defer scanner.deinit(allocator);
-    var pushed = try runScan(log, allocator, &scanner);
-    defer pushed.deinit();
-
-    const identity = pushed.files.items[0].cacheIdentity.?;
-    try std.testing.expectEqualStrings("one", identity.key);
-    try std.testing.expectEqual(@as(u64, 1024), identity.length);
-    try std.testing.expectEqual(@as(i64, 1), identity.lastModified);
-}
 
 test "an item already in the database is never opened and never pushed" {
     const log = utils.mute_log.MuteLog.init();
@@ -839,18 +819,4 @@ test "keeps the content type the scan worked out" {
     defer pushed.deinit();
 
     try std.testing.expectEqualStrings("image/jpeg", pushed.files.items[0].fileStat.contentType.?);
-}
-
-test "agrees with the cache identity" {
-    const log = utils.mute_log.MuteLog.init();
-    var context: ScannerTest = undefined;
-    try context.init();
-    defer context.deinit();
-    // They describe the same photo from the same two values, so a change to one that is not
-    // made to the other is the bug that was here.
-    var pushed = try scanOneLibraryItem(&context, log, CAPTURED_AT_MS);
-    defer pushed.deinit();
-
-    try std.testing.expectEqual(pushed.files.items[0].cacheIdentity.?.length, pushed.files.items[0].fileStat.length);
-    try std.testing.expectEqual(pushed.files.items[0].cacheIdentity.?.lastModified, pushed.files.items[0].fileStat.lastModified);
 }

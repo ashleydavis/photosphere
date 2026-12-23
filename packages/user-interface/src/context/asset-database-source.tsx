@@ -987,7 +987,7 @@ export function AssetDatabaseProvider({ children, queueBackend, restApiUrl }: IA
     // Subscribe to import-success task messages and add newly imported assets to the gallery
     // immediately, so the user sees them without needing to reload.
     //
-    // Automatic import arrivals come down the same path as manual ones. That is the point: a photo
+    // Media import arrivals come down the same path as manual ones. That is the point: a photo
     // that turned up on its own should land in the gallery exactly as one the user imported does,
     // rather than through a second arrival route that can drift out of step with the first.
     //
@@ -1003,15 +1003,15 @@ export function AssetDatabaseProvider({ children, queueBackend, restApiUrl }: IA
             }
 
             // An import writes to the database it was pointed at, which is not necessarily the one on
-            // screen: automatic import uses the default database. An arrival in another database is
+            // screen: media import uses the default database. An arrival in another database is
             // not this gallery's to show, and one taken in before this database has loaded is shown
             // twice: once now and once by the load. Both are the same check.
             if (!databasePath || message.databasePath !== databasePath) {
                 return;
             }
 
-            if (message.source === 'automatic') {
-                // Only automatic arrivals are marked. A photo the user imported is something they
+            if (message.source === 'media') {
+                // Only media arrivals are marked. A photo the user imported is something they
                 // are already watching happen, so animating it would be noise.
                 markRecentArrival(asset._id, Date.now());
             }

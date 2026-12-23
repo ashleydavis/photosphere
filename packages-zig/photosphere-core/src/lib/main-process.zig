@@ -31,10 +31,10 @@ const databases_config = node_api.databases_config;
 const MainState = main_state.MainState;
 
 //
-// The source tag every automatic import task is queued under, so it can be cancelled as a group when the setting is switched off or
+// The source tag every media import task is queued under, so it can be cancelled as a group when the setting is switched off or
 // the app quits.
 //
-const AUTO_IMPORT_TASK_SOURCE = api_zig.auto_import.AUTO_IMPORT_TASK_SOURCE;
+const MEDIA_IMPORT_TASK_SOURCE = api_zig.import.MEDIA_IMPORT_TASK_SOURCE;
 
 //
 // notify-database-opened: the payload is the path of the database the page opened. Records the database in the databases list (adding
@@ -223,7 +223,7 @@ pub const MainCommandRequest = std.json.Value;
 //    menu item. A native app with no menu actions ignores it.
 //  - page-loaded: says the page has loaded and is listening for events, which starts the checks for an update and for news. Only the
 //    first one does anything.
-//  - set-sync-allowed: records whether the page's decision permits syncing automatically (`allowed`), and schedules a sync at once
+//  - set-sync-allowed: records whether the page's decision permits syncing by itself (`allowed`), and schedules a sync at once
 //    when it does, to catch up one that was waiting.
 //  - cancel-tasks: cancels the tasks of a source (`source`).
 //  - set-telemetry-enabled: turns telemetry on or off as `enabled` says.
@@ -361,10 +361,10 @@ fn handleReplicateSucceeded(services: HandlerServices, io: std.Io, arena: std.me
 
 //
 // Drops local originals the origin already holds, after the default database has synced. Only the default database is considered: it is
-// the one automatic import fills, and the only one the app decides retention for on the user's behalf.
+// the one media import fills, and the only one the app decides retention for on the user's behalf.
 //
 fn enqueueEvictOriginals(state: *MainState, services: HandlerServices, io: std.Io, arena: std.mem.Allocator, database_path: []const u8) !void {
-    if (state.auto_import_database_path == null or !std.mem.eql(u8, state.auto_import_database_path.?, database_path)) {
+    if (state.import_database_path == null or !std.mem.eql(u8, state.import_database_path.?, database_path)) {
         return;
     }
     const session_id = try state.uuid_generator.uuidGenerator().generate(arena, io);
@@ -376,13 +376,13 @@ fn enqueueEvictOriginals(state: *MainState, services: HandlerServices, io: std.I
     defer arena.free(evict_data);
     const task_id = try state.uuid_generator.uuidGenerator().generate(arena, io);
     defer arena.free(task_id);
-    try services.addTask(io, arena, task_id, "evict-originals", AUTO_IMPORT_TASK_SOURCE, evict_data, .background);
+    try services.addTask(io, arena, task_id, "evict-originals", MEDIA_IMPORT_TASK_SOURCE, evict_data, .background);
 }
 
 //
 // Told when any task ends, on the main thread. Records what the database notifications, the background passes and the check of
-// automatic import found, resets syncing when a sync ends, starts the eviction of originals after a sync that succeeded, tells the user
-// when an import or a replication fails, registers the destination of a replication that worked, and notices when automatic import
+// media import found, resets syncing when a sync ends, starts the eviction of originals after a sync that succeeded, tells the user
+// when an import or a replication fails, registers the destination of a replication that worked, and notices when media import
 // stops. The page is told of every task's end by the core.
 //
 pub fn onTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, allocator: std.mem.Allocator, end: ziggy.types.TaskEnd) void {
@@ -431,17 +431,17 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
         }
         state.backgroundPassEnded(services, timers, io, allocator, pass, result);
 
-        // Records the database the import pass writes to, and forgets it when the pass finished because automatic import was
+        // Records the database the import pass writes to, and forgets it when the pass finished because media import was
         // switched off, so a sync of that database can drop the originals it pushed (see enqueueEvictOriginals).
         if (pass == .import) {
             if (result) |import_result| {
                 if (import_result.finished) {
-                    if (state.auto_import_database_path != null) {
-                        main_state.freeOwned(allocator, &state.auto_import_database_path);
+                    if (state.import_database_path != null) {
+                        main_state.freeOwned(allocator, &state.import_database_path);
                     }
                 }
                 else if (import_result.databasePath.len > 0) {
-                    try main_state.setOwned(allocator, &state.auto_import_database_path, import_result.databasePath);
+                    try main_state.setOwned(allocator, &state.import_database_path, import_result.databasePath);
                 }
             }
         }
@@ -461,7 +461,7 @@ fn handleTaskEnd(services: HandlerServices, timers: Timers, io: std.Io, arena: s
     }
     if (std.mem.eql(u8, end.task_type, "startBackgroundImport") and end.status == .succeeded) {
         state.startBackgroundWork(services, timers, io, allocator);
-        log.info("Started the background automatic import.");
+        log.info("Started the background media import.");
     }
     if (std.mem.eql(u8, end.task_type, "sync-database")) {
         state.syncStopped();

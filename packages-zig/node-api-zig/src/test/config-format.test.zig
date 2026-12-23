@@ -6,8 +6,8 @@ const errors = utils.errors;
 const api = @import("api-zig");
 const config_format = node_api.config_format;
 const IConfigFile = config_format.IConfigFile;
-const IAutoImportSource = api.auto_import_settings.IAutoImportSource;
-const DEFAULT_AUTO_IMPORT_PAUSE_MS = api.auto_import.DEFAULT_AUTO_IMPORT_PAUSE_MS;
+const IImportSource = api.import_settings.IImportSource;
+const DEFAULT_MEDIA_IMPORT_PAUSE_MS = api.import.DEFAULT_MEDIA_IMPORT_PAUSE_MS;
 const DEFAULT_SYNC_PAUSE_MS = api.sync_settings.DEFAULT_SYNC_PAUSE_MS;
 
 //
@@ -27,7 +27,7 @@ fn toJson(allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
 //
 // Asserts that two lists of sources are equal.
 //
-fn expectSources(expected: []const IAutoImportSource, actual: []const IAutoImportSource) !void {
+fn expectSources(expected: []const IImportSource, actual: []const IImportSource) !void {
     try std.testing.expectEqual(expected.len, actual.len);
     for (expected, actual) |expectedSource, actualSource| {
         try std.testing.expectEqualStrings(expectedSource.sourceType(), actualSource.sourceType());
@@ -70,12 +70,12 @@ fn expectConfigEqual(expected: IConfigFile, actual: IConfigFile) !void {
     else {
         try std.testing.expect(actual.savedSearches == null);
     }
-    try std.testing.expectEqual(expected.autoImportCleanupEnabled, actual.autoImportCleanupEnabled);
+    try std.testing.expectEqual(expected.mediaImportCleanupEnabled, actual.mediaImportCleanupEnabled);
 
-    try std.testing.expectEqual(expected.autoImport.settings.enabled, actual.autoImport.settings.enabled);
-    try expectSources(expected.autoImport.settings.sources, actual.autoImport.settings.sources);
-    try expectOptionalString(expected.autoImport.defaultDatabasePath, actual.autoImport.defaultDatabasePath);
-    try std.testing.expectEqual(expected.autoImport.pauseBetweenRunsMs.integer, actual.autoImport.pauseBetweenRunsMs.integer);
+    try std.testing.expectEqual(expected.mediaImport.settings.enabled, actual.mediaImport.settings.enabled);
+    try expectSources(expected.mediaImport.settings.sources, actual.mediaImport.settings.sources);
+    try expectOptionalString(expected.mediaImport.defaultDatabasePath, actual.mediaImport.defaultDatabasePath);
+    try std.testing.expectEqual(expected.mediaImport.pauseBetweenRunsMs.integer, actual.mediaImport.pauseBetweenRunsMs.integer);
 
     try std.testing.expectEqual(expected.sync.settings.enabled, actual.sync.settings.enabled);
     try std.testing.expectEqual(expected.sync.settings.onlyOnWifi, actual.sync.settings.onlyOnWifi);
@@ -106,7 +106,7 @@ fn fullConfig() IConfigFile {
     return .{
         .theme = .dark,
         .developerMode = true,
-        .autoImport = .{
+        .mediaImport = .{
             .settings = .{
                 .enabled = true,
                 .sources = &.{
@@ -128,7 +128,7 @@ fn fullConfig() IConfigFile {
                 .integer = 12345,
             },
         },
-        .autoImportCleanupEnabled = true,
+        .mediaImportCleanupEnabled = true,
         .sync = .{
             .settings = .{
                 .enabled = true,

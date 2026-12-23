@@ -231,7 +231,7 @@ export function ImportPage() {
                 }}
                 >
 
-                {/* What automatic import is doing, when it is doing anything. */}
+                {/* What media import is doing, when it is doing anything. */}
                 <ImportProgress />
 
                 {/* Header bar: where the import is up to, with Cancel at the right while it runs. */}
