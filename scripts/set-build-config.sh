@@ -130,6 +130,6 @@ if ! grep -qxF -- '    .version = "'"$VERSION"'",' "$APP_ZON_FILE"; then
     exit 1
 fi
 
-echo "Build config set to version $VERSION, commit $COMMIT_HASH, nightly $IS_NIGHTLY, dev $IS_DEV." >&2
+echo "Build config set to version $VERSION, display version $DISPLAY_VERSION, commit $COMMIT_HASH." >&2
 
 echo "$VERSION"
