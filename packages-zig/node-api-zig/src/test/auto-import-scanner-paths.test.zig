@@ -7,7 +7,7 @@ const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const string_lists = @import("string-lists.zig");
-const ManualImportScanner = node_api.manual_import_scanner.ManualImportScanner;
+const AutoImportScanner = node_api.auto_import_scanner.AutoImportScanner;
 const IScannedImportFile = node_api.import_scanner.IScannedImportFile;
 const ScannerState = node_api.file_scanner.ScannerState;
 const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
@@ -49,7 +49,7 @@ fn ignoreProgress(context: ?*anyopaque, _: ILog, currentlyScanning: ?[]const u8,
 //
 fn scanFiles(log: ILog, allocator: std.mem.Allocator, paths: []const []const u8, sessionTempDir: []const u8) ![]IScannedImportFile {
     var generator: RandomUuidGenerator = .{};
-    var scanner = ManualImportScanner.init(paths, .{
+    var scanner = AutoImportScanner.initForPaths(allocator, paths, .{
         .ignorePatterns = &.{".db"},
     }, sessionTempDir, generator.uuidGenerator());
     var pushed: Pushed = .{
@@ -202,7 +202,7 @@ test "has nothing to release, because it materialised nothing" {
     const filePath = try context.writePhoto("a.jpg", "one");
     defer std.testing.allocator.free(filePath);
     var generator: RandomUuidGenerator = .{};
-    var scanner = ManualImportScanner.init(&.{context.photosDir}, .{
+    var scanner = AutoImportScanner.initForPaths(std.testing.allocator, &.{context.photosDir}, .{
         .ignorePatterns = &.{".db"},
     }, context.tempDir, generator.uuidGenerator());
 

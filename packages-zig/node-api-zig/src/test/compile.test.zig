@@ -37,8 +37,6 @@ test "every file of the package compiles" {
     std.testing.refAllDecls(node_api.lodash_debounce.Debounced);
     std.testing.refAllDecls(node_api.lodash_throttle);
     std.testing.refAllDecls(node_api.import_scanner);
-    std.testing.refAllDecls(node_api.manual_import_scanner);
-    std.testing.refAllDecls(node_api.manual_import_scanner.ManualImportScanner);
     std.testing.refAllDecls(node_api.media_source);
     std.testing.refAllDecls(node_api.source_cleanup);
     std.testing.refAllDecls(node_api.media_source_registry);

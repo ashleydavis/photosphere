@@ -35,7 +35,6 @@ pub const mime = @import("lib/third-party/mime/index.zig");
 pub const lodash_debounce = @import("lib/third-party/lodash/debounce.zig");
 pub const lodash_throttle = @import("lib/third-party/lodash/throttle.zig");
 pub const import_scanner = @import("lib/import-scanner.zig");
-pub const manual_import_scanner = @import("lib/manual-import-scanner.zig");
 pub const media_source = @import("lib/media-source.zig");
 pub const source_cleanup = @import("lib/source-cleanup.zig");
 pub const media_source_registry = @import("lib/media-source-registry.zig");

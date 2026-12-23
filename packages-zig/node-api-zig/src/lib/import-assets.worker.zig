@@ -15,7 +15,6 @@ const resolve_storage_credentials = @import("resolve-storage-credentials.zig");
 const tree = @import("tree.zig");
 const hash_cache = @import("hash-cache.zig");
 const import_scanner = @import("import-scanner.zig");
-const manual_import_scanner = @import("manual-import-scanner.zig");
 const create_auto_import_scanner = @import("create-auto-import-scanner.zig");
 const auto_import_scanner = @import("auto-import-scanner.zig");
 const hash_file_worker = @import("hash-file.worker.zig");
@@ -63,7 +62,6 @@ const getHashCacheDir = hash_cache.getHashCacheDir;
 const HashCache = hash_cache.HashCache;
 const IImportScanner = import_scanner.IImportScanner;
 const IScannedImportFile = import_scanner.IScannedImportFile;
-const ManualImportScanner = manual_import_scanner.ManualImportScanner;
 const createAutoImportScanner = create_auto_import_scanner.createAutoImportScanner;
 const saveHashCacheSwallowed = create_auto_import_scanner.saveHashCacheSwallowed;
 const saveHashCacheWithRetry = create_auto_import_scanner.saveHashCacheWithRetry;
@@ -1806,24 +1804,17 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     defer allocator.free(sessionTempDir);
     try ensureDir(io, sessionTempDir);
 
-    // The manual scanner is a plain struct, so freeing it needs no deinit. It is declared here so it outlives the scan
-    // and is freed when the handler returns rather than at the end of the branch that creates it.
-    var manualScanner: ?*ManualImportScanner = null;
-    defer if (manualScanner) |scanner| allocator.destroy(scanner);
-
-    // The automatic scanner holds the maps of what it pushed until the run has finished with every
-    // file, so both its entries and the scanner itself are freed here, after the scan and the last
-    // release call.
+    // The scanner holds the maps of what it pushed until the run has finished with every file, so
+    // both its entries and the scanner itself are freed here, after the scan and the last release
+    // call.
     var autoScanner: ?*auto_import_scanner.AutoImportScanner = null;
     defer if (autoScanner) |scanner| {
         scanner.deinit(allocator);
         allocator.destroy(scanner);
     };
 
-    // Where the files come from. The orchestrator below does not know which of the two it has: it
-    // asks for files and takes what it is given. The only difference it can see is that a manual
-    // scan returns when the paths have been walked, and an automatic one does not return until the
-    // task is cancelled.
+    // Where the files come from. The orchestrator below does not know how the scanner was set up: it
+    // asks for files and takes what it is given.
     if (isAuto) {
         autoScanner = try createAutoImportScanner(allocator, .{
             .importOptions = data.options.?,
@@ -1841,11 +1832,11 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         run.scanner = autoScanner.?.importScanner();
     }
     else {
-        manualScanner = try allocator.create(ManualImportScanner);
-        manualScanner.?.* = ManualImportScanner.init(data.paths, .{
+        autoScanner = try allocator.create(auto_import_scanner.AutoImportScanner);
+        autoScanner.?.* = auto_import_scanner.AutoImportScanner.initForPaths(allocator, data.paths, .{
             .ignorePatterns = &.{".db"},
         }, sessionTempDir, uuidGenerator);
-        run.scanner = manualScanner.?.importScanner();
+        run.scanner = autoScanner.?.importScanner();
     }
 
     defer {
