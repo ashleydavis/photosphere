@@ -29,6 +29,7 @@ These runs use the preview script, the real database, a fresh `PHOTOSPHERE_CACHE
 - Adding a stop after the first matching leaf avoided the use-after-free. The run stayed at peak 1550 MB through 40 validated photos after 227 seconds; it was stopped to add the faster separator comparison (`rc-leaf-bounded2-preview-20261224-155333`).
 - Final bounded run: flush before each hash lookup, flush between fallback leaf loads, stop the fallback scan at the first matching leaf, and compare separator keys with `>=` so equality descends to the right child. The preview script completed with exit status 0, psi exited with code 0, 224 files were reported already in database, and peak RSS was 1566 MB over 1676 seconds (`rc-leaf-fixed-preview-20261224-155819`).
 - Control removing only the two flush calls, while keeping the arena removal, first-match stop and separator comparison: killed by the 6 GB scope with exit status 137 after 147 seconds, peak RSS 6155 MB, 50 photos validated (`rc-leaf-noflush-preview-20261224-162819`).
+- Repeat of the final bounded run from the final branch state after restoring the flush calls and rebuilding: the preview script completed with exit status 0, psi exited with code 0, 224 files were reported already in database, and peak RSS was 1548 MB over 1682 seconds (`rc-leaf-final-preview-20261224-163248`).
 
 The control and the final run differ only in the two `flushCaches` calls. Without them the process reaches the 6 GB limit; with them the script completes at 1566 MB.
 
@@ -45,3 +46,4 @@ The completed preview run used the 224-photo reproduction source that was killed
 - `rc-leaf-bounded2-preview-20261224-155333.log`, `-psi-process.csv`: bounded run with first-match stop, peak 1550 MB, stopped after 40 photos.
 - `rc-leaf-fixed-preview-20261224-155819.log`, `-psi-process.csv`, `-tracking.log`, `-files.csv`: final bounded run, psi exit code 0, script exit status 0, peak 1566 MB, all 224 files in database.
 - `rc-leaf-noflush-preview-20261224-162819.log`, `-psi-process.csv`, `-tracking.log`: control without the two flush calls, killed at 6155 MB.
+- `rc-leaf-final-preview-20261224-163248.log`, `-psi-process.csv`, `-tracking.log`, `-files.csv`: repeat of the final bounded run from the final branch state after the last edit, psi exit code 0, script exit status 0, peak 1548 MB, all 224 files in database.

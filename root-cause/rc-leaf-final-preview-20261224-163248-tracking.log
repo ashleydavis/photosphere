@@ -1,0 +1,20 @@
+Recording started: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Temporary state: /tmp/tracking/ocgvef3cRh
+Interval: 2s
+Draw the graph now: /home/ash/agent-skills/scripts/performance/track-system-performance.sh --graph --out "/home/ash/projects/photosphere/photosphere-photo-library-2026-12-23"
+Stop and draw the graph: /home/ash/agent-skills/scripts/performance/track-system-performance.sh --stop --out "/home/ash/projects/photosphere/photosphere-photo-library-2026-12-23"
+Recording process: 582904
+Recording: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Interval: 2s
+Process exited: 582904
+Peak CPU: 306%
+Peak RSS: 1548 MB
+CSV: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-leaf-final-preview-20261224-163248-psi-process.csv
+PNG: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-leaf-final-preview-20261224-163248-psi-process.png
+Recording stopped: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Peak CPU: 21%
+Peak GPU: 100%
+Peak RAM used: 53141 MB
+Peak VRAM used: 15367 MB
+CSV: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-leaf-final-preview-20261224-163248-system-performance.csv
+PNG: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-leaf-final-preview-20261224-163248-system-performance.png
