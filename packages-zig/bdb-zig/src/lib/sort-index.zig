@@ -2316,7 +2316,7 @@ pub const SortIndex = struct {
             var childIndex: usize = 0;
 
             for (currentNode.keys.items, 0..) |key, keyIndex| {
-                if (try self.compareValues(value, key) > 0) {
+                if (try self.compareValues(value, key) >= 0) {
                     childIndex = keyIndex + 1;
                 }
                 else {
