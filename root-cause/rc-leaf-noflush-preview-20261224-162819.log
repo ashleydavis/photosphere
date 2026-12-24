@@ -1,0 +1,434 @@
+Running as unit: run-r4f37b866a66147aaa8a41939110665cb.scope; invocation ID: 88f033996a97402c97e28ab138ef5800
+Created temporary directory for command session: "/tmp/photosphere/557233ef-64dc-4f74-990b-8440c63e2f75"
+Loaded existing media file database from: fs:/mnt/snoopy/photosphere/ash-&-ant
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Encryption key: not configured
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Geocoding key: not configured
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Scanning directory "/home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped" for media files.
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Finished scanning directory "/home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped" for media files.
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W2:fb0e1b8b-436a-413e-9f9b-3ebb2d70e3ec] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_113528.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W3:dc941a61-261d-4993-bc41-deb5794b85f9] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122429.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W4:f5131d62-d16c-4040-a924-d8ce9f277dc4] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122431.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W5:1e7c5bda-dfb1-4c92-9456-25395da94026] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122646.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W6:f73764a8-93b2-41cc-aab4-beeacf86ab08] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122656.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W7:17ad79af-b354-4a83-9703-968cdd4cfe2c] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122743.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W8:9a78dae4-c3a0-4cc9-bbb2-5e88f8f685e2] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122746.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W9:e76f4106-d458-4dce-ab6d-c41a3ac47cf4] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122754.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W10:b292c83c-4387-483b-9997-02a375089d26] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122800.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W11:43881909-ff46-4e20-9838-1697588ddf58] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_123957.jpg"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W1:11f11b45-2233-4a7c-95ad-894e0026502d] Created temporary directory for file scanning: "/tmp/photosphere/166839c2-fac8-437a-820b-0d6b06eed3ca/file-scanner"
+[W2:fb0e1b8b-436a-413e-9f9b-3ebb2d70e3ec] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_113528.jpg"
+[W3:dc941a61-261d-4993-bc41-deb5794b85f9] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122429.jpg"
+[W6:f73764a8-93b2-41cc-aab4-beeacf86ab08] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122656.jpg"
+[W7:17ad79af-b354-4a83-9703-968cdd4cfe2c] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122743.jpg"
+[W9:e76f4106-d458-4dce-ab6d-c41a3ac47cf4] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122754.jpg"
+[W8:9a78dae4-c3a0-4cc9-bbb2-5e88f8f685e2] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122746.jpg"
+[W4:f5131d62-d16c-4040-a924-d8ce9f277dc4] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122431.jpg"
+[W11:43881909-ff46-4e20-9838-1697588ddf58] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_123957.jpg"
+[W10:b292c83c-4387-483b-9997-02a375089d26] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122800.jpg"
+[W5:1e7c5bda-dfb1-4c92-9456-25395da94026] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122646.jpg"
+[W2:fb0e1b8b-436a-413e-9f9b-3ebb2d70e3ec] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_113528.jpg - dimensions: 4608x3456
+[W3:dc941a61-261d-4993-bc41-deb5794b85f9] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122429.jpg - dimensions: 4608x3456
+[W4:f5131d62-d16c-4040-a924-d8ce9f277dc4] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122431.jpg - dimensions: 4608x3456
+[W7:17ad79af-b354-4a83-9703-968cdd4cfe2c] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122743.jpg - dimensions: 4608x3456
+[W8:9a78dae4-c3a0-4cc9-bbb2-5e88f8f685e2] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122746.jpg - dimensions: 4608x3456
+[W9:e76f4106-d458-4dce-ab6d-c41a3ac47cf4] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122754.jpg - dimensions: 4608x3456
+[W11:43881909-ff46-4e20-9838-1697588ddf58] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_123957.jpg - dimensions: 4608x3456
+[W5:1e7c5bda-dfb1-4c92-9456-25395da94026] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122646.jpg - dimensions: 4608x3456
+[W6:f73764a8-93b2-41cc-aab4-beeacf86ab08] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122656.jpg - dimensions: 4608x3456
+[W10:b292c83c-4387-483b-9997-02a375089d26] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_122800.jpg - dimensions: 4608x3456
+[W2:53e7f13f-129a-45f4-a0e4-7f614c1f0b66] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124035.jpg"
+[W2:53e7f13f-129a-45f4-a0e4-7f614c1f0b66] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124035.jpg"
+[W2:53e7f13f-129a-45f4-a0e4-7f614c1f0b66] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124035.jpg - dimensions: 4608x3456
+[W3:0fba3911-d2bf-4016-8c7d-3e3e1f324558] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124039.jpg"
+[W3:0fba3911-d2bf-4016-8c7d-3e3e1f324558] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124039.jpg"
+[W3:0fba3911-d2bf-4016-8c7d-3e3e1f324558] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124039.jpg - dimensions: 4608x3456
+[W4:32f2eb43-b655-42dc-9c7c-aed8b7219086] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124040.jpg"
+[W4:32f2eb43-b655-42dc-9c7c-aed8b7219086] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124040.jpg"
+[W4:32f2eb43-b655-42dc-9c7c-aed8b7219086] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124040.jpg - dimensions: 4608x3456
+[W5:fcf331f4-9c7b-4b18-915a-502e4c54a3a4] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124045.jpg"
+[W5:fcf331f4-9c7b-4b18-915a-502e4c54a3a4] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124045.jpg"
+[W5:fcf331f4-9c7b-4b18-915a-502e4c54a3a4] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124045.jpg - dimensions: 4608x3456
+[W6:32ed84a5-5e93-4a6d-a203-4b5808ec81fe] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124053.jpg"
+[W6:32ed84a5-5e93-4a6d-a203-4b5808ec81fe] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124053.jpg"
+[W6:32ed84a5-5e93-4a6d-a203-4b5808ec81fe] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124053.jpg - dimensions: 4608x3456
+[W7:9d97ea2c-2a6a-4415-abd9-60e9417961bc] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124057.jpg"
+[W7:9d97ea2c-2a6a-4415-abd9-60e9417961bc] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124057.jpg"
+[W7:9d97ea2c-2a6a-4415-abd9-60e9417961bc] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124057.jpg - dimensions: 4608x3456
+[W8:f88a3399-1c12-4524-b917-2ec73993b227] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124147.jpg"
+[W8:f88a3399-1c12-4524-b917-2ec73993b227] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124147.jpg"
+[W8:f88a3399-1c12-4524-b917-2ec73993b227] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124147.jpg - dimensions: 4608x3456
+[W9:e86bc9b5-234e-4566-9d38-0f0c2c032780] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124149.jpg"
+[W9:e86bc9b5-234e-4566-9d38-0f0c2c032780] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124149.jpg"
+[W9:e86bc9b5-234e-4566-9d38-0f0c2c032780] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124149.jpg - dimensions: 4608x3456
+[W10:7bfc0ab3-7de9-4dcb-9df1-e1c6525767ea] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124151.jpg"
+[W10:7bfc0ab3-7de9-4dcb-9df1-e1c6525767ea] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124151.jpg"
+[W10:7bfc0ab3-7de9-4dcb-9df1-e1c6525767ea] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124151.jpg - dimensions: 4608x3456
+[W11:a25e4755-648e-4d9d-a022-846195816c27] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124154.jpg"
+[W11:a25e4755-648e-4d9d-a022-846195816c27] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124154.jpg"
+[W11:a25e4755-648e-4d9d-a022-846195816c27] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124154.jpg - dimensions: 4608x3456
+[W2:5daf4eb1-6574-4238-9769-200a76d31361] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124213.jpg"
+[W2:5daf4eb1-6574-4238-9769-200a76d31361] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124213.jpg"
+[W2:5daf4eb1-6574-4238-9769-200a76d31361] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124213.jpg - dimensions: 4608x3456
+[W3:5a1e6dce-f87c-4da3-b1b2-f4ba9e016a60] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124216.jpg"
+[W3:5a1e6dce-f87c-4da3-b1b2-f4ba9e016a60] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124216.jpg"
+[W3:5a1e6dce-f87c-4da3-b1b2-f4ba9e016a60] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124216.jpg - dimensions: 4608x3456
+[W4:5ae067cb-0810-4635-9d7a-14c3b25018f4] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124223.jpg"
+[W4:5ae067cb-0810-4635-9d7a-14c3b25018f4] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124223.jpg"
+[W4:5ae067cb-0810-4635-9d7a-14c3b25018f4] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124223.jpg - dimensions: 4608x3456
+[W5:a407e81a-f05a-4082-8119-ddac93d0c0ac] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124232.jpg"
+[W6:596afff4-402b-4100-a6e3-f1fccf909a4b] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124237.jpg"
+[W5:a407e81a-f05a-4082-8119-ddac93d0c0ac] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124232.jpg"
+[W6:596afff4-402b-4100-a6e3-f1fccf909a4b] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124237.jpg"
+[W5:a407e81a-f05a-4082-8119-ddac93d0c0ac] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124232.jpg - dimensions: 4608x3456
+[W6:596afff4-402b-4100-a6e3-f1fccf909a4b] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124237.jpg - dimensions: 4608x3456
+[W7:4e6d9846-afe0-4c38-bfb8-2ad546b6faf2] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124239.jpg"
+[W7:4e6d9846-afe0-4c38-bfb8-2ad546b6faf2] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124239.jpg"
+[W7:4e6d9846-afe0-4c38-bfb8-2ad546b6faf2] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124239.jpg - dimensions: 4608x3456
+[W8:53b9139c-93cb-4ebc-8c48-eb95e38dceef] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124247.jpg"
+[W8:53b9139c-93cb-4ebc-8c48-eb95e38dceef] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124247.jpg"
+[W8:53b9139c-93cb-4ebc-8c48-eb95e38dceef] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124247.jpg - dimensions: 4608x3456
+[W9:24b4cc34-777d-4685-bddb-8a7f177d971a] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124249.jpg"
+[W9:24b4cc34-777d-4685-bddb-8a7f177d971a] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124249.jpg"
+[W9:24b4cc34-777d-4685-bddb-8a7f177d971a] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124249.jpg - dimensions: 4608x3456
+[W10:202da75c-4938-4d19-9cd0-cd9714bf5f34] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124250.jpg"
+[W10:202da75c-4938-4d19-9cd0-cd9714bf5f34] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124250.jpg"
+[W10:202da75c-4938-4d19-9cd0-cd9714bf5f34] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124250.jpg - dimensions: 4608x3456
+[W11:16f75f33-e808-44c6-98d8-423fadf2b42f] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124300.jpg"
+[W11:16f75f33-e808-44c6-98d8-423fadf2b42f] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124300.jpg"
+[W11:16f75f33-e808-44c6-98d8-423fadf2b42f] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124300.jpg - dimensions: 4608x3456
+[W2:18218704-0fad-4502-bce2-9dab4a563f24] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124304.jpg"
+[W2:18218704-0fad-4502-bce2-9dab4a563f24] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124304.jpg"
+[W2:18218704-0fad-4502-bce2-9dab4a563f24] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124304.jpg - dimensions: 4608x3456
+[W3:e2f8c89d-2985-4dd0-94ea-5c573ce63404] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124408.jpg"
+[W4:8d1b8a5e-979f-4a1c-91c5-65eb7770b144] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124513.jpg"
+[W3:e2f8c89d-2985-4dd0-94ea-5c573ce63404] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124408.jpg"
+[W4:8d1b8a5e-979f-4a1c-91c5-65eb7770b144] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124513.jpg"
+[W3:e2f8c89d-2985-4dd0-94ea-5c573ce63404] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124408.jpg - dimensions: 4608x3456
+[W4:8d1b8a5e-979f-4a1c-91c5-65eb7770b144] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124513.jpg - dimensions: 4608x3456
+[W5:d8b5ce9b-1039-457b-a823-eae562fbf518] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124515.jpg"
+[W5:d8b5ce9b-1039-457b-a823-eae562fbf518] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124515.jpg"
+[W5:d8b5ce9b-1039-457b-a823-eae562fbf518] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124515.jpg - dimensions: 4608x3456
+[W6:d3286ac0-adb7-4cdf-a8d8-69103685f1e3] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124516.jpg"
+[W6:d3286ac0-adb7-4cdf-a8d8-69103685f1e3] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124516.jpg"
+[W6:d3286ac0-adb7-4cdf-a8d8-69103685f1e3] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_124516.jpg - dimensions: 4608x3456
+[W7:c1d9126c-316a-40ce-b425-0ea828faf1bf] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_132903.jpg"
+[W7:c1d9126c-316a-40ce-b425-0ea828faf1bf] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_132903.jpg"
+[W7:c1d9126c-316a-40ce-b425-0ea828faf1bf] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_132903.jpg - dimensions: 4608x3456
+[W8:683306b6-e3fd-40b7-8621-45c155f0ab62] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133041.jpg"
+[W8:683306b6-e3fd-40b7-8621-45c155f0ab62] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133041.jpg"
+[W8:683306b6-e3fd-40b7-8621-45c155f0ab62] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133041.jpg - dimensions: 4608x3456
+[W9:50c6093d-cfc3-4637-9d7a-ea70edafc509] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133045.jpg"
+[W10:68053872-7c99-4541-a542-48acc9f209bc] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133048.jpg"
+[W10:68053872-7c99-4541-a542-48acc9f209bc] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133048.jpg"
+[W9:50c6093d-cfc3-4637-9d7a-ea70edafc509] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133045.jpg"
+[W10:68053872-7c99-4541-a542-48acc9f209bc] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133048.jpg - dimensions: 4608x3456
+[W9:50c6093d-cfc3-4637-9d7a-ea70edafc509] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133045.jpg - dimensions: 4608x3456
+[W11:522a30ac-181c-4920-987f-cc258bf4351f] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133050.jpg"
+[W2:d4c84852-935f-4d3e-bb75-dac5ea3378bf] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135.jpg"
+[W3:d5289c48-409b-4b68-bf00-f22a0abd4b93] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135(0).jpg"
+[W11:522a30ac-181c-4920-987f-cc258bf4351f] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133050.jpg"
+[W3:d5289c48-409b-4b68-bf00-f22a0abd4b93] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135(0).jpg"
+[W2:d4c84852-935f-4d3e-bb75-dac5ea3378bf] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135.jpg"
+[W11:522a30ac-181c-4920-987f-cc258bf4351f] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133050.jpg - dimensions: 4608x3456
+[W3:d5289c48-409b-4b68-bf00-f22a0abd4b93] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135(0).jpg - dimensions: 4608x3456
+[W2:d4c84852-935f-4d3e-bb75-dac5ea3378bf] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133135.jpg - dimensions: 4608x3456
+[W4:84d7b4ef-d602-43f7-9e42-393ffda6eebf] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133309.jpg"
+[W4:84d7b4ef-d602-43f7-9e42-393ffda6eebf] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133309.jpg"
+[W4:84d7b4ef-d602-43f7-9e42-393ffda6eebf] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133309.jpg - dimensions: 4608x3456
+[W5:4cb2fd70-4419-4612-b4a5-ae3caa7f3ff1] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133310.jpg"
+[W5:4cb2fd70-4419-4612-b4a5-ae3caa7f3ff1] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133310.jpg"
+[W5:4cb2fd70-4419-4612-b4a5-ae3caa7f3ff1] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133310.jpg - dimensions: 4608x3456
+[W6:fb450e5f-3493-4dee-a6e1-61820b4bc625] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133314.jpg"
+[W6:fb450e5f-3493-4dee-a6e1-61820b4bc625] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133314.jpg"
+[W6:fb450e5f-3493-4dee-a6e1-61820b4bc625] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133314.jpg - dimensions: 4608x3456
+[W7:26bb1cfe-c12e-4b68-8cdd-894876719f20] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133329.jpg"
+[W8:cba2227e-915f-4b5c-bdf1-8eeec136abc7] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133334.jpg"
+[W7:26bb1cfe-c12e-4b68-8cdd-894876719f20] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133329.jpg"
+[W8:cba2227e-915f-4b5c-bdf1-8eeec136abc7] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133334.jpg"
+[W7:26bb1cfe-c12e-4b68-8cdd-894876719f20] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133329.jpg - dimensions: 4608x3456
+[W8:cba2227e-915f-4b5c-bdf1-8eeec136abc7] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133334.jpg - dimensions: 4608x3456
+[W9:f21e3ff0-3d3c-46b4-8557-0b4d85ab93c7] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133339.jpg"
+[W10:9aea6ec9-6601-4e4d-832c-e131b6e778d7] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133822.jpg"
+[W9:f21e3ff0-3d3c-46b4-8557-0b4d85ab93c7] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133339.jpg"
+[W10:9aea6ec9-6601-4e4d-832c-e131b6e778d7] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133822.jpg"
+[W9:f21e3ff0-3d3c-46b4-8557-0b4d85ab93c7] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133339.jpg - dimensions: 4608x3456
+[W10:9aea6ec9-6601-4e4d-832c-e131b6e778d7] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133822.jpg - dimensions: 4608x3456
+[W11:2d82fbfd-1f67-4b6d-953b-e062c38c5617] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133825.jpg"
+[W11:2d82fbfd-1f67-4b6d-953b-e062c38c5617] Executing magick with command: "magick identify -format %[EXIF:*] /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133825.jpg"
+[W11:2d82fbfd-1f67-4b6d-953b-e062c38c5617] Valid image /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133825.jpg - dimensions: 4608x3456
+[W2:27925b55-5542-4717-85bb-17bcfd56b37a] Executing magick with command: "magick identify -format %w %h
+ /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-import-memory/tmp/atherton-unzipped/20171029_133828.jpg"

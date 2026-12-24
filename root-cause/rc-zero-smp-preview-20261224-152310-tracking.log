@@ -1,0 +1,20 @@
+Recording started: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Temporary state: /tmp/tracking/8qGzBSWAGe
+Interval: 2s
+Draw the graph now: /home/ash/agent-skills/scripts/performance/track-system-performance.sh --graph --out "/home/ash/projects/photosphere/photosphere-photo-library-2026-12-23"
+Stop and draw the graph: /home/ash/agent-skills/scripts/performance/track-system-performance.sh --stop --out "/home/ash/projects/photosphere/photosphere-photo-library-2026-12-23"
+Recording process: 463427
+Recording: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Interval: 2s
+Process exited: 463427
+Peak CPU: 169%
+Peak RSS: 157 MB
+CSV: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-zero-smp-preview-20261224-152310-psi-process.csv
+PNG: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-zero-smp-preview-20261224-152310-psi-process.png
+Recording stopped: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23
+Peak CPU: 20%
+Peak GPU: 74%
+Peak RAM used: 51264 MB
+Peak VRAM used: 15178 MB
+CSV: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-zero-smp-preview-20261224-152310-system-performance.csv
+PNG: /home/ash/projects/photosphere/photosphere-photo-library-2026-12-23/rc-zero-smp-preview-20261224-152310-system-performance.png
