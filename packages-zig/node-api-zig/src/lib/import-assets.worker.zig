@@ -1214,25 +1214,10 @@ const ImportRun = struct {
                 // same thing about the upload branch, and it was learned the same way.
                 const hashIndex = try self.metadataCollection.sortIndex("hash", .asc);
                 self.metadataCollection.flushCaches();
-                const existingRecords = try hashIndex.findByValue(self.io, log, .{
+                const existingAssetId = try hashIndex.findFirstRecordIdByValue(self.io, log, .{
                     .string = hashResult.hash,
-                }, null);
-                defer {
-                    for (@constCast(existingRecords)) |*record| {
-                        record.deinitFields(hashIndex.allocator);
-                    }
-                    hashIndex.allocator.free(existingRecords);
-                }
-                var existingAssetId: ?[]const u8 = null;
-                if (existingRecords.len > 0) {
-                    const recordId = existingRecords[0].get("_id") orelse {
-                        return errors.throwError("Sort index record has no _id", .{});
-                    };
-                    if (recordId != .string) {
-                        return errors.throwError("Sort index record has a non-string _id", .{});
-                    }
-                    existingAssetId = recordId.string;
-                }
+                });
+                defer if (existingAssetId) |assetId| hashIndex.allocator.free(assetId);
                 const filesAlreadyAdded = existingAssetId != null;
 
                 // The database already holds this file, and now the cache says so too, which is what

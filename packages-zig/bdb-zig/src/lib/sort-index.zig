@@ -170,6 +170,89 @@ fn strictEqualsValue(left: BsonValue, leftIdentity: ?*const BsonValue, right: Bs
 }
 
 //
+// State for scanning a leaf file for the first record whose value matches, without decoding each record's fields.
+//
+const IFirstRecordIdLookup = struct {
+    // The value to find.
+    target: BsonValue,
+
+    // The matching record id, owned by the allocator; null until a match is found.
+    found_id: ?[]u8 = null,
+};
+
+//
+// Returns the string value of a field in a BSON document without allocating, or null when it is not present.
+//
+fn bsonStringField(payload: []const u8, field_name: []const u8) ?[]const u8 {
+    if (payload.len < 5) {
+        return null;
+    }
+    const document_length = std.mem.readInt(u32, payload[0..4], .little);
+    if (document_length > payload.len or document_length < 5) {
+        return null;
+    }
+    const end: usize = document_length - 1;
+    var position: usize = 4;
+    while (position < end) {
+        const element_type = payload[position];
+        position += 1;
+        const key_end = std.mem.indexOfScalarPos(u8, payload, position, 0) orelse return null;
+        const key = payload[position..key_end];
+        position = key_end + 1;
+        switch (element_type) {
+            0x02 => {
+                if (position + 4 > payload.len) {
+                    return null;
+                }
+                const string_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+                position += 4;
+                if (string_length == 0 or position + string_length > payload.len) {
+                    return null;
+                }
+                const text = payload[position .. position + string_length - 1];
+                position += string_length;
+                if (std.mem.eql(u8, key, field_name)) {
+                    return text;
+                }
+            },
+            0x01, 0x09, 0x11, 0x12 => position += 8,
+            0x08 => position += 1,
+            0x07 => position += 12,
+            0x10 => position += 4,
+            0x13 => position += 16,
+            0x06, 0x0A => {},
+            0x05 => {
+                if (position + 5 > payload.len) {
+                    return null;
+                }
+                const binary_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+                position += 5 + binary_length;
+            },
+            0x03, 0x04 => {
+                if (position + 4 > payload.len) {
+                    return null;
+                }
+                const nested_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+                position += nested_length;
+            },
+            else => return null,
+        }
+    }
+    return null;
+}
+
+//
+// A deserializer that reads nothing; used only to verify and read a leaf file's raw buffer into the cache.
+//
+const LeafBufferLoadContext = struct {};
+
+fn deserializeLeafBuffer(_: std.mem.Allocator, _: *LeafBufferLoadContext, _: IDeserializer) anyerror!void {}
+
+const leaf_buffer_deserializers = [_]serialization.DeserializerEntry(void, *LeafBufferLoadContext){
+    .{ .version = 1, .deserializer = deserializeLeafBuffer },
+};
+
+//
 // A record returned from a sort index query, with fields expanded to the top level
 // (Zig: a document whose first field is _id, followed by the record fields).
 //
@@ -356,6 +439,9 @@ pub const SortIndex = struct {
     // In-memory cache of leaf page entries, keyed by page ID.
     leafCache: std.StringArrayHashMapUnmanaged(ILeafCacheEntry) = .empty,
 
+    // Raw leaf file buffers used by lightweight id lookups, keyed by page ID. Bounded by the number of leaf pages.
+    rawLeafBuffers: std.StringArrayHashMapUnmanaged([]u8) = .empty,
+
     // Aggregate dirty flag: true if any dirty state exists since last commit
     _dirty: bool = false,
 
@@ -436,6 +522,12 @@ pub const SortIndex = struct {
             freeLeafRecords(allocator, entry.records);
         }
         self.leafCache.deinit(allocator);
+        var rawLeafIterator = self.rawLeafBuffers.iterator();
+        while (rawLeafIterator.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.*);
+        }
+        self.rawLeafBuffers.deinit(allocator);
     }
 
     //
@@ -2657,6 +2749,151 @@ pub const SortIndex = struct {
             }
         }
         return matchCount;
+    }
+
+    //
+    // Finds the id of the first record with the exact value, reading only record ids and value documents from the leaf.
+    //
+    // The caller owns the returned id, allocated with the index's allocator, and frees it. This is for callers that
+    // only need the matching id and would otherwise pay to decode every record's fields from disk.
+    //
+    pub fn findFirstRecordIdByValue(self: *SortIndex, io: std.Io, log: ILog, value: BsonValue) !?[]u8 {
+        try self.tryLoad(io, log);
+        if (!self.loaded) {
+            return null;
+        }
+        var context: IFirstRecordIdLookup = .{ .target = value };
+        const leaf_id = try self.findLeafForValue(value);
+        if (leaf_id) |id| {
+            if (try self.scanLeafFirstRecordId(io, log, id, &context)) |found_id| {
+                return found_id;
+            }
+        }
+        var current_id = self.findLeftmostLeaf();
+        while (isSet(current_id)) {
+            const node = self.getNode(current_id.?) orelse {
+                break;
+            };
+            if (node.children.items.len > 0) {
+                break;
+            }
+            if (try self.scanLeafFirstRecordId(io, log, current_id.?, &context)) |found_id| {
+                return found_id;
+            }
+            if (!isSet(node.nextLeaf)) {
+                break;
+            }
+            current_id = node.nextLeaf;
+        }
+        return null;
+    }
+
+    //
+    // Scans one leaf file for the first record with the context's target value using the lightweight lookup
+    // deserializer. Returns the found id on a match, otherwise null.
+    //
+    fn scanLeafFirstRecordId(self: *SortIndex, io: std.Io, log: ILog, page_id: []const u8, context: *IFirstRecordIdLookup) !?[]u8 {
+        const buffer = try self.loadRawLeafBuffer(io, log, page_id) orelse return null;
+        if (buffer.len < 8 + 32) {
+            return null;
+        }
+        const payload = buffer[8 .. buffer.len - 32];
+        const matched = try self.scanLeafPayloadFirstRecordId(payload, context);
+        if (matched) {
+            const found_id = context.found_id;
+            context.found_id = null;
+            return found_id;
+        }
+        return null;
+    }
+
+    //
+    // Returns the raw file buffer of a leaf, reading and verifying the file once and caching the buffer.
+    //
+    fn loadRawLeafBuffer(self: *SortIndex, io: std.Io, log: ILog, page_id: []const u8) !?[]const u8 {
+        if (self.rawLeafBuffers.get(page_id)) |buffer| {
+            return buffer;
+        }
+        const file_path = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, page_id });
+        defer self.allocator.free(file_path);
+        var context: LeafBufferLoadContext = .{};
+        const load_result = try serialization.loadWithBuffer(
+            void,
+            self.allocator,
+            io,
+            log,
+            self.storage,
+            file_path,
+            "IDXP",
+            &context,
+            &leaf_buffer_deserializers,
+        );
+        const buffer = load_result.buffer orelse return null;
+        errdefer self.allocator.free(buffer);
+        const owned_page_id = try self.allocator.dupe(u8, page_id);
+        errdefer self.allocator.free(owned_page_id);
+        try self.rawLeafBuffers.put(self.allocator, owned_page_id, buffer);
+        return buffer;
+    }
+
+    //
+    // Scans the payload of a leaf buffer for the first record matching the target value, without allocating the
+    // fields of records that do not match, and keeps the matching record's id in the context.
+    //
+    fn scanLeafPayloadFirstRecordId(self: *SortIndex, payload: []const u8, context: *IFirstRecordIdLookup) !bool {
+        if (payload.len < 4) {
+            return errors.throwError("Sort index leaf payload is too short.", .{});
+        }
+        const record_count = std.mem.readInt(u32, payload[0..4], .little);
+        var position: usize = 4;
+        var record_index: u32 = 0;
+        while (record_index < record_count) : (record_index += 1) {
+            if (position + 4 > payload.len) {
+                return errors.throwError("Sort index leaf record id length is missing.", .{});
+            }
+            const id_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+            position += 4;
+            if (position + id_length > payload.len) {
+                return errors.throwError("Sort index leaf record id is truncated.", .{});
+            }
+            const record_id = payload[position .. position + id_length];
+            position += id_length;
+            if (position + 4 > payload.len) {
+                return errors.throwError("Sort index leaf value length is missing.", .{});
+            }
+            const value_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+            position += 4;
+            if (position + value_length > payload.len) {
+                return errors.throwError("Sort index leaf value is truncated.", .{});
+            }
+            const value_bson = payload[position .. position + value_length];
+            position += value_length;
+            var is_match = false;
+            if (context.target == .string) {
+                if (bsonStringField(value_bson, "value")) |record_value| {
+                    is_match = strictEqualsValue(.{ .string = record_value }, null, context.target, null);
+                }
+            } else {
+                var value_document = try bson.deserialize(self.allocator, value_bson);
+                const record_value = value_document.get("value") orelse BsonValue.undefined;
+                is_match = strictEqualsValue(record_value, null, context.target, null);
+                value_document.deinit(self.allocator);
+            }
+            if (is_match) {
+                context.found_id = try self.allocator.dupe(u8, record_id);
+                return true;
+            }
+            if (position + 4 > payload.len) {
+                return errors.throwError("Sort index leaf fields length is missing.", .{});
+            }
+            const fields_length = std.mem.readInt(u32, payload[position..][0..4], .little);
+            position += 4;
+            if (position + fields_length > payload.len) {
+                return errors.throwError("Sort index leaf fields are truncated.", .{});
+            }
+            position += fields_length;
+        }
+        return false;
     }
 
     // Find records by exact value using binary search on the sorted index
