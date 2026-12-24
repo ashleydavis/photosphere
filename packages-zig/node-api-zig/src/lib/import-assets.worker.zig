@@ -1213,7 +1213,6 @@ const ImportRun = struct {
                 // had not been queued yet is dropped on the floor. The comment further down says the
                 // same thing about the upload branch, and it was learned the same way.
                 const hashIndex = try self.metadataCollection.sortIndex("hash", .asc);
-                self.metadataCollection.flushCaches();
                 const existingRecords = try hashIndex.findByValue(self.io, log, .{
                     .string = hashResult.hash,
                 }, null);

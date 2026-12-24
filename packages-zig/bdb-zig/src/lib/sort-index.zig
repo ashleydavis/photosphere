@@ -2768,7 +2768,6 @@ pub const SortIndex = struct {
                     break;
                 }
 
-                self.flushCaches();
                 const currentRecords = try self.loadLeafRecords(io, log, currentId.?) orelse {
                     if (!isSet(currentNode.nextLeaf)) {
                         break;
