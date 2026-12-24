@@ -33,9 +33,11 @@ These runs use the preview script, the real database, a fresh `PHOTOSPHERE_CACHE
 
 The control and the final run differ only in the two `flushCaches` calls. Without them the process reaches the 6 GB limit; with them the script completes at 1566 MB.
 
-## Scope of the completed run
+## Full library run
 
-The completed preview run used the 224-photo reproduction source that was killed at 6 GB before the fix. The full default library was not run to completion after the fix. Its run with the Debug build processes hash lookups one leaf page at a time and would take many hours.
+The 224-photo reproduction completed first. A full default-library dry run was then started on 2026-12-25 at 00:34:56 with the lightweight hash lookup experiment and ran to completion at 04:33:28, 14312 seconds later. It processed all 130,781 source files: 118,111 already in database, 11,204 ignored, 1,214 queued as dry-run would-import and 252 failed. Peak RSS was 4386 MB, below the 6 GB limit, and the process was not killed by the memory limit. psi exited with code 1 because 252 files failed validation or hashing.
+
+The lightweight lookup experiment caches the raw leaf file buffers of the hash index (129 leaf pages) and scans record ids and value documents without decoding record fields. This keeps the hash lookup memory bounded while avoiding the roughly 7 seconds per lookup that full leaf deserialization took in the Debug build.
 
 ## Evidence files
 
@@ -47,3 +49,4 @@ The completed preview run used the 224-photo reproduction source that was killed
 - `rc-leaf-fixed-preview-20261224-155819.log`, `-psi-process.csv`, `-tracking.log`, `-files.csv`: final bounded run, psi exit code 0, script exit status 0, peak 1566 MB, all 224 files in database.
 - `rc-leaf-noflush-preview-20261224-162819.log`, `-psi-process.csv`, `-tracking.log`: control without the two flush calls, killed at 6155 MB.
 - `rc-leaf-final-preview-20261224-163248.log`, `-psi-process.csv`, `-tracking.log`, `-files.csv`: repeat of the final bounded run from the final branch state after the last edit, psi exit code 0, script exit status 0, peak 1548 MB, all 224 files in database.
+- `rc-full-latest-preview-20261225-003456-psi-process.csv`, `-tracking.log`, `-summary.txt`: full default library run, 130,781 files processed, peak 4386 MB, no OOM kill, psi exit code 1 from 252 failed files.

@@ -1,0 +1,12 @@
+psi exit status: 1
+would_import: 1214
+ignored: 11204
+already_in_database: 118111
+failed: 252
+total: 130781
+    # Synchronize changes between two databases that have been independently changed
+    psi sync --db /mnt/snoopy/photosphere/ash-&-ant --dest <path>
+
+Errors, warnings and exceptions were logged to: /tmp/photosphere/logs/psi-2026-12-24T14-34-56-1485659-errors.log
+Temporary files retained for inspection: /tmp/photosphere/c8d08c36-5097-4b95-8389-3c3e9503e0a3
+Process exiting with code: 1
