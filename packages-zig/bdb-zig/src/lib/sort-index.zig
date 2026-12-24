@@ -2778,7 +2778,10 @@ pub const SortIndex = struct {
                 };
 
                 // Check each record
-                _ = try self.appendMatches(&matchingEntries, currentRecords, value, valueIdentity);
+                const currentMatches = try self.appendMatches(&matchingEntries, currentRecords, value, valueIdentity);
+                if (currentMatches > 0) {
+                    break;
+                }
 
                 if (!isSet(currentNode.nextLeaf)) {
                     break;
