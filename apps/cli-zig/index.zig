@@ -3368,7 +3368,7 @@ pub fn handleError(allocator: std.mem.Allocator, log: utils.log.ILog, err: anyer
 //
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
-    const allocator = init.arena.allocator();
+    const allocator = std.heap.smp_allocator;
     tty.initConsole();
     node_utils.process_env.setEnvironMap(init.environ_map);
     const arguments = try init.minimal.args.toSlice(allocator);
