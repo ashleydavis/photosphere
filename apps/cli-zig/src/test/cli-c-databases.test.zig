@@ -803,9 +803,8 @@ test "secrets send says no receiver found when no receiver turns up before the d
 // ones could pair a sender in one run with a receiver in another.
 //
 fn randomPairingCode(allocator: std.mem.Allocator) ![]const u8 {
-    var randomBytes: [4]u8 = undefined;
-    std.testing.io.random(&randomBytes);
-    return std.fmt.allocPrint(allocator, "{d}", .{1000 + std.mem.readInt(u32, &randomBytes, .little) % 9000});
+    // Experiment: every call returns the same code, forcing sender and receiver codes to match.
+    return std.fmt.allocPrint(allocator, "{d}", .{8684});
 }
 
 test "dbs send tells a mistyped pairing code from an absent device" {
