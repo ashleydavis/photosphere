@@ -803,8 +803,23 @@ test "secrets send says no receiver found when no receiver turns up before the d
 // ones could pair a sender in one run with a receiver in another.
 //
 fn randomPairingCode(allocator: std.mem.Allocator) ![]const u8 {
-    // Experiment: every call returns the same code, forcing sender and receiver codes to match.
-    return std.fmt.allocPrint(allocator, "{d}", .{8684});
+    var randomBytes: [4]u8 = undefined;
+    std.testing.io.random(&randomBytes);
+    return std.fmt.allocPrint(allocator, "{d}", .{1000 + std.mem.readInt(u32, &randomBytes, .little) % 9000});
+}
+
+//
+// Draws a pairing code different from the given one, so a test that expects the receiver to reject the sender's code
+// cannot draw the same code for both devices.
+//
+fn differentRandomPairingCode(allocator: std.mem.Allocator, firstCode: []const u8) ![]const u8 {
+    while (true) {
+        const candidate = try randomPairingCode(allocator);
+        if (!std.mem.eql(u8, candidate, firstCode)) {
+            return candidate;
+        }
+        allocator.free(candidate);
+    }
 }
 
 test "dbs send tells a mistyped pairing code from an absent device" {
@@ -816,7 +831,7 @@ test "dbs send tells a mistyped pairing code from an absent device" {
     defer helpers.freeEnvironment(allocator, environment);
     const code = try randomPairingCode(allocator);
     defer allocator.free(code);
-    const otherCode = try randomPairingCode(allocator);
+    const otherCode = try differentRandomPairingCode(allocator, code);
     defer allocator.free(otherCode);
 
     // The receiver announces a code that is not the sender's, which is the mistyped case: a device
@@ -857,7 +872,7 @@ test "secrets send tells a mistyped pairing code from an absent device" {
     defer helpers.freeEnvironment(allocator, environment);
     const code = try randomPairingCode(allocator);
     defer allocator.free(code);
-    const otherCode = try randomPairingCode(allocator);
+    const otherCode = try differentRandomPairingCode(allocator, code);
     defer allocator.free(otherCode);
 
     const receiver_program = try zigCliPath(allocator);
