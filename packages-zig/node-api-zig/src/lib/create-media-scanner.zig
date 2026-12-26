@@ -134,24 +134,15 @@ const MediaScannerCallbacks = struct {
 
         const contentHash = try std.fmt.allocPrint(allocator, "{x}", .{cacheEntry.hash});
         const hashIndex = try options.metadataCollection.sortIndex("hash", .asc);
-        const existingRecords = try hashIndex.findByValue(io, log, .{
-            .string = contentHash,
-        }, null);
-        defer {
-            for (@constCast(existingRecords)) |*record| {
-                record.deinitFields(hashIndex.allocator);
-            }
-            hashIndex.allocator.free(existingRecords);
-        }
-        if (existingRecords.len == 0) {
+        // The id-only lookup avoids decoding every record's fields and keeps no decoded leaf page in memory.
+        const existingId = try hashIndex.findFirstRecordIdByStringValue(io, log, contentHash);
+        defer if (existingId) |id| hashIndex.allocator.free(id);
+        if (existingId == null) {
             allocator.free(contentHash);
             return null;
         }
 
-        const existingId = existingRecords[0].get("_id") orelse {
-            return errors.throwError("Sort index record has no _id", .{});
-        };
-        _ = try options.localHashCache.setAssetId(allocator, item.sourceId, existingId.string);
+        _ = try options.localHashCache.setAssetId(allocator, item.sourceId, existingId.?);
         self.cacheEntriesRecorded += 1;
         if (self.cacheEntriesRecorded % 100 == 0) {
             saveHashCacheSwallowed(allocator, options.localHashCache, io, log);

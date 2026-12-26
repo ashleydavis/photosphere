@@ -4090,3 +4090,78 @@ test "flushCaches keeps dirty leaf pages and their updated records" {
     try std.testing.expectEqual(@as(usize, 1), result.len);
     try std.testing.expectEqualStrings("Record 1 Updated", result[0].get("name").?.string);
 }
+
+test "findFirstRecordIdByStringValue returns the matching record id and null for a missing string" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    const firstRecord = try makeTestRecord(allocator, 1, "Record 1", 85, "A");
+    const secondRecord = try makeTestRecord(allocator, 2, "Record 2", 72, "B");
+    const collection = try fixture.collection(log, "test_collection", &.{ firstRecord, secondRecord });
+    const index = try fixture.sortIndex("test_collection", "category", .asc, .string, null);
+    try index.build(io, log, collection);
+    index.flushCaches();
+
+    const found = try index.findFirstRecordIdByStringValue(io, log, "B");
+    defer if (found) |foundId| allocator.free(foundId);
+    try std.testing.expect(found != null);
+    try std.testing.expectEqualStrings(secondRecord._id, found.?);
+    try std.testing.expect((try index.findFirstRecordIdByStringValue(io, log, "Z")) == null);
+}
+
+test "findFirstRecordIdByStringValue keeps working after the decoded leaf cache is flushed" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    const original = try makeTestRecord(allocator, 1, "Record 1", 85, "A");
+    const collection = try fixture.collection(log, "test_collection", &.{original});
+    const index = try fixture.sortIndex("test_collection", "category", .asc, .string, null);
+    try index.build(io, log, collection);
+    index.flushCaches();
+
+    const first = try index.findFirstRecordIdByStringValue(io, log, "A");
+    defer if (first) |foundId| allocator.free(foundId);
+    try std.testing.expectEqualStrings(original._id, first.?);
+
+    index.flushCaches();
+    const second = try index.findFirstRecordIdByStringValue(io, log, "A");
+    defer if (second) |foundId| allocator.free(foundId);
+    try std.testing.expectEqualStrings(original._id, second.?);
+}
+
+test "findFirstRecordIdByStringValue reflects updated records and stays correct after commit" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    const original = try makeTestRecord(allocator, 1, "Record 1", 85, "A");
+    const collection = try fixture.collection(log, "test_collection", &.{original});
+    const index = try fixture.sortIndex("test_collection", "category", .asc, .string, null);
+    try index.build(io, log, collection);
+    index.flushCaches();
+
+    const beforeUpdate = try index.findFirstRecordIdByStringValue(io, log, "A");
+    defer if (beforeUpdate) |foundId| allocator.free(foundId);
+    try std.testing.expectEqualStrings(original._id, beforeUpdate.?);
+
+    const updated = try makeTestRecord(allocator, 1, "Record 1 Updated", 95, "B");
+    defer {
+        allocator.free(updated._id);
+        var ownedUpdated = updated;
+        ownedUpdated.fields.deinitFields(allocator);
+    }
+    try index.updateRecord(io, log, updated, original);
+    try std.testing.expect((try index.findFirstRecordIdByStringValue(io, log, "A")) == null);
+    const afterUpdate = try index.findFirstRecordIdByStringValue(io, log, "B");
+    defer if (afterUpdate) |foundId| allocator.free(foundId);
+    try std.testing.expectEqualStrings(updated._id, afterUpdate.?);
+
+    try index.commit(io, log);
+    index.flushCaches();
+    try std.testing.expect((try index.findFirstRecordIdByStringValue(io, log, "A")) == null);
+    const afterCommit = try index.findFirstRecordIdByStringValue(io, log, "B");
+    defer if (afterCommit) |foundId| allocator.free(foundId);
+    try std.testing.expectEqualStrings(updated._id, afterCommit.?);
+}

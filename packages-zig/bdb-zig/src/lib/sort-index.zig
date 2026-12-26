@@ -216,6 +216,53 @@ const ILeafCacheEntry = struct {
 };
 
 //
+// State for looking up one string value in a leaf file without decoding every record's fields.
+//
+// Import hash lookups only need the matching record id. Decoding the fields of every record in a leaf is
+// expensive, over a network share especially, and keeping decoded leaves in memory grows with the index. Reading
+// only ids and values gives the same answer without either cost.
+//
+const ILeafStringValueLookup = struct {
+    // The string value to find.
+    target: []const u8,
+
+    // The matching record id, allocated with the lookup's allocator; null until a match is found.
+    found_id: ?[]u8 = null,
+};
+
+//
+// Reads a leaf file's record ids and values, returning true at the first record whose string value matches.
+//
+// It skips each fields document without parsing it, because the caller needs only the matching record's id. That
+// keeps each lookup fast and leaves no decoded record in memory after the function returns.
+//
+fn deserializeLeafFirstRecordIdByStringValue(allocator: std.mem.Allocator, context: *ILeafStringValueLookup, deserializer: IDeserializer) anyerror!bool {
+    const record_count = try deserializer.readUInt32();
+    var record_index: u32 = 0;
+    while (record_index < record_count) : (record_index += 1) {
+        const record_id = try deserializer.readBuffer();
+        var value_document = try deserializer.readBSON();
+        const value = value_document.get("value") orelse BsonValue.undefined;
+        const is_match = value == .string and std.mem.eql(u8, value.string, context.target);
+        value_document.deinit(allocator);
+        if (is_match) {
+            context.found_id = try allocator.dupe(u8, record_id);
+            return true;
+        }
+        const fields_length = try deserializer.readUInt32();
+        _ = try deserializer.readBytes(fields_length);
+    }
+    return false;
+}
+
+//
+// Registers the lightweight id lookup deserializer for leaf files in serialization.loadWithBuffer.
+//
+const leaf_first_record_id_deserializers = [_]serialization.DeserializerEntry(bool, *ILeafStringValueLookup){
+    .{ .version = 1, .deserializer = deserializeLeafFirstRecordIdByStringValue },
+};
+
+//
 // Interface for a sort index that supports paginated, sorted queries over a collection of records.
 // (Zig: ISortIndex has a single implementation, so callers use *SortIndex directly.)
 //
@@ -2657,6 +2704,68 @@ pub const SortIndex = struct {
             }
         }
         return matchCount;
+    }
+
+    //
+    // Finds the id of the first record with the given string value, without decoding leaf record fields.
+    //
+    // TODO: This string-value-only lookup is a hacky optimization to be relooked at again later.
+    //
+    // The import uses this to ask whether a file hash is already in the database. Full record decoding is slow on
+    // a network share and caching decoded leaves grows with the index, so this reads only values and ids. The
+    // caller owns the returned id, allocated with the index's allocator, and frees it.
+    //
+    pub fn findFirstRecordIdByStringValue(self: *SortIndex, io: std.Io, log: ILog, value: []const u8) !?[]u8 {
+        try self.tryLoad(io, log);
+        if (!self.loaded) {
+            return null;
+        }
+        const leaf_id = try self.findLeafForValue(.{ .string = value }) orelse {
+            return null;
+        };
+        return try self.scanLeafFirstRecordIdByStringValue(io, log, leaf_id, value);
+    }
+
+    //
+    // Looks up a string value in one leaf page, using cached leaf records when they are present and otherwise
+    // reading the leaf file with the lightweight deserializer.
+    //
+    // The leaf file buffer is freed before returning, so a lookup leaves no leaf data behind in memory.
+    //
+    fn scanLeafFirstRecordIdByStringValue(self: *SortIndex, io: std.Io, log: ILog, page_id: []const u8, value: []const u8) !?[]u8 {
+        if (self.leafCache.get(page_id)) |cached| {
+            for (cached.records.items) |entry| {
+                if (strictEqualsValue(entry.value, entry.valueIdentity, .{ .string = value }, null)) {
+                    return try self.allocator.dupe(u8, entry._id);
+                }
+            }
+            return null;
+        }
+        const file_path = try storage_zig.storage_factory.pathJoin(self.allocator, &.{ self.indexDirectory, page_id });
+        defer self.allocator.free(file_path);
+        var context: ILeafStringValueLookup = .{ .target = value };
+        const load_result = try serialization.loadWithBuffer(
+            bool,
+            self.allocator,
+            io,
+            log,
+            self.storage,
+            file_path,
+            "IDXP",
+            &context,
+            &leaf_first_record_id_deserializers,
+        );
+        if (load_result.buffer) |buffer| {
+            self.allocator.free(buffer);
+        }
+        if (load_result.data) |matched| {
+            if (matched) {
+                const found_id = context.found_id;
+                context.found_id = null;
+                return found_id;
+            }
+        }
+        return null;
     }
 
     // Find records by exact value using binary search on the sorted index
