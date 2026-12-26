@@ -1,0 +1,440 @@
+Format test images and videos are in /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/test/formats
+test
++- print the total time
+   +- unit tests
+      +- tests of the CLI
+         +- run test cli-tests 35 pass, 2 fail (37 total)
+error: 'cli-c-databases.test.test.dbs send tells a mistyped pairing code from an absent device' failed:
+       ====== expected this output: =========
+       
+       Send Database
+          ℹ Network Requirement
+                                                                             ⏎
+          Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+          This does not work over the internet.                              ⏎
+                                                                             ⏎
+       
+       Database to send:
+         Name:        my-db
+         Description: (none)
+         Path:        s3:bucket/db
+       
+       
+         Pairing code: 8684
+         Enter this code on the other device, then wait.
+       
+       Waiting for other device on local network... (Ctrl+C to cancel)
+       Pairing code rejected: a device was found but it is using a different code.
+       ␃
+       
+       ======== instead found this: =========
+       
+       Send Database
+          ℹ Network Requirement
+                                                                             ⏎
+          Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+          This does not work over the internet.                              ⏎
+                                                                             ⏎
+       
+       Database to send:
+         Name:        my-db
+         Description: (none)
+         Path:        s3:bucket/db
+       
+       
+         Pairing code: 8684
+         Enter this code on the other device, then wait.
+       
+       Waiting for other device on local network... (Ctrl+C to cancel)
+       Device found!
+       
+       ✓ Database sent successfully!
+       ␃
+       
+       ======================================
+       First difference occurs on line 19:
+       expected:
+       Pairing code rejected: a device was found but it is using a different code.
+       ^ ('\x50')
+       found:
+       Device found!
+       ^ ('\x44')
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/testing.zig:682:9: 0x1274115 in expectEqualStrings (std.zig)
+               return error.TestExpectedEqual;
+               ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/.zig-cache/o/483d7cac386ad71b5edc7a7e59d4bd0f/cli-c-databases.test.zig:39:5: 0x1274316 in expectResult (all-tests.zig)
+           try std.testing.expectEqualStrings(expectedStdout, result.stdout);
+           ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/.zig-cache/o/483d7cac386ad71b5edc7a7e59d4bd0f/cli-c-databases.test.zig:848:5: 0x128c17b in test.dbs send tells a mistyped pairing code from an absent device (all-tests.zig)
+           try expectResult(try runZig(allocator, environment, &.{ "dbs", "send", "--yes", "--name", "my-db", "--code", code, "--timeout", mismatched_receiver_timeout }), expected, "", 0);
+           ^
+error: 'cli-c-databases.test.test.secrets send tells a mistyped pairing code from an absent device' failed:
+       ====== expected this output: =========
+       
+       Send Secret
+          ℹ Network Requirement
+                                                                             ⏎
+          Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+          This does not work over the internet.                              ⏎
+                                                                             ⏎
+       Hint: Run `psi secrets receive` on another device to receive this secret.
+       
+       Secret to send:
+         Name: s3a
+         Type: s3-credentials
+       
+         Pairing code: 8684
+         Enter this code on the receiver device, then wait.
+       
+       Waiting for receiver on the local network... (Ctrl+C to cancel)
+       Pairing code rejected: a device was found but it is using a different code.
+       ␃
+       
+       ======== instead found this: =========
+       
+       Send Secret
+          ℹ Network Requirement
+                                                                             ⏎
+          Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+          This does not work over the internet.                              ⏎
+                                                                             ⏎
+       Hint: Run `psi secrets receive` on another device to receive this secret.
+       
+       Secret to send:
+         Name: s3a
+         Type: s3-credentials
+       
+         Pairing code: 8684
+         Enter this code on the receiver device, then wait.
+       
+       Waiting for receiver on the local network... (Ctrl+C to cancel)
+       Receiver found!
+       
+       ✓ Secret sent successfully!
+       ␃
+       
+       ======================================
+       First difference occurs on line 18:
+       expected:
+       Pairing code rejected: a device was found but it is using a different code.
+       ^ ('\x50')
+       found:
+       Receiver found!
+       ^ ('\x52')
+       /home/ash/.local/share/mise/installs/zig/0.16.0/lib/std/testing.zig:682:9: 0x1274115 in expectEqualStrings (std.zig)
+               return error.TestExpectedEqual;
+               ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/.zig-cache/o/483d7cac386ad71b5edc7a7e59d4bd0f/cli-c-databases.test.zig:39:5: 0x1274316 in expectResult (all-tests.zig)
+           try std.testing.expectEqualStrings(expectedStdout, result.stdout);
+           ^
+       /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/.zig-cache/o/483d7cac386ad71b5edc7a7e59d4bd0f/cli-c-databases.test.zig:886:5: 0x1280e2b in test.secrets send tells a mistyped pairing code from an absent device (all-tests.zig)
+           try expectResult(try runZig(allocator, environment, &.{ "secrets", "send", "--yes", "--name", "s3a", "--code", code, "--timeout", mismatched_receiver_timeout }), expected, "", 0);
+           ^
+failed command: cd /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/apps/cli-zig && ./../../.zig-cache/o/261c472c2914b5a410ded88e3a379f63/cli-tests --cache-dir=./../../.zig-cache --seed=0x733b6aea --listen=-
+
+test
++- unit tests of the packages
+   +- run test unit-tests w
+The HTTP server could not respond to a request
+Error: Boom
+Operation failed, no more retries allowed. Last error: Error: Encryption key "nonexistent" (via -k flag) is neither a file path nor a vault secret name
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: Failed to read .db/files.dat: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+Operation failed, no more retries allowed. Last error: Error: Failed to read .db/files.dat: unexpected access to targetAsset
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/nG6p2es_h85SGT_A/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/eLTVGDGPWQna50Gq/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/KziXxqGd14-L_I_A/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/VjXPJEKyMLKt0Qbz/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SOciVd7vWt5ovvAY/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wYTDJpm69Rys5BcE/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/M-JatQ56bPFE_Sl8/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/CLLM8pXWAJ-S1yWj/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Ma--Hcl6VJqijHVB/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3ygnlI1zxmI7QPJI/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fJ76NmZCPipNwLyd/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/OvZek-FaSSGoyEq5/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wqxMgxKqQy-L16-n/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/6pAAEu_xnkN2Wu29/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/13Ue7jHZbvqKglM0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SDPKFr8ijdv-6ncF/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Kl5f8qfJCyAkjQmq/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/q-KMkBHsJYdhYcd2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/1QcZpjFcRKXUU1T_/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SnO57IO4FiVD3dMx/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/WLhaALbioaK8NIvC/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/UK0ciNmlZksGz_8J/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Be_aaVbPVhkEPvxj/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/tH7ru5bAPD9w-1Tq/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FSd2M_cms661Nfid/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/GMll1QJ8kphvr56w/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/0nqyaQRolfN-CYRG/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/MLoFFocbzaWytWvn/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ezv-YWRgrg1zxP-w/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/phI6ehb1mioAPAQ8/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Jjd1rrzk5zwl0gC2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/C4MXuxqoBp2i_KO0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/mkpbvM8iNjsPZE__/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/A4aNsv3qD8B--HTs/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/S3bFpsAWUHjiWeyQ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SPGqh47LDd1sbHjc/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fALl6JzzTWcPBTJS/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/OqSjK6k1O3L9SZRh/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/RLblS0rLd2OGII5f/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/R-fnd4D4eZ3b0EaP/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/QihBICiNeh5bgYYx/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/B4WIIIA2XpXhdsj2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/dI5muP4Rp5NmiXQF/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/moUA3aRlLbnPpgV0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3Wpj5ui0urUt49Yc/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3Wpj5ui0urUt49Yc/logs-root/logs/photosphere-2026-12-26T10-19-33-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/JFP5bQsURvDijg01/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/nraLI2PkMAThfsse/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/cRgnzbwAWcxNRGKy/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/CrC_e--dwgadv0-C/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/U5YEobm7-2CCtcHA/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/UxfErTb6OYv0IeO5/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/yhnGLqct0CkcYC0Z/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/G9OVCZQ7I3f7NXjS/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/qEj9d9zAonYFDEt0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/IKtANBbMGGb2FqZD/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/RgRGDrpnlTSYh0un/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/znSI6lsmWId_wmj0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/PgdGhfJYgAQSqJR2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/KNsY6bQHCqOQQphi/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/csLe9CjE0euNBH8k/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/2tprWRgsVpjCxcFe/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/RU_7i7dindp35F66/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fCxeucKfN3UAOuiZ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/qATeq3RPd_gU5-iQ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/PTBkCokk_6z0Y-He/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/IqE5rYlnXyc1dDU0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/1fR8svTqA4oinhSf/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/hx4mwLb_PBEptdyH/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/t5OIGRrgfrLC9AXX/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Mpd0dwi7R052TnRZ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SSALqyd_WI_WduBQ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/p9anI7sKFbihdY61/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/AEjmgrF4pOLQbeNW/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-U8YONmlSwoYmM6g/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/b6zWwpkkLYeBD59T/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/WEot4FfDwYklXGo0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/p45SxOvlqgJqd4Ci/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/p45SxOvlqgJqd4Ci/logs-root/logs/photosphere-2026-12-26T10-19-34-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/nrO7pWqbHKeouJkz/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/GBsbFC7Xs4p1hhqF/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/DxoTKBqQFyX42zwT/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Tp1p9QMjJAbjeXOk/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/RQ6OFW7ddtcS5_PA/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/6kEKQlMIlx_5A0ln/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/MbxrOHAy1YcLZy_c/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/TJ8Z-b9QPpYtfaC6/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ABnl9PmgfMbDi1xl/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fZ3l83LKhAUgVHwG/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/eL_VqOVB_LPB1Fgh/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/REBI_btFQDnD6tnM/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/hbN7vcZZ8Z8nzceR/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wX7GBog08y8luvwg/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wX7GBog08y8luvwg/logs-root/logs/photosphere-2026-12-26T10-19-34-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/5RGmx9FDjHwa0dey/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/h6B9OCgcQrvAtUh6/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/h6B9OCgcQrvAtUh6/logs-root/logs/photosphere-2026-12-26T10-19-34-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/lnU-lr6tvcllP5p-/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/bGoOXvfrkPhNg4a4/state/state.json does not exist yet, so the app starts with an empty state.
+Telemetry: unknown metric id 7
+Telemetry: unknown metric id 4294967295
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/r_eM3FRX4FFqyeV3/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/choDJNouRRG3JIH0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/1LGv1LMrFFZsR6gc/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SkcNeKpDj5w7OeqF/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/W-IcPHiavl97_qGV/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/_s0sOg0oE1kuo0y5/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/_s0sOg0oE1kuo0y5/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3mh27GWbpPVX9gs9/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FtCPxND8_VQOhCjS/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FtCPxND8_VQOhCjS/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/nn8ZCvzj7cX_vPK1/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/nn8ZCvzj7cX_vPK1/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/kGiTzmbatCFzTKjS/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/4f8FfWT7AiYpGplp/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/4f8FfWT7AiYpGplp/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Ueyseqz8zUvbCThE/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wcrbImyaDRkReH2S/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ptfm0AY7adOUib5k/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/jwQ57ng_IAfuE1LA/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/YObFO1AzGr3kOayM/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/zBUKxKMM7s2VcmBz/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/OdOjuMiq-XcCccCO/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/2_MvbXwrNgWsuNk8/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/2_MvbXwrNgWsuNk8/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/shI1Ib4oO7CK7AGM/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/shI1Ib4oO7CK7AGM/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/xUHfkin7t4cJNNRk/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ycMraJVh-ibdh490/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ycMraJVh-ibdh490/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/4zIF7Z9V20GjhDGB/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/4zIF7Z9V20GjhDGB/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/SYarHzGmptgGF3o1/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/lrdmzNKsZLKSfdAc/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Tye3TkL85MSmRsTT/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/TWG6oA_FZ7TqdDhN/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/33MmuB22KSTm52T5/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/afZ4jpzl5hooYOH_/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/WHAjFYm-fU2RNN9S/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wr8qZ6zwfTIje-Kj/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/igtboTrFA8EZIAWg/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/u31chAfAPDzshEnS/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/uss7R5YMfNEnz-ZQ/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/uss7R5YMfNEnz-ZQ/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/maEbwqUoDEbBu-ax/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Fi2jnxvUae6fS3H2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/BSuGVZpgAy-RuVev/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/T29xmzMUpbUxk7Rd/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/tVqWWGkuR2vpmwB7/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/atV79n3NIGcbvh-S/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Y7wzc7Xm6XKwF_dD/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/NzOgPRkiBcIJpxrS/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/pKwE03M2f0rRFFap/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/pKwE03M2f0rRFFap/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/wUyV09veNSkDM8Fm/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/VBJ5fmn9hbNewB6h/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/UFZzY7vzErzL1MHb/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/TyQ-1NbFJaqmMAb-/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/G3mQO74HzSpVK6xW/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FSDEV3OgqWlCFp_j/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/zIGFQClwvmoAUrqG/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/AcJmHaMNCSfpPNoK/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/RpJgWhRjb-e_5azH/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/LNX1kqUzA0W1X0Ix/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fSDngplLx_KU1wUo/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/jCh6I5jVmcfXrHjm/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/psBTeNmYi1XGxs51/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/psBTeNmYi1XGxs51/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/6Zpwn358LxbtYhne/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/vy0N8zbO0KN5Q8wx/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/vy0N8zbO0KN5Q8wx/logs-root/logs/photosphere-2026-12-26T10-19-35-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/VVoWNiNFmp_nA1Tz/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-njZKsegFnSOKivB/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/g9L6rWLOP3-5ySXF/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/zNyxb22BpUMIbNp_/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/LVlXGZ9b-NJE-nke/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/u_KGig6HFFJUjYdT/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/q6igGVeEWhG1wR0W/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/EMn0s3ov4oowoN1E/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/KUfbMA8-AKzaDYCc/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/VQWh6RRnhg85E9xX/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ArDDNJZqfeezuEmL/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/5erfFYITXp7shgiX/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/oXonrCQEtnJOlJvm/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-7EhQEQ2TwCXNEtr/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-7EhQEQ2TwCXNEtr/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/gRd2v18ixcjf49bo/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-oh9ujxCjArbl-KN/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/QL-AQlIRbMoQ9RNH/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/O_qafYTH3RdCWVE3/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/zm6IDlNz_FNDjp5B/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/a9869xgQyn77HHrX/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/C3_biahbld3bBtQR/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/bsPVARUVcRFmaZlu/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/vLzV2cozYksDwvO8/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/vLzV2cozYksDwvO8/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/EbjJRcreFzABt2yi/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/yr1GT4rYPFEyIwi5/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/750qUGSSquzVX90z/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/-r4DIYqs9EL_HTJM/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/VJcLsVkKJOBYU1sn/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/KnS45QGAlURvzLhl/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/suDaQwS6y-u5RQ91/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/PNgXqXMZuke9scdW/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/WYiL_3gVfYdZZpqQ/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/WYiL_3gVfYdZZpqQ/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/w3_MWmcdh9DmA1yz/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/LEtVhrwz2Q2RNfLO/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/hR5ysjW_MV2dkJB3/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/k9UWyMia1Sfmnv4W/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/0h_5b3egCa6NdWny/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/_ZF4SMVL0V7gjzqj/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/IK26gZ2NqF8vIlTH/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/LC5bmKWfQpl_-mJj/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/x1Y9GVffd6xcjzyn/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/x1Y9GVffd6xcjzyn/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/6S9TpbJ5VQL0-zkk/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/hTpz6Lrmy8tCI7RA/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/TcJHATVbvQIVtvmV/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Q17LhoyAXtYpL0MO/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/w7YmX1GbzVh2l461/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/w7YmX1GbzVh2l461/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/r8QCpsX6VHPjZDZE/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Q_o_rhNpzTpFu3cG/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/fZoKVR63mPEzm_vw/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/4pV8GmJLJ7DTIy-2/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/oJWI4zZgloD5ABou/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/UBRQCSEce1aUJHJf/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/eUKD_SLB-rGFC4mG/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/x5nT8uo0bjbHBFm0/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/e3XjYQ3-tpoqoKlv/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/47pudGyeCxJyf0g7/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/47pudGyeCxJyf0g7/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ocfuYznuaXQl196b/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/ocfuYznuaXQl196b/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FAjB6NdAN-f4t3DD/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/FAjB6NdAN-f4t3DD/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/YHKRHzeKnutBCPvJ/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/EnJ4QalQeQOEYOwX/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/EnJ4QalQeQOEYOwX/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3P9_MsbP8C-TQm_z/state/state.json does not exist yet, so the app starts with an empty state.
+
+Errors, warnings and exceptions were logged to: /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/3P9_MsbP8C-TQm_z/logs-root/logs/photosphere-2026-12-26T10-19-36-2381214-errors.log
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/NRbv4t7WUUZZ2bF1/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/7gWzSGsSkpmlI9Uy/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/BzLH5nymhCAGgWEw/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/Fj9O0oC7Zq2Nei6R/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/qtPS4cQnUAjsUabi/state/state.json does not exist yet, so the app starts with an empty state.
+The state file /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig/.zig-cache/tmp/BUQplZ553bSHIyqE/state/state.json does not exist yet, so the app starts with an empty state.
+Telemetry: CPU time could not be read: FileNotFound
+Telemetry: memory and threads could not be read: FileNotFound
+Telemetry: descriptors could not be read: FileNotFound
+Telemetry: the battery could not be read: UnexpectedCapacity
+Telemetry: the battery could not be read: UnexpectedCapacity
+Telemetry: the sampler could not start: FileNotFound
+failed command: cd /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/packages-zig && PATH=/home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send/.zig-cache/o/633eece734f7289ee501e54e4cb44c5b:/home/ash/.local/share/mise/installs/bun/1.3.14/bin:/home/ash/.local/share/mise/installs/node/24.15.0/bin:/home/ash/.local/share/mise/installs/jq/1.7.1:/home/ash/.local/share/mise/installs/github-ashleydavis-what-changed/0.0.8:/home/ash/.local/share/mise/installs/zig/0.16.0/bin:/home/ash/.local/share/mise/installs/go/1.25.5/bin:/home/ash/.local/share/mise/installs/terraform/1.14.0:/home/ash/.local/share/mise/installs/aws/2.32.21/.mise-bins:/home/ash/.local/share/mise/installs/kubectl/1.36.1:/home/ash/.local/share/mise/installs/helm/4.0.4/linux-amd64:/home/ash/.local/share/mise/installs/tf-summarize/0.3.14:/home/ash/.local/share/mise/installs/istioctl/1.28.1:/home/ash/.local/share/mise/installs/kind/0.31.0:/home/ash/.local/share/mise/installs/minikube/1.37.0:/home/ash/.local/share/mise/installs/argocd/3.2.2:/home/ash/.local/share/mise/installs/k9s/0.50.18:/home/ash/.claude/rm-guard/f5baa7505a08d8fab60b6372213a3588:/home/ash/Android/Sdk/platform-tools:/home/ash/bin:/home/ash/.local/bin:/usr/local/bin:/home/ash/.magnitude/bin:/home/ash/.local/bin:/home/ash/bin:/home/ash/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/snap/bin:/home/ash/.local/bin ./../.zig-cache/o/3fe61109a21926b0337b9b53ed8d9304/unit-tests --cache-dir=./../.zig-cache --seed=0x733b6aea --listen=-
+
+Build Summary: 47/52 steps succeeded (1 failed); 3919/3927 tests passed (6 skipped, 2 failed)
+test transitive failure
++- tests of the CLI transitive failure
+|  +- run test cli-tests 35 pass, 2 fail (37 total)
++- print the total time transitive failure
+   +- unit tests transitive failure
+      +- tests of the CLI (+1 more reused dependencies)
+
+error: the following build command failed with exit code 1:
+.zig-cache/o/2262a59c9c6b526c56f0e7e1b17c7b5a/build /home/ash/.local/share/mise/installs/zig/0.16.0/zig /home/ash/.local/share/mise/installs/zig/0.16.0/lib /home/ash/projects/photosphere/photosphere/.claude/worktrees/tmp-root-cause-secrets-send .zig-cache /home/ash/.cache/zig --seed 0x733b6aea -Z3365701175e7f68a test -Dcli-test-file=cli-c-databases.test.zig

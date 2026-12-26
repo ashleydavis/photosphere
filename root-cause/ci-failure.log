@@ -1,0 +1,732 @@
+zig-unit-tests	Run the Zig unit tests	﻿2026-12-26T08:57:44.8955739Z ##[group]Run zig build test -Dcpu=baseline --summary all --test-timeout 20m
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8961205Z ^[[36;1mzig build test -Dcpu=baseline --summary all --test-timeout 20m^[[0m
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8972872Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8973219Z env:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8973483Z   BETTERSTACK_SOURCE_TOKEN: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8973758Z   BETTERSTACK_TEAM_TOKEN: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8974096Z   BETTERSTACK_SOURCE_URL: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8974819Z   BETTERSTACK_SOURCE_ID: ***
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8975140Z   MISE_DATA_DIR: D:\mise
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8975346Z   MISE_LOG_LEVEL: info
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8975591Z   MISE_TRUSTED_CONFIG_PATHS: D:\a\photosphere\photosphere
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8975869Z   MISE_YES: 1
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:44.8976038Z ##[endgroup]
+zig-unit-tests	Run the Zig unit tests	2026-12-26T08:57:48.4774501Z Format test images and videos are in D:/a/photosphere/photosphere/test/formats
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1918928Z test
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1919386Z +- tests of the CLI
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1919898Z    +- run test cli-tests 531 pass, 10 skip, 1 fail (542 total)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1920476Z error: 'cli-c-databases.test.test.secrets send tells a mistyped pairing code from an absent device' failed:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1920980Z        ====== expected this output: =========
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1921281Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1921504Z        Send Secret
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1922222Z           ℹ Network Requirement
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1922545Z                                                                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1922939Z           Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1923323Z           This does not work over the internet.                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1923667Z                                                                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1924019Z        Hint: Run `psi secrets receive` on another device to receive this secret.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1924343Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1924523Z        Secret to send:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1924724Z          Name: s3a
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1924940Z          Type: s3-credentials
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1925154Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1925334Z          Pairing code: 8684
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1925587Z          Enter this code on the receiver device, then wait.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1925858Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1926109Z        Waiting for receiver on the local network... (Ctrl+C to cancel)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1926504Z        Pairing code rejected: a device was found but it is using a different code.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1927052Z        ␃
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1927224Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1927450Z        ======== instead found this: =========
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1927694Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1927868Z        Send Secret
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1928111Z           ℹ Network Requirement
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1928393Z                                                                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1928774Z           Both devices must be on the same local network (wired or Wi-Fi).   ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1929161Z           This does not work over the internet.                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1929528Z                                                                              ⏎
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1929877Z        Hint: Run `psi secrets receive` on another device to receive this secret.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1930193Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1930372Z        Secret to send:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1930590Z          Name: s3a
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1930793Z          Type: s3-credentials
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1931011Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1931197Z          Pairing code: 8684
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1931453Z          Enter this code on the receiver device, then wait.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1931721Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1931965Z        Waiting for receiver on the local network... (Ctrl+C to cancel)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1932387Z        Receiver found!
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1934223Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1934489Z        ✓ Secret sent successfully!
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1934736Z        ␃
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1934907Z        
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1935088Z        ======================================
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1935357Z        First difference occurs on line 18:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1935601Z        expected:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1935898Z        Pairing code rejected: a device was found but it is using a different code.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1936226Z        ^ ('\x50')
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1936423Z        found:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1936616Z        Receiver found!
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1936811Z        ^ ('\x52')
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1937181Z        D:\mise\installs\zig\0.16.0\lib\std\testing.zig:682:9: 0x7ff6a155bdab in expectEqualStrings (cli-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1937623Z                return error.TestExpectedEqual;
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1937875Z                ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1938389Z        D:\a\photosphere\photosphere\.zig-cache\o\013d00129f8ff08c12c0b68ce8b543f6\cli-c-databases.test.zig:39:5: 0x7ff6a226f5ad in expectResult (cli-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1939025Z            try std.testing.expectEqualStrings(expectedStdout, result.stdout);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1939344Z            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1939969Z        D:\a\photosphere\photosphere\.zig-cache\o\013d00129f8ff08c12c0b68ce8b543f6\cli-c-databases.test.zig:887:5: 0x7ff6a22755f6 in test.secrets send tells a mistyped pairing code from an absent device (cli-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1940956Z            try expectResult(try runZig(allocator, environment, &.{ "secrets", "send", "--yes", "--name", "s3a", "--code", code, "--timeout", mismatched_receiver_timeout }), expected, "", 0);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1941492Z            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1942108Z failed command: cd D:\a\photosphere\photosphere\apps\cli-zig && ".\\..\\..\\.zig-cache\\o\\bf86ad8d4a49a6c7053724d3f5cd5525\\cli-tests.exe" "--cache-dir=.\\..\\..\\.zig-cache" --seed=0x4ba760fc --listen=-
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:01:32.1942637Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1373929Z test
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1374437Z +- unit tests of the packages
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1374916Z    +- run test unit-tests w
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1375448Z error.Unexpected NTSTATUS=0xc0000236 (CONNECTION_REFUSED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1376305Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12121:57: 0x7ff6d3f784ec in netConnectIpWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1377173Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1377761Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1378935Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:340:55: 0x7ff6d440909f in connect (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1379994Z         return .{ .socket = try io.vtable.netConnectIp(io.userdata, address, options) };
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1380758Z                                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1381798Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\utils-zig\src\test\expect-server-stopped.zig:9:35: 0x7ff6d4bfac7b in expectServerStopped (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1382854Z     const stream = address.connect(io, .{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1383290Z                                   ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1385047Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\node-utils-zig\src\test\http-server.test.zig:489:28: 0x7ff6d58c8747 in test.stop stops the server from accepting connections (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1386405Z     try expectServerStopped(io, port);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1386924Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1387650Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1388480Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1389113Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1390971Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1391928Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1392606Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1393256Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1394191Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1394741Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1395129Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1396058Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1396772Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1397468Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1398251Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1398561Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1398982Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1399716Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1399995Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1400199Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1400724Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1401294Z error.Unexpected NTSTATUS=0xc0000241 (CONNECTION_ABORTED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1402154Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12661:57: 0x7ff6d3f75612 in netReadWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1403032Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1403661Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1404263Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:1305:40: 0x7ff6d4268b60 in readVec (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1404833Z             const n = io.vtable.netRead(io.userdata, r.stream.socket.handle, dest) catch |err| {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1405257Z                                        ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1405730Z D:\mise\installs\zig\0.16.0\lib\std\Io\Reader.zig:1135:29: 0x7ff6d3ea6c62 in fillMore (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1406182Z     _ = try r.vtable.readVec(r, &bufs);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1406485Z                             ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1406903Z D:\mise\installs\zig\0.16.0\lib\std\http.zig:398:28: 0x7ff6d44cf95c in receiveHead (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1407473Z                 in.fillMore() catch |err| switch (err) {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1407824Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1408250Z D:\mise\installs\zig\0.16.0\lib\std\http\Server.zig:47:49: 0x7ff6d4744c0c in receiveHead (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1408729Z     const head_buffer = try s.reader.receiveHead();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1409064Z                                                 ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1409653Z D:\a\photosphere\photosphere\packages-zig\node-utils-zig\src\lib\http-server.zig:888:42: 0x7ff6d48d4f17 in serveConnection (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1410248Z     var http_request = server.receiveHead() catch |err| {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1410592Z                                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1411130Z D:\a\photosphere\photosphere\packages-zig\node-utils-zig\src\lib\http-server.zig:863:40: 0x7ff6d48d441c in connectionMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1411910Z         const stopped = serveConnection(io, allocator, log, thread_arena, socket, state, queue, server_queue, number, start.router);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1412420Z                                        ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1412868Z D:\mise\installs\zig\0.16.0\lib\std\Thread.zig:422:13: 0x7ff6d48d3716 in callFn__anon_568346 (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1413326Z             @call(.auto, f, args);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1413688Z             ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1414091Z D:\mise\installs\zig\0.16.0\lib\std\Thread.zig:536:30: 0x7ff6d48d3522 in entryFn (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1414533Z                 return callFn(f, self.fn_args);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1414843Z                              ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1415145Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1415488Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1415858Z error.Unexpected NTSTATUS=0xc000020d (CONNECTION_RESET)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1416372Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:13170:57: 0x7ff6d3f74bf4 in netWriteWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1416899Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1417273Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1417730Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:1378:41: 0x7ff6d43fbe24 in drain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1418276Z             const n = io.vtable.netWrite(io.userdata, handle, buffered, data, splat) catch |err| {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1418691Z                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1419130Z D:\mise\installs\zig\0.16.0\lib\std\Io\Writer.zig:319:39: 0x7ff6d3e4a15e in defaultFlush (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1419625Z     while (w.end != 0) _ = try drainFn(w, &.{""}, 1);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1420464Z                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1421032Z D:\mise\installs\zig\0.16.0\lib\std\Io\Writer.zig:313:26: 0x7ff6d3f0173f in flush (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1421516Z     return w.vtable.flush(w);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1421811Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1422698Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\node-utils-zig\src\test\http-server.test.zig:539:27: 0x7ff6d58c790b in test.stop does not wait for a connection that never sent a request, and that connection is answered nothing (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1423728Z     writer.interface.flush() catch {};
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1424106Z                           ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1424578Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1425118Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1425510Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1426069Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1426977Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1427396Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1428021Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1428695Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1429029Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1429266Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1429818Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1430246Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1430676Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1431155Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1431349Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1431602Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1432049Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1432222Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1432353Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1432699Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1433055Z error.Unexpected NTSTATUS=0xc000020d (CONNECTION_RESET)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1433645Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12661:57: 0x7ff6d3f75612 in netReadWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1434163Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1434530Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1434990Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:1305:40: 0x7ff6d4268b60 in readVec (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1435534Z             const n = io.vtable.netRead(io.userdata, r.stream.socket.handle, dest) catch |err| {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1435947Z                                        ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1436370Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:1293:34: 0x7ff6d4273428 in streamImpl (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1436835Z             const n = try readVec(io_r, &data);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1437144Z                                  ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1437551Z D:\mise\installs\zig\0.16.0\lib\std\Io\Reader.zig:176:34: 0x7ff6d3e76566 in stream (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1437990Z     const n = try r.vtable.stream(r, w, limit);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1438287Z                                  ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1438780Z D:\mise\installs\zig\0.16.0\lib\std\Io\Reader.zig:379:25: 0x7ff6d4418845 in appendRemainingAligned__anon_492406 (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1439354Z         const n = stream(r, &a.writer, remaining) catch |err| switch (err) {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1439715Z                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1440133Z D:\mise\installs\zig\0.16.0\lib\std\Io\Reader.zig:353:34: 0x7ff6d44f1203 in appendRemaining (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1440669Z     return appendRemainingAligned(r, gpa, .of(u8), list, limit);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1441022Z                                  ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1441445Z D:\mise\installs\zig\0.16.0\lib\std\Io\Reader.zig:295:24: 0x7ff6d4728ca0 in allocRemaining (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1441915Z     try appendRemaining(r, gpa, &buffer, limit);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1442250Z                        ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1443092Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\node-utils-zig\src\test\http-server.test.zig:542:50: 0x7ff6d58c7a3f in test.stop does not wait for a connection that never sent a request, and that connection is answered nothing (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1444127Z     const reply = reader.interface.allocRemaining(allocator, .unlimited) catch try allocator.dupe(u8, "");
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1444697Z                                                  ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1445199Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1445737Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1446135Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1446626Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1447213Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1447624Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1448019Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1448545Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1448912Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1449142Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1449704Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1450147Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1450564Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1451647Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1451841Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1452140Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1452604Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1452779Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1452908Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1453224Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1453547Z The HTTP server could not respond to a request
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1453874Z Error: Boom
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1454199Z error.Unexpected NTSTATUS=0xc0000236 (CONNECTION_REFUSED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1454726Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12121:57: 0x7ff6d3f784ec in netConnectIpWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1455254Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1455616Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1456067Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:340:55: 0x7ff6d440909f in connect (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1456581Z         return .{ .socket = try io.vtable.netConnectIp(io.userdata, address, options) };
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1456992Z                                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1457458Z D:\mise\installs\zig\0.16.0\lib\std\Io\net\HostName.zig:369:35: 0x7ff6d4408743 in enqueueConnection (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1458006Z     const result = address.connect(io, options) catch |err| switch (err) {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1458516Z                                   ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1459387Z D:\mise\installs\zig\0.16.0\lib\std\Io.zig:1245:17: 0x7ff6d4408599 in start (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1460071Z                 _ = @as(Cancelable!void, @call(.auto, function, args_casted.*)) catch {};
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1460472Z                 ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1461018Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:552:22: 0x7ff6d3f71e0a in start (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1461664Z             task.func(task.contextPointer());
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1461988Z                      ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1462416Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:1797:29: 0x7ff6d3f70f2e in worker (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1463071Z             runnable.startFn(runnable, &thread, t);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1463545Z                             ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1464188Z D:\mise\installs\zig\0.16.0\lib\std\Thread.zig:422:13: 0x7ff6d3f709f1 in callFn__anon_57318 (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1464795Z             @call(.auto, f, args);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1465652Z             ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1466426Z D:\mise\installs\zig\0.16.0\lib\std\Thread.zig:536:30: 0x7ff6d3f708c2 in entryFn (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1467159Z                 return callFn(f, self.fn_args);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1467645Z                              ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1468084Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1468552Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1469484Z Operation failed, no more retries allowed. Last error: Error: Encryption key "nonexistent" (via -k flag) is neither a file path nor a vault secret name
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1470579Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1471412Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1472270Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1473259Z Operation failed, no more retries allowed. Last error: Error: Failed to read .db/files.dat: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1474224Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1475100Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1476108Z Operation failed, no more retries allowed. Last error: Error: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1477073Z Operation failed, no more retries allowed. Last error: Error: Failed to read .db/files.dat: unexpected access to targetAsset
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1477884Z error.Unexpected NTSTATUS=0xc0000236 (CONNECTION_REFUSED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1478733Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12121:57: 0x7ff6d3f784ec in netConnectIpWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1479567Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1480147Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1480834Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:340:55: 0x7ff6d440909f in connect (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1481586Z         return .{ .socket = try io.vtable.netConnectIp(io.userdata, address, options) };
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1482013Z                                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1482733Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\utils-zig\src\test\expect-server-stopped.zig:9:35: 0x7ff6d4bfac7b in expectServerStopped (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1483496Z     const stream = address.connect(io, .{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1483866Z                                   ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1484772Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\rest-api-zig\src\test\asset-server.test.zig:126:28: 0x7ff6d4d18612 in test.createAssetServer serves the routes, with CORS headers, and stops answering when it is closed (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1485874Z     try expectServerStopped(io, port);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1486188Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1486851Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1487584Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1488016Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1488485Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1489054Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1489471Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1489894Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1490643Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1490951Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1491189Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1491747Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1492199Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1492626Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1493086Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1493277Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1493524Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1493983Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1494155Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1494287Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1494607Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1495228Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\phEGLziY35s-R5OO\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1495876Z error.Unexpected NTSTATUS=0xc0000236 (CONNECTION_REFUSED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1496422Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12121:57: 0x7ff6d3f784ec in netConnectIpWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1497045Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1497403Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1497835Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:340:55: 0x7ff6d440909f in connect (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1498377Z         return .{ .socket = try io.vtable.netConnectIp(io.userdata, address, options) };
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1498799Z                                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1499485Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\utils-zig\src\test\expect-server-stopped.zig:9:35: 0x7ff6d4bfac7b in expectServerStopped (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1500158Z     const stream = address.connect(io, .{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1500494Z                                   ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1501378Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\photosphere-core\src\test\asset-server.test.zig:52:28: 0x7ff6d4cb06f6 in test.the asset server the page's query starts serves the asset routes on a loopback port, and stops with the app (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1502281Z     try expectServerStopped(io, port);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1502589Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1503053Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1503586Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1503978Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1504442Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1505021Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1505431Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1505821Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1506346Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1506639Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1506888Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1507425Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1507923Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1508342Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1508813Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1509009Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1509254Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1509692Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1509861Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1509995Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1510319Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1511181Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\72JsFTDM97k8J7W4\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1512082Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\97XIOuAVwHdOn4RP\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1512979Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\3moZNqguWMYOdzQB\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1513872Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ZH6Qxx3iCyF2S_9o\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1514814Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LRT4b_cth1jCRZTV\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1536092Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\V8GKjdXNuBqEEd3b\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1537029Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\IUYFil6haNTTS2rp\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1537949Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\C1aclJI-pZpA_8TF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1538811Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\mpRqJ7ryKk7hH1T4\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1539706Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\iOUzsNoGRkzYiaoR\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1540584Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\yoEB0G_pJdvaT9gf\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1541045Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1541517Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\yoEB0G_pJdvaT9gf\logs-root\logs\photosphere-2026-12-26T09-03-58-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1542478Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ZUolHa5a85zoXCZf\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1543356Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LnlgtOucQfb-3YxE\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1543829Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1544292Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LnlgtOucQfb-3YxE\logs-root\logs\photosphere-2026-12-26T09-03-58-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1545243Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\lGLQZc-nLWFslHn9\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1546123Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\v4yrUvZG8KW4wuKj\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1547117Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\T6VlwY46VwfK_ZMF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1547966Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\YjXZaSkIB0X-Uxip\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1548842Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Zoof11_AkpjVvDQa\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1549712Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u0Fy2BOXY10Q2gDT\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1550171Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1550623Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u0Fy2BOXY10Q2gDT\logs-root\logs\photosphere-2026-12-26T09-03-58-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1551573Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\GCJ8hx5PHYagc8iW\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1552491Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\m8Q--k8L6mtPxGGF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1553357Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\E4mpccXXCTp1f3kK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1554968Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\wsNcaJjppg36m_Kj\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1555852Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\9991XZb_K2uoIVDF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1556329Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1556807Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\9991XZb_K2uoIVDF\logs-root\logs\photosphere-2026-12-26T09-03-58-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1557769Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\c1_vxYKnM21riIXw\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1558648Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\GabHOAYMQt9Rdd5S\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1559453Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\0EfacYHp3LcXlPQA\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1560304Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\WB-6PnDugazsrrjr\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1561142Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\JXQsaBH3dNJl_7oA\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1561986Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\_cMqzfrIKOLdWXCu\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1562860Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\oYKSWVv_f5VOVqsC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1563753Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\n1aSZBlQOgBJQguX\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1564638Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\NJ-PvHoJM3jabcUV\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1565511Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\WSCKpY4Rkw3koYrZ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1566067Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1566563Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\WSCKpY4Rkw3koYrZ\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1567507Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\tf_XF7xLPdkxk9CM\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1567984Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1568443Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\tf_XF7xLPdkxk9CM\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1569375Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\bk7B3_xdjVLSusmW\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1569843Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1570290Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\bk7B3_xdjVLSusmW\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1571204Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Mzo8gLHxboAlK2Dr\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1572071Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\7E_QxEuWqCGtTSR6\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1572634Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1573076Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\7E_QxEuWqCGtTSR6\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1573998Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\FAuF6pMW5scx56l0\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1574478Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1574936Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\FAuF6pMW5scx56l0\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1575873Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\3NsuWFxoF8E_mYX3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1576740Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\V1DYTi0RhJbJUXku\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1577621Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\OArWNZEzPgzkrYJg\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1578531Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\pLuyJxfe9VCHCO7O\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1579414Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\lKxjgr_yHqp7ZA05\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1580291Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\buEoaT1FlWEPwy7g\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1581186Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\VUKeQlF79UOnzN2s\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1582070Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\TQLAxLaw_TMOm94E\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1582950Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\6ukhUEg7wjLeB-OK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1583825Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\CpuW8JNmTSq75hmt\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1584820Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\96CcDBlNwhQx8Ron\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1585707Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\b9pVoDwvLnjEW-dR\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1586184Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1586658Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\b9pVoDwvLnjEW-dR\logs-root\logs\photosphere-2026-12-26T09-03-59-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1587626Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\y9YI_3Xy-rYWhkmk\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1588514Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\O5uxZrMFXq6k1ISl\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1589410Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\f5jX0mpNRbNqDu01\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1590307Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Aiw_fTjC7NqaroCi\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1591270Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Hp9yqNctnMbJ-xjd\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1592150Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\FtrO9myTySZXHRkL\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1593039Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\IKYPO82AVrgRIPdv\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1593937Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\EI4kE9KL_BAGeK1j\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1594818Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\D3LMK_gYNG-3PPc3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1595692Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\3GG2ysp_bgyPgYJN\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1596588Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\pzPXxoaOM2wsyXjg\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1597470Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LF4lmv3uNPrzBJvo\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1598463Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\vkZY91yIyY-S80x3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1599359Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\XJudzeR5UQj32dwt\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1600240Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\F4Tr9u6zESyHBpUa\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1601098Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\RJQsVK7Eg9Cx95Ek\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1601966Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\hdiRCG6ICufK-fes\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1603339Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\-Eyyif5qlAVR4LBm\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1604221Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\HOw42oCzoqhah3Ll\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1605093Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\GyfqtzZLv4aOmyUq\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1605985Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\uh_jAQ-a-E_x7lEG\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1606852Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\h5C-XnArzGsXon7c\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1607743Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\oFsjwDqEYinBFYw6\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1608228Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1608713Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\oFsjwDqEYinBFYw6\logs-root\logs\photosphere-2026-12-26T09-04-01-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1609598Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\jt4InRBT1IOH_83Y\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1610498Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\4xFCW2DNhzu3iza2\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1611320Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\WAR2YAl3AfldbET6\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1612145Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\hRGMJs9kd55J6C6z\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1612958Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\bEa6Sf2tSox1ft5j\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1613772Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\T3l0GPH5oWuMojcG\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1614597Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\hNFbAVPHjyCZytCQ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1615409Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\O6pK3NftFqrQvFGC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1616237Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\qKT2J84WTZizeZRA\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1617066Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\72hHAEF3NgbO1zvh\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1617883Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\0Rz8eEXS0zoDLoOc\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1618702Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u872gDJreZewlDWt\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1619147Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1619588Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u872gDJreZewlDWt\logs-root\logs\photosphere-2026-12-26T09-04-02-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1620480Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LugeEQiRowUf2nGD\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1621375Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\7uTrfOIxgm-Ro_Rg\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1622189Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\gpdy6nQxlK4qcHDN\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1623013Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\iqkeSWDL8Z3e0nKp\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1623825Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ug6gTNKWftYETIL6\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1624637Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sCNDr3yNA3IfqkPc\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1625456Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\NLkTvPN2RpN35y4f\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1626273Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\1ooaNQqpvJVB0_fQ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1627160Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\V5xb4cw2WZVOr3Bl\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1627972Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Ih2_zw4yXqfYAcA0\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1628777Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sF3fsDoWhWslIuMZ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1629589Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\8-D4-uXVrs_bswvI\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1630397Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\bMUwPOGKUJU2A1sG\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1631217Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\fv1YDZAQ4UV_6CWY\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1631796Z error.Unexpected NTSTATUS=0xc0000236 (CONNECTION_REFUSED)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1632327Z D:\mise\installs\zig\0.16.0\lib\std\Io\Threaded.zig:12121:57: 0x7ff6d3f784ec in netConnectIpWindows (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1632872Z         else => |status| return windows.unexpectedStatus(status),
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1633199Z                                                         ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1633583Z D:\mise\installs\zig\0.16.0\lib\std\Io\net.zig:340:55: 0x7ff6d440909f in connect (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1634057Z         return .{ .socket = try io.vtable.netConnectIp(io.userdata, address, options) };
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1634411Z                                                       ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1635041Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\utils-zig\src\test\expect-server-stopped.zig:9:35: 0x7ff6d4bfac7b in expectServerStopped (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1635660Z     const stream = address.connect(io, .{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1635921Z                                   ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1636581Z D:\a\photosphere\photosphere\.zig-cache\o\10f7f1b27cf4379fb8c12d2085bf6607\photosphere-core\src\test\mcp-server.test.zig:385:28: 0x7ff6d4bfaf5f in test.stopping the server closes its port (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1637251Z     try expectServerStopped(io, port);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1637568Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1637953Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:140:68: 0x7ff6d3e42d56 in mainServer (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1638438Z                 const status: TestResults.Status = if (test_fn.func()) |v| s: {
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1638870Z                                                                    ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1639277Z D:\mise\installs\zig\0.16.0\lib\compiler\test_runner.zig:71:26: 0x7ff6d3e43432 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1639787Z         return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1640148Z                          ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1640482Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:699: 0x7ff6d3e41151 in callMain (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1640947Z     if (fn_info.params[0].type.? == std.process.Init.Minimal) return wrapMain(root.main(.{
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1641209Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1641407Z D:\mise\installs\zig\0.16.0\lib\std\start.zig:658:28: 0x7ff6d3e41151 in main (unit-tests_zcu.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1641897Z             return callMain(std.os.windows.peb().ProcessParameters.CommandLine.slice(), .global);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1642257Z                            ^
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1642615Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:259: 0x7ff6d596c3ac in __tmainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1643007Z     mainret = _tmain (argc, argv, envp);
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1643239Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1643458Z D:\mise\installs\zig\0.16.0\lib\libc\mingw\crt\crtexe.c:179: 0x7ff6d596c41b in mainCRTStartup (crt2.obj)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1643838Z   ret = __tmainCRTStartup ();
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1643981Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1644079Z ???:?:?: 0x7ff82a6e4f7f in ??? (KERNEL32.DLL)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1644338Z ???:?:?: 0x7ff82c7bedda in ??? (ntdll.dll)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1644897Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\B5hbBOKkw8YXCl5T\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1645746Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\YjbB8PuxXyW50bQW\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1646569Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Zqn-TNlSebrUo6EB\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1647404Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\qk1j00Yr0nM-uyE_\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1648224Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\DRm2AF1nux8-sR1I\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1649042Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sY0tYZClNn92nKo3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1649904Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Q3v3RU_dGgOQ7QRR\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1650722Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\8gFKhVXJfP8ERP28\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1651537Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\2tZwZfgw_bwVvaKm\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1652395Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\-9nIWBlfewVssRQd\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1653224Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\-6EhFQUNHT4riOx3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1654037Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ZFTXlS7HDPWgc_cy\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1654935Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\mmMGiWF2fXpcAKhX\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1655761Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\mTlU7I_RRCBEk-LZ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1656599Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\UFhRxjjB1oFKG9k0\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1657419Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\iLwebMxjLpZoghdb\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1658241Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\c3wq0DBjOWHf-4vi\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1659062Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\mQs9Z3BrHwhsbi5S\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1659878Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\FM-zoJYMX0eGQtWC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1660753Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\3a4i6FJsWnQ-wub5\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1661568Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\pV4b7EQsD-fSYlmF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1662384Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\G98FaLwz9I9WkagJ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1662828Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1663275Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\G98FaLwz9I9WkagJ\logs-root\logs\photosphere-2026-12-26T09-04-05-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1664154Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\KeATCUuXxSq98UO0\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1664981Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\RrcaC-DEpKprQbdd\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1665795Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\rmjm4Vm65ACmb5b6\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1666606Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\jUSMLqeUF9ZijvBL\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1667822Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\M2sDQg5NnBjdXbf_\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1668650Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\LL5g_FLngix4iD8Z\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1669474Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\y6wiCJ3S9UyDhOBK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1670309Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\EbkTj8qI3DQUk3tB\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1671126Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\r9pADbNQAKlUzPM3\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1671669Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1672115Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\r9pADbNQAKlUzPM3\logs-root\logs\photosphere-2026-12-26T09-04-05-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1673002Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\NgzBwWj54z1-04f4\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1673827Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\1FcSr_ELwIzSzXKS\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1674646Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\a8Il8VnsAt2Dfzu2\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1675458Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\lZrTr8fj_m4gjIVq\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1676284Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ogVHYaxc7oRty8hn\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1677101Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sFnGYOLFM9dfxs-g\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1677912Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\1s94y9K98uVDktcR\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1678806Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sjCo9AIICMfg2WNx\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1679626Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\hE72_ktPBTYgGHre\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1680448Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\vUmlKZP4l1qsx-LW\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1681262Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sc8DGawGMFOS_XFg\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1682085Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\1MDQ5uBerx2UaHUc\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1682906Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Zp39vrCegxWN5Mga\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1683352Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1683793Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Zp39vrCegxWN5Mga\logs-root\logs\photosphere-2026-12-26T09-04-05-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1684676Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\N9dheYyI_ndHTI2S\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1685482Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\6i5IgW4x4j7LX9o4\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1686290Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\B-R_fKg0qTjLR4Sw\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1687114Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\FxQBGhcBjW6s6OyK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1687931Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\S0drXL3zMj6Kr2fa\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1688745Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Kstcaj3ROlUNz9AK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1689624Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\DzYxyfxE-5zlF0UR\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1690434Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\bi6H4glI-xZd7RIK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1691247Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\5bChpIQllNy4wmKp\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1692050Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\6kfxzikyDN5ee907\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1692862Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\6_Ys_Yy_umv8YASD\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1693662Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\4cT8djrnprajOsNL\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1694462Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\-D8TUi2fRY_5jU5T\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1695682Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\9L_4wiwF0vgMDdAn\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1696494Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\3HAVkyfKJl8BpM96\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1697305Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\sEo8fq9efZaGvRvK\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1698114Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\iEz82P5Vbl9KeHAU\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1698560Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1698993Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\iEz82P5Vbl9KeHAU\logs-root\logs\photosphere-2026-12-26T09-04-05-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1699863Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\7TunWPwq2roOLskA\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1700671Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\8Avn2CixFqMnW7kC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1701114Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1701538Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\8Avn2CixFqMnW7kC\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1702417Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\vh6ARMJqlH5IO-vl\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1703228Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Fy3U8uTlheUOwbx-\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1704042Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\T3pSOD2fXIvrTr3v\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1704853Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\_MEtDv16L8scteKL\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1705654Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\--z76Dipp_tVhHS-\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1706534Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\UBaSW_To7aXtOEPv\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1707337Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\UsSfQRgwtmQ1oG8d\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1708130Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\rlooSwaq0xxZM9rs\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1708930Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u55uMUjx3ySjRdq8\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1709363Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1709783Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\u55uMUjx3ySjRdq8\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1710643Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\zB2chmb5uQruefFw\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1711084Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1711506Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\zB2chmb5uQruefFw\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1712761Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\6pfg1zxKY7ri0bdF\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1713598Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\lY4A4V3pVygi1AoC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1714042Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1714481Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\lY4A4V3pVygi1AoC\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1715360Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\CBbEmW6-XAojJILN\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1715812Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1716242Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\CBbEmW6-XAojJILN\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1717120Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\PsYF-QYZLLhUqZnC\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1717931Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\SalGuZIQaGKq9LYL\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1718749Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ae7rE90lB13UjWLG\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1719557Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\YtQJ01gpL_6tR20e\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1720373Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\AXzaO7zFIv9FQV8f\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1721187Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Vu2ASWEIL0LVhdCJ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1722003Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\TN5vzyReKv1pyuVf\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1722819Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\tmJ8c8SSCqphnHDv\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1723700Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ysEI9S3-lYy-ASsJ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1724522Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\L4-8gHxovLPE4bX5\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1725337Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\mE2ZBhFdEu6zUC6i\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1726143Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\5QqUmiDBesWbBjSx\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1726949Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Nkgcoyndg7jfmlIB\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1727752Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\7qha6eu6RzYPXFNm\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1728552Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\coERUBTK6j23GjA4\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1729357Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\uZEm7myw-yiwuOjt\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1730242Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\0FCiaaggQIlSIQtN\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1730774Z Telemetry: unknown metric id 7
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1731011Z Telemetry: unknown metric id 4294967295
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1731546Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\gtDnJF92oqrnMkIb\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1732366Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\tCbnIVzqmQGhxavx\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1733176Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ECZAvuIFnarSB1qa\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1733978Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\M7__Xee5TV1mYgjy\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1734783Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\qsRsbF5HB3jYWNER\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1735222Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1735658Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\qsRsbF5HB3jYWNER\logs-root\logs\photosphere-2026-12-26T09-04-06-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1736532Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\VGxaJ18dZOsBBVUE\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1737347Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\xkryVFtVQBMFhjNY\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1738150Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\CgQnd_0wuy2f3xwJ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1738946Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Kr1nIOxW0eI6l_94\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1739754Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\uEfF6jErMWtQxf_P\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1740637Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Ffp7yQzsk641pqlX\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1741438Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\NyZA9_QDMIqFSB5-\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1742234Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\DbboPBvvvyg1VNvA\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1743039Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\QUbN8f4R53GIW3fI\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1743832Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\ofRS7_1oosf6H_AJ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1744626Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\WcJBZLOsj2wlgIgu\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1745434Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\nHM0TRLObSE36R6f\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1746243Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\pXac5H_Ys1GK4ysQ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1747124Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\Wca3zh4xSYb7CEWO\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1747931Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\dBKsJ6FnsiztAZBM\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1748738Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\NXKKjyHRnNiZ4Mfb\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1749548Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\seum9KGieTT4Wu7G\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1750348Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\8cdBr4jGM1rqGyzi\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1751152Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\yhjJMjjfFUrDXDWy\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1751956Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\G-jlS3jCZlSmziEx\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1752474Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1752910Z Errors, warnings and exceptions were logged to: D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\G-jlS3jCZlSmziEx\logs-root\logs\photosphere-2026-12-26T09-04-07-2636-errors.log
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1753795Z The state file D:\a\photosphere\photosphere\packages-zig\.zig-cache\tmp\HHHtoCK5JW5VJEmZ\state\state.json does not exist yet, so the app starts with an empty state.
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1762330Z failed command: cd D:\a\photosphere\photosphere\packages-zig && PATH="D:\\a\\photosphere\\photosphere\\.zig-cache\\o\\be07ca10d7cd32c5ae8e58a598871b52;C:\\Program Files\\Git\\ucrt64\\bin;C:\\Program Files\\Git\\usr\\bin;C:\\Users\\runneradmin\\bin;D:\\a\\_temp/ffmpeg-bin;D:\\mise\\bin;D:\\mise\\installs\\bun\\1.3.14\\bin;D:\\mise\\installs\\zig\\0.16.0;D:\\mise\\shims;C:\\Program Files\\MongoDB\\Server\\7.0\\bin;C:\\aliyun-cli;C:\\vcpkg;C:\\Program Files (x86)\\NSIS\\;C:\\tools\\zstd;C:\\Program Files\\Mercurial\\;C:\\hostedtoolcache\\windows\\stack\\3.11.1\\x64;C:\\cabal\\bin;C:\\\\ghcup\\bin;C:\\mingw64\\bin;C:\\Program Files\\dotnet;C:\\Program Files\\MySQL\\MySQL Server 8.4\\bin;C:\\Program Files\\R\\R-4.6.2\\bin\\x64;C:\\SeleniumWebDrivers\\GeckoDriver;C:\\SeleniumWebDrivers\\EdgeDriver\\;C:\\SeleniumWebDrivers\\ChromeDriver;C:\\Program Files (x86)\\sbt\\bin;C:\\Program Files (x86)\\GitHub CLI;C:\\Program Files\\Git\\bin;C:\\Program Files (x86)\\pipx_bin;C:\\npm\\prefix;C:\\hostedtoolcache\\windows\\go\\1.26.12\\x64\\bin;C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Scripts;C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64;C:\\hostedtoolcache\\windows\\Ruby\\3.3.14\\x64\\bin;C:\\Program Files\\OpenSSL\\bin;C:\\tools\\kotlinc\\bin;C:\\hostedtoolcache\\windows\\Java_Temurin-Hotspot_jdk\\8.0.514-1\\x64\\bin;C:\\Program Files\\ImageMagick-7.1.2-Q16-HDRI;C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin;C:\\ProgramData\\kind;C:\\ProgramData\\Chocolatey\\bin;C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\;C:\\Windows\\System32\\OpenSSH\\;C:\\Program Files\\dotnet\\;C:\\Program Files\\PowerShell\\7\\;C:\\Program Files\\Microsoft\\Web Platform Installer\\;C:\\Program Files\\TortoiseSVN\\bin;C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn\\;C:\\Program Files\\Microsoft SQL Server\\150\\Tools\\Binn\\;C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\;C:\\Program Files (x86)\\WiX Toolset v3.14\\bin;C:\\Program Files\\Microsoft SQL Server\\130\\DTS\\Binn\\;C:\\Program Files\\Microsoft SQL Server\\140\\DTS\\Binn\\;C:\\Program Files\\Microsoft SQL Server\\150\\DTS\\Binn\\;C:\\Program Files\\Microsoft SQL Server\\160\\DTS\\Binn\\;C:\\Program Files\\Microsoft SQL Server\\170\\DTS\\Binn\\;C:\\Strawberry\\c\\bin;C:\\Strawberry\\perl\\site\\bin;C:\\Strawberry\\perl\\bin;C:\\ProgramData\\chocolatey\\lib\\pulumi\\tools\\Pulumi\\bin;C:\\Program Files\\CMake\\bin;C:\\ProgramData\\chocolatey\\lib\\maven\\apache-maven-3.9.16\\bin;C:\\Program Files\\Microsoft Service Fabric\\bin\\Fabric\\Fabric.Code;C:\\Program Files\\Microsoft SDKs\\Service Fabric\\Tools\\ServiceFabricLocalClusterManager;C:\\Program Files\\nodejs\\;C:\\Program Files\\Git\\cmd;C:\\Program Files\\Git\\ucrt64\\bin;C:\\Program Files\\Git\\usr\\bin;C:\\Program Files\\GitHub CLI\\;c:\\tools\\php;C:\\Program Files (x86)\\sbt\\bin;C:\\Program Files\\Amazon\\AWSCLIV2\\;C:\\Program Files\\Amazon\\SessionManagerPlugin\\bin\\;C:\\Program Files\\Amazon\\AWSSAMCLI\\bin\\;C:\\Program Files\\Microsoft SQL Server\\130\\Tools\\Binn\\;C:\\Program Files\\mongosh\\;C:\\Program Files\\LLVM\\bin;C:\\Program Files (x86)\\LLVM\\bin;C:\\Users\\runneradmin\\.dotnet\\tools;C:\\Users\\runneradmin\\.cargo\\bin;C:\\Users\\runneradmin\\AppData\\Local\\Microsoft\\WindowsApps" ".\\..\\.zig-cache\\o\\9511720a8bc3c1fcf6626f32ef6c3543\\unit-tests.exe" "--cache-dir=.\\..\\.zig-cache" --seed=0x4ba760fc --listen=-
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1770730Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1770987Z Build Summary: 47/52 steps succeeded (1 failed); 4405/4429 tests passed (23 skipped, 1 failed)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1771350Z test transitive failure
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1771570Z +- unit tests of the packages success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1771878Z |  +- run test unit-tests 3856 pass, 8 skip (3864 total) 4m MaxRSS:517M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1772250Z |  |  +- compile test unit-tests Debug native-native success 1m MaxRSS:2G
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1772569Z |  |  |  +- WriteFile utils-zig\src success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1772815Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1773029Z |  |  |  +- WriteFile curl cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1773314Z |  |  |  +- compile lib curl Debug native-native cached 55ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1773610Z |  |  |  |  +- WriteFile mbedtls cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1773915Z |  |  |  |  +- compile lib mbedtls Debug native-native cached 32ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1774217Z |  |  |  |  +- WriteFile zlib.h cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1774504Z |  |  |  |  +- compile lib z Debug native-native cached 13ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1774824Z |  |  |  |  +- compile lib mbedtls Debug native-native (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1775127Z |  |  |  |  +- compile lib z Debug native-native (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1775538Z |  |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1775867Z |  |  |  +- translate-c cached 33ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1776117Z |  |  |  |  +- WriteFile openssl.h cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1776357Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1776562Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1776758Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1776969Z |  |  |  +- translate-c cached 23ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1777214Z |  |  |  +- translate-c cached 12ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1777449Z |  |  |  |  +- WriteFile openssl.h cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1777673Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1777871Z |  |  |  +- WriteFile ui-files.zig cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1778089Z |  |  |  +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1778288Z |  |  +- run bash success 198ms
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1778534Z |  |  +- put the vault stand-ins on the PATH success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1778809Z |  |     +- WriteFile which.exe cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1779121Z |  |        +- compile exe vault-stand-in Debug native-native cached 23ms MaxRSS:16M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1779494Z |  |        +- compile exe vault-stand-in Debug native-native (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1779835Z |  |        +- compile exe vault-stand-in Debug native-native (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1780173Z |  |        +- compile exe vault-stand-in Debug native-native (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1780556Z |  +- run test apple-sdk 5 pass (5 total) 7ms MaxRSS:3M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1780895Z |  |  +- compile test apple-sdk Debug native-native cached 26ms MaxRSS:16M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1781256Z |  +- run test translate-target 2 pass (2 total) 6ms MaxRSS:3M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1781626Z |  |  +- compile test translate-target Debug native-native cached 30ms MaxRSS:16M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1782026Z |  +- run test termination-test 9 pass, 5 skip (14 total) 43ms MaxRSS:5M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1782410Z |  |  +- compile test termination-test Debug native-native cached 33ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1782726Z |  |     +- options cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1783029Z |  |     |  +- compile exe termination-child Debug native-native cached 33ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1783366Z |  |     |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1783588Z |  |     |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1783798Z |  |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1784009Z |  |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1784223Z |  +- run exe console-stdout cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1784533Z |  |  +- compile exe console-stdout Debug native-native cached 38ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1784845Z |  |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1785043Z |  |     +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1785258Z |  +- run test 1 pass (1 total) 67ms MaxRSS:6M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1785546Z |  |  +- compile test Debug native-native cached 33ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1785826Z |  |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1786026Z |  |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1786255Z |  |  +- put the vault stand-ins on the PATH success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1786554Z |  |     +- WriteFile which.exe (+4 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1786835Z |  +- run test 1 pass (1 total) 60ms MaxRSS:6M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1787125Z |     +- compile test Debug native-native cached 33ms MaxRSS:17M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1787392Z |     |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1787590Z |     |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1787808Z |     +- put the vault stand-ins on the PATH success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1788084Z |        +- WriteFile which.exe (+4 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1788365Z +- tests of the CLI transitive failure
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1788642Z |  +- run test cli-tests 531 pass, 10 skip, 1 fail (542 total)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1788981Z |     +- compile test cli-tests Debug native-native success 28s MaxRSS:1G
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1789320Z |        +- WriteFile bug.test.zig cached
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1789693Z |        +- options success
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1789965Z |        |  +- compile exe psi Debug native-native success 28s MaxRSS:1G
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1790264Z |        |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1790516Z |        |  |  +- translate-c (+1 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1790777Z |        |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1791002Z |        |  |  +- WriteFile curl (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1791318Z |        |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1791707Z |        |  |  +- compile lib curl Debug native-native (+6 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1792033Z |        |  |  +- translate-c (+1 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1792291Z |        |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1792502Z |        |  |  +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1792717Z |        |  |  +- translate-c (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1793034Z |        |  +- compile exe opener-recorder Debug native-native cached 27ms MaxRSS:16M
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1793365Z |        +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1793609Z |        +- translate-c (+1 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1793860Z |        +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1794072Z |        +- WriteFile curl (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1794376Z |        +- compile lib curl Debug native-native (+6 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1794826Z |        +- compile lib curl Debug native-native (+6 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1795158Z |        +- translate-c (+1 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1795406Z |        +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1795606Z |        +- options (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1795811Z |        +- translate-c (reused)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1796061Z +- print the total time transitive failure
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1796311Z    +- unit tests transitive failure
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1796590Z       +- unit tests of the packages (+7 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1796905Z       +- tests of the CLI (+1 more reused dependencies)
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1797088Z 
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1797227Z error: the following build command failed with exit code 1:
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1798142Z .zig-cache\o\badf351749e1330b98406d389ddafa4d\build.exe D:\mise\installs\zig\0.16.0\zig.exe D:\mise\installs\zig\0.16.0\lib D:\a\photosphere\photosphere .zig-cache C:\Users\runneradmin\AppData\Local\zig --seed 0x4ba760fc -Z1679d5be30186d78 test -Dcpu=baseline --summary all --test-timeout 20m
+zig-unit-tests	Run the Zig unit tests	2026-12-26T09:04:08.1811366Z ##[error]Process completed with exit code 1.
