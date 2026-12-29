@@ -174,7 +174,7 @@ test "extractScreenshot writes the time the way JavaScript writes a number" {
     _ = try video.extractScreenshot(allocator, io, log, fakeTools.runner(), "out.jpg", 1e-7);
 
     // Both paths are passed as arguments of their own (`ffmpeg -i <file> -ss <time> ... -y <output>`), unquoted.
-    try std.testing.expectEqualStrings("-i ../test/multiple-files/test.mp4 -ss 1e-7 -vframes 1 -q:v 2 -y out.jpg", try fakeTools.argumentsOf("ffmpeg"));
+    try std.testing.expectEqualStrings("-filter_threads 1 -threads 1 -i ../test/multiple-files/test.mp4 -ss 1e-7 -vframes 1 -threads 1 -q:v 2 -y out.jpg", try fakeTools.argumentsOf("ffmpeg"));
 }
 
 test "verifyFfprobe and verifyFfmpeg report the built-in tool failing with no install advice" {
