@@ -637,3 +637,38 @@ test "with the security policy set, every image type the program reads still rea
     try expectReadAllowed(log, allocator, "../test/test.gif");
     try expectReadAllowed(log, allocator, "../test/test.bmp");
 }
+
+//
+// What the GNU C library reports of its memory (struct mallinfo2 of malloc.h): ten sizes, of which the fifth, hblkhd, is the bytes in
+// blocks taken from the system on their own.
+//
+const MallocInfo = extern struct {
+    // The ten sizes, in the order malloc.h gives them.
+    sizes: [10]usize,
+};
+
+//
+// Reads what the GNU C library reports of its memory.
+//
+extern "c" fn mallinfo2() MallocInfo;
+
+//
+// Goal: memory freed after a picture goes back to the system rather than being kept.
+// Method: frees a 16 MB block, which raises the C library's threshold when it is left to change, then checks that an 8 MB block is
+// still taken from the system on its own, because only such a block is returned when it is freed.
+//
+test "a large block is still returned to the system after a larger one was freed" {
+    if (builtin.os.tag != .linux or !builtin.abi.isGnu()) {
+        return error.SkipZigTest;
+    }
+    var started = try media_tools.image_magick.Started.start();
+    defer started.stop();
+    const larger = std.c.malloc(16 * 1024 * 1024) orelse return error.OutOfMemory;
+    std.mem.doNotOptimizeAway(larger);
+    std.c.free(larger);
+    const before = mallinfo2().sizes[4];
+    const block = std.c.malloc(8 * 1024 * 1024) orelse return error.OutOfMemory;
+    defer std.c.free(block);
+    std.mem.doNotOptimizeAway(block);
+    try std.testing.expect(mallinfo2().sizes[4] >= before + 8 * 1024 * 1024);
+}

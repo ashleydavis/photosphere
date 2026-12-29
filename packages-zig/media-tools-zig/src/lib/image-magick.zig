@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
@@ -7,6 +8,11 @@ pub const c = @import("magick");
 
 const in_process_tools = node_utils.in_process_tools;
 const ThreadAllocator = @import("ziggy").utils.thread_allocator.ThreadAllocator;
+
+//
+// Changes a setting of the GNU C library's allocator. Returns 1 when it worked and 0 when it did not.
+//
+extern "c" fn mallopt(parameter: c_int, value: c_int) c_int;
 
 //
 // ImageMagick, built into the program and run in its process: the same thing the `magick` program does with its command line, which
@@ -68,6 +74,13 @@ pub const Started = struct {
     // delegate, since none is meant to run a program, and indirect reads, `@file`, which read a list of other paths from a file.
     //
     pub fn start() !Started {
+        // The GNU C library raises the size from which it returns freed memory to the system each time a larger block is freed, so each
+        // thread would keep the memory of the pictures it has finished with. Setting the size (M_MMAP_THRESHOLD, -3) stops it rising.
+        if (builtin.os.tag == .linux and builtin.abi.isGnu()) {
+            if (mallopt(-3, 5 * 1024 * 1024) != 1) {
+                return utils.errors.throwError("The size from which the C library returns freed memory to the system could not be set.", .{});
+            }
+        }
         c.MagickWandGenesis();
         const exception = c.AcquireExceptionInfo();
         defer _ = c.DestroyExceptionInfo(exception);
