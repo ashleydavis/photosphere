@@ -161,3 +161,4 @@ The local iOS environment is pinned to macOS 12.7.6 / Xcode 14.2, which is why t
 - [Mobile native media tools](mobile-native-media.md) - How the bundled mobile ImageMagick/ffmpeg are wired up.
 - [Updating mobile ImageMagick/ffmpeg](updating-mobile-imagemagick-ffmpeg.md) - Updating the bundled versions.
 - [Theme override](theme-override.md) - Forcing the theme for one run with `--theme`.
+- [No GPU](no-gpu.md) - Running the app without the graphics card with `--no-gpu`.

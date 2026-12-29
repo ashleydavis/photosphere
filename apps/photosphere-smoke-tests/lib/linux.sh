@@ -76,7 +76,7 @@ photosphere_platform_start() {
         PHOTOSPHERE_LOG_DIR="$test_dir" \
         PHOTOSPHERE_NEWS_URL="${PHOTOSPHERE_NEWS_URL:-}" \
         TEST_TMP_DIR="$test_dir" \
-        "${wrapper[@]}" "$app" --remote-control "$PHOTOSPHERE_REMOTE_CONTROL" ${PHOTOSPHERE_SMOKE_THEME:+--theme "$PHOTOSPHERE_SMOKE_THEME"}) || return 1
+        "${wrapper[@]}" "$app" --no-gpu --remote-control "$PHOTOSPHERE_REMOTE_CONTROL" ${PHOTOSPHERE_SMOKE_THEME:+--theme "$PHOTOSPHERE_SMOKE_THEME"}) || return 1
     echo "$pid" > "$test_dir/app.pid"
     echo "$pgid" > "$test_dir/$LINUX_PGID_FILE_NAME"
 }
