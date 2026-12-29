@@ -93,7 +93,7 @@ test "getDimensions runs only the size identify, and getInfo runs the EXIF ident
     var sizeOnly = FakeToolRunner.init(allocator, &.{
         .{
             .name = "magick",
-            .output = "100 90",
+            .output = "100x90",
         },
     });
     defer sizeOnly.deinit();
@@ -102,13 +102,13 @@ test "getDimensions runs only the size identify, and getInfo runs the EXIF ident
     try std.testing.expectEqual(@as(f64, 100), dimensions.width);
     try std.testing.expectEqual(@as(f64, 90), dimensions.height);
     try std.testing.expectEqual(@as(usize, 1), sizeOnly.calls.items.len);
-    try std.testing.expectEqualStrings("magick identify -format %w %h\n ../test/test.png", sizeOnly.calls.items[0]);
+    try std.testing.expectEqualStrings("magick identify -define jpeg:size=1x1 -format %G\n ../test/test.png", sizeOnly.calls.items[0]);
 
     // getInfo still reads the EXIF for createdAt, after the size.
     var full = FakeToolRunner.init(allocator, &.{
         .{
             .name = "magick",
-            .output = "100 90",
+            .output = "100x90",
         },
     });
     defer full.deinit();
@@ -116,8 +116,8 @@ test "getDimensions runs only the size identify, and getInfo runs the EXIF ident
     const info = try withInfo.getInfo(allocator, io, log, full.runner());
     try std.testing.expectEqual(dimensions, info.dimensions);
     try std.testing.expectEqual(@as(usize, 2), full.calls.items.len);
-    try std.testing.expectEqualStrings("magick identify -format %w %h\n ../test/test.png", full.calls.items[0]);
-    try std.testing.expectEqualStrings("magick identify -format %[EXIF:*] ../test/test.png", full.calls.items[1]);
+    try std.testing.expectEqualStrings("magick identify -define jpeg:size=1x1 -format %G\n ../test/test.png", full.calls.items[0]);
+    try std.testing.expectEqualStrings("magick identify -define jpeg:size=1x1 -format %[EXIF:*] ../test/test.png", full.calls.items[1]);
 
     // Once getInfo has read the image, getDimensions answers from it without running anything more.
     try std.testing.expectEqual(info.dimensions, try withInfo.getDimensions(allocator, io, log, full.runner()));
@@ -392,7 +392,7 @@ test "resize refuses a reduced JPEG decode without both a width and a height" {
 
 //
 // A magick whose `identify -format "%[EXIF:*]"` fails, as it does when ImageMagick cannot read a file's EXIF, and which
-// prints "100 90" for anything else, so the `identify -format "%w %h"` before it reads a size.
+// prints "100x90" for anything else, so the `identify -format "%G"` before it reads a size.
 //
 fn runFailingExif(context: ?*anyopaque, _: std.Io, _: ILog, allocator: std.mem.Allocator, _: []const u8, arguments: []const []const u8) anyerror!node_utils.in_process_tools.ToolOutput {
     _ = context;
@@ -406,7 +406,7 @@ fn runFailingExif(context: ?*anyopaque, _: std.Io, _: ILog, allocator: std.mem.A
     }
     return .{
         .exit_code = 0,
-        .output = try allocator.dupe(u8, "100 90"),
+        .output = try allocator.dupe(u8, "100x90"),
     };
 }
 
@@ -422,9 +422,9 @@ test "getInfo fails, naming the command and the file, when the EXIF cannot be re
     // The size is read, but the EXIF read fails, and that failure is the result rather than an image with no date.
     var image = Image.init("../test/test.png");
     try std.testing.expectError(error.Thrown, image.getInfo(allocator, io, log, failingExif));
-    try std.testing.expectEqualStrings("Failed to get EXIF data: Error: Failed to execute command: magick identify -format %[EXIF:*] ../test/test.png", utils.errors.lastErrorMessage());
+    try std.testing.expectEqualStrings("Failed to get EXIF data: Error: Failed to execute command: magick identify -define jpeg:size=1x1 -format %[EXIF:*] ../test/test.png", utils.errors.lastErrorMessage());
 
     // getFileInfo, which import and validation call, reports it for the file.
     try std.testing.expectError(error.Thrown, tools.getFileInfo(allocator, io, log, failingExif, "../test/test.png", "image/png"));
-    try std.testing.expectEqualStrings("Failed to get image info for ../test/test.png: Error: Failed to get EXIF data: Error: Failed to execute command: magick identify -format %[EXIF:*] ../test/test.png\nThrown", utils.errors.lastErrorMessage());
+    try std.testing.expectEqualStrings("Failed to get image info for ../test/test.png: Error: Failed to get EXIF data: Error: Failed to execute command: magick identify -define jpeg:size=1x1 -format %[EXIF:*] ../test/test.png\nThrown", utils.errors.lastErrorMessage());
 }

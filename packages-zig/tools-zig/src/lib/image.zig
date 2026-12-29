@@ -145,8 +145,9 @@ pub const Image = struct {
     }
 
     //
-    // Reads the width and height of the image with one `identify -format "%w %h\n"`, and nothing else. An animated image prints a line
+    // Reads the width and height of the image with one `identify`, and nothing else. An animated image prints a line
     // per frame, so only the first line is read: without the newline the frames run together and 43x17 reads as 43 by 1743.
+    // `jpeg:size=1x1` decodes a JPEG at the smallest size, which saves most of the memory, and %G is the size before that.
     //
     fn readDimensions(self: *Image, allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: InProcessRunner) !Dimensions {
         if (!pathExists(io, self.filePath)) {
@@ -154,11 +155,11 @@ pub const Image = struct {
         }
 
         // Get format, dimensions
-        const result = try runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-format", "%w %h\n", self.filePath }, null);
+        const result = try runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-define", "jpeg:size=1x1", "-format", "%G\n", self.filePath }, null);
         defer if (result.stdout.len > 0) allocator.free(result.stdout);
 
         var lines = std.mem.splitScalar(u8, utils.js_string.trim(result.stdout), '\n');
-        var parts = std.mem.splitScalar(u8, lines.first(), ' ');
+        var parts = std.mem.splitScalar(u8, lines.first(), 'x');
         const width = parseInt(parts.next() orelse "undefined", null);
         const height = parseInt(parts.next() orelse "undefined", null);
         return .{
@@ -194,7 +195,7 @@ pub const Image = struct {
             return errors.throwError("File not found: {s}", .{self.filePath});
         }
 
-        const result = runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-format", "%[EXIF:*]", self.filePath }, null) catch |err| {
+        const result = runToolLogged(allocator, io, log, tools, "magick", &.{ "identify", "-define", "jpeg:size=1x1", "-format", "%[EXIF:*]", self.filePath }, null) catch |err| {
             const reason = try utils.errors.errorToString(allocator, err);
             defer allocator.free(reason);
             return errors.throwError("Failed to get EXIF data: {s}", .{reason});
