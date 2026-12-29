@@ -125,6 +125,12 @@ pub const app = withNodeApiTasks(ziggy.core.App(.{
         .light = 0xffffff,
         .dark = 0x000000,
     },
+    // On desktop it is more than the worker pool of most machines, so workers have tasks waiting for them while an import is busy writing
+    // to the database. On mobile it is low, so an import leaves workers free for the rest of the app.
+    .child_tasks_max = .{
+        .desktop = 100,
+        .mobile = 2,
+    },
     .ui_files = &page.files,
     .ui_query = core.page_query.pageQuery,
     .on_worker_end = core.forgetWorkerThreadHashCaches,

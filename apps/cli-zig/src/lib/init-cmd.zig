@@ -1181,13 +1181,13 @@ pub fn jsNumber(textValue: []const u8) f64 {
 }
 
 //
-// How many child tasks one task may have running at once.
+// How many child tasks one task may have queued or running at once.
 //
-// Ten, because a desktop machine has cores and a fast disk to spare, and whatever queued the work is
-// usually what the user is waiting on. It is not the size of the worker pool: it is how much of that
-// pool one task may fill, so a second import, a sync, or anything the user does still gets a worker.
+// A hundred, which is more than the worker pool of most machines, so workers have tasks waiting for them
+// while the import is busy writing to the database. The size of the worker pool limits how many of them
+// run at the same time.
 //
-const MAX_CONCURRENT_CHILD_TASKS = 10;
+const MAX_CONCURRENT_CHILD_TASKS = 100;
 
 //
 

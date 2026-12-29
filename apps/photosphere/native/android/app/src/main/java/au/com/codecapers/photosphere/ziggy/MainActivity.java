@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
         setContentView(webView);
         // Eight worker threads: each of the three background loops (import, sync, prefetch) holds one for as long as it runs, and the
         // page's own requests and the tasks the loops start need the rest.
-        nativeApp = new ZiggyNativeApp(this, webView, "photosphere", 8, 2);
+        nativeApp = new ZiggyNativeApp(this, webView, "photosphere", 8);
         permissionRequester = new PermissionRequester(this);
         nativeCalls = new PhotosphereNativeCalls(this, permissionRequester);
         ExportNativeCalls exportRequests = new ExportNativeCalls(this, nativeApp);

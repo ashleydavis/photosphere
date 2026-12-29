@@ -381,7 +381,7 @@ pub const TestApp = struct {
     //
     fn launchWith(self: *TestApp, extra_tasks: []const ziggy.task_runner.TaskHandlerEntry, worker_threads: u32, has_native_call: bool) !void {
         const allocator = std.testing.allocator;
-        var config = self.native_app.config(worker_threads, 2);
+        var config = self.native_app.config(worker_threads);
         config.has_native_call = has_native_call;
         const data_dir = try allocator.dupeZ(u8, self.tmp_path);
         defer allocator.free(data_dir);
@@ -395,6 +395,8 @@ pub const TestApp = struct {
         @memcpy(self.messages[0..photosphere_app.app.messages.len], photosphere_app.app.messages);
         @memcpy(self.messages[photosphere_app.app.messages.len..], main_thread_messages);
         var app = photosphere_app.app;
+        // The tests run with the limit of a small device, whatever Photosphere sets for a desktop.
+        app.child_tasks_max.desktop = 2;
         app.tasks = self.tasks;
         app.messages = self.messages;
         // A name, so the core works out the test's config and state files from PHOTOSPHERE_CONFIG_DIR and PHOTOSPHERE_STATE_DIR, and
