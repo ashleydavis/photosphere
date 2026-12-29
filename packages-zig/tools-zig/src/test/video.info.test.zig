@@ -172,11 +172,45 @@ test "extractScreenshot writes the frame the ffmpeg command writes" {
     try std.testing.expectEqualStrings("1280,720", dimensions);
 
     // The same bytes as the command built with the default quality of 85:
-    // `ffmpeg -ss <time> -i "<file>" -vframes 1 -q:v 2 -y "<output>"` (Math.round((100 - 85) / 10) is 2).
-    try runBuiltInFfmpeg(log, allocator, runner, &.{ "-ss", "3.9372665", "-i", "../test/multiple-files/test.mp4", "-vframes", "1", "-q:v", "2", "-y", referencePath });
+    // `ffmpeg -i "<file>" -ss <time> -vframes 1 -q:v 2 -y "<output>"` (Math.round((100 - 85) / 10) is 2).
+    try runBuiltInFfmpeg(log, allocator, runner, &.{ "-i", "../test/multiple-files/test.mp4", "-ss", "3.9372665", "-vframes", "1", "-q:v", "2", "-y", referencePath });
     const reference = try readFile(allocator, referencePath);
     defer allocator.free(reference);
     try std.testing.expect(std.mem.eql(u8, reference, screenshot));
+}
+
+//
+// The goal is that a video with no key frame near the requested time still gives a screenshot, as MPEG videos
+// from old cameras need. The method is to take one from the middle of test/mpeg/single-key-frame.mpg, a 4 second
+// 160x112 video whose only key frame is its first frame, and check that a full size JPEG was written.
+//
+test "extractScreenshot writes a frame of an MPEG video with no key frame near the time" {
+    const log = utils.mute_log.MuteLog.init();
+    var mediaTools = try MediaTools.init();
+    const environment = try inherited_environment.inherit(std.testing.allocator);
+    defer inherited_environment.restore(std.testing.allocator, environment);
+    defer mediaTools.deinit();
+    const runner = mediaTools.runner();
+    const allocator = std.testing.allocator;
+    try requireFfmpeg(log, allocator, runner);
+    var random_bytes: [8]u8 = undefined;
+    std.testing.io.random(&random_bytes);
+    const dir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/video-test-{x}", .{std.mem.readInt(u64, &random_bytes, .little)});
+    defer allocator.free(dir);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, dir);
+    defer std.Io.Dir.cwd().deleteTree(std.testing.io, dir) catch |err| std.debug.panic("The test directory {s} could not be deleted: {s}", .{ dir, @errorName(err) });
+    const screenshotPath = try std.fs.path.join(allocator, &.{ dir, "screenshot.jpg" });
+    defer allocator.free(screenshotPath);
+
+    var video = Video.init("../test/mpeg/single-key-frame.mpg");
+    try std.testing.expectEqualStrings(screenshotPath, try video.extractScreenshot(allocator, std.testing.io, log, runner, screenshotPath, 2));
+
+    const screenshot = try readFile(allocator, screenshotPath);
+    defer allocator.free(screenshot);
+    try std.testing.expect(std.mem.startsWith(u8, screenshot, &.{ 0xFF, 0xD8, 0xFF }));
+    const dimensions = try runTool(allocator, &.{ "ffprobe", "-v", "quiet", "-show_entries", "stream=width,height", "-of", "csv=p=0", screenshotPath });
+    defer allocator.free(dimensions);
+    try std.testing.expectEqualStrings("160,112", dimensions);
 }
 
 test "getFileInfo reads images and videos and nothing else" {

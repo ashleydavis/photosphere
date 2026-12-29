@@ -256,8 +256,10 @@ pub const Video = struct {
         const qualityText = try qualityWriter.toOwnedSlice();
         defer allocator.free(qualityText);
 
+        // -ss comes after -i, so ffmpeg decodes from the start of the video. Before -i it jumps into the middle, and an
+        // MPEG video with no key frame near there then gives no frame.
         // -y forces the overwrite of the output.
-        const result = runTool(allocator, io, log, tools, "ffmpeg", &.{ "-ss", timeText, "-i", self.filePath, "-vframes", "1", "-q:v", qualityText, "-y", outputPath }) catch |err| {
+        const result = runTool(allocator, io, log, tools, "ffmpeg", &.{ "-i", self.filePath, "-ss", timeText, "-vframes", "1", "-q:v", qualityText, "-y", outputPath }) catch |err| {
             const reason = try utils.errors.errorToString(allocator, err);
             defer allocator.free(reason);
             return errors.throwError("Failed to extract screenshot: {s}", .{reason});
