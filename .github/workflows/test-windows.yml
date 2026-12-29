@@ -1,5 +1,5 @@
-# The Windows jobs run on windows-2022 rather than windows-latest: the windows-2025-vs2026 image built on 2026-12-07 carries no
-# unzip, which Install ffmpeg (Windows) unpacks its download with, and windows-latest draws either that image or the one before it.
+# The Windows jobs run on windows-2025-vs2026, a fixed image with WebView2 158 or later. windows-2022 carries WebView2 131, which pastes an
+# empty clipboard when a Ziggy app sends the Edit menu's Paste.
 # The Windows tests: the Release Windows workflow without its tag, packaging and release jobs. It builds and tests what a
 # release would and publishes no release. It runs on every push to a branch and when started from the Actions tab.
 name: Test Windows
@@ -28,7 +28,7 @@ jobs:
   # them from those artifacts with the third-party-libraries action.
   build-aws-sdk:
     timeout-minutes: 60
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
 
   build-zlib-ng:
     timeout-minutes: 30
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
 
   build-imagemagick:
     timeout-minutes: 45
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -82,7 +82,7 @@ jobs:
 
   build-ffmpeg:
     timeout-minutes: 60
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -108,7 +108,7 @@ jobs:
   app-build:
     timeout-minutes: 150
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -228,7 +228,7 @@ jobs:
     # used by both.
     timeout-minutes: 60
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -340,7 +340,7 @@ jobs:
     # Setup takes about 5 minutes and the smoke suites about 15.
     timeout-minutes: 75
     needs: [cli-build]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -453,7 +453,7 @@ jobs:
     # the WebView2 SDK, which the setup step fetches. The CLI that makes the scenarios' fixtures is the one cli-build built.
     timeout-minutes: 75
     needs: [app-build, cli-build]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -623,7 +623,7 @@ jobs:
   zig-unit-tests:
     timeout-minutes: 50
     needs: [build-aws-sdk, build-zlib-ng, build-imagemagick, build-ffmpeg, cli-build]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

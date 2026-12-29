@@ -14,28 +14,28 @@ ci.yml  "CI"
 │   Library jobs: one job per library, for Linux.
 │     needs:  none
 │     output → GitHub cache (one key per library)
-├── build-aws-sdk-linux                (ubuntu-latest)
-├── build-zlib-ng-linux                (ubuntu-latest)
-├── build-imagemagick-linux            (ubuntu-latest)
-├── build-ffmpeg-linux                 (ubuntu-latest)
+├── build-aws-sdk-linux                (ubuntu-24.04)
+├── build-zlib-ng-linux                (ubuntu-24.04)
+├── build-imagemagick-linux            (ubuntu-24.04)
+├── build-ffmpeg-linux                 (ubuntu-24.04)
 │
-├── app-build-linux                    (ubuntu-latest)
+├── app-build-linux                    (ubuntu-24.04)
 │     needs:  the 4 library jobs
 │     Builds the app. No packaging.
 │     input  ← libraries from GitHub cache
 │     output → none kept (it only proves the app builds)
-├── cli-build-linux                    (ubuntu-latest)
+├── cli-build-linux                    (ubuntu-24.04)
 │     needs:  the 4 library jobs
 │     Builds the CLI.
 │     input  ← libraries from GitHub cache
 │     output → Zig build cache to GitHub cache (zig-build-<sha>)
-├── typescript-compile                 (ubuntu-latest)
+├── typescript-compile                 (ubuntu-24.04)
 │     needs:  none
 │     output → none
-├── typescript-unit-tests              (ubuntu-latest)
+├── typescript-unit-tests              (ubuntu-24.04)
 │     needs:  none
 │     output → none
-└── zig-unit-tests-linux                     (ubuntu-latest)
+└── zig-unit-tests-linux                     (ubuntu-24.04)
       needs:  the 4 library jobs, cli-build-linux
       Runs zig build test.
       input  ← libraries; its own Zig build cache; the cli-build-linux
@@ -54,7 +54,7 @@ release-<platform>.yml
 │   │ Works out the release tag, and whether a nightly has commits
 │   │ from the last 24 hours to build.
 │   │ output → job outputs (tag, is-release, should-build)
-│   └── linux                     (ubuntu-latest)
+│   └── linux                     (ubuntu-24.04)
 │
 │   Library jobs: one job per library, for this platform.
 │     needs:  prepare-tag (skipped when should-build is false)
@@ -81,19 +81,19 @@ release-<platform>.yml
 ├── typescript-compile
 │   │ needs:  prepare-tag (skipped when should-build is false)
 │   │ output → none
-│   └── linux                     (ubuntu-latest)
+│   └── linux                     (ubuntu-24.04)
 ├── typescript-unit-tests
 │   │ needs:  prepare-tag (skipped when should-build is false)
 │   │ output → none
-│   └── linux                     (ubuntu-latest)
+│   └── linux                     (ubuntu-24.04)
 ├── zig-unit-tests
 │   │ needs:  the 4 library jobs; cli-build on desktop, app-build on mobile
 │   │ Runs zig build test.
 │   │ input  ← the runner's libraries; its own Zig build cache; the Zig
 │   │          build cache cli-build or app-build saved, from GitHub cache
 │   │ output → Zig build cache to GitHub cache, for its next run
-│   └── <platform>                (<platform runner>; ubuntu-latest for
-│                                   android, macos-15 for ios)
+│   └── <platform>                (<platform runner>; ubuntu-24.04 for
+│                                   android, macos-26 for ios)
 ├── cli-smoke-tests  (desktop only)
 │   │ needs:  cli-build
 │   │ input  ← photosphere-cli-<platform> from GitHub cache
@@ -116,19 +116,19 @@ release-<platform>.yml
     │ input  ← tag from job outputs; package (and the CLI on desktop)
     │          from GitHub cache
     │ output → GitHub Release (the version tag, or <platform>-nightly)
-    └── linux                     (ubuntu-latest)
+    └── linux                     (ubuntu-24.04)
 ```
 
 The platform runner of each release workflow:
 
 | Workflow | Runner |
 |---|---|
-| `release-linux.yml` | `ubuntu-latest` |
-| `release-windows.yml` | `windows-latest` |
-| `release-macos-arm64.yml` | `macos-latest` |
+| `release-linux.yml` | `ubuntu-24.04` |
+| `release-windows.yml` | `windows-2025-vs2026` |
+| `release-macos-arm64.yml` | `macos-26` |
 | `release-macos-x64.yml` | `macos-15-intel` |
-| `release-android.yml` | `ubuntu-latest` |
-| `release-ios.yml` | `macos-15` |
+| `release-android.yml` | `ubuntu-24.04` |
+| `release-ios.yml` | `macos-26` |
 
 The Android library jobs build each library for the runner, Android x86_64 and Android arm64. The iOS library jobs build for the iOS simulator and an iOS device; the iOS `app-build` also restores the macOS arm64 libraries for the runner, which no job in that workflow builds, so on a cache miss it builds them itself.
 
