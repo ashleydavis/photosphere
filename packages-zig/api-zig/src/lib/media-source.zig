@@ -42,6 +42,18 @@ pub const IMediaItem = struct {
 };
 
 //
+// What opening an item gives the importer.
+//
+pub const IOpenedItem = struct {
+    // The path the importer can read the item's bytes from.
+    filePath: []const u8,
+
+    // The path to show the user and to record. For a file inside a zip it goes through the zip to the file, where
+    // filePath is only a temporary copy. The same as filePath for a source with nothing better to show.
+    logicalPath: []const u8,
+};
+
+//
 // One page of a source listing.
 //
 pub const IMediaSourceListPage = struct {
@@ -69,11 +81,14 @@ pub const IMediaSource = struct {
         // Returns one page of the source's contents.
         listPage: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) anyerror!IMediaSourceListPage,
 
-        // Returns a path the importer can read the item's bytes from.
-        openItem: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8,
+        // Returns the paths the importer reads the item from and records it under.
+        openItem: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!IOpenedItem,
 
         // Releases whatever openItem materialised.
         closeItem: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!void,
+
+        // Whether deleteItems can delete the item.
+        canDeleteItem: *const fn (ptr: *anyopaque, item: IMediaItem) bool,
 
         // Deletes the named items from the source.
         deleteItems: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void,
@@ -86,17 +101,18 @@ pub const IMediaSource = struct {
 
     //
     // Returns one page of the source's contents. Pass undefined as the cursor to start at the
-    // beginning, and the previous page's nextCursor to continue.
+    // beginning, and the previous page's nextCursor to continue. Open every item wanted from a page
+    // before asking for the next one: a source may let go of what it needs to open them.
     //
     pub fn listPage(self: IMediaSource, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) anyerror!IMediaSourceListPage {
         return self.vtable.listPage(self.ptr, allocator, io, log, cursor, pageSize);
     }
 
     //
-    // Returns a path the importer can read the item's bytes from. A source whose items are already
-    // files returns the path unchanged; one that has to materialise a copy makes it here.
+    // Returns the paths the importer reads the item from and records it under. A source whose items are
+    // already files returns the path unchanged; one that has to materialise a copy makes it here.
     //
-    pub fn openItem(self: IMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
+    pub fn openItem(self: IMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!IOpenedItem {
         return self.vtable.openItem(self.ptr, allocator, io, item);
     }
 
@@ -106,6 +122,14 @@ pub const IMediaSource = struct {
     //
     pub fn closeItem(self: IMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!void {
         return self.vtable.closeItem(self.ptr, allocator, io, item);
+    }
+
+    //
+    // Whether deleteItems can delete the item. A file inside a zip cannot be deleted without its zip, so cleanup
+    // leaves it out of what it offers to delete.
+    //
+    pub fn canDeleteItem(self: IMediaSource, item: IMediaItem) bool {
+        return self.vtable.canDeleteItem(self.ptr, item);
     }
 
     //

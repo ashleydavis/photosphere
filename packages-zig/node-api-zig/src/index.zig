@@ -28,6 +28,7 @@ pub const exif_parser_jpeg = @import("lib/third-party/exif-parser/jpeg.zig");
 pub const exif_parser_bufferstream = @import("lib/third-party/exif-parser/bufferstream.zig");
 pub const hash_cache = @import("lib/hash-cache.zig");
 pub const database_cache_dir = @import("lib/database-cache-dir.zig");
+pub const zip_file_reader = @import("lib/zip-file-reader.zig");
 pub const zip_utils = @import("lib/zip-utils.zig");
 pub const import_record_storage = @import("lib/import-record-storage.zig");
 pub const jszip = @import("lib/third-party/jszip/index.zig");

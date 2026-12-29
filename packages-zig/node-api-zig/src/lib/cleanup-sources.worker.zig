@@ -256,7 +256,7 @@ pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: T
         const page = try source.listPage(allocator, io, log, cursor, CLEANUP_PAGE_SIZE);
         for (page.items) |item| {
             considered += 1;
-            if (try isInTheDatabase(allocator, io, log, &localHashCache, metadataCollection, item)) {
+            if (source.canDeleteItem(item) and try isInTheDatabase(allocator, io, log, &localHashCache, metadataCollection, item)) {
                 try deletableSourceIds.append(allocator, item.sourceId);
             }
         }

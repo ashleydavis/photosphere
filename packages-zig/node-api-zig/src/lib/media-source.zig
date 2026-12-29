@@ -24,6 +24,11 @@ pub const IMediaItem = api.media_source.IMediaItem;
 pub const IMediaSourceListPage = api.media_source.IMediaSourceListPage;
 
 //
+// What opening an item gives the importer.
+//
+pub const IOpenedItem = api.media_source.IOpenedItem;
+
+//
 // Somewhere media arrives.
 //
 pub const IMediaSource = api.media_source.IMediaSource;

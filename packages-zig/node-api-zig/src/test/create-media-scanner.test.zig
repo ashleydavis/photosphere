@@ -42,6 +42,18 @@ const storage_factory = @import("storage-zig").storage_factory;
 //
 fn ignoreFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: @import("api-zig").media_source.IMediaItem) void {}
 
+//
+// Every photo of these tests can be opened, so one that cannot be is a fault.
+//
+fn refuseFileFailed(_: ?*anyopaque, _: std.Io, _: ILog, _: @import("api-zig").media_source.IMediaItem, err: anyerror) void {
+    std.debug.panic("A photo could not be opened: {s}", .{@errorName(err)});
+}
+
+//
+// The visitor of these tests is finished with each photo when it returns, so there is always room.
+//
+fn returnAtOnce(_: ?*anyopaque, _: std.mem.Allocator, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog) void {}
+
 fn ignoreScannerProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IMediaScannerProgress) void {
     _ = context;
     _ = progress;
@@ -243,6 +255,14 @@ const ScannerTest = struct {
             .services = self.context.services(log),
             .nativeCaller = null,
             .onFileSkipped = .{ .context = null, .function = ignoreFileSkipped },
+            .onFileFailed = .{
+                .context = null,
+                .function = refuseFileFailed,
+            },
+            .waitForRoom = .{
+                .context = null,
+                .function = returnAtOnce,
+            },
             .onProgress = .{
                 .context = null,
                 .function = ignoreScannerProgress,
@@ -437,6 +457,14 @@ test "an media import with no sources is refused rather than run over nothing" {
         .services = context.context.services(log),
         .nativeCaller = null,
         .onFileSkipped = .{ .context = null, .function = ignoreFileSkipped },
+        .onFileFailed = .{
+            .context = null,
+            .function = refuseFileFailed,
+        },
+        .waitForRoom = .{
+            .context = null,
+            .function = returnAtOnce,
+        },
         .onProgress = .{
             .context = null,
             .function = ignoreScannerProgress,

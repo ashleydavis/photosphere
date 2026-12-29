@@ -110,6 +110,29 @@ pub const OnFileSkippedFn = struct {
 };
 
 
+//
+// Reports an item that could not be opened, with the error. (A closure: `function` is called with `context`.)
+//
+pub const OnFileFailedFn = struct {
+    // The state of the function, passed to function.
+    context: ?*anyopaque,
+
+    // The function.
+    function: *const fn (context: ?*anyopaque, io: std.Io, log: ILog, item: IMediaItem, err: anyerror) void,
+};
+
+//
+// Waits until the import can take another file. (A closure: `function` is called with `context`.)
+//
+pub const WaitForRoomFn = struct {
+    // The state of the function, passed to function.
+    context: ?*anyopaque,
+
+    // The function.
+    function: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: ILog) void,
+};
+
+//
 // `(liveSourceIds: Set<string>) => Promise<void>`: reports every source id the library holds.
 // (Zig: a closure; the set is a slice of the ids in the order they were added.)
 //
@@ -169,6 +192,14 @@ pub const IMediaScannerDeps = struct {
     // Reports an item skipped because it was already imported.
     onFileSkipped: OnFileSkippedFn,
 
+    // Reports an item that could not be opened. The scan carries on with the next one, as the import does
+    // with a file it cannot read.
+    onFileFailed: OnFileFailedFn,
+
+    // Waits until the import can take another file. Called after each file is pushed, because opening a
+    // file can mean copying it, and copies made faster than they are imported would fill the disk.
+    waitForRoom: WaitForRoomFn,
+
     // Reports every source id the library holds, after a walk that read the whole listing.
     //
     // Called only when the walk reached the end, so what it
@@ -189,6 +220,9 @@ const PushedItemScan = struct {
 
     // The item being pushed.
     item: IMediaItem,
+
+    // The path to record the item under.
+    logicalPath: []const u8,
 
     // Whether this item was already a file before the import looked at it.
     isAlreadyAFile: bool,
@@ -245,6 +279,7 @@ const PushedItemScan = struct {
 
         var scannedFile = IScannedImportFile.fromScanned(result);
         scannedFile.sourceId = item.sourceId;
+        scannedFile.logicalPath = self.logicalPath;
         scannedFile.fileStat = fileStat;
         try self.visitFile.call(log, scannedFile);
     }
@@ -410,6 +445,7 @@ pub const MediaScanner = struct {
             const item = deps.queue.nextItem();
             if (item) |nextItem| {
                 try self.pushItem(allocator, io, log, nextItem, visitFile, onProgress);
+                deps.waitForRoom.function(deps.waitForRoom.context, allocator, io, timers, log);
             }
 
             // Reported on every tick, not only when something was released. It is what the panel
@@ -519,9 +555,12 @@ pub const MediaScanner = struct {
         // sandbox before anything can read it, and how much of an import that accounts for has never
         // been established.
         const exportStartedAt = std.Io.Clock.real.now(io).toMilliseconds();
-        // The path belongs to the source: its closeItem, called on release, frees whatever openItem materialised, and a source
+        // The paths belong to the source: its closeItem, called on release, frees whatever openItem materialised, and a source
         // whose items are already files hands back the item's own path.
-        const exportedPath = try deps.source.openItem(allocator, io, item);
+        const openedItem = deps.source.openItem(allocator, io, item) catch |err| {
+            deps.onFileFailed.function(deps.onFileFailed.context, io, log, item, err);
+            return;
+        };
         self.exportMs += std.Io.Clock.real.now(io).toMilliseconds() - exportStartedAt;
 
         // Whether this item was already a file before the import looked at it. A folder source says
@@ -534,6 +573,7 @@ pub const MediaScanner = struct {
         var pushedItemScan: PushedItemScan = .{
             .scanner = self,
             .item = item,
+            .logicalPath = openedItem.logicalPath,
             .isAlreadyAFile = isAlreadyAFile,
             .visitFile = visitFile,
             .pushed = false,
@@ -542,7 +582,7 @@ pub const MediaScanner = struct {
             allocator,
             io,
             log,
-            exportedPath,
+            openedItem.filePath,
             .{
                 .context = &pushedItemScan,
                 .function = PushedItemScan.visit,

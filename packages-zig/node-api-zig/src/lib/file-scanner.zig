@@ -3,13 +3,15 @@ const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const storage_zig = @import("storage-zig");
-const jszip = @import("third-party/jszip/index.zig");
+const zip_file_reader = @import("zip-file-reader.zig");
 const errors = utils.errors;
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const path = node_utils.path;
 const pathExists = node_utils.fs.pathExists;
 const localeCompareNumeric = storage_zig.locale_compare.localeCompareNumeric;
-const JSZip = jszip.JSZip;
+const ZipFileReader = zip_file_reader.ZipFileReader;
+const ZipMemberContent = zip_file_reader.ZipMemberContent;
+const copyZipMember = zip_file_reader.copyZipMember;
 
 //
 // File statistics interface
@@ -113,14 +115,6 @@ pub const ScannerOptions = struct {
 };
 
 //
-// Interface for ordered file results from directory walking
-//
-const IOrderedFile = struct {
-    // The path of the file.
-    fileName: []const u8,
-};
-
-//
 // Determines if a file should be included based on its content type
 //
 fn shouldIncludeFile(contentType: []const u8) bool {
@@ -188,7 +182,7 @@ fn contentTypeForContent(io: std.Io, filePath: []const u8, contentType: []const 
 }
 
 //
-// A directory entry that walkDirectory filters and sorts.
+// A directory entry that the walk filters and sorts.
 //
 const IDirectoryEntry = struct {
     // The name of the entry.
@@ -204,83 +198,6 @@ fn entryLessThan(context: void, left: IDirectoryEntry, right: IDirectoryEntry) b
 }
 
 //
-// Visits each file found by walkDirectory.
-//
-const OrderedFileVisitor = struct {
-    // The state of the visitor, passed to function.
-    context: *anyopaque,
-
-    // The visitor function.
-    function: *const fn (context: *anyopaque, log: ILog, orderedFile: IOrderedFile) anyerror!void,
-};
-
-//
-// Walks a directory recursively and yields files in alphanumeric order
-// Each file is handed to the visitor, in that order.
-//
-fn walkDirectory(allocator: std.mem.Allocator, io: std.Io, log: ILog, dirPath: []const u8, ignorePatterns: []const []const u8, visitor: OrderedFileVisitor) anyerror!void {
-    if (!pathExists(io, dirPath)) {
-        return;
-    }
-
-    // Phase 1: List and yield all files in the current directory
-    var files: std.ArrayList(IDirectoryEntry) = .empty;
-    defer {
-        for (files.items) |file| {
-            allocator.free(file.name);
-        }
-        files.deinit(allocator);
-    }
-    var dirs: std.ArrayList(IDirectoryEntry) = .empty;
-    defer {
-        for (dirs.items) |dir| {
-            allocator.free(dir.name);
-        }
-        dirs.deinit(allocator);
-    }
-    {
-        var directory = try std.Io.Dir.cwd().openDir(io, dirPath, .{ .iterate = true });
-        defer directory.close(io);
-        var entries = directory.iterate();
-        while (try entries.next(io)) |entry| {
-            if (isIgnored(entry.name, ignorePatterns)) {
-                continue;
-            }
-            if (entry.kind == .file) {
-                const name = try allocator.dupe(u8, entry.name);
-                errdefer allocator.free(name);
-                try files.append(allocator, .{ .name = name });
-            }
-            else if (entry.kind == .directory) {
-                const name = try allocator.dupe(u8, entry.name);
-                errdefer allocator.free(name);
-                try dirs.append(allocator, .{ .name = name });
-            }
-        }
-    }
-
-    // Alphanumeric sort to simulate the order of file listing from S3
-    std.mem.sort(IDirectoryEntry, files.items, {}, entryLessThan);
-
-    for (files.items) |file| {
-        const fileName = try path.join(allocator, &.{ dirPath, file.name });
-        try visitor.function(visitor.context, log, .{
-            .fileName = fileName,
-        });
-    }
-
-    // Phase 2: List all subdirectories and recursively walk each one
-    // Alphanumeric sort for consistent ordering
-    std.mem.sort(IDirectoryEntry, dirs.items, {}, entryLessThan);
-
-    for (dirs.items) |dir| {
-        const subDirPath = try path.join(allocator, &.{ dirPath, dir.name });
-        defer allocator.free(subDirPath);
-        try walkDirectory(allocator, io, log, subDirPath, ignorePatterns, visitor);
-    }
-}
-
-//
 // Whether a name matches one of the ignore patterns.
 //
 fn isIgnored(name: []const u8, ignorePatterns: []const []const u8) bool {
@@ -293,7 +210,7 @@ fn isIgnored(name: []const u8, ignorePatterns: []const []const u8) bool {
 }
 
 //
-// The patterns walkDirectory ignores when it is given none.
+// The patterns the walk ignores when it is given none.
 //
 const DEFAULT_WALK_IGNORE_PATTERNS = [_][]const u8{
     "node_modules",
@@ -391,492 +308,673 @@ fn statModifiedTime(stat: std.Io.File.Stat) i64 {
 }
 
 //
-// Scans files from a zip file
-// zipFilePath is always a valid zip file on disk (either root or extracted temp file)
-// zipPathStack is an array representing the zip hierarchy, with the root zip path as the first element
+// Where a file inside a zip can be read from.
 //
-fn scanZipFile(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    log: ILog,
-    zipFilePath: []const u8,
-    fileStat: IFileStat,
-    zipPathStack: []const []const u8,
-    visitFile: SimpleFileCallback,
-    progressCallback: ?ScanProgressCallback,
-    state: *ScannerState,
-    options: ScannerOptions,
-    tempDir: []const u8,
-    uuidGenerator: IUuidGenerator,
-) anyerror!void {
-    _ = fileStat;
-    const displayPath = try formatZipDisplayPath(allocator, zipPathStack);
-    defer allocator.free(displayPath);
-    const scanningMessage = try std.fmt.allocPrint(allocator, "Scanning zip file \"{s}\" for media files.", .{displayPath});
-    defer allocator.free(scanningMessage);
-    log.verbose(scanningMessage);
+pub const FoundZipMember = struct {
+    // The zip on disk that holds the file: a zip that was scanned, or the temporary copy of a zip found
+    // inside another. Borrowed from the walker that found it.
+    zipPath: []const u8,
 
-    if (progressCallback) |callback| {
-        const progressPath = try formatZipProgressPath(allocator, zipPathStack);
-        defer allocator.free(progressPath);
-        state.currentlyScanning = progressPath;
-        callback.call(log, state.currentlyScanning, state);
+    // Where the file is in that zip.
+    content: ZipMemberContent,
+};
+
+//
+// One media file found by a FileWalker. Nothing has been copied anywhere: a file inside a zip is still
+// only in the zip.
+//
+pub const FoundFile = struct {
+    // Logical path showing root zip file, parent zip names and file name. For a file that is not in a zip it is
+    // the path on disk. The caller of next owns it.
+    logicalPath: []const u8,
+
+    // The size and modified time of the file. For a file in a zip they are the ones the zip records.
+    fileStat: IFileStat,
+
+    // The MIME type of the file.
+    contentType: []const u8,
+
+    // Where the file is in a zip, or null for a file that is not in one.
+    zipMember: ?FoundZipMember,
+};
+
+//
+// A directory part way through being walked: its files first, then its subdirectories.
+//
+const DirectoryWalk = struct {
+    // The path of the directory.
+    dirPath: []const u8,
+
+    // The files directly in it, in order.
+    files: []IDirectoryEntry,
+
+    // The index of the next file to look at.
+    nextFile: usize,
+
+    // The directories directly in it, in order.
+    dirs: []IDirectoryEntry,
+
+    // The index of the next directory to walk.
+    nextDir: usize,
+};
+
+//
+// A zip part way through being listed.
+//
+const ZipWalk = struct {
+    // Lists the files in the zip.
+    reader: ZipFileReader,
+
+    // The root zip's path and then the name of each zip inside the one before it, ending with this zip. This
+    // walk owns the list, and the last name when the zip is a temporary copy. The other names belong to the
+    // walks of the zips around it.
+    zipPathStack: []const []const u8,
+};
+
+//
+// One level of a walk.
+//
+const Walk = union(enum) {
+    // A directory being walked.
+    directory: DirectoryWalk,
+
+    // A zip being listed.
+    zip: ZipWalk,
+};
+
+//
+// Frees the names of directory entries and the list of them.
+//
+fn freeDirectoryEntries(allocator: std.mem.Allocator, entries: []IDirectoryEntry) void {
+    for (entries) |entry| {
+        allocator.free(entry.name);
+    }
+    allocator.free(entries);
+}
+
+//
+// Creates the directory temporary copies of zip members go in, and returns its path. The caller frees the path.
+//
+pub fn createScannerTempDir(allocator: std.mem.Allocator, io: std.Io, log: ILog, sessionTempDir: []const u8) ![]const u8 {
+    const tempDir = try path.join(allocator, &.{ sessionTempDir, "file-scanner" });
+    errdefer allocator.free(tempDir);
+
+    try std.Io.Dir.cwd().createDirPath(io, tempDir);
+    const message = try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir});
+    defer allocator.free(message);
+
+    log.verbose(message);
+    return tempDir;
+}
+
+//
+// Copies a file out of its zip into a new file in the directory, and returns the path of the copy. The copy keeps the
+// extension of the original, which is what decides how it is read. The caller frees the path and deletes the copy.
+//
+pub fn copyFoundZipMember(allocator: std.mem.Allocator, io: std.Io, zipMember: FoundZipMember, logicalPath: []const u8, tempDir: []const u8, uuidGenerator: IUuidGenerator) ![]const u8 {
+    const generatedId = try uuidGenerator.generate(allocator, io);
+    defer allocator.free(generatedId);
+
+    const copyName = try std.fmt.allocPrint(allocator, "{s}{s}", .{ generatedId, path.extname(logicalPath) });
+    defer allocator.free(copyName);
+
+    const copyPath = try path.join(allocator, &.{ tempDir, copyName });
+    errdefer allocator.free(copyPath);
+
+    try copyZipMember(allocator, io, zipMember.zipPath, zipMember.content, copyPath);
+    return copyPath;
+}
+
+//
+// Walks files, directories and the zips in them, handing back one media file at a time, so the caller can deal
+// with each file before the next one is looked for.
+//
+// A zip is only listed. The one thing copied out is a zip inside a zip, which has to be a file of its own to be
+// read. deleteFinishedZipCopies deletes those once the caller has finished with the files found in them.
+//
+pub const FileWalker = struct {
+    // The files and directories to walk, borrowed from the caller.
+    paths: []const []const u8,
+
+    // The index of the next path to walk. The path being walked is the one before it.
+    nextPath: usize = 0,
+
+    // Text that leaves out any file or directory with it in its name.
+    ignorePatterns: []const []const u8,
+
+    // Where a zip found inside another is copied to, borrowed from the caller.
+    tempDir: []const u8,
+
+    // Names the copies.
+    uuidGenerator: IUuidGenerator,
+
+    // The counts reported with the progress.
+    state: ScannerState,
+
+    // The directories and zips being walked, each one inside the one before it.
+    walks: std.ArrayList(Walk) = .empty,
+
+    // The path of every zip listed so far. Kept until the end, because the files found borrow them.
+    zipPaths: std.ArrayList([]const u8) = .empty,
+
+    // The temporary copies that have been listed to the end, borrowed from zipPaths.
+    finishedZipCopies: std.ArrayList([]const u8) = .empty,
+
+    //
+    // Creates a walker over the paths.
+    //
+    pub fn init(paths: []const []const u8, options: ScannerOptions, tempDir: []const u8, uuidGenerator: IUuidGenerator) FileWalker {
+        return .{
+            .paths = paths,
+            .ignorePatterns = options.ignorePatterns orelse &DEFAULT_WALK_IGNORE_PATTERNS,
+            .tempDir = tempDir,
+            .uuidGenerator = uuidGenerator,
+            .state = .{
+                .currentlyScanning = null,
+                .numFilesIgnored = 0,
+                .numFilesFailed = 0,
+                .tempDir = tempDir,
+            },
+        };
     }
 
-    const zipBuffer = std.Io.Dir.cwd().readFileAlloc(io, zipFilePath, allocator, .unlimited) catch |err| {
-        const message = try std.fmt.allocPrint(allocator, "Failed to read zip file {s}", .{displayPath});
-        defer allocator.free(message);
-        log.exception(message, err);
-        state.numFilesFailed += 1;
-        return;
-    };
-    defer allocator.free(zipBuffer);
-
-    var zip = JSZip.init(allocator);
-    defer zip.deinit();
-    const unpacked = zip.loadAsync(zipBuffer) catch |err| {
-        const message = try std.fmt.allocPrint(allocator, "Failed to load zip file {s}", .{displayPath});
-        defer allocator.free(message);
-        log.exception(message, err);
-        state.numFilesFailed += 1;
-        return;
-    };
-
-    for (unpacked.files.names.items) |fileName| {
-        const zipObject = unpacked.files.get(fileName).?;
-        if (!zipObject.dir) {
-            const contentType = try getMimeType(allocator, fileName) orelse {
-                const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with unknown content type.", .{ fileName, displayPath });
-                defer allocator.free(message);
-                log.verbose(message);
-                state.numFilesIgnored += 1;
-                continue;
-            };
-
-            if (!shouldIncludeFile(contentType)) {
-                const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with content type \"{s}\".", .{ fileName, displayPath, contentType });
-                defer allocator.free(message);
-                log.verbose(message);
-                state.numFilesIgnored += 1;
-                continue;
+    //
+    // Closes any zip left open. The walk opens it again when it carries on, so a walk can be put aside part way
+    // without holding a file open.
+    //
+    pub fn closeFiles(self: *FileWalker, io: std.Io) void {
+        for (self.walks.items) |*walk| {
+            switch (walk.*) {
+                .directory => {},
+                .zip => |*zipWalk| zipWalk.reader.closeFile(io),
             }
+        }
+    }
 
-            const zipFileInfo: IFileStat = .{
-                .contentType = contentType,
-                .length = 0, // We can't reliably get the uncompressed size from JSZip.
-                // The zip entry's date is always set, so the file's own modified time is never read.
-                .lastModified = zipObject.date,
-            };
+    //
+    // Frees everything the walker holds, including the zip paths the files it found borrow. closeFiles must have
+    // been called first.
+    //
+    pub fn deinit(self: *FileWalker, allocator: std.mem.Allocator) void {
+        while (self.walks.pop()) |walk| {
+            freeWalk(allocator, walk);
+        }
+        self.walks.deinit(allocator);
+        self.finishedZipCopies.deinit(allocator);
+        for (self.zipPaths.items) |zipPath| {
+            allocator.free(zipPath);
+        }
+        self.zipPaths.deinit(allocator);
+    }
 
-            if (std.mem.eql(u8, contentType, "application/zip")) {
-                // If it's a zip file, extract it to a temporary file, scan it, then delete it
-                // Build the path stack for nested zips - add this zip name to the existing stack
-                const nestedZipPathStack = try std.mem.concat(allocator, []const u8, &.{ zipPathStack, &.{fileName} });
-                defer allocator.free(nestedZipPathStack);
+    //
+    // Frees what one level of the walk owns.
+    //
+    fn freeWalk(allocator: std.mem.Allocator, walk: Walk) void {
+        switch (walk) {
+            .directory => |directoryWalk| {
+                allocator.free(directoryWalk.dirPath);
+                freeDirectoryEntries(allocator, directoryWalk.files);
+                freeDirectoryEntries(allocator, directoryWalk.dirs);
+            },
+            .zip => |zipWalk| {
+                var reader = zipWalk.reader;
+                reader.deinit(allocator);
+                freeZipPathStack(allocator, zipWalk.zipPathStack);
+            },
+        }
+    }
 
-                // Extract nested zip from this zip file to temp file
-                var tempZipPath: ?[]const u8 = null;
-                extractNestedZip(allocator, io, log, zipObject, fileName, displayPath, zipFileInfo, nestedZipPathStack, visitFile, progressCallback, state, options, tempDir, uuidGenerator, &tempZipPath) catch |err| {
-                    // Keep file for inspection on error
-                    if (tempZipPath) |keptPath| {
-                        const message = try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{keptPath});
-                        defer allocator.free(message);
-                        log.verbose(message);
-                    }
-                    return err;
-                };
+    //
+    // Whether the zip with this path stack was found inside another, which makes the zip on disk a temporary copy.
+    //
+    fn isZipCopy(zipPathStack: []const []const u8) bool {
+        return zipPathStack.len > 1;
+    }
+
+    //
+    // Frees a zip's path stack, with the last name when the zip is a temporary copy.
+    //
+    fn freeZipPathStack(allocator: std.mem.Allocator, zipPathStack: []const []const u8) void {
+        if (isZipCopy(zipPathStack)) {
+            allocator.free(zipPathStack[zipPathStack.len - 1]);
+        }
+        allocator.free(zipPathStack);
+    }
+
+    //
+    // Whether any temporary copy is waiting for deleteFinishedZipCopies.
+    //
+    pub fn hasFinishedZipCopies(self: *const FileWalker) bool {
+        return self.finishedZipCopies.items.len > 0;
+    }
+
+    //
+    // Deletes the temporary copies of zips that have been listed to the end. Call it only when the files found in
+    // them so far are finished with.
+    //
+    pub fn deleteFinishedZipCopies(self: *FileWalker, io: std.Io, log: ILog) void {
+        for (self.finishedZipCopies.items) |zipPath| {
+            deleteZipCopy(io, log, zipPath);
+        }
+        self.finishedZipCopies.clearRetainingCapacity();
+    }
+
+    //
+    // Deletes one temporary copy. A copy that cannot be deleted is logged and the walk goes on, because the
+    // session's temporary directory is removed at the end.
+    //
+    fn deleteZipCopy(io: std.Io, log: ILog, zipPath: []const u8) void {
+        std.Io.Dir.cwd().deleteFile(io, zipPath) catch |err| {
+            log.exception("Could not delete the temporary copy of a zip", err);
+        };
+    }
+
+    //
+    // Returns the next media file, or null once everything has been walked.
+    //
+    pub fn next(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback) !?FoundFile {
+        while (self.walks.items.len > 0 or self.nextPath < self.paths.len) {
+            var found: ?FoundFile = null;
+            if (self.walks.items.len == 0) {
+                self.nextPath += 1;
+                found = try self.startPath(allocator, io, log, progressCallback, self.paths[self.nextPath - 1]);
             }
             else {
-                // Extract file from zip to temporary file
-                var tempFilePath: ?[]const u8 = null;
-                extractFile(allocator, io, log, zipObject, fileName, displayPath, contentType, zipPathStack, visitFile, state, tempDir, uuidGenerator, &tempFilePath) catch |err| {
-                    // Keep file for inspection on error
-                    if (tempFilePath) |keptPath| {
-                        const message = try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{keptPath});
-                        defer allocator.free(message);
-                        log.verbose(message);
-                    }
-                    return err;
+                found = switch (self.walks.items[self.walks.items.len - 1]) {
+                    .directory => |*directoryWalk| try self.nextInDirectory(allocator, io, log, progressCallback, directoryWalk),
+                    .zip => |*zipWalk| try self.nextInZip(allocator, io, log, progressCallback, zipWalk),
                 };
             }
+            if (found != null) {
+                return found;
+            }
         }
+        return null;
     }
-}
-
-//
-// The body of scanZipFile's try block for a nested zip: extracts it to a temporary file and scans that.
-// It is a function so scanZipFile can catch its errors.
-//
-fn extractNestedZip(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    log: ILog,
-    zipObject: jszip.ZipObject,
-    fileName: []const u8,
-    displayPath: []const u8,
-    zipFileInfo: IFileStat,
-    nestedZipPathStack: []const []const u8,
-    visitFile: SimpleFileCallback,
-    progressCallback: ?ScanProgressCallback,
-    state: *ScannerState,
-    options: ScannerOptions,
-    tempDir: []const u8,
-    uuidGenerator: IUuidGenerator,
-    tempZipPath: *?[]const u8,
-) anyerror!void {
-    const nestedZipBuffer = try zipObject.asyncNodeBuffer(allocator);
-    defer allocator.free(nestedZipBuffer);
-    const generatedId = try uuidGenerator.generate(allocator, io);
-    defer allocator.free(generatedId);
-    const nestedZipName = try std.fmt.allocPrint(allocator, "{s}.zip", .{generatedId});
-    defer allocator.free(nestedZipName);
-    tempZipPath.* = try path.join(allocator, &.{ tempDir, nestedZipName });
-    const extractionMessage = try std.fmt.allocPrint(allocator, "Extracting nested zip file \"{s}\" from {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempZipPath.*.? });
-    defer allocator.free(extractionMessage);
-    log.verbose(extractionMessage);
-    try std.Io.Dir.cwd().writeFile(io, .{
-        .sub_path = tempZipPath.*.?,
-        .data = nestedZipBuffer,
-    });
-
-    // Verify the file was written correctly
-    const zipStats = try statPath(io, tempZipPath.*.?);
-    if (zipStats.size == 0) {
-        const emptyMessage = try std.fmt.allocPrint(allocator, "Extracted nested zip file \"{s}\" from {s} is empty (0 bytes), skipping", .{ fileName, displayPath });
-        defer allocator.free(emptyMessage);
-        log.err(emptyMessage);
-        state.numFilesFailed += 1;
-        const keptMessage = try std.fmt.allocPrint(allocator, "Keeping temporary zip file \"{s}\" for inspection due to error", .{tempZipPath.*.?});
-        defer allocator.free(keptMessage);
-        log.verbose(keptMessage);
-        allocator.free(tempZipPath.*.?);
-        tempZipPath.* = null;
-        return;
-    }
-
-    // Scan the extracted zip file
-    try scanZipFile(
-        allocator,
-        io,
-        log,
-        tempZipPath.*.?,
-        zipFileInfo,
-        nestedZipPathStack, // Path stack including root zip and nested zips
-        visitFile,
-        progressCallback,
-        state,
-        options,
-        tempDir,
-        uuidGenerator,
-    );
-    allocator.free(tempZipPath.*.?);
-    tempZipPath.* = null;
-}
-
-//
-// The body of scanZipFile's try block for a media file: extracts it to a temporary file and visits it.
-// It is a function so scanZipFile can catch its errors.
-//
-fn extractFile(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    log: ILog,
-    zipObject: jszip.ZipObject,
-    fileName: []const u8,
-    displayPath: []const u8,
-    contentType: []const u8,
-    zipPathStack: []const []const u8,
-    visitFile: SimpleFileCallback,
-    state: *ScannerState,
-    tempDir: []const u8,
-    uuidGenerator: IUuidGenerator,
-    tempFilePath: *?[]const u8,
-) anyerror!void {
-    const fileBuffer = try zipObject.asyncNodeBuffer(allocator);
-    defer allocator.free(fileBuffer);
-    const fileExt = path.extname(fileName);
-    const generatedId = try uuidGenerator.generate(allocator, io);
-    defer allocator.free(generatedId);
-    const extractedName = try std.fmt.allocPrint(allocator, "{s}{s}", .{ generatedId, fileExt });
-    defer allocator.free(extractedName);
-    tempFilePath.* = try path.join(allocator, &.{ tempDir, extractedName });
-    const extractionMessage = try std.fmt.allocPrint(allocator, "Extracting file \"{s}\" from zip {s} to temporary file \"{s}\"", .{ fileName, displayPath, tempFilePath.*.? });
-    defer allocator.free(extractionMessage);
-    log.verbose(extractionMessage);
-    try std.Io.Dir.cwd().writeFile(io, .{
-        .sub_path = tempFilePath.*.?,
-        .data = fileBuffer,
-    });
-
-    // Verify the file was written correctly
-    const stats = try statPath(io, tempFilePath.*.?);
-    if (stats.size == 0) {
-        const emptyMessage = try std.fmt.allocPrint(allocator, "Extracted file \"{s}\" from zip {s} is empty (0 bytes), skipping", .{ fileName, displayPath });
-        defer allocator.free(emptyMessage);
-        log.err(emptyMessage);
-        state.numFilesFailed += 1;
-        const keptMessage = try std.fmt.allocPrint(allocator, "Keeping temporary file \"{s}\" for inspection due to error", .{tempFilePath.*.?});
-        defer allocator.free(keptMessage);
-        log.verbose(keptMessage);
-        allocator.free(tempFilePath.*.?);
-        tempFilePath.* = null;
-        return;
-    }
-
-    // Create file stat from the actual extracted file
-    const resolvedContentType = contentTypeForContent(io, tempFilePath.*.?, contentType);
-    const extractedFileInfo: IFileStat = .{
-        .contentType = resolvedContentType,
-        .length = stats.size,
-        .lastModified = statModifiedTime(stats),
-    };
-
-    try visitFile.call(log, .{
-        .filePath = tempFilePath.*.?, // Temporary file path
-        .fileStat = extractedFileInfo,
-        .contentType = resolvedContentType,
-        .labels = &.{},
-        .logicalPath = try constructLogicalPath(allocator, zipPathStack, fileName), // Logical path showing root zip, parent zips, and file name
-    });
-}
-
-//
-// What scanDirectory's loop over walkDirectory needs.
-//
-const DirectoryScan = struct {
-    // Allocates everything the scan keeps.
-    allocator: std.mem.Allocator,
-
-    // Io for the file system.
-    io: std.Io,
-
-    // Called for each media file.
-    visitFile: SimpleFileCallback,
-
-    // Reports progress.
-    progressCallback: ?ScanProgressCallback,
-
-    // The state of the scan.
-    state: *ScannerState,
-
-    // The scanner options.
-    options: ScannerOptions,
-
-    // Where zip entries are extracted to.
-    tempDir: []const u8,
-
-    // Names the extracted files.
-    uuidGenerator: IUuidGenerator,
 
     //
-    // The body of the `for await (const orderedFile of walkDirectory(...))` loop.
+    // Reports what is being scanned.
     //
-    fn visitOrderedFile(context: *anyopaque, log: ILog, orderedFile: IOrderedFile) anyerror!void {
-        const self: *DirectoryScan = @ptrCast(@alignCast(context));
-        const allocator = self.allocator;
-        const state = self.state;
+    fn reportProgress(self: *FileWalker, log: ILog, progressCallback: ?ScanProgressCallback, currentlyScanning: []const u8) void {
+        if (progressCallback) |callback| {
+            self.state.currentlyScanning = currentlyScanning;
+            callback.call(log, currentlyScanning, &self.state);
+            // The text belongs to the caller, so the state does not keep it.
+            self.state.currentlyScanning = null;
+        }
+    }
 
-        if (self.progressCallback) |callback| {
-            state.currentlyScanning = path.basename(path.dirname(orderedFile.fileName));
-            callback.call(log, state.currentlyScanning, state);
+    //
+    // Starts on one of the paths the walker was given: returns it when it is a media file, and otherwise starts
+    // walking the directory or the zip.
+    //
+    fn startPath(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, unresolvedPath: []const u8) !?FoundFile {
+        // Resolve to absolute path so workers (which may have different cwd) can access the file
+        const currentPath = try std.process.currentPathAlloc(io, allocator);
+        defer allocator.free(currentPath);
+
+        const filePath = try std.fs.path.resolve(allocator, &.{ currentPath, unresolvedPath });
+        const stats = statPath(io, filePath) catch |err| {
+            defer allocator.free(filePath);
+            const message = try std.fmt.allocPrint(allocator, "Path \"{s}\" does not exist: {s}", .{ filePath, errors.errorMessage(err) });
+            defer allocator.free(message);
+            log.verbose(message);
+            return null;
+        };
+
+        if (stats.kind == .directory) {
+            defer allocator.free(filePath);
+            const message = try std.fmt.allocPrint(allocator, "Scanning directory \"{s}\" for media files.", .{filePath});
+            defer allocator.free(message);
+            log.verbose(message);
+            self.reportProgress(log, progressCallback, path.basename(filePath));
+            try self.startDirectory(allocator, io, filePath);
+            return null;
+        }
+        return self.takeDiskFile(allocator, io, log, progressCallback, filePath);
+    }
+
+    //
+    // Lists a directory and starts walking it.
+    //
+    fn startDirectory(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, dirPath: []const u8) !void {
+        if (!pathExists(io, dirPath)) {
+            return;
         }
 
-        const contentType = try getMimeType(allocator, orderedFile.fileName);
-        const filePath = orderedFile.fileName;
-        // The visitor is handed the path and owns it; every branch that does not reach the visitor frees it.
-        var visitorTookThePath = false;
-        defer if (!visitorTookThePath) allocator.free(filePath);
-        const knownContentType = contentType orelse {
+        var files: std.ArrayList(IDirectoryEntry) = .empty;
+        errdefer {
+            for (files.items) |file| {
+                allocator.free(file.name);
+            }
+            files.deinit(allocator);
+        }
+        var dirs: std.ArrayList(IDirectoryEntry) = .empty;
+        errdefer {
+            for (dirs.items) |dir| {
+                allocator.free(dir.name);
+            }
+            dirs.deinit(allocator);
+        }
+        {
+            var directory = try std.Io.Dir.cwd().openDir(io, dirPath, .{ .iterate = true });
+            defer directory.close(io);
+            var entries = directory.iterate();
+            while (try entries.next(io)) |entry| {
+                if (isIgnored(entry.name, self.ignorePatterns)) {
+                    continue;
+                }
+                const entryList = switch (entry.kind) {
+                    .file => &files,
+                    .directory => &dirs,
+                    else => continue,
+                };
+                const name = try allocator.dupe(u8, entry.name);
+                errdefer allocator.free(name);
+                try entryList.append(allocator, .{
+                    .name = name,
+                });
+            }
+        }
+
+        // Alphanumeric sort to simulate the order of file listing from S3
+        std.mem.sort(IDirectoryEntry, files.items, {}, entryLessThan);
+        std.mem.sort(IDirectoryEntry, dirs.items, {}, entryLessThan);
+
+        // Everything that can fail comes before the lists are handed over, so each has one owner throughout.
+        try self.walks.ensureUnusedCapacity(allocator, 1);
+        const ownedDirPath = try allocator.dupe(u8, dirPath);
+        errdefer allocator.free(ownedDirPath);
+        const ownedFiles = try files.toOwnedSlice(allocator);
+        errdefer freeDirectoryEntries(allocator, ownedFiles);
+        const ownedDirs = try dirs.toOwnedSlice(allocator);
+        self.walks.appendAssumeCapacity(.{
+            .directory = .{
+                .dirPath = ownedDirPath,
+                .files = ownedFiles,
+                .nextFile = 0,
+                .dirs = ownedDirs,
+                .nextDir = 0,
+            },
+        });
+    }
+
+    //
+    // Takes the next file or subdirectory of the directory being walked. Returns null when that produced no media
+    // file, which includes starting on a subdirectory or a zip and reaching the end of the directory.
+    //
+    fn nextInDirectory(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, directoryWalk: *DirectoryWalk) !?FoundFile {
+        if (directoryWalk.nextFile < directoryWalk.files.len) {
+            const filePath = try path.join(allocator, &.{ directoryWalk.dirPath, directoryWalk.files[directoryWalk.nextFile].name });
+            directoryWalk.nextFile += 1;
+            self.reportProgress(log, progressCallback, path.basename(directoryWalk.dirPath));
+            return self.takeDiskFile(allocator, io, log, progressCallback, filePath);
+        }
+        if (directoryWalk.nextDir < directoryWalk.dirs.len) {
+            const subDirPath = try path.join(allocator, &.{ directoryWalk.dirPath, directoryWalk.dirs[directoryWalk.nextDir].name });
+            defer allocator.free(subDirPath);
+            directoryWalk.nextDir += 1;
+            try self.startDirectory(allocator, io, subDirPath);
+            return null;
+        }
+
+        // The outermost walk is the directory the walker was given.
+        if (self.walks.items.len == 1) {
+            const message = try std.fmt.allocPrint(allocator, "Finished scanning directory \"{s}\" for media files.", .{directoryWalk.dirPath});
+            defer allocator.free(message);
+            log.verbose(message);
+        }
+        freeWalk(allocator, self.walks.pop().?);
+        return null;
+    }
+
+    //
+    // Looks at one file on disk: returns it when it is a media file, starts listing it when it is a zip and ignores
+    // anything else. Takes ownership of the path.
+    //
+    fn takeDiskFile(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, filePath: []const u8) !?FoundFile {
+        var pathIsHandedOver = false;
+        defer if (!pathIsHandedOver) allocator.free(filePath);
+
+        const contentTypeByName = try getMimeType(allocator, filePath) orelse {
             const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath});
             defer allocator.free(message);
             log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
+            self.state.numFilesIgnored += 1;
+            return null;
         };
-        const resolvedContentType = contentTypeForContent(self.io, filePath, knownContentType);
-
-        if (!shouldIncludeFile(resolvedContentType)) {
-            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, resolvedContentType });
+        const contentType = contentTypeForContent(io, filePath, contentTypeByName);
+        if (!shouldIncludeFile(contentType)) {
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, contentType });
             defer allocator.free(message);
             log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
+            self.state.numFilesIgnored += 1;
+            return null;
         }
 
-        const stats = statPath(self.io, filePath) catch |err| {
+        const stats = statPath(io, filePath) catch |err| {
             const message = try std.fmt.allocPrint(allocator, "Could not get file info for \"{s}\", skipping: {s}", .{ filePath, errors.errorMessage(err) });
             defer allocator.free(message);
             log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
+            self.state.numFilesIgnored += 1;
+            return null;
         };
-
         if (stats.kind != .file) {
             const message = try std.fmt.allocPrint(allocator, "\"{s}\" is not a file, skipping.", .{filePath});
             defer allocator.free(message);
             log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
+            self.state.numFilesIgnored += 1;
+            return null;
         }
 
-        const fileInfo: IFileStat = .{
-            .contentType = resolvedContentType,
-            .length = stats.size,
-            .lastModified = statModifiedTime(stats),
+        if (std.mem.eql(u8, contentType, "application/zip")) {
+            try self.zipPaths.append(allocator, filePath);
+            pathIsHandedOver = true;
+            const zipPathStack = try allocator.dupe([]const u8, &.{filePath});
+            try self.startZip(allocator, io, log, progressCallback, filePath, zipPathStack);
+            return null;
+        }
+
+        pathIsHandedOver = true;
+        return .{
+            .logicalPath = filePath,
+            .fileStat = .{
+                .contentType = contentType,
+                .length = stats.size,
+                .lastModified = statModifiedTime(stats),
+            },
+            .contentType = contentType,
+            .zipMember = null,
         };
+    }
 
-        if (std.mem.eql(u8, resolvedContentType, "application/zip")) {
-            // If it's a zip file, we need to scan its contents.
-            // Start the zip path stack with the root zip file path
-            try scanZipFile(allocator, self.io, log, filePath, fileInfo, &.{filePath}, self.visitFile, self.progressCallback, state, self.options, self.tempDir, self.uuidGenerator);
+    //
+    // Starts listing a zip. One that cannot be read is logged and counted as failed. Takes ownership of the path
+    // stack. The path of the zip must already be in zipPaths.
+    //
+    fn startZip(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, zipPath: []const u8, zipPathStack: []const []const u8) !void {
+        var stackIsHandedOver = false;
+        defer if (!stackIsHandedOver) freeZipPathStack(allocator, zipPathStack);
+
+        const displayPath = try formatZipDisplayPath(allocator, zipPathStack);
+        defer allocator.free(displayPath);
+
+        const message = try std.fmt.allocPrint(allocator, "Scanning zip file \"{s}\" for media files.", .{displayPath});
+        defer allocator.free(message);
+        log.verbose(message);
+
+        const progressPath = try formatZipProgressPath(allocator, zipPathStack);
+        defer allocator.free(progressPath);
+        self.reportProgress(log, progressCallback, progressPath);
+
+        // Room is made first, so nothing can fail between opening the zip and the walk owning it.
+        try self.walks.ensureUnusedCapacity(allocator, 1);
+        const reader = ZipFileReader.open(allocator, io, zipPath) catch |err| {
+            try self.failZip(allocator, log, displayPath, err);
+            if (isZipCopy(zipPathStack)) {
+                deleteZipCopy(io, log, zipPath);
+            }
+            return;
+        };
+        stackIsHandedOver = true;
+        self.walks.appendAssumeCapacity(.{
+            .zip = .{
+                .reader = reader,
+                .zipPathStack = zipPathStack,
+            },
+        });
+    }
+
+    //
+    // Logs that a zip could not be read and counts it as failed.
+    //
+    fn failZip(self: *FileWalker, allocator: std.mem.Allocator, log: ILog, displayPath: []const u8, err: anyerror) !void {
+        const message = try std.fmt.allocPrint(allocator, "Failed to load zip file {s}", .{displayPath});
+        defer allocator.free(message);
+        log.exception(message, err);
+        self.state.numFilesFailed += 1;
+    }
+
+    //
+    // Finishes with the zip being listed. A temporary copy is left for deleteFinishedZipCopies, because the files
+    // found in it may still have to be read.
+    //
+    fn finishZip(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io) !void {
+        try self.finishedZipCopies.ensureUnusedCapacity(allocator, 1);
+        var walk = self.walks.pop().?;
+        if (isZipCopy(walk.zip.zipPathStack)) {
+            self.finishedZipCopies.appendAssumeCapacity(walk.zip.reader.zipPath);
         }
-        else {
-            // Otherwise, process the file directly. The visitor owns the path it is handed.
-            visitorTookThePath = true;
-            try self.visitFile.call(log, .{
-                .filePath = filePath,
-                .fileStat = fileInfo,
-                .contentType = resolvedContentType,
-                .labels = &.{},
-                .logicalPath = filePath, // For non-zip files, logicalPath equals filePath
-            });
+        walk.zip.reader.closeFile(io);
+        freeWalk(allocator, walk);
+    }
+
+    //
+    // Takes the next file of the zip being listed. Returns null when that produced no media file, which includes
+    // starting on a zip inside this one and reaching the end of the zip.
+    //
+    fn nextInZip(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, zipWalk: *ZipWalk) !?FoundFile {
+        const displayPath = try formatZipDisplayPath(allocator, zipWalk.zipPathStack);
+        defer allocator.free(displayPath);
+
+        const nextMember = zipWalk.reader.next(allocator, io) catch |err| {
+            try self.failZip(allocator, log, displayPath, err);
+            try self.finishZip(allocator, io);
+            return null;
+        };
+        const member = nextMember orelse {
+            try self.finishZip(allocator, io);
+            return null;
+        };
+        defer allocator.free(member.name);
+
+        const contentType = try getMimeType(allocator, member.name) orelse {
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with unknown content type.", .{ member.name, displayPath });
+            defer allocator.free(message);
+            log.verbose(message);
+            self.state.numFilesIgnored += 1;
+            return null;
+        };
+        if (!shouldIncludeFile(contentType)) {
+            const message = try std.fmt.allocPrint(allocator, "Ignoring file {s} in zip {s} with content type \"{s}\".", .{ member.name, displayPath, contentType });
+            defer allocator.free(message);
+            log.verbose(message);
+            self.state.numFilesIgnored += 1;
+            return null;
         }
+        if (member.content.size == 0) {
+            const message = try std.fmt.allocPrint(allocator, "File \"{s}\" in zip {s} is empty (0 bytes), skipping", .{ member.name, displayPath });
+            defer allocator.free(message);
+            log.err(message);
+            self.state.numFilesFailed += 1;
+            return null;
+        }
+
+        const zipMember: FoundZipMember = .{
+            .zipPath = zipWalk.reader.zipPath,
+            .content = member.content,
+        };
+        if (std.mem.eql(u8, contentType, "application/zip")) {
+            try self.startNestedZip(allocator, io, log, progressCallback, zipMember, zipWalk.zipPathStack, displayPath, member.name);
+            return null;
+        }
+
+        const logicalPath = try constructLogicalPath(allocator, zipWalk.zipPathStack, member.name);
+        return .{
+            .logicalPath = logicalPath,
+            .fileStat = .{
+                .contentType = contentType,
+                .length = member.content.size,
+                .lastModified = member.date,
+            },
+            .contentType = contentType,
+            .zipMember = zipMember,
+        };
+    }
+
+    //
+    // Copies a zip out of the zip that holds it and starts listing the copy. A zip that cannot be copied is logged
+    // and counted as failed.
+    //
+    fn startNestedZip(self: *FileWalker, allocator: std.mem.Allocator, io: std.Io, log: ILog, progressCallback: ?ScanProgressCallback, zipMember: FoundZipMember, parentStack: []const []const u8, parentDisplayPath: []const u8, name: []const u8) !void {
+        const message = try std.fmt.allocPrint(allocator, "Extracting nested zip file \"{s}\" from {s} to a temporary file", .{ name, parentDisplayPath });
+        defer allocator.free(message);
+        log.verbose(message);
+
+        const copyPath = copyFoundZipMember(allocator, io, zipMember, name, self.tempDir, self.uuidGenerator) catch |err| {
+            const displayPath = try std.fmt.allocPrint(allocator, "{s} / {s}", .{ parentDisplayPath, name });
+            defer allocator.free(displayPath);
+            try self.failZip(allocator, log, displayPath, err);
+            return;
+        };
+        {
+            errdefer allocator.free(copyPath);
+            try self.zipPaths.append(allocator, copyPath);
+        }
+
+        const ownedName = try allocator.dupe(u8, name);
+        const zipPathStack = std.mem.concat(allocator, []const u8, &.{ parentStack, &.{ownedName} }) catch |err| {
+            allocator.free(ownedName);
+            return err;
+        };
+        try self.startZip(allocator, io, log, progressCallback, copyPath, zipPathStack);
     }
 };
 
 //
-// Scans a directory for files
+// Hands one file the walker found to the visitor, which owns the paths it is given. A file inside a zip is copied out
+// first. One that cannot be copied is logged and counted as failed.
 //
-fn scanDirectory(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    log: ILog,
-    directoryPath: []const u8,
-    visitFile: SimpleFileCallback,
-    progressCallback: ?ScanProgressCallback,
-    state: *ScannerState,
-    options: ScannerOptions,
-    tempDir: []const u8,
-    uuidGenerator: IUuidGenerator,
-) anyerror!void {
-    const startingMessage = try std.fmt.allocPrint(allocator, "Scanning directory \"{s}\" for media files.", .{directoryPath});
-    defer allocator.free(startingMessage);
-    log.verbose(startingMessage);
-
-    if (progressCallback) |callback| {
-        state.currentlyScanning = path.basename(directoryPath);
-        callback.call(log, state.currentlyScanning, state);
-    }
-
-    var directoryScan: DirectoryScan = .{
-        .allocator = allocator,
-        .io = io,
-        .visitFile = visitFile,
-        .progressCallback = progressCallback,
-        .state = state,
-        .options = options,
-        .tempDir = tempDir,
-        .uuidGenerator = uuidGenerator,
+fn visitFoundFile(allocator: std.mem.Allocator, io: std.Io, log: ILog, walker: *FileWalker, found: FoundFile, visitFile: SimpleFileCallback) !void {
+    const zipMember = found.zipMember orelse {
+        return visitFile.call(log, .{
+            .filePath = found.logicalPath,
+            .fileStat = found.fileStat,
+            .contentType = found.contentType,
+            .labels = &.{},
+            .logicalPath = found.logicalPath, // For non-zip files, logicalPath equals filePath
+        });
     };
-    try walkDirectory(allocator, io, log, directoryPath, options.ignorePatterns orelse &DEFAULT_WALK_IGNORE_PATTERNS, .{
-        .context = &directoryScan,
-        .function = DirectoryScan.visitOrderedFile,
-    });
 
-    const finishedMessage = try std.fmt.allocPrint(allocator, "Finished scanning directory \"{s}\" for media files.", .{directoryPath});
-    defer allocator.free(finishedMessage);
-    log.verbose(finishedMessage);
-}
-
-//
-// Scans a single file or directory (internal)
-//
-fn scanPathInternal(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    log: ILog,
-    unresolvedFilePath: []const u8,
-    visitFile: SimpleFileCallback,
-    progressCallback: ?ScanProgressCallback,
-    state: *ScannerState,
-    options: ScannerOptions,
-    tempDir: []const u8,
-    uuidGenerator: IUuidGenerator,
-) anyerror!void {
-    // Resolve to absolute path so workers (which may have different cwd) can access the file
-    const currentPath = try std.process.currentPathAlloc(io, allocator);
-    defer allocator.free(currentPath);
-    const filePath = try std.fs.path.resolve(allocator, &.{ currentPath, unresolvedFilePath });
-    // The visitor is handed the path and owns it. Every other branch, including a directory that is walked and
-    // the zip scan that reads but does not keep it, frees it here.
-    var visitorTookThePath = false;
-    defer if (!visitorTookThePath) allocator.free(filePath);
-
-    const stats = statPath(io, filePath) catch |err| {
-        const message = try std.fmt.allocPrint(allocator, "Path \"{s}\" does not exist: {s}", .{ filePath, errors.errorMessage(err) });
+    const copyPath = copyFoundZipMember(allocator, io, zipMember, found.logicalPath, walker.tempDir, walker.uuidGenerator) catch |err| {
+        defer allocator.free(found.logicalPath);
+        const message = try std.fmt.allocPrint(allocator, "Failed to extract file {s}", .{found.logicalPath});
         defer allocator.free(message);
-        log.verbose(message);
+        log.exception(message, err);
+        walker.state.numFilesFailed += 1;
         return;
     };
-
-    if (stats.kind == .file) {
-        // It's a file
-        const contentType = try getMimeType(allocator, filePath) orelse {
-            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with unknown content type.", .{filePath});
-            defer allocator.free(message);
-            log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
-        };
-        const resolvedContentType = contentTypeForContent(io, filePath, contentType);
-
-        if (!shouldIncludeFile(resolvedContentType)) {
-            const message = try std.fmt.allocPrint(allocator, "Ignoring file \"{s}\" with specific content type \"{s}\".", .{ filePath, resolvedContentType });
-            defer allocator.free(message);
-            log.verbose(message);
-            state.numFilesIgnored += 1;
-            return;
-        }
-
-        const fileInfo: IFileStat = .{
-            .contentType = resolvedContentType,
-            .length = stats.size,
-            .lastModified = statModifiedTime(stats),
-        };
-
-        if (std.mem.eql(u8, resolvedContentType, "application/zip")) {
-            // If it's a zip file, we need to scan its contents.
-            // Start the zip path stack with the root zip file path
-            try scanZipFile(
-                allocator,
-                io,
-                log,
-                filePath,
-                fileInfo,
-                &.{filePath}, // Zip path stack starting with root zip path
-                visitFile,
-                progressCallback,
-                state,
-                options,
-                tempDir,
-                uuidGenerator,
-            );
-        }
-        else {
-            // Otherwise, process the file directly. The visitor owns the path it is handed.
-            visitorTookThePath = true;
-            try visitFile.call(log, .{
-                .filePath = filePath,
-                .fileStat = fileInfo,
-                .contentType = resolvedContentType,
-                .labels = &.{},
-                .logicalPath = filePath, // For non-zip files, logicalPath equals filePath
-            });
-        }
-    }
-    else if (stats.kind == .directory) {
-        try scanDirectory(allocator, io, log, filePath, visitFile, progressCallback, state, options, tempDir, uuidGenerator);
-    }
+    const contentType = contentTypeForContent(io, copyPath, found.contentType);
+    var fileStat = found.fileStat;
+    fileStat.contentType = contentType;
+    try visitFile.call(log, .{
+        .filePath = copyPath, // Temporary file path
+        .fileStat = fileStat,
+        .contentType = contentType,
+        .labels = &.{},
+        .logicalPath = found.logicalPath, // Logical path showing root zip, parent zips, and file name
+    });
 }
 
 //
@@ -896,24 +994,20 @@ pub fn scanPaths(
     sessionTempDir: []const u8,
     uuidGenerator: IUuidGenerator,
 ) !void {
-    // Create a file-scanner subdirectory under the session temp directory
-    const tempDir = try path.join(allocator, &.{ sessionTempDir, "file-scanner" });
+    const tempDir = try createScannerTempDir(allocator, io, log, sessionTempDir);
     defer allocator.free(tempDir);
-    try std.Io.Dir.cwd().createDirPath(io, tempDir);
-    const message = try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir});
-    defer allocator.free(message);
-    log.verbose(message);
 
-    var state: ScannerState = .{
-        .currentlyScanning = null,
-        .numFilesIgnored = 0,
-        .numFilesFailed = 0,
-        .tempDir = tempDir,
-    };
-
-    for (paths) |scanPathValue| {
-        try scanPathInternal(allocator, io, log, scanPathValue, visitFile, progressCallback, &state, options, tempDir, uuidGenerator);
+    var walker = FileWalker.init(paths, options, tempDir, uuidGenerator);
+    defer {
+        walker.closeFiles(io);
+        walker.deinit(allocator);
     }
+
+    while (try walker.next(allocator, io, log, progressCallback)) |found| {
+        try visitFoundFile(allocator, io, log, &walker, found, visitFile);
+        walker.deleteFinishedZipCopies(io, log);
+    }
+    walker.deleteFinishedZipCopies(io, log);
 }
 
 //
@@ -930,20 +1024,5 @@ pub fn scanPath(
     sessionTempDir: []const u8,
     uuidGenerator: IUuidGenerator,
 ) !void {
-    // Create a file-scanner subdirectory under the session temp directory
-    const tempDir = try path.join(allocator, &.{ sessionTempDir, "file-scanner" });
-    defer allocator.free(tempDir);
-    try std.Io.Dir.cwd().createDirPath(io, tempDir);
-    const message = try std.fmt.allocPrint(allocator, "Created temporary directory for file scanning: \"{s}\"", .{tempDir});
-    defer allocator.free(message);
-    log.verbose(message);
-
-    var state: ScannerState = .{
-        .currentlyScanning = null,
-        .numFilesIgnored = 0,
-        .numFilesFailed = 0,
-        .tempDir = tempDir,
-    };
-
-    try scanPathInternal(allocator, io, log, filePath, visitFile, progressCallback, &state, options, tempDir, uuidGenerator);
+    try scanPaths(allocator, io, log, &.{filePath}, visitFile, progressCallback, options, sessionTempDir, uuidGenerator);
 }

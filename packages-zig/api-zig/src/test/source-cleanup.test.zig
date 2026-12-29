@@ -5,6 +5,7 @@ const utils = @import("utils-zig");
 const media_source = api_zig.media_source;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
+const IOpenedItem = media_source.IOpenedItem;
 const IMediaSourceListPage = media_source.IMediaSourceListPage;
 const MediaSourceDeleteError = media_source.MediaSourceDeleteError;
 const runSourceCleanup = api_zig.source_cleanup.runSourceCleanup;
@@ -58,6 +59,7 @@ const RecordingMediaSource = struct {
         .listPage = listPage,
         .openItem = openItem,
         .closeItem = closeItem,
+        .canDeleteItem = canDeleteItem,
         .deleteItems = deleteItems,
         .deinit = ignoreDeinit,
     };
@@ -90,11 +92,21 @@ const RecordingMediaSource = struct {
     //
     // Hands back the item's own path.
     //
-    fn openItem(ptr: *anyopaque, allocator: std.mem.Allocator, openIo: std.Io, item: IMediaItem) anyerror![]const u8 {
+    fn openItem(ptr: *anyopaque, allocator: std.mem.Allocator, openIo: std.Io, item: IMediaItem) anyerror!IOpenedItem {
         _ = ptr;
         _ = allocator;
         _ = openIo;
-        return item.filePath;
+        return .{
+            .filePath = item.filePath,
+            .logicalPath = item.filePath,
+        };
+    }
+
+    //
+    // Everything a test offers can be deleted.
+    //
+    fn canDeleteItem(_: *anyopaque, _: IMediaItem) bool {
+        return true;
     }
 
     //

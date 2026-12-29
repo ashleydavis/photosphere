@@ -568,9 +568,9 @@ test "buildDeviceMediaSource: the source it builds lists, opens, closes and dele
     try std.testing.expectEqualStrings("1", page.items[0].sourceId);
     try std.testing.expectEqualStrings("mediaLibraryList", native_caller.last_method);
 
-    const openedPath = try source.openItem(allocator, std.testing.io, page.items[0]);
-    defer allocator.free(openedPath);
-    try std.testing.expectEqualStrings("/cache/.media-tmp/1.jpg", openedPath);
+    const openedItem = try source.openItem(allocator, std.testing.io, page.items[0]);
+    defer allocator.free(openedItem.filePath);
+    try std.testing.expectEqualStrings("/cache/.media-tmp/1.jpg", openedItem.filePath);
     try std.testing.expectEqualStrings("mediaLibraryOpen", native_caller.last_method);
 
     try source.closeItem(allocator, std.testing.io, page.items[0]);

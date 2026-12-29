@@ -15,6 +15,7 @@ const IMediaScannerProgress = media_scanner.IMediaScannerProgress;
 const ImportQueue = api.import_queue.ImportQueue;
 const IMediaItem = node_api.media_source.IMediaItem;
 const IMediaSource = node_api.media_source.IMediaSource;
+const IOpenedItem = node_api.media_source.IOpenedItem;
 const IMediaSourceListPage = node_api.media_source.IMediaSourceListPage;
 const IScannedImportFile = node_api.import_scanner.IScannedImportFile;
 const ScannerState = node_api.file_scanner.ScannerState;
@@ -64,6 +65,9 @@ const FakeMediaSource = struct {
     // Where the exported copies are written.
     exportDir: []const u8,
 
+    // The item that cannot be opened, or null when they all can.
+    unopenableId: ?[]const u8 = null,
+
     //
     // Gets the IMediaSource interface of this source.
     //
@@ -81,6 +85,7 @@ const FakeMediaSource = struct {
         .listPage = listPage,
         .openItem = openItem,
         .closeItem = closeItem,
+        .canDeleteItem = canDeleteItem,
         .deleteItems = deleteItems,
         .deinit = ignoreDeinit,
     };
@@ -117,8 +122,13 @@ const FakeMediaSource = struct {
     //
     // Writes a copy of the item and returns its path.
     //
-    fn openItem(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
+    fn openItem(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!IOpenedItem {
         const self: *FakeMediaSource = @ptrCast(@alignCast(ptr));
+        if (self.unopenableId) |unopenableId| {
+            if (std.mem.eql(u8, item.sourceId, unopenableId)) {
+                return utils.errors.throwError("The item is damaged.", .{});
+            }
+        }
         try self.exportedIds.append(self.allocator, item.sourceId);
         const fileName = try std.fmt.allocPrint(allocator, "{s}.jpg", .{item.sourceId});
         defer allocator.free(fileName);
@@ -128,7 +138,10 @@ const FakeMediaSource = struct {
         const contents = try std.fmt.allocPrint(allocator, "contents of {s}", .{item.sourceId});
         defer allocator.free(contents);
         try test_files.writeFile(io, exportedPath, contents);
-        return exportedPath;
+        return .{
+            .filePath = exportedPath,
+            .logicalPath = item.sourceId,
+        };
     }
 
     //
@@ -151,6 +164,13 @@ const FakeMediaSource = struct {
         _ = io;
         const self: *FakeMediaSource = @ptrCast(@alignCast(ptr));
         try self.releasedIds.append(self.allocator, item.sourceId);
+    }
+
+    //
+    // Everything a test offers can be deleted.
+    //
+    fn canDeleteItem(_: *anyopaque, _: IMediaItem) bool {
+        return true;
     }
 
     //
@@ -206,6 +226,15 @@ const Hooks = struct {
     // How often the scanner slept.
     ticks: u64 = 0,
 
+    // The source ids of the items reported as failed.
+    failedIds: std.ArrayList([]const u8) = .empty,
+
+    // How many items the source had been asked to open at each wait for room.
+    openedAtEachWait: std.ArrayList(usize) = .empty,
+
+    // The source openedAtEachWait counts, or null for a test that does not look at the waits.
+    watchedSource: ?*FakeMediaSource = null,
+
     //
     // Never cancelled.
     //
@@ -257,6 +286,29 @@ const Hooks = struct {
     //
     fn onFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: IMediaItem) void {}
 
+    //
+    // Records the item that could not be opened.
+    //
+    fn onFileFailed(context: ?*anyopaque, _: std.Io, _: ILog, item: IMediaItem, _: anyerror) void {
+        const self: *Hooks = @ptrCast(@alignCast(context.?));
+        self.failedIds.append(self.allocator, item.sourceId) catch |err| {
+            std.debug.panic("The failed item could not be kept: {s}", .{@errorName(err)});
+        };
+    }
+
+    //
+    // Records how far the scan had got when it waited.
+    //
+    fn waitForRoom(context: ?*anyopaque, _: std.mem.Allocator, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog) void {
+        const self: *Hooks = @ptrCast(@alignCast(context.?));
+        const source = self.watchedSource orelse {
+            return;
+        };
+        self.openedAtEachWait.append(self.allocator, source.exportedIds.items.len) catch |err| {
+            std.debug.panic("The wait could not be kept: {s}", .{@errorName(err)});
+        };
+    }
+
     fn onProgress(context: ?*anyopaque, _: std.Io, _: @import("ziggy").timers.Timers, _: ILog, progress: IMediaScannerProgress) void {
         const self: *Hooks = @ptrCast(@alignCast(context.?));
         self.progressReports.append(self.allocator, progress.skippedAsAlreadyImported) catch |err| {
@@ -273,6 +325,8 @@ const Hooks = struct {
         }
         self.walkedLibraries.deinit(self.allocator);
         self.progressReports.deinit(self.allocator);
+        self.failedIds.deinit(self.allocator);
+        self.openedAtEachWait.deinit(self.allocator);
     }
 };
 
@@ -349,6 +403,14 @@ const ScannerTest = struct {
             .onFileSkipped = .{
                 .context = &self.hooks,
                 .function = Hooks.onFileSkipped,
+            },
+            .onFileFailed = .{
+                .context = &self.hooks,
+                .function = Hooks.onFileFailed,
+            },
+            .waitForRoom = .{
+                .context = &self.hooks,
+                .function = Hooks.waitForRoom,
             },
             .onLibraryWalked = .{
                 .context = &self.hooks,
@@ -577,6 +639,91 @@ test "releasing a pushed file releases the copy the source made for it" {
     try scanner.release(allocator, std.testing.io, pushed.files.items[0].filePath);
 
     try expectStrings(&.{"one"}, source.releasedIds.items);
+}
+
+//
+// An item that cannot be opened must be reported and passed over, with the items around it still imported.
+//
+test "an item that cannot be opened is reported as failed and the rest are pushed" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ScannerTest = undefined;
+    try context.init();
+    defer context.deinit();
+    const allocator = std.testing.allocator;
+    var source = context.sourceWithPages(&.{.{
+        .cursor = "",
+        .page = .{
+            .items = &.{ makeItem("one", 1), makeItem("two", 2), makeItem("three", 3) },
+            .nextCursor = null,
+        },
+    }});
+    defer source.deinit();
+    source.unopenableId = "two";
+    var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
+
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
+
+    try expectStrings(&.{"two"}, context.hooks.failedIds.items);
+    try std.testing.expectEqual(@as(usize, 2), pushed.files.items.len);
+    try std.testing.expectEqualStrings("one", pushed.files.items[0].sourceId);
+    try std.testing.expectEqualStrings("three", pushed.files.items[1].sourceId);
+}
+
+//
+// The scan must wait for the import after each file, so that it never opens a second file before the import has had
+// the chance to hold it back. The hook records how many items were open at each wait.
+//
+test "waits for room after each file it opens" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ScannerTest = undefined;
+    try context.init();
+    defer context.deinit();
+    const allocator = std.testing.allocator;
+    var source = context.sourceWithPages(&.{.{
+        .cursor = "",
+        .page = .{
+            .items = &.{ makeItem("one", 1), makeItem("two", 2), makeItem("three", 3) },
+            .nextCursor = null,
+        },
+    }});
+    defer source.deinit();
+    context.hooks.watchedSource = &source;
+    var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
+
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
+
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, context.hooks.openedAtEachWait.items);
+}
+
+//
+// The path to show for an item is the one its source gives, not the path of the copy the import reads.
+//
+test "a pushed file carries the logical path its source gives it" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ScannerTest = undefined;
+    try context.init();
+    defer context.deinit();
+    const allocator = std.testing.allocator;
+    var source = context.sourceWithPages(&.{.{
+        .cursor = "",
+        .page = .{
+            .items = &.{makeItem("one", 1)},
+            .nextCursor = null,
+        },
+    }});
+    defer source.deinit();
+    var scanner = try context.makeScanner(&source);
+    defer scanner.deinit(allocator);
+
+    var pushed = try runScan(log, allocator, &scanner);
+    defer pushed.deinit();
+
+    try std.testing.expectEqualStrings("one", pushed.files.items[0].logicalPath);
+    try std.testing.expectEqualStrings(source.exportedPaths.items[0], pushed.files.items[0].filePath);
 }
 
 test "releasing the same file twice releases the source item once" {

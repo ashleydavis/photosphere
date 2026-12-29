@@ -16,6 +16,7 @@ const INativeCaller = utils.native_caller.INativeCaller;
 const IImportSource = api.import_settings.IImportSource;
 const IMediaItem = api.media_source.IMediaItem;
 const IMediaSource = api.media_source.IMediaSource;
+const IOpenedItem = api.media_source.IOpenedItem;
 const IMediaSourceListPage = api.media_source.IMediaSourceListPage;
 const MediaSourceDeleteError = api.media_source.MediaSourceDeleteError;
 
@@ -126,6 +127,7 @@ pub const DeviceMediaSource = struct {
         .listPage = listPageErased,
         .openItem = openItemErased,
         .closeItem = closeItemErased,
+        .canDeleteItem = canDeleteItemErased,
         .deleteItems = deleteItemsErased,
         .deinit = deinitErased,
     };
@@ -286,9 +288,13 @@ pub const DeviceMediaSource = struct {
     //
     // The IMediaSource openItem of this source, called through the interface.
     //
-    fn openItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
+    fn openItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!IOpenedItem {
         const self: *DeviceMediaSource = @ptrCast(@alignCast(ptr));
-        return self.openItem(allocator, io, item);
+        const copyPath = try self.openItem(allocator, io, item);
+        return .{
+            .filePath = copyPath,
+            .logicalPath = copyPath,
+        };
     }
 
     //
@@ -297,6 +303,14 @@ pub const DeviceMediaSource = struct {
     fn closeItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!void {
         const self: *DeviceMediaSource = @ptrCast(@alignCast(ptr));
         return self.closeItem(allocator, io, item);
+    }
+
+    //
+    // The IMediaSource canDeleteItem of this source, called through the interface. The platform can delete anything in
+    // its library.
+    //
+    fn canDeleteItemErased(_: *anyopaque, _: IMediaItem) bool {
+        return true;
     }
 
     //

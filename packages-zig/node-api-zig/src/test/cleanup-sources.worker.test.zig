@@ -20,6 +20,10 @@ const TestUuidGenerator = node_utils.test_uuid_generator.TestUuidGenerator;
 const TestTimestampProvider = node_utils.test_timestamp_provider.TestTimestampProvider;
 const RecordingTaskContext = recording_task_context.RecordingTaskContext;
 const path = node_utils.path;
+const FolderMediaSource = node_api.folder_media_source.FolderMediaSource;
+const IFolderImportSource = @import("api-zig").import_settings.IFolderImportSource;
+const RandomUuidGenerator = utils.random_uuid_generator.RandomUuidGenerator;
+const buildZip = @import("zip-fixture.zig").buildZip;
 const errors = utils.errors;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -247,6 +251,58 @@ test "offers a photo the database holds" {
 
     try std.testing.expectEqual(@as(u64, 1), result.considered);
     try expectStrings(&.{filePath}, result.deletableSourceIds);
+}
+
+//
+// A photo inside a zip that the database holds must be counted and not offered, because it cannot be deleted without
+// its zip. The cache entry is made from the source's own listing, so it matches the way an import's would.
+//
+test "does not offer a photo inside a zip, though the database holds it" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: CleanupTest = undefined;
+    try context.init(log);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const zipData = try buildZip(allocator, &.{.{
+        .name = "inside.jpg",
+        .data = "one",
+    }});
+    defer allocator.free(zipData);
+    allocator.free(try context.writePhoto("photos.zip", zipData));
+    try context.holdInDatabase(log, "one");
+    {
+        var generator: RandomUuidGenerator = .{};
+        const folders = try allocator.dupe(IFolderImportSource, &.{.{
+            .path = context.photosDir,
+            .recurse = true,
+        }});
+        const source = try allocator.create(FolderMediaSource);
+        source.* = FolderMediaSource.init(allocator, folders, context.tempDir, generator.uuidGenerator());
+        defer source.deinit(allocator);
+        const page = try source.listPage(allocator, io, log, null, 10);
+        const item = page.items[0];
+
+        var hash: [32]u8 = undefined;
+        Sha256.hash("one", &hash, .{});
+        const hashCacheDir = try getHashCacheDir(allocator, context.databaseDir);
+        defer allocator.free(hashCacheDir);
+        var hashCache = try HashCache.init(allocator, hashCacheDir, false);
+        defer hashCache.deinit(allocator);
+        _ = try hashCache.load(allocator, io, log);
+        try hashCache.addSourceHash(allocator, item.sourceId, .{
+            .hash = &hash,
+            .length = item.size,
+            .lastModified = item.createdAt,
+        });
+        try hashCache.save(allocator, io, log);
+    }
+
+    const result = try context.run(log, true, true);
+    defer result.deinit();
+
+    try std.testing.expectEqual(@as(u64, 1), result.value.considered);
+    try std.testing.expectEqual(@as(usize, 0), result.value.deletableSourceIds.len);
 }
 
 test "leaves a photo the database does not hold, whatever the cache says" {

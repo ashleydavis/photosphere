@@ -3,19 +3,20 @@ const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
-const bdb = @import("bdb-zig");
 const file_scanner = @import("file-scanner.zig");
 const media_source = @import("media-source.zig");
+const errors = utils.errors;
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
 const path = node_utils.path;
-const localeCompare = bdb.locale_compare.localeCompare;
 const IFolderImportSource = api.import_settings.IFolderImportSource;
-const scanPaths = file_scanner.scanPaths;
-const FileScannedResult = file_scanner.FileScannedResult;
+const FileWalker = file_scanner.FileWalker;
+const FoundFile = file_scanner.FoundFile;
+const FoundZipMember = file_scanner.FoundZipMember;
 const ScanProgressCallback = file_scanner.ScanProgressCallback;
 const ScannerState = file_scanner.ScannerState;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
+const IOpenedItem = media_source.IOpenedItem;
 const IMediaSourceListPage = media_source.IMediaSourceListPage;
 const IScanProgress = media_source.IScanProgress;
 const MediaSourceDeleteError = media_source.MediaSourceDeleteError;
@@ -23,56 +24,27 @@ const MediaSourceDeleteError = media_source.MediaSourceDeleteError;
 //
 // A media source over folders on the local filesystem, used by the CLI and the desktop app.
 //
-// Enumeration goes through the existing `scanPaths`, so the content-type filtering and zip handling
-// the manual import already does are reused rather than written a second time.
+// The folders are walked as the pages are asked for, so the first files are imported while the rest are still to be
+// found. A file inside a zip is listed from the zip's directory and copied out only when it is opened, and the copy is
+// deleted when it is closed, so an import never needs room for a whole unpacked zip.
+//
+// The walk is the one `scanPaths` uses, so the content-type filtering and zip handling are the one implementation.
 //
 
 //
-// An item found by a scan, together with where it really lives on disk. A file inside a zip has no
-// disk path of its own, which is what stops the cleanup deleting it.
+// An item found by the walk, together with where it can be read from.
 //
 const IScannedItem = struct {
     // The item as the import task sees it.
     item: IMediaItem,
 
-    // The file on disk backing the item, or undefined when it came out of a zip archive.
-    diskPath: ?[]const u8,
+    // Where the item is in a zip, or null when it is a file on disk.
+    zipMember: ?FoundZipMember,
+
+    // The copy of a zip item that openItem made and closeItem deletes, or null while there is none.
+    copyPath: ?[]const u8,
 };
 
-//
-// Frees one scanned item's copies of what the scan found.
-//
-fn freeScannedItem(allocator: std.mem.Allocator, scannedItem: IScannedItem) void {
-    allocator.free(scannedItem.item.sourceId);
-    allocator.free(scannedItem.item.filePath);
-    allocator.free(scannedItem.item.displayName);
-    allocator.free(scannedItem.item.contentType);
-    if (scannedItem.diskPath) |diskPath| {
-        allocator.free(diskPath);
-    }
-}
-
-//
-// Frees a list of scanned items and everything each one owns.
-//
-fn freeScannedItems(allocator: std.mem.Allocator, scannedItems: []const IScannedItem) void {
-    for (scannedItems) |scannedItem| {
-        freeScannedItem(allocator, scannedItem);
-    }
-    allocator.free(scannedItems);
-}
-
-//
-// Sort predicate for the scanned items: `left.item.sourceId.localeCompare(right.item.sourceId)`.
-//
-fn scannedItemLessThan(context: void, left: IScannedItem, right: IScannedItem) bool {
-    _ = context;
-    return localeCompare(left.item.sourceId, right.item.sourceId) < 0;
-}
-
-//
-// What the callback FolderMediaSource.scan passes to scanPaths needs.
-//
 //
 // Forwards file scanner progress to the media source progress callback.
 //
@@ -87,54 +59,61 @@ const FolderProgressAdapter = struct {
     }
 };
 
+//
+// One walk over the folders of a source.
+//
+const FolderWalk = struct {
+    // The folders resolved to absolute paths, in the order of the source's folders.
+    folderPaths: []const []const u8,
 
-const FolderScan = struct {
-    // Allocates the scanned items.
-    allocator: std.mem.Allocator,
+    // Where files are copied to out of zips.
+    tempDir: []const u8,
 
-    // The folder being walked.
-    folder: IFolderImportSource,
-
-    // The folder being walked, resolved to an absolute path.
-    folderPath: []const u8,
-
-    // Everything found so far.
-    scanned: *std.ArrayList(IScannedItem),
-
-    // True when listing reports scan progress to the importer.
-    reportScanProgress: bool = true,
-    // Progress callback for the current listing.
-    progress: ?IScanProgress = null,
+    // Finds the files. It borrows the two fields above, and the items found borrow zip paths from it.
+    walker: FileWalker,
 
     //
-    // Keeps each file the folder's recurse flag allows.
+    // Starts a walk over the folders.
     //
-    fn visit(context: ?*anyopaque, _: ILog, result: FileScannedResult) anyerror!void {
-        const self: *FolderScan = @ptrCast(@alignCast(context.?));
-        const allocator = self.allocator;
-        // The scanner hands over the path it made for this file, and this keeps its own copies.
-        defer allocator.free(result.filePath);
-        defer if (result.logicalPath.ptr != result.filePath.ptr or result.logicalPath.len != result.filePath.len) allocator.free(result.logicalPath);
+    fn init(allocator: std.mem.Allocator, io: std.Io, log: ILog, folders: []const IFolderImportSource, sessionTempDir: []const u8, uuidGenerator: IUuidGenerator) !FolderWalk {
+        const currentPath = try std.process.currentPathAlloc(io, allocator);
+        defer allocator.free(currentPath);
 
-        // A non-recursive folder takes only the files sitting directly in it. The
-        // scanner always walks the whole tree, so the filtering happens here.
-        const isFromZip = !std.mem.eql(u8, result.logicalPath, result.filePath);
-        if (!self.folder.recurse and !isFromZip and !std.mem.eql(u8, path.dirname(result.filePath), self.folderPath)) {
-            return;
+        var folderPaths: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (folderPaths.items) |folderPath| {
+                allocator.free(folderPath);
+            }
+            folderPaths.deinit(allocator);
+        }
+        try folderPaths.ensureTotalCapacityPrecise(allocator, folders.len);
+        for (folders) |folder| {
+            folderPaths.appendAssumeCapacity(try std.fs.path.resolve(allocator, &.{ currentPath, folder.path }));
         }
 
-        const sourceId = try allocator.dupe(u8, result.logicalPath);
-        try self.scanned.append(allocator, .{
-            .item = .{
-                .sourceId = sourceId,
-                .filePath = try allocator.dupe(u8, result.filePath),
-                .displayName = try allocator.dupe(u8, path.basename(result.logicalPath)),
-                .contentType = try allocator.dupe(u8, result.contentType),
-                .size = result.fileStat.length,
-                .createdAt = result.fileStat.lastModified,
-            },
-            .diskPath = if (isFromZip) null else try allocator.dupe(u8, result.filePath),
-        });
+        const tempDir = try file_scanner.createScannerTempDir(allocator, io, log, sessionTempDir);
+        errdefer allocator.free(tempDir);
+
+        const ownedFolderPaths = try folderPaths.toOwnedSlice(allocator);
+        return .{
+            .folderPaths = ownedFolderPaths,
+            .tempDir = tempDir,
+            .walker = FileWalker.init(ownedFolderPaths, .{
+                .ignorePatterns = &.{".db"},
+            }, tempDir, uuidGenerator),
+        };
+    }
+
+    //
+    // Frees the walk. The walker's files must be closed.
+    //
+    fn deinit(self: *FolderWalk, allocator: std.mem.Allocator) void {
+        self.walker.deinit(allocator);
+        for (self.folderPaths) |folderPath| {
+            allocator.free(folderPath);
+        }
+        allocator.free(self.folderPaths);
+        allocator.free(self.tempDir);
     }
 };
 
@@ -148,23 +127,26 @@ pub const FolderMediaSource = struct {
     // The folders being watched, each with its own recurse flag.
     folders: []const IFolderImportSource,
 
-    // Temporary directory the scanner extracts zip members into.
+    // Temporary directory files are copied into out of zips.
     sessionTempDir: []const u8,
 
-    // Generates the names of extracted temporary files.
+    // Generates the names of the copies.
     uuidGenerator: IUuidGenerator,
 
-    // The most recent scan, kept so paging through a large library does not rescan for every page.
-    // Dropped when the cursor is not in it.
-    scannedItems: ?[]IScannedItem,
+    // The walk the pages come from, or null before the first page.
+    walk: ?FolderWalk,
 
-    // Where each scanned item really lives on disk, by source id. Populated by scanning and used by
-    // deleteItems, so cleanup never guesses at a path.
-    diskPathsBySourceId: std.StringHashMapUnmanaged([]const u8),
+    // Every item the walk has listed, by source id. The keys are the items' own source ids. The items stay until
+    // the next walk starts, because the import still uses them after their page has gone.
+    itemsBySourceId: std.StringHashMapUnmanaged(IScannedItem),
 
-    // The cached scan as the items a reader lists, rebuilt for each page from scannedItems. The items
-    // it holds borrow the scan's strings, so the reader must not free them.
-    pageItems: ?[]IMediaItem,
+    // The items of the last page. They borrow their strings from itemsBySourceId.
+    pageItems: std.ArrayList(IMediaItem),
+
+    // The cursor the last page returned, which is the only one the next page can start at. Null when there is no
+    // next page.
+    nextCursor: ?[]const u8,
+
     // True when listing reports scan progress to the importer.
     reportScanProgress: bool = true,
     // Progress callback for the current listing.
@@ -179,25 +161,45 @@ pub const FolderMediaSource = struct {
             .folders = folders,
             .sessionTempDir = sessionTempDir,
             .uuidGenerator = uuidGenerator,
-            .scannedItems = null,
-            .diskPathsBySourceId = .empty,
-            .pageItems = null,
+            .walk = null,
+            .itemsBySourceId = .empty,
+            .pageItems = .empty,
+            .nextCursor = null,
         };
     }
 
     //
-    // Frees the folders, the cached scan and the map over it, then the source itself.
+    // Frees the folders, the walk and everything it listed, then the source itself. A copy that was never closed is left
+    // on disk for the owner of the session's temporary directory, which removes the whole directory.
     //
     pub fn deinit(self: *FolderMediaSource, allocator: std.mem.Allocator) void {
-        self.diskPathsBySourceId.deinit(allocator);
-        if (self.pageItems) |pageItems| {
-            allocator.free(pageItems);
-        }
-        if (self.scannedItems) |scannedItems| {
-            freeScannedItems(allocator, scannedItems);
-        }
+        self.clearWalk();
+        self.itemsBySourceId.deinit(allocator);
+        self.pageItems.deinit(allocator);
         allocator.free(self.folders);
         allocator.destroy(self);
+    }
+
+    //
+    // Frees the walk and the items it listed.
+    //
+    fn clearWalk(self: *FolderMediaSource) void {
+        const allocator = self.allocator;
+        self.nextCursor = null;
+        self.pageItems.clearRetainingCapacity();
+        var scannedItems = self.itemsBySourceId.valueIterator();
+        while (scannedItems.next()) |scannedItem| {
+            // The other strings of the item are part of its source id or are not allocated.
+            allocator.free(scannedItem.item.sourceId);
+            if (scannedItem.copyPath) |copyPath| {
+                allocator.free(copyPath);
+            }
+        }
+        self.itemsBySourceId.clearRetainingCapacity();
+        if (self.walk) |*walk| {
+            walk.deinit(allocator);
+            self.walk = null;
+        }
     }
 
     //
@@ -217,6 +219,7 @@ pub const FolderMediaSource = struct {
         .listPage = listPageErased,
         .openItem = openItemErased,
         .closeItem = closeItemErased,
+        .canDeleteItem = canDeleteItemErased,
         .deleteItems = deleteItemsErased,
         .setProgressCallback = setProgressCallbackErased,
         .deinit = deinitErased,
@@ -246,7 +249,7 @@ pub const FolderMediaSource = struct {
     //
     // IMediaSource.openItem for this implementation.
     //
-    fn openItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror![]const u8 {
+    fn openItemErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) anyerror!IOpenedItem {
         const self: *FolderMediaSource = @ptrCast(@alignCast(ptr));
         return self.openItem(allocator, io, item);
     }
@@ -260,6 +263,14 @@ pub const FolderMediaSource = struct {
     }
 
     //
+    // IMediaSource.canDeleteItem for this implementation.
+    //
+    fn canDeleteItemErased(ptr: *anyopaque, item: IMediaItem) bool {
+        const self: *FolderMediaSource = @ptrCast(@alignCast(ptr));
+        return self.canDeleteItem(item);
+    }
+
+    //
     // IMediaSource.deleteItems for this implementation.
     //
     fn deleteItemsErased(ptr: *anyopaque, allocator: std.mem.Allocator, io: std.Io, sourceIds: []const []const u8) anyerror!void {
@@ -268,157 +279,147 @@ pub const FolderMediaSource = struct {
     }
 
     //
-    // Walks every watched folder and returns what is there now, in a stable order.
+    // Whether the folder a file was found in takes it. A non-recursive folder takes only the files sitting directly in
+    // it, and the files in zips. The walk always covers the whole tree, so the filtering happens here.
     //
-    fn scan(self: *FolderMediaSource, io: std.Io, log: ILog) ![]IScannedItem {
-        const allocator = self.allocator;
-        var scanned: std.ArrayList(IScannedItem) = .empty;
-        errdefer {
-            for (scanned.items) |scannedItem| {
-                freeScannedItem(allocator, scannedItem);
-            }
-            scanned.deinit(allocator);
+    fn folderTakesFile(self: *const FolderMediaSource, walk: *const FolderWalk, found: FoundFile) bool {
+        const folderIndex = walk.walker.nextPath - 1;
+        if (self.folders[folderIndex].recurse or found.zipMember != null) {
+            return true;
         }
-
-        for (self.folders) |folder| {
-            const currentPath = try std.process.currentPathAlloc(io, allocator);
-            defer allocator.free(currentPath);
-            const folderPath = try std.fs.path.resolve(allocator, &.{ currentPath, folder.path });
-            defer allocator.free(folderPath);
-
-            var folderScan: FolderScan = .{
-                .allocator = allocator,
-                .folder = folder,
-                .folderPath = folderPath,
-                .scanned = &scanned,
-            };
-            var progressAdapter: FolderProgressAdapter = .{ .upstream = self.progress };
-            const progressCallback: ?ScanProgressCallback = if (self.reportScanProgress and self.progress != null) .{
-                .context = &progressAdapter,
-                .function = FolderProgressAdapter.call,
-            } else null;
-            try scanPaths(
-                allocator,
-                io,
-                log,
-                &.{folderPath},
-                .{
-                    .context = &folderScan,
-                    .function = FolderScan.visit,
-                },
-                progressCallback,
-                .{
-                    .ignorePatterns = &.{".db"},
-                },
-                self.sessionTempDir,
-                self.uuidGenerator,
-            );
-        }
-
-        // The listing order has to be the same every time, because the backfill cursor is a position
-        // in it. The scanner's own order is stable within one folder but says nothing about how two
-        // folders sort against each other.
-        std.mem.sort(IScannedItem, scanned.items, {}, scannedItemLessThan);
-
-        // The map borrows its keys and values from the scanned items, so only its own buckets are freed here.
-        self.diskPathsBySourceId.deinit(allocator);
-        self.diskPathsBySourceId = .empty;
-        for (scanned.items) |scannedItem| {
-            if (scannedItem.diskPath) |diskPath| {
-                try self.diskPathsBySourceId.put(allocator, scannedItem.item.sourceId, diskPath);
-            }
-        }
-
-        return scanned.toOwnedSlice(allocator);
+        return std.mem.eql(u8, path.dirname(found.logicalPath), walk.folderPaths[folderIndex]);
     }
 
     //
-    // Returns one page of the folders' contents, starting after the item named by the cursor.
+    // Returns the next page of the folders' contents, walking only as far as the page needs. A null cursor starts a new
+    // walk. Any other cursor has to be the one the last page returned.
+    //
+    // A page can hold fewer items than were asked for: it ends early once a zip found inside another zip has been
+    // listed, so the temporary copy of that zip can be deleted before many more are made. Asking for a page says that the
+    // items of the pages before it have been opened or are not going to be.
     //
     pub fn listPage(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, log: ILog, cursor: ?[]const u8, pageSize: usize) !IMediaSourceListPage {
-        if (cursor == null or self.scannedItems == null) {
-            const newItems = try self.scan(io, log);
-            if (self.scannedItems) |oldItems| {
-                freeScannedItems(allocator, oldItems);
-            }
-            self.scannedItems = newItems;
-        }
-
-        var startIndex: usize = 0;
+        std.debug.assert(pageSize > 0);
         if (cursor) |cursorSourceId| {
-            const cursorIndex = findSourceIdIndex(self.scannedItems.?, cursorSourceId);
-            if (cursorIndex == null) {
-                // The item the cursor named is gone, so the cached listing cannot be trusted to
-                // position us. Rescan and resume at the first item that sorts after the cursor,
-                // which keeps the backfill moving forwards rather than starting over. The cursor
-                // borrows from the old scan, so it is compared before the old scan is freed.
-                const newItems = try self.scan(io, log);
-                startIndex = newItems.len;
-                for (newItems, 0..) |scannedItem, index| {
-                    if (localeCompare(scannedItem.item.sourceId, cursorSourceId) > 0) {
-                        startIndex = index;
-                        break;
-                    }
-                }
-                const oldItems = self.scannedItems.?;
-                self.scannedItems = newItems;
-                freeScannedItems(allocator, oldItems);
+            if (self.nextCursor == null or !std.mem.eql(u8, self.nextCursor.?, cursorSourceId)) {
+                return errors.throwError("A folder listing can only carry on from its last page, and \"{s}\" is not where that ended.", .{cursorSourceId});
             }
-            else {
-                startIndex = cursorIndex.? + 1;
-            }
+        }
+        else {
+            self.clearWalk();
+            self.walk = try FolderWalk.init(self.allocator, io, log, self.folders, self.sessionTempDir, self.uuidGenerator);
         }
 
-        const scannedItems = self.scannedItems.?;
-        if (self.pageItems) |oldPageItems| {
-            allocator.free(oldPageItems);
+        const walk = &self.walk.?;
+        defer walk.walker.closeFiles(io);
+        walk.walker.deleteFinishedZipCopies(io, log);
+        self.pageItems.clearRetainingCapacity();
+        self.nextCursor = null;
+
+        var progressAdapter: FolderProgressAdapter = .{ .upstream = self.progress };
+        var progressCallback: ?ScanProgressCallback = null;
+        if (self.reportScanProgress and self.progress != null) {
+            progressCallback = .{
+                .context = &progressAdapter,
+                .function = FolderProgressAdapter.call,
+            };
         }
-        const allItems = try allocator.alloc(IMediaItem, scannedItems.len);
-        for (scannedItems, 0..) |scannedItem, index| {
-            allItems[index] = scannedItem.item;
+
+        while (try walk.walker.next(allocator, io, log, progressCallback)) |found| {
+            try self.addFoundFile(allocator, walk, found);
+            const pageIsFull = self.pageItems.items.len >= pageSize;
+            const copyIsWaiting = self.pageItems.items.len > 0 and walk.walker.hasFinishedZipCopies();
+            if (pageIsFull or copyIsWaiting) {
+                self.nextCursor = self.pageItems.items[self.pageItems.items.len - 1].sourceId;
+                break;
+            }
         }
-        self.pageItems = allItems;
-        const page = allItems[@min(startIndex, allItems.len)..@min(startIndex + pageSize, allItems.len)];
-        const endIndex = startIndex + page.len;
         return .{
-            .items = page,
-            .nextCursor = if (endIndex < allItems.len and page.len > 0)
-                page[page.len - 1].sourceId
-            else
-                null,
+            .items = self.pageItems.items,
+            .nextCursor = self.nextCursor,
         };
     }
 
     //
-    // The index of the scanned item with a source id, or null when there is none.
+    // Adds a file the walk found to the page, unless its folder does not take it or it has been listed already, as it
+    // has when one folder is inside another. Takes ownership of the file's path.
     //
-    fn findSourceIdIndex(scannedItems: []const IScannedItem, sourceId: []const u8) ?usize {
-        for (scannedItems, 0..) |scannedItem, index| {
-            if (std.mem.eql(u8, scannedItem.item.sourceId, sourceId)) {
-                return index;
-            }
+    fn addFoundFile(self: *FolderMediaSource, allocator: std.mem.Allocator, walk: *const FolderWalk, found: FoundFile) !void {
+        if (!self.folderTakesFile(walk, found) or self.itemsBySourceId.contains(found.logicalPath)) {
+            allocator.free(found.logicalPath);
+            return;
         }
-        return null;
+        errdefer allocator.free(found.logicalPath);
+
+        var filePath = found.logicalPath;
+        if (found.zipMember != null) {
+            filePath = "";
+        }
+        const item: IMediaItem = .{
+            .sourceId = found.logicalPath,
+            .filePath = filePath,
+            .displayName = path.basename(found.logicalPath),
+            .contentType = found.contentType,
+            .size = found.fileStat.length,
+            .createdAt = found.fileStat.lastModified,
+        };
+        try self.pageItems.ensureUnusedCapacity(self.allocator, 1);
+        try self.itemsBySourceId.put(self.allocator, item.sourceId, .{
+            .item = item,
+            .zipMember = found.zipMember,
+            .copyPath = null,
+        });
+        self.pageItems.appendAssumeCapacity(item);
     }
 
     //
-    // A folder item is already a file, so there is nothing to materialise.
+    // Returns the path of the item's file. An item in a zip is copied out of it first, and closeItem deletes the copy.
+    // The source owns the paths. The logical path is the source id, which goes through the zip to the file.
     //
-    pub fn openItem(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) ![]const u8 {
-        _ = self;
-        _ = allocator;
-        _ = io;
-        return item.filePath;
+    pub fn openItem(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) !IOpenedItem {
+        const scannedItem = self.itemsBySourceId.getPtr(item.sourceId) orelse {
+            return errors.throwError("\"{s}\" cannot be opened because the folder listing does not hold it.", .{item.sourceId});
+        };
+        const zipMember = scannedItem.zipMember orelse {
+            return .{
+                .filePath = item.filePath,
+                .logicalPath = item.sourceId,
+            };
+        };
+        if (scannedItem.copyPath == null) {
+            scannedItem.copyPath = try file_scanner.copyFoundZipMember(allocator, io, zipMember, item.sourceId, self.walk.?.tempDir, self.uuidGenerator);
+        }
+        return .{
+            .filePath = scannedItem.copyPath.?,
+            .logicalPath = item.sourceId,
+        };
     }
 
     //
-    // Nothing was materialised, so there is nothing to release.
+    // Deletes the copy openItem made of an item in a zip. Any other item is the user's own file and is left alone.
     //
     pub fn closeItem(self: *FolderMediaSource, allocator: std.mem.Allocator, io: std.Io, item: IMediaItem) !void {
-        _ = self;
-        _ = allocator;
-        _ = io;
-        _ = item;
+        const scannedItem = self.itemsBySourceId.getPtr(item.sourceId) orelse {
+            return errors.throwError("\"{s}\" cannot be closed because the folder listing does not hold it.", .{item.sourceId});
+        };
+        const copyPath = scannedItem.copyPath orelse {
+            return;
+        };
+        scannedItem.copyPath = null;
+        defer allocator.free(copyPath);
+
+        try std.Io.Dir.cwd().deleteFile(io, copyPath);
+    }
+
+    //
+    // Whether the item is a file on disk, which is the only kind this source can delete. A file inside a zip cannot be
+    // deleted without its zip.
+    //
+    pub fn canDeleteItem(self: *const FolderMediaSource, item: IMediaItem) bool {
+        const scannedItem = self.itemsBySourceId.get(item.sourceId) orelse {
+            return false;
+        };
+        return scannedItem.zipMember == null;
     }
 
     //
@@ -431,12 +432,16 @@ pub const FolderMediaSource = struct {
         defer undeletable.deinit(allocator);
 
         for (sourceIds) |sourceId| {
-            const diskPath = self.diskPathsBySourceId.get(sourceId) orelse {
+            const scannedItem = self.itemsBySourceId.get(sourceId) orelse {
                 try undeletable.append(allocator, sourceId);
                 continue;
             };
+            if (scannedItem.zipMember != null) {
+                try undeletable.append(allocator, sourceId);
+                continue;
+            }
 
-            std.Io.Dir.cwd().deleteFile(io, diskPath) catch |err| {
+            std.Io.Dir.cwd().deleteFile(io, scannedItem.item.filePath) catch |err| {
                 if (err == error.FileNotFound) {
                     // Already gone, which is the outcome the caller asked for.
                     continue;

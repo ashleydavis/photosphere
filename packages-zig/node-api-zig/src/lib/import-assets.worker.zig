@@ -1299,6 +1299,58 @@ const ImportRun = struct {
         };
     }
 
+    //
+    // Records a file the scanner could not open as failed, the way a file that cannot be hashed is.
+    //
+    fn onFileFailed(context: ?*anyopaque, _: std.Io, log: ILog, item: api.media_source.IMediaItem, err: anyerror) void {
+        const self: *ImportRun = @ptrCast(@alignCast(context.?));
+        self.recordFileFailed(log, item, err) catch |recordError| {
+            log.exception("Failed to record a file that could not be opened", recordError);
+        };
+    }
+
+    //
+    // The body of onFileFailed.
+    //
+    fn recordFileFailed(self: *ImportRun, log: ILog, item: api.media_source.IMediaItem, err: anyerror) !void {
+        const allocator = self.allocator;
+        self.failedCount += 1;
+        const message = try std.fmt.allocPrint(allocator, "Failed to open file \"{s}\"", .{item.sourceId});
+        defer allocator.free(message);
+        log.exception(message, err);
+
+        const assetId = try self.services.task.worker.uuid_generator.generate(allocator, self.io);
+        defer allocator.free(assetId);
+
+        try self.recordImportOutcome(log, .{
+            .assetId = assetId,
+            .logicalPath = item.sourceId,
+            .outcome = .failed,
+            .importedAt = try self.nowIsoString(),
+            .source = self.importSource,
+        });
+        try self.sendStringMessage(log, &.{
+            .{ "type", "import-failed" },
+            .{ "assetId", assetId },
+            .{ "logicalPath", item.sourceId },
+        });
+    }
+
+    //
+    // Waits while as many files are queued for hashing as can be hashed at once. That keeps the next files ready
+    // without the scan running far ahead, so only a bounded number of files copied out of zips or a photo
+    // library are on the disk at any moment. The finished child tasks are read while it waits, which is what frees
+    // the copies.
+    //
+    fn waitForRoom(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: ILog) void {
+        const self: *ImportRun = @ptrCast(@alignCast(context.?));
+        while (self.filesAwaitingHashCount() >= self.task_context.max_concurrent_child_tasks and !self.services.isCancelled(io, allocator)) {
+            // Files only wait while every child task slot is taken, so there is always a task left to finish.
+            std.debug.assert(self.childTasksInFlight > 0);
+            self.queue.backend.waitForMessage(io, allocator, timers, log);
+        }
+    }
+
     fn onScannerProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, scannerProgress: IMediaScannerProgress) void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
         self.skippedBeforeOpening = scannerProgress.skippedAsAlreadyImported;
@@ -1759,6 +1811,14 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .onFileSkipped = .{
             .context = run,
             .function = ImportRun.onFileSkipped,
+        },
+        .onFileFailed = .{
+            .context = run,
+            .function = ImportRun.onFileFailed,
+        },
+        .waitForRoom = .{
+            .context = run,
+            .function = ImportRun.waitForRoom,
         },
     });
     run.scanner = mediaScannerInstance.?.importScanner();

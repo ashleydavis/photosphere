@@ -22,7 +22,9 @@ const IStorage = storage_zig.storage.IStorage;
 const MediaScanner = media_scanner.MediaScanner;
 const IMediaScannerProgress = media_scanner.IMediaScannerProgress;
 const OnImportProgressFn = media_scanner.OnImportProgressFn;
+const OnFileFailedFn = media_scanner.OnFileFailedFn;
 const OnFileSkippedFn = media_scanner.OnFileSkippedFn;
+const WaitForRoomFn = media_scanner.WaitForRoomFn;
 const HashCache = hash_cache.HashCache;
 const IMediaItem = media_source.IMediaItem;
 const IMediaSource = media_source.IMediaSource;
@@ -80,6 +82,12 @@ pub const ICreateMediaScannerOptions = struct {
     // Reports what the scanner is doing, so the user interface can show it.
     // Reports an item skipped because it was already imported.
     onFileSkipped: OnFileSkippedFn,
+
+    // Reports an item that could not be opened.
+    onFileFailed: OnFileFailedFn,
+
+    // Waits until the import can take another file.
+    waitForRoom: WaitForRoomFn,
 
     onProgress: OnImportProgressFn,
 };
@@ -268,6 +276,8 @@ pub fn createMediaScanner(allocator: std.mem.Allocator, options: ICreateMediaSca
             .context = callbacks,
             .function = MediaScannerCallbacks.onFileSkipped,
         },
+        .onFileFailed = options.onFileFailed,
+        .waitForRoom = options.waitForRoom,
         .onLibraryWalked = .{
             .context = callbacks,
             .function = MediaScannerCallbacks.onLibraryWalked,
@@ -352,6 +362,8 @@ pub fn createPathMediaScanner(allocator: std.mem.Allocator, paths: []const []con
         .uuidGenerator = uuidGenerator,
         .alreadyImportedContentHash = .{ .context = null, .function = pathImportAlreadyImportedContentHash },
         .onFileSkipped = .{ .context = null, .function = pathImportOnFileSkipped },
+        .onFileFailed = .{ .context = null, .function = pathImportOnFileFailed },
+        .waitForRoom = .{ .context = null, .function = pathImportWaitForRoom },
         .onLibraryWalked = .{ .context = null, .function = pathImportOnLibraryWalked },
         .onProgress = .{ .context = null, .function = pathImportOnProgress },
     });
@@ -391,6 +403,18 @@ fn pathImportOnLibraryWalked(context: ?*anyopaque, allocator: std.mem.Allocator,
 }
 
 fn pathImportOnFileSkipped(_: ?*anyopaque, _: std.Io, _: ILog, _: IMediaItem) void {}
+
+//
+// Logs a file that could not be opened.
+//
+fn pathImportOnFileFailed(_: ?*anyopaque, _: std.Io, log: ILog, _: IMediaItem, err: anyerror) void {
+    log.exception("Failed to open a file to import", err);
+}
+
+//
+// Returns at once, because the visitor of a path import is finished with each file when it returns.
+//
+fn pathImportWaitForRoom(_: ?*anyopaque, _: std.mem.Allocator, _: std.Io, _: Timers, _: ILog) void {}
 
 fn pathImportOnProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, progress: IMediaScannerProgress) void {
     _ = context;

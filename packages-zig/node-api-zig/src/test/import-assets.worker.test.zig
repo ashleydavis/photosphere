@@ -14,6 +14,8 @@ const node_api = @import("node-api-zig");
 const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
+const zip_fixture = @import("zip-fixture.zig");
+const buildZip = zip_fixture.buildZip;
 const import_assets_worker = node_api.import_assets_worker;
 const importAssetsHandler = import_assets_worker.importAssetsHandler;
 const describeImportProgress = import_assets_worker.describeImportProgress;
@@ -982,6 +984,208 @@ test "the limit is read from the task data, so a different caller gets a differe
     try std.testing.expect(secondBackend.peakTasksInFlight <= 8);
 }
 
+//
+// How many files copied out of zips are on the disk while an import runs.
+//
+const CopyCounter = struct {
+    // The directory the import works in.
+    scratchDir: []const u8,
+
+    // The most copies seen at once.
+    copiesMax: usize = 0,
+
+    //
+    // Counts the photos in the import's working directory.
+    //
+    fn countCopies(self: *const CopyCounter) !usize {
+        const allocator = std.testing.allocator;
+        const io = std.testing.io;
+        var directory = try std.Io.Dir.cwd().openDir(io, self.scratchDir, .{ .iterate = true });
+        defer directory.close(io);
+        var walker = try directory.walk(allocator);
+        defer walker.deinit();
+        var count: usize = 0;
+        while (try walker.next(io)) |entry| {
+            if (std.mem.endsWith(u8, entry.path, ".jpg")) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+};
+
+//
+// Every file is new, and the copies on the disk are counted as each child task is added.
+//
+fn everyFileNewCountingCopies(backend: *MockBackend, allocator: std.mem.Allocator, taskType: []const u8, data: std.json.Value) anyerror!?IMockResult {
+    const counter: *CopyCounter = @ptrCast(@alignCast(backend.factoryState.?));
+    counter.copiesMax = @max(counter.copiesMax, try counter.countCopies());
+    // A file must still be there for each task that reads it.
+    try std.testing.expect(test_files.fileExists(std.testing.io, data.object.get("filePath").?.string));
+    return everyFileNew(backend, allocator, taskType, data);
+}
+
+//
+// Writes a zip holding a zip holding a zip, with ten photos at each level, into the folder that is imported. Returns
+// the path of the outermost.
+//
+fn writeNestedZips(context: *ImportTest) ![]const u8 {
+    const allocator = std.testing.allocator;
+    var nestedZip: []u8 = try allocator.dupe(u8, "");
+    defer allocator.free(nestedZip);
+    for ([_][]const u8{ "inner", "middle", "outer" }) |level| {
+        var names: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (names.items) |name| {
+                allocator.free(name);
+            }
+            names.deinit(allocator);
+        }
+        var entries: std.ArrayList(zip_fixture.IZipEntry) = .empty;
+        defer entries.deinit(allocator);
+        if (nestedZip.len > 0) {
+            try entries.append(allocator, .{
+                .name = "nested.zip",
+                .data = nestedZip,
+            });
+        }
+        for (0..10) |photoNumber| {
+            const name = try std.fmt.allocPrint(allocator, "{s}{d}.jpg", .{ level, photoNumber });
+            try names.append(allocator, name);
+            try entries.append(allocator, .{
+                .name = name,
+                .data = name,
+            });
+        }
+        const zipData = try buildZip(allocator, entries.items);
+        allocator.free(nestedZip);
+        nestedZip = zipData;
+    }
+    const zipPath = try context.writePhoto("photos.zip");
+    try test_files.writeFile(std.testing.io, zipPath, nestedZip);
+    return zipPath;
+}
+
+//
+// Imports thirty photos from zips nested three deep. The files on the disk at any moment must be bounded by the number
+// that are being imported and waiting, not by the number in the zips, and all of them must be gone at the end.
+//
+test "photos in nested zips are imported with only a few copied out at a time" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, everyFileNewCountingCopies);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    const limit = 3;
+    context.context.useMaxConcurrentChildTasks(limit);
+    const scratchDir = try path.join(allocator, &.{ context.tempDir, "scratch" });
+    defer allocator.free(scratchDir);
+    var counter: CopyCounter = .{
+        .scratchDir = scratchDir,
+    };
+    context.backend.factoryState = &counter;
+    const zipPath = try writeNestedZips(&context);
+
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
+
+    var uploadTasks = try context.backend.tasksOfType(allocator, "upload-asset");
+    defer uploadTasks.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 30), uploadTasks.values.len);
+    const firstLogicalPath = try std.fmt.allocPrint(allocator, "{s}/nested.zip/nested.zip/inner0.jpg", .{zipPath});
+    defer allocator.free(firstLogicalPath);
+    try std.testing.expectEqualStrings(firstLogicalPath, uploadTasks.values[0].object.get("logicalPath").?.string);
+    // As many running as the limit, as many waiting, and the one being opened.
+    try std.testing.expect(counter.copiesMax > 1);
+    try std.testing.expect(counter.copiesMax <= limit * 2 + 1);
+    try std.testing.expectEqual(@as(usize, 0), try counter.countCopies());
+}
+
+//
+// The second import of the same zip must recognise every photo in it from the zip's index, so it hashes nothing.
+//
+test "photos in a zip that have been imported are not copied out again" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, everyFileNew);
+    defer context.deinit(log);
+    _ = try writeNestedZips(&context);
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
+
+    var secondBackend: MockBackend = .{
+        .resultFactory = everyFileNew,
+    };
+    defer secondBackend.deinit();
+    setQueueBackend(secondBackend.queueBackend());
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), secondBackend.addedTasks.items.len);
+}
+
+//
+// One damaged photo in a zip must be recorded as failed under its path in the zip, with the others imported.
+//
+test "a damaged photo in a zip is recorded as failed and the others are imported" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, everyFileNew);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    const zipData = try buildZip(allocator, &.{
+        .{
+            .name = "a.jpg",
+            .data = "first photo",
+        },
+        .{
+            .name = "b.jpg",
+            .data = "damaged photo",
+        },
+        .{
+            .name = "c.jpg",
+            .data = "third photo",
+        },
+    });
+    defer allocator.free(zipData);
+    zipData[std.mem.indexOf(u8, zipData, "damaged").?] = 'D';
+    const zipPath = try context.writePhoto("photos.zip");
+    try test_files.writeFile(std.testing.io, zipPath, zipData);
+
+    {
+        const ignored = try context.run(log, try context.makeData(false));
+        defer ignored.deinit();
+    }
+
+    var uploadTasks = try context.backend.tasksOfType(allocator, "upload-asset");
+    defer uploadTasks.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), uploadTasks.values.len);
+    const damagedPath = try std.fmt.allocPrint(allocator, "{s}/b.jpg", .{zipPath});
+    defer allocator.free(damagedPath);
+    const failedMessages = try eventsOfType(&context.context, allocator, "import-failed");
+    defer allocator.free(failedMessages);
+    try std.testing.expectEqual(@as(usize, 1), failedMessages.len);
+    try std.testing.expectEqualStrings(damagedPath, failedMessages[0].get("logicalPath").?.string);
+
+    const record = try loadImportRecord(allocator, std.testing.io, context.databaseDir);
+    defer api.import_record.freeImportRecord(allocator, record);
+    var failedCount: usize = 0;
+    for (record.entries) |entry| {
+        if (entry.outcome == .failed) {
+            failedCount += 1;
+            try std.testing.expectEqualStrings(damagedPath, entry.logicalPath);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), failedCount);
+    try std.testing.expectEqual(@as(usize, 3), record.entries.len);
+}
+
 test "a missing or nonsensical concurrency limit fails loudly rather than importing unbounded" {
     const log = utils.mute_log.MuteLog.init();
     var context: ImportTest = undefined;
@@ -1542,18 +1746,21 @@ test "writes the import record part way through a long import, not only at the e
     try context.init(log, hashFileSnapshotsImportRecord);
     defer context.deinit(log);
     const allocator = std.testing.allocator;
-    const fileCount = import_assets_worker.IMPORT_RECORD_FLUSH_SIZE + 25;
+    const limit = 10;
+    context.context.useMaxConcurrentChildTasks(limit);
+    const fileCount = import_assets_worker.IMPORT_RECORD_FLUSH_SIZE + 50;
     var fileNumber: usize = 0;
     while (fileNumber < fileCount) : (fileNumber += 1) {
         const photoName = try std.fmt.allocPrint(allocator, "img{d}.jpg", .{fileNumber});
         defer allocator.free(photoName);
         _ = try context.writePhoto(photoName);
     }
-    // At most as many tasks are in flight as the context allows, so when the task five from the last is added every outcome
-    // but a handful before it has been recorded, which is more than the flush size and fewer than twice it.
+    // At most as many tasks are in flight as the limit, so when this task is added more outcomes than the flush size have been
+    // recorded. The scan is still going, because it keeps only as many files waiting as the limit, so the write it makes when it
+    // ends has not happened yet.
     var snapshot: IRecordSnapshot = .{
         .databaseDir = context.databaseDir,
-        .atTask = fileCount - 5,
+        .atTask = import_assets_worker.IMPORT_RECORD_FLUSH_SIZE + limit * 2,
     };
     context.backend.factoryState = &snapshot;
 
