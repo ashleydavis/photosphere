@@ -15,6 +15,7 @@ const temp_dirs = @import("temp-dirs.zig");
 const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
 const zip_fixture = @import("zip-fixture.zig");
+const BatchSizeLog = @import("batch-size-log.zig").BatchSizeLog;
 const buildZip = zip_fixture.buildZip;
 const import_assets_worker = node_api.import_assets_worker;
 const importAssetsHandler = import_assets_worker.importAssetsHandler;
@@ -2030,4 +2031,82 @@ test "an import of more than 100 files flushes the reader caches without losing 
     var hashFileTasks = try context.backend.tasksOfType(allocator, "hash-file");
     defer hashFileTasks.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 101), hashFileTasks.values.len);
+}
+
+//
+// Writes the given number of photos into the folder that is imported, each with its own name and content.
+//
+fn writePhotos(context: *ImportTest, photoCount: usize) !void {
+    for (0..photoCount) |photoNumber| {
+        const photoName = try std.fmt.allocPrint(std.testing.allocator, "photo-{d}.jpg", .{photoNumber});
+        defer std.testing.allocator.free(photoName);
+        _ = try context.writePhoto(photoName);
+    }
+}
+
+//
+// The goal is that uploaded files never pile up in memory: the database is written each time a full batch is waiting. The method is
+// to import two batches and ten more photos with a backend that always has another completion ready, and read the size of each write
+// from the log.
+//
+test "the database is written each time a full batch is waiting" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, everyFileNew);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const batchSize = import_assets_worker.DATABASE_BATCH_SIZE;
+    const photoCount = batchSize * 2 + 10;
+    try writePhotos(&context, photoCount);
+    var batchSizeLog: BatchSizeLog = .{};
+    defer batchSizeLog.deinit();
+
+    const output_parsed = try context.run(batchSizeLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expectEqualSlices(usize, &.{ batchSize, batchSize, 10 }, batchSizeLog.batchSizes.items);
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    defer filesTree.deinit(allocator);
+    try std.testing.expectEqual(@as(u64, photoCount), node_api.media_file_database.getFilesImported(filesTree.databaseMetadata));
+}
+
+//
+// The goal is that files do not pile up while another program holds the write lock. The method is to hold the lock when the first batch
+// fills, let go of it a while later, and check that the import waited and that no write held more than a batch.
+//
+test "a full batch waits for the write lock rather than letting more files pile up" {
+    const log = utils.mute_log.MuteLog.init();
+    var context: ImportTest = undefined;
+    try context.init(log, everyFileNew);
+    defer context.deinit(log);
+    const allocator = std.testing.allocator;
+    var virtual_time: virtual_time_io.VirtualTimeIo = undefined;
+    virtual_time.initWith(allocator, virtual_time_io.VirtualTimeIo.Options.retry);
+    defer virtual_time.deinit();
+    const io = virtual_time.io();
+    const batchSize = import_assets_worker.DATABASE_BATCH_SIZE;
+    try writePhotos(&context, batchSize + 10);
+    var batchSizeLog: BatchSizeLog = .{};
+    defer batchSizeLog.deinit();
+    var created = try storage_zig.storage_factory.createStorage(allocator, io, "", context.databaseDir, null, null);
+    defer created.deinit(allocator);
+    // The lock is dated an hour ahead. A lock expires ten seconds after its date, so on a slow machine one with the present date
+    // can expire before the first batch fills, and the import then never waits.
+    var lock_time: virtual_time_io.VirtualTimeIo = undefined;
+    lock_time.init(allocator);
+    defer lock_time.deinit();
+    try utils.sleep.sleep(lock_time.io(), 60 * 60 * 1000);
+    try std.testing.expect(try created.rawStorage.acquireWriteLock(allocator, lock_time.io(), log, ".db/write.lock", "other-owner"));
+    var databaseDir: [512]u8 = undefined;
+    @memcpy(databaseDir[0..context.databaseDir.len], context.databaseDir);
+    const releaser = try std.Thread.spawn(.{}, releaseLockLater, .{ databaseDir, context.databaseDir.len, &virtual_time });
+    defer releaser.join();
+
+    const output_parsed = try context.runWithIo(io, batchSizeLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expectEqualSlices(usize, &.{ batchSize, 10 }, batchSizeLog.batchSizes.items);
 }

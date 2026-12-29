@@ -2,7 +2,6 @@ const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const ziggy = @import("ziggy");
 const Timers = ziggy.timers.Timers;
-const TimerId = ziggy.timers.TimerId;
 const utils = @import("utils-zig");
 const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
@@ -100,44 +99,16 @@ pub const CACHE_FLUSH_SIZE = 100;
 // falling from 51% of the import to 39%. Two hundred and fifty was tried at the same time and was
 // ahead for seventy minutes before stopping dead, which was put down to a commit of that many
 // records holding the write lock long enough for every upload to queue behind it. That was wrong: a
-// hundred stops dead in the same way, and the cause was the caught-up escape in
-// shouldWriteDatabaseBatch giving every remaining photo a commit of its own. With that fixed, two
-// hundred and fifty took a full import from 55 minutes to 50 and held a steady rate to the end.
+// hundred stops dead in the same way, and the cause was every photo left when the scan ended getting
+// a commit of its own. With that fixed, two hundred and fifty took a full import from 55 minutes to
+// 50 and held a steady rate to the end.
 //
 // The cost is that a photo waits longer to appear in the gallery during a bulk backfill, and that a
 // run interrupted before a batch fills loses the assets in it from the database, having already paid
 // to upload and process them. That is the right trade for a first backup of a whole library, which
-// is what this number is for; the scanner's caught-up escape means a mobile that has finished
-// backfilling still writes a photo it has just taken without waiting for the rest of a batch.
+// is what this number is for. A run that ends with a part-filled batch writes it before it returns.
 //
 pub const DATABASE_BATCH_SIZE = 250;
-
-//
-// Whether the assets waiting to go into the database should be written now.
-//
-// A batch's worth is the usual answer, because every write pays for a full database commit whatever
-// its size, and a commit rewrites every shard it touches, so it costs more as the database grows.
-//
-// The other answer is a run that has genuinely finished with everything: an media import that
-// brought in a handful of photos and then went quiet has to write those few rather than hold them
-// for a batch that may be hours away. That is only true when nothing is in flight as well. The
-// scanner reports itself caught up the moment it has read the library to the end, which on a
-// backfill happens while hundreds of the photos it handed over are still being hashed and uploaded,
-// and writing on that alone gave every one of those photos a full commit to itself: measured on a
-// Pixel 6 against a real library, an import ran at sixty photos a minute until the scanner finished
-// its walk and then fell to four and a half a minute, one twenty-six second commit per photo.
-//
-pub fn shouldWriteDatabaseBatch(pendingCount: usize, scannerHasNothingLeft: bool, hasWorkInFlight: bool) bool {
-    if (pendingCount == 0) {
-        return false;
-    }
-
-    if (pendingCount >= DATABASE_BATCH_SIZE) {
-        return true;
-    }
-
-    return scannerHasNothingLeft and !hasWorkInFlight;
-}
 
 //
 // Payload for the import-assets task. Contains the paths to scan plus the configuration
@@ -327,7 +298,7 @@ const RemoveSessionTempDirOperation = struct {
 //
 // Everything importAssetsHandler's inner functions share.
 //
-// Everything runs on the task's worker thread. The database writer's timer (see scheduleProcessQueue) and the queue's callbacks run
+// Everything runs on the task's worker thread. The timers and the queue's callbacks run
 // while the import waits for a message (for the queue, or in waitAWhile), which is where a timer or a callback is allowed to run,
 // as in JavaScript.
 //
@@ -358,10 +329,6 @@ const ImportRun = struct {
 
     // When the run started, so a job row can say how long it has been going.
     runStartedAt: i64,
-
-    // True once the scanner has nothing left to hand over, which is when a part-filled batch of
-    // database writes should go out rather than wait for more that are not coming.
-    scannerHasNothingLeft: bool,
 
     // What this run did, for the database's import record. Gathered as it goes and flushed in
     // batches, so a long import is a handful of writes rather than one per file.
@@ -404,9 +371,6 @@ const ImportRun = struct {
     // How many files have been hashed and added to the cache.
     filesAddedToCache: u64,
 
-    // Whether a batch is being written.
-    isProcessingQueue: bool,
-
     // The queue the child tasks go to.
     queue: *TaskQueue,
 
@@ -431,9 +395,6 @@ const ImportRun = struct {
     // How many hash-file and upload-asset tasks this import currently has in flight. Never allowed
     // above maxConcurrentChildTasks.
     childTasksInFlight: u32,
-
-    // The timer that next drains pendingDatabaseUpdates in a batch, or null when none is set (see scheduleProcessQueue).
-    processQueueTimer: ?TimerId,
 
     // Where the files come from.
     scanner: IImportScanner,
@@ -618,17 +579,6 @@ const ImportRun = struct {
         }
 
         saveHashCacheSwallowed(self.allocator, &self.localHashCache, self.io, log);
-    }
-
-    //
-    // Whether the import still has a file it has not finished with.
-    //
-    // That is a task running, a file waiting to be hashed, or an asset waiting to be uploaded. The
-    // scanner being caught up says only that it has nothing left to hand over, which on a backfill
-    // happens while hundreds of the photos it already handed over are still being worked on.
-    //
-    fn hasWorkInFlight(self: *ImportRun) bool {
-        return self.childTasksInFlight > 0 or self.filesAwaitingHashCount() > 0 or self.assetsAwaitingUploadCount() > 0;
     }
 
     //
@@ -966,41 +916,20 @@ const ImportRun = struct {
     }
 
     //
-    // Drains the waiting database updates in a batch.
+    // Writes every finished upload that is waiting to the database as one batch. Called each time a full batch is waiting. What is
+    // left when the run ends is written by the handler.
     //
     fn processQueue(self: *ImportRun, log: ILog) !void {
-        if (self.isProcessingQueue or self.pendingDatabaseUpdates.items.len == 0) {
-            return;
-        }
-
-        // Hold back until enough assets have piled up to be worth a batch, unless the scan has run
-        // dry, in which case what is waiting is all there is ever going to be.
-        //
-        // The timer (scheduleProcessQueue) coalesces completions that arrive within a second of each other, which
-        // does nothing at all on a mobile: an item there takes over ten seconds to reach this point,
-        // so every item got a batch to itself. Measured on a Pixel 6, that was 37 batches for 42
-        // photos, and each batch pays for a full database commit whatever its size. Committing is
-        // 47% of the write stage and the write stage is half the import.
-        //
-        // The end of the run is covered without this: the final drain below calls
-        // processPendingDatabaseUpdates directly rather than going through here, so nothing is left
-        // stranded in a part-filled batch. The rule itself is in shouldWriteDatabaseBatch.
-        if (!shouldWriteDatabaseBatch(self.pendingDatabaseUpdates.items.len, self.scannerHasNothingLeft, self.hasWorkInFlight())) {
-            return;
-        }
-
-        self.isProcessingQueue = true;
-        defer self.isProcessingQueue = false;
+        std.debug.assert(self.pendingDatabaseUpdates.items.len >= DATABASE_BATCH_SIZE);
 
         const pending = self.pendingDatabaseUpdates;
         self.pendingDatabaseUpdates = .empty;
-        // The list is detached so a completion arriving while the batch is written goes to a fresh
-        // list. Its buffer is freed however the write ends: on success each entry's strings are
+        // The list is detached, leaving an empty one for the uploads that finish next. Its buffer is freed however the write ends: on success each entry's strings are
         // freed too, and on failure the entries are copied back to the fresh list which then owns them.
         defer self.allocator.free(pending.allocatedSlice());
         const itemsToProcess = pending.items;
 
-        const processed = self.processPendingDatabaseUpdates(log, itemsToProcess) catch |err| {
+        const processed = self.writeBatchWhenUnlocked(log, itemsToProcess) catch |err| {
             try self.pendingDatabaseUpdates.appendSlice(self.allocator, itemsToProcess);
             return err;
         };
@@ -1015,33 +944,29 @@ const ImportRun = struct {
                 }
                 freePendingDatabaseUpdate(self.allocator, item);
             }
+
+            // Saved with every batch, so a run that stops early does not hash the files it has written again.
+            saveHashCacheWithRetry(self.allocator, &self.localHashCache, self.io, log, "Failed to save hash cache");
         }
     }
 
     //
-    // Has the queue drained a second from now, unless a drain is already due, so that completions that arrive close together share
-    // one write lock.
+    // Writes a batch to the database, trying again each second while another program holds the write lock. Returns true when the
+    // batch is written, or false when the import was cancelled first.
     //
-    fn scheduleProcessQueue(self: *ImportRun, io: std.Io, timers: Timers) !void {
-        if (self.processQueueTimer != null) {
-            return;
-        }
-        self.processQueueTimer = try timers.setTimeout(io, .{
-            .context = self,
-            .function = processQueueDue,
-        }, 1000);
-    }
+    // It waits here, with no child task's completion handled meanwhile, so that finished uploads cannot pile up in memory behind a
+    // write that has not happened.
+    //
+    fn writeBatchWhenUnlocked(self: *ImportRun, log: ILog, itemsToProcess: []const IPendingDatabaseUpdate) !bool {
+        std.debug.assert(itemsToProcess.len > 0);
 
-    //
-    // The drain the timer runs, on the task's worker, whose task services give the log.
-    //
-    fn processQueueDue(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, services: ?*const anyopaque) void {
-        const self: *ImportRun = @ptrCast(@alignCast(context.?));
-        self.processQueueTimer = null;
-        const log = ziggy.task_runner.taskServicesOf(services).log;
-        self.processQueue(log) catch |err| {
-            log.exception("Error processing pending database updates", err);
-        };
+        while (!self.services.isCancelled(self.io, self.allocator)) {
+            if (try self.processPendingDatabaseUpdates(log, itemsToProcess)) {
+                return true;
+            }
+            try sleep(self.io, 1000);
+        }
+        return false;
     }
 
     //
@@ -1050,9 +975,9 @@ const ImportRun = struct {
     // processing each other's completions.
     // Runs on the task's thread while it waits in awaitAllTasks.
     //
-    fn onTaskComplete(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, timers: Timers, log: ILog, taskResult: ITaskResult) anyerror!void {
+    fn onTaskComplete(context: ?*anyopaque, _: std.Io, _: std.mem.Allocator, _: Timers, log: ILog, taskResult: ITaskResult) anyerror!void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
-        const outcome = self.recordChildTaskOutcome(log, timers, taskResult);
+        const outcome = self.recordChildTaskOutcome(log, taskResult);
         if (std.mem.eql(u8, taskResult.type, "hash-file")) {
             self.filesCheckedSinceCacheFlush += 1;
             // TODO: Flushing the reader database cache every 100 files is a workaround to revisit later.
@@ -1075,7 +1000,7 @@ const ImportRun = struct {
     // Records what one finished child task did: caches the hash, queues the upload of a file that is
     // new, or counts the failure.
     //
-    fn recordChildTaskOutcome(self: *ImportRun, log: ILog, timers: Timers, taskResult: ITaskResult) !void {
+    fn recordChildTaskOutcome(self: *ImportRun, log: ILog, taskResult: ITaskResult) !void {
         const allocator = self.allocator;
 
         if (self.services.isCancelled(self.io, self.allocator)) {
@@ -1251,15 +1176,19 @@ const ImportRun = struct {
                     .expectedHash = try hexToBuffer(allocator, uploadData.expectedHash),
                     .cacheKey = cache_key,
                 });
-                // Queued and scheduled with nothing awaited in between, so the update is on the list
-                // before this callback yields. An await here would let the end of the run look at an
-                // empty list and finish without writing this asset to the database at all.
-                try self.scheduleProcessQueue(self.io, timers);
 
                 // The upload has read the file and written what it needs into storage, and the
                 // database write works from what it returned, so the local copy is finished with
                 // even though the record has not landed yet.
                 self.releaseFile(log, uploadData.filePath);
+
+                if (self.pendingDatabaseUpdates.items.len >= DATABASE_BATCH_SIZE) {
+                    // Written before the next message is read, so that finished uploads cannot pile up in memory. A write that
+                    // fails keeps its files, and they are written with the next one that finishes.
+                    self.processQueue(log) catch |err| {
+                        log.exception("Error processing pending database updates", err);
+                    };
+                }
             }
             else if (taskResult.status == TaskStatus.Failed) {
                 const message = try std.fmt.allocPrint(allocator, "Failed to upload file \"{s}\": {s}", .{ uploadData.logicalPath, taskResult.errorMessage orelse "undefined" });
@@ -1351,7 +1280,7 @@ const ImportRun = struct {
         }
     }
 
-    fn onScannerProgress(context: ?*anyopaque, io: std.Io, timers: Timers, log: ILog, scannerProgress: IMediaScannerProgress) void {
+    fn onScannerProgress(context: ?*anyopaque, _: std.Io, _: Timers, log: ILog, scannerProgress: IMediaScannerProgress) void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
         self.skippedBeforeOpening = scannerProgress.skippedAsAlreadyImported;
 
@@ -1368,19 +1297,6 @@ const ImportRun = struct {
         // writes, and outlives the task if a clear is ever missed. This runs on the scanner's own
         // loop instead. Both writes cost nothing when nothing has changed, so repeating it on every
         // idle tick is free.
-        self.scannerHasNothingLeft = scannerProgress.caughtUp;
-
-        if (scannerProgress.caughtUp) {
-            // Nudged from here because the escape above waits for the work in flight to finish, and
-            // the last of that work finishes inside a completion callback that has already asked the
-            // queue whether it should write. Without this an media import that brought in a
-            // handful of photos and then went quiet would leave them in a part-filled batch, unwritten
-            // until something else happened to arrive.
-            self.scheduleProcessQueue(io, timers) catch |err| {
-                log.exception("Could not set the timer of the database writer", err);
-            };
-        }
-
         if (scannerProgress.caughtUp and !self.flushing) {
             self.flushing = true;
             var flushOperation: CaughtUpFlushOperation = .{
@@ -1724,7 +1640,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .skippedCount = 0,
         .failedCount = 0,
         .runStartedAt = std.Io.Clock.real.now(io).toMilliseconds(),
-        .scannerHasNothingLeft = false,
         .recordEntries = .empty,
         .flushing = false,
         .pendingCacheWrites = 0,
@@ -1737,7 +1652,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .cacheKeysByPath = .empty,
         .hashesQueuedForImport = BufferSet.init(allocator),
         .filesAddedToCache = 0,
-        .isProcessingQueue = false,
         .queue = undefined,
         .pendingDatabaseUpdates = .empty,
         .filesAwaitingHash = .empty,
@@ -1745,7 +1659,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         .assetsAwaitingUpload = .empty,
         .assetsAwaitingUploadHead = 0,
         .childTasksInFlight = 0,
-        .processQueueTimer = null,
         .scanner = undefined,
         .skippedBeforeOpening = 0,
         .filesCheckedSinceCacheFlush = 0,
@@ -1758,11 +1671,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     defer run.localHashCache.deinit(allocator);
 
     _ = try run.localHashCache.load(allocator, io, log);
-
-    // A drain still due when the run ends is cleared, so its timer never runs on a run that is gone.
-    defer if (run.processQueueTimer) |id| {
-        timers.clearTimeout(id);
-    };
 
     run.queue = try TaskQueue.init(allocator, services.task.worker.uuid_generator, data.sessionId);
     defer run.queue.deinit(io, allocator, log);
@@ -1867,19 +1775,6 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
 
     if (services.isCancelled(io, allocator)) {
         return try importAssetsResultToJson(allocator);
-    }
-
-    // Drain what a due timer would have, now, and wait for any in-progress batch to finish.
-    if (run.processQueueTimer) |id| {
-        timers.clearTimeout(id);
-        run.processQueueTimer = null;
-        run.processQueue(log) catch |err| {
-            log.exception("Error processing pending database updates", err);
-        };
-    }
-
-    while (run.isProcessingQueue) {
-        try run.waitAWhile(log, timers, 100);
     }
 
     // Process any remaining items, retrying until the write lock is acquired.
