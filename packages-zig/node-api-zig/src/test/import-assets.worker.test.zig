@@ -1072,11 +1072,12 @@ test "when acquireWriteLock returns false, retries until lock is acquired and sl
     const startedAt = std.Io.Clock.awake.now(io).toMilliseconds();
     const output_parsed = try context.runWithIo(io, log, try context.makeData(true));
     defer output_parsed.deinit();
-    const output = output_parsed.value;
 
     // The import waited for the lock rather than giving up.
     try std.testing.expect(std.Io.Clock.awake.now(io).toMilliseconds() - startedAt >= 1000);
-    try std.testing.expectEqual(@as(usize, 1), output.object.get("imported").?.array.items.len);
+    const arrivals = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(arrivals);
+    try std.testing.expectEqual(@as(usize, 1), arrivals.len);
 }
 
 test "localHashCache.save is called after all tasks complete" {
@@ -1114,9 +1115,11 @@ test "after a successful upload, merkle-tree.addItem and metadataCollection.inse
 
     const output_parsed = try context.run(log, try context.makeData(false));
     defer output_parsed.deinit();
-    const output = output_parsed.value;
 
-    const assetId = output.object.get("imported").?.array.items[0].object.get("assetId").?.string;
+    const arrivals = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(arrivals);
+    try std.testing.expectEqual(@as(usize, 1), arrivals.len);
+    const assetId = arrivals[0].get("assetId").?.string;
     var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
     defer created.deinit(allocator);
     const storage = created.storage;
@@ -1354,8 +1357,7 @@ test "skips duplicate hashes discovered in the same scan" {
 //
 // Checks that a file whose content an earlier file in the same scan is already being imported with
 // is reported as skipped, so whatever counts the import's events counts it. Two files hash the same
-// and the upload succeeds: one import-success and one import-skipped are expected, and the run's
-// result lists the second file as skipped.
+// and the upload succeeds: one import-success and one import-skipped are expected, with no import-failed.
 //
 test "sends import-skipped message for a duplicate hash discovered in the same scan" {
     const log = utils.mute_log.MuteLog.init();
@@ -1367,7 +1369,6 @@ test "sends import-skipped message for a duplicate hash discovered in the same s
 
     const result_parsed = try context.run(log, try context.makeData(false));
     defer result_parsed.deinit();
-    const result = result_parsed.value;
 
     const allocator = std.testing.allocator;
     const successMessages = try eventsOfType(&context.context, allocator, "import-success");
@@ -1376,7 +1377,9 @@ test "sends import-skipped message for a duplicate hash discovered in the same s
     const skippedMessages = try eventsOfType(&context.context, allocator, "import-skipped");
     defer allocator.free(skippedMessages);
     try std.testing.expectEqual(@as(usize, 1), skippedMessages.len);
-    try std.testing.expectEqual(@as(usize, 1), result.object.get("skipped").?.array.items.len);
+    const failedMessages = try eventsOfType(&context.context, allocator, "import-failed");
+    defer allocator.free(failedMessages);
+    try std.testing.expectEqual(@as(usize, 0), failedMessages.len);
 }
 
 test "sends import-skipped message when hash already in database" {
@@ -1458,11 +1461,13 @@ test "records the asset id against the cache entry once the database write has l
 
     const output_parsed = try context.run(log, try context.mediaImportData());
     defer output_parsed.deinit();
-    const output = output_parsed.value;
 
     // Under the source id, because that is what the entry is filed under, and with the id the
     // upload reported rather than anything invented here.
-    const assetId = output.object.get("imported").?.array.items[0].object.get("assetId").?.string;
+    const arrivals = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(arrivals);
+    try std.testing.expectEqual(@as(usize, 1), arrivals.len);
+    const assetId = arrivals[0].get("assetId").?.string;
     var cache = try context.loadHashCache(log);
     defer cache.deinit(std.testing.allocator);
     var entry = (try cache.getHash(allocator, filePath)).?;
@@ -1787,9 +1792,10 @@ test "writes fewer assets than a batch holds rather than stranding them" {
 
     const output_parsed = try context.run(log, try context.mediaImportData());
     defer output_parsed.deinit();
-    const output = output_parsed.value;
 
-    try std.testing.expectEqual(@as(usize, 1), output.object.get("imported").?.array.items.len);
+    const arrivals = try eventsOfType(&context.context, allocator, "import-success");
+    defer allocator.free(arrivals);
+    try std.testing.expectEqual(@as(usize, 1), arrivals.len);
     var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
     defer created.deinit(allocator);
     const storage = created.storage;

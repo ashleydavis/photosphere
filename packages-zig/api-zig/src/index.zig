@@ -9,7 +9,6 @@ pub const media_source = @import("lib/media-source.zig");
 pub const import_queue = @import("lib/import-queue.zig");
 pub const source_cleanup = @import("lib/source-cleanup.zig");
 pub const import_record = @import("lib/import-record.zig");
-pub const import_assets_types = @import("lib/import-assets.types.zig");
 pub const sync_database_types = @import("lib/sync-database.types.zig");
 pub const load_assets = @import("lib/load-assets.zig");
 pub const load_assets_types = @import("lib/load-assets.types.zig");

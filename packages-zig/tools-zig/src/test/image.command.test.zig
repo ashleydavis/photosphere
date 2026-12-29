@@ -218,7 +218,7 @@ test "resize and transform write their numbers as a template string writes a num
     var uuids: FixedUuidGenerator = .{};
     var image = Image.init("../test/test.png");
 
-    // Resize writes the sRGB profile into its temp directory before it runs the command, so that directory has to exist.
+    // Resize writes the sRGB profile into the shared temp directory before it runs the command.
     var randomBytes: [8]u8 = undefined;
     io.random(&randomBytes);
     const resizeDir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/image-command-test-resize-{x}", .{std.mem.readInt(u64, &randomBytes, .little)});
@@ -231,7 +231,9 @@ test "resize and transform write their numbers as a template string writes a num
     const separator = if (builtin.os.tag == .windows) "\\" else "/";
     const resizeDirJoined = try std.mem.replaceOwned(u8, allocator, resizeDir, "/", separator);
     defer allocator.free(resizeDirJoined);
-    const resizeArguments = try std.mem.concat(allocator, u8, &.{ "../test/test.png -resize 1e+21x -profile ", resizeDirJoined, separator, "temp_resize_fixed.icc -strip -quality 1e-7 ", resizeDirJoined, separator, "temp_resize_fixed.jpg" });
+    const profilePath = try profilePathFor(allocator, resizeDir);
+    defer allocator.free(profilePath);
+    const resizeArguments = try std.mem.concat(allocator, u8, &.{ "../test/test.png -resize 1e+21x -profile ", profilePath, " -strip -quality 1e-7 ", resizeDirJoined, separator, "temp_resize_fixed.jpg" });
     defer allocator.free(resizeArguments);
     const transformArguments = if (builtin.os.tag == .windows)
         "../test/test.png -rotate 1e+21 out\\temp_transform_output_fixed.jpg"
@@ -242,8 +244,6 @@ test "resize and transform write their numbers as a template string writes a num
     try std.testing.expectEqualStrings(resizeArguments, try fakeTools.argumentsOf("magick"));
 
     // The profile is removed after the command, which failed.
-    const profilePath = try std.fs.path.join(allocator, &.{ resizeDir, "temp_resize_fixed.icc" });
-    defer allocator.free(profilePath);
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, profilePath, .{}));
 
     try std.testing.expectError(error.Thrown, image.transform(allocator, io, log, fakeTools.runner(), .{ .rotate = 1e21 }, "out", uuids.uuidGenerator()));
@@ -251,8 +251,8 @@ test "resize and transform write their numbers as a template string writes a num
 }
 
 //
-// A new directory for a resize under test to write its sRGB profile into, which it does before it runs the command, and the
-// same path with `/` written as the platform's separator, as the command line shows it.
+// A new directory for a resize under test to write its output into, and the same path with `/` written as the
+// platform's separator, as the command line shows it.
 //
 const IResizeDir = struct {
     // The directory, as given to resize.
@@ -261,6 +261,14 @@ const IResizeDir = struct {
     // The directory as it appears in the command line.
     joined: []const u8,
 };
+
+//
+// The sRGB profile path a resize given resizeDirPath uses: one per thread in the parent temp directory.
+//
+fn profilePathFor(allocator: std.mem.Allocator, resizeDirPath: []const u8) ![]const u8 {
+    const sharedTempDir = std.fs.path.dirname(resizeDirPath) orelse resizeDirPath;
+    return std.fmt.allocPrint(allocator, "{s}/srgb-profile-{d}.icc", .{ sharedTempDir, std.Thread.getCurrentId() });
+}
 
 //
 // Makes the directory a resize under test writes into.
@@ -283,7 +291,9 @@ fn makeResizeDir(allocator: std.mem.Allocator, io: std.Io) !IResizeDir {
 //
 fn resizeCommand(allocator: std.mem.Allocator, resizeDir: IResizeDir, before: []const u8, geometry: []const u8) ![]const u8 {
     const separator = if (builtin.os.tag == .windows) "\\" else "/";
-    return std.mem.concat(allocator, u8, &.{ before, " -resize ", geometry, " -profile ", resizeDir.joined, separator, "temp_resize_fixed.icc -strip -quality 95 jpeg:", resizeDir.joined, separator, "temp_resize_fixed.jpg" });
+    const profilePath = try profilePathFor(allocator, resizeDir.path);
+    defer allocator.free(profilePath);
+    return std.mem.concat(allocator, u8, &.{ before, " -resize ", geometry, " -profile ", profilePath, " -strip -quality 95 jpeg:", resizeDir.joined, separator, "temp_resize_fixed.jpg" });
 }
 
 //

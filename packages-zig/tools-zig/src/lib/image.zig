@@ -380,7 +380,9 @@ pub const Image = struct {
         // A flip or turn asked for is applied before the resize, in this same command, so a photo
         // whose EXIF says it is on its side is not first written out whole and turned and then read
         // back: that cost a full size decode, a full size encode and a generation of JPEG loss.
-        const profilePath = try std.mem.concat(allocator, u8, &.{ baseOutputPath, ".icc" });
+        // ImageMagick keeps about 52 KB of memory for every distinct profile path it is given, so every resize on this thread reuses the same per-thread file path in the shared temp directory.
+        const shared_temp_dir = std.fs.path.dirname(tempDir) orelse tempDir;
+        const profilePath = try std.fmt.allocPrint(allocator, "{s}/srgb-profile-{d}.icc", .{ shared_temp_dir, std.Thread.getCurrentId() });
         try temporaries.append(allocator, profilePath);
         var arguments: std.ArrayList([]const u8) = .empty;
         defer arguments.deinit(allocator);

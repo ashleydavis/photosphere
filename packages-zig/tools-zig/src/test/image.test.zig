@@ -298,7 +298,8 @@ test "resize writes the image the resize command writes" {
     try std.testing.expectEqualStrings("", exif);
 
     // The sRGB profile written for the command is removed after it.
-    const profilePath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_fixed-id.icc" });
+    const sharedTempDir = std.fs.path.dirname(tempDir) orelse tempDir;
+    const profilePath = try std.fmt.allocPrint(allocator, "{s}/srgb-profile-{d}.icc", .{ sharedTempDir, std.Thread.getCurrentId() });
     defer allocator.free(profilePath);
     try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, profilePath));
 
@@ -613,8 +614,7 @@ test "resize fails loudly when ImageMagick writes nothing" {
     defer allocator.free(tempDir);
     defer std.Io.Dir.cwd().deleteTree(std.testing.io, tempDir) catch |err| std.debug.panic("The test directory {s} could not be deleted: {s}", .{ tempDir, @errorName(err) });
 
-    // A source ImageMagick cannot read: ImageMagick fails and nothing is written. (An output directory that does not exist no longer
-    // reaches ImageMagick: resize writes the sRGB profile there first, and fails on that, which the test below covers.)
+    // A source ImageMagick cannot read: ImageMagick fails and nothing is written.
     var generator: FixedUuidGenerator = .{ .id = "nothing" };
     var image = Image.init("../test/demo-news.yaml");
 
@@ -622,7 +622,8 @@ test "resize fails loudly when ImageMagick writes nothing" {
     try std.testing.expect(std.mem.indexOf(u8, memory.stderr(), "Failed to execute command: ") != null);
 
     // The sRGB profile written for the command is removed after it failed too.
-    const profilePath = try std.fs.path.join(allocator, &.{ tempDir, "temp_resize_nothing.icc" });
+    const sharedTempDir = std.fs.path.dirname(tempDir) orelse tempDir;
+    const profilePath = try std.fmt.allocPrint(allocator, "{s}/srgb-profile-{d}.icc", .{ sharedTempDir, std.Thread.getCurrentId() });
     defer allocator.free(profilePath);
     try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, profilePath));
 }
@@ -643,11 +644,14 @@ test "resize fails loudly when the output directory does not exist" {
     var image = Image.init("../test/test.png");
 
     try std.testing.expectError(error.Thrown, image.resize(allocator, std.testing.io, log, runner, .{ .width = 10, .height = 0, .quality = null, .format = null, .ext = "jpg", .transformation = null }, missingDir, generator.uuidGenerator()));
-    const profilePath = try std.fs.path.join(allocator, &.{ missingDir, "temp_resize_missing.icc" });
+    const outputPath = try std.fs.path.join(allocator, &.{ missingDir, "temp_resize_missing.jpg" });
+    defer allocator.free(outputPath);
+    const message = utils.errors.lastErrorMessage();
+    try std.testing.expect(std.mem.startsWith(u8, message, "Failed to execute command: "));
+    try std.testing.expect(std.mem.indexOf(u8, message, outputPath) != null);
+    const profilePath = try std.fmt.allocPrint(allocator, "{s}/srgb-profile-{d}.icc", .{ std.fs.path.dirname(tempDir) orelse tempDir, std.Thread.getCurrentId() });
     defer allocator.free(profilePath);
-    const expectedMessage = try std.fmt.allocPrint(allocator, "Failed to write the sRGB colour profile to {s}: FileNotFound", .{profilePath});
-    defer allocator.free(expectedMessage);
-    try std.testing.expectEqualStrings(expectedMessage, utils.errors.lastErrorMessage());
+    try std.testing.expect(!node_utils.fs.pathExists(std.testing.io, profilePath));
 }
 
 test "getDominantColor fails for a file ImageMagick cannot read" {
