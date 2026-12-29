@@ -127,7 +127,10 @@ pub fn decodeHeic(allocator: std.mem.Allocator, io: std.Io, log: ILog, tools: In
     if (pathExists(io, outputPath)) {
         return errors.throwError("Output file already exists: {s}", .{outputPath});
     }
-    const result = runToolLogged(allocator, io, log, tools, "ffmpeg", &.{ "-v", "error", "-i", filePath, "-frames:v", "1", "-q:v", "2", outputPath }, null) catch |err| {
+
+    // One thread each for the filter, the decoders and the encoder: FFmpeg starts a decoder per tile, and each would otherwise start a
+    // thread per core and keep frames for every thread.
+    const result = runToolLogged(allocator, io, log, tools, "ffmpeg", &.{ "-v", "error", "-filter_complex_threads", "1", "-threads", "1", "-i", filePath, "-frames:v", "1", "-threads", "1", "-q:v", "2", outputPath }, null) catch |err| {
         const reason = try utils.errors.errorToString(allocator, err);
         defer allocator.free(reason);
         return errors.throwError("Failed to decode the HEIC {s}: {s}", .{ filePath, reason });

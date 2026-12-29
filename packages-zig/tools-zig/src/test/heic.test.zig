@@ -6,6 +6,7 @@ const utils = @import("utils-zig");
 const tools = @import("tools-zig");
 const media_tools = @import("media-tools-zig");
 const heic = tools.heic;
+const FakeToolRunner = @import("fake-tool-runner.zig").FakeToolRunner;
 
 const MediaTools = media_tools.MediaTools;
 
@@ -139,4 +140,21 @@ test "getHeicInfo and decodeHeic work on a HEIC whose name holds $, a backtick a
     const decoded = (try tools.getFileInfo(allocator, std.testing.io, log, mediaTools.runner(), outputPath, "image/jpeg")).?;
     try std.testing.expectEqual(@as(f64, 1000), decoded.dimensions.width);
     try std.testing.expectEqual(@as(f64, 700), decoded.dimensions.height);
+}
+
+//
+// Goal: a HEIC is decoded with one thread for each part of FFmpeg, so its memory does not grow with the number of cores.
+// Method: records the arguments given to a mock ffmpeg, which writes no picture, so the decode then fails.
+//
+test "decodeHeic runs each part of ffmpeg with one thread" {
+    const allocator = std.testing.allocator;
+    var fakeTools = FakeToolRunner.init(allocator, &.{
+        .{
+            .name = "ffmpeg",
+            .output = "",
+        },
+    });
+    defer fakeTools.deinit();
+    try std.testing.expectError(error.Thrown, heic.decodeHeic(allocator, std.testing.io, MuteLog.init(), fakeTools.runner(), test_heic, "out.jpg"));
+    try std.testing.expectEqualStrings("-v error -filter_complex_threads 1 -threads 1 -i ../test/heic/tiled.heic -frames:v 1 -threads 1 -q:v 2 out.jpg", try fakeTools.argumentsOf("ffmpeg"));
 }
