@@ -43,8 +43,8 @@ android {
 }
 
 dependencies {
-    // Ziggy's Android native app. settings.gradle builds it from the Ziggy checkout beside this repository, so the version named here is not used.
-    implementation 'dev.ziggy:ziggy-native-android:v0.0.36'
+    // Ziggy's Android native app, at a version tag of Ziggy's repository. settings.gradle checks the repository out at this tag and builds it.
+    implementation 'dev.ziggy:ziggy-native-android:v0.0.37'
 
     // Jetpack Security: EncryptedSharedPreferences backed by the Android Keystore, which holds the mobile's secrets encrypted at rest.
     implementation "androidx.security:security-crypto:$androidxSecurityCryptoVersion"
