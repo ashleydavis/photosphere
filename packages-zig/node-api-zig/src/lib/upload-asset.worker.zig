@@ -384,7 +384,8 @@ pub fn uploadAssetHandler(services: ziggy.task_runner.TaskServices, timers: Time
     const log = services.log;
     var native_caller_storage: ziggy.task_runner.TaskNativeCaller = undefined;
     const native_caller = services.nativeCaller(&native_caller_storage);
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         return try allocator.dupe(u8, "null");
     }
 
@@ -646,7 +647,8 @@ pub fn uploadAndDescribe(
         hashedAssetLastModified = assetInfo.lastModified;
     }
 
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         return null;
     }
 
@@ -697,7 +699,8 @@ pub fn uploadAndDescribe(
     }
     defer if (thumbHashOwned) allocator.free(thumbHash.?);
 
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         return null;
     }
 
@@ -761,7 +764,8 @@ pub fn uploadAndDescribe(
         .number = @floatFromInt(fileStat.length),
     });
 
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         return null;
     }
 
@@ -823,7 +827,8 @@ pub fn uploadAndDescribe(
         allocator.free(labels);
     }
 
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         return null;
     }
 

@@ -94,7 +94,7 @@ pub const RecordingTaskContext = struct {
                 .worker_id = 0,
             },
             .tasks = &.{},
-            .kept = .empty,
+            .held_task_ends = .empty,
             .current = null,
             .shutdown_requested = false,
             .next_request_id = 1,
@@ -139,10 +139,7 @@ pub const RecordingTaskContext = struct {
         self.messages.deinit(self.allocator);
         self.outgoing.deinit();
         self.incoming.deinit();
-        for (self.worker.kept.items) |message| {
-            self.allocator.free(message.text);
-        }
-        self.worker.kept.deinit(self.allocator);
+        self.worker.held_task_ends.deinit(self.allocator);
         self.worker.native_responses.deinit(self.allocator);
         self.uuidGenerator.deinit(self.allocator);
     }
@@ -204,7 +201,7 @@ pub const RecordingTaskContext = struct {
     }
 
     //
-    // Cancels the task, as the main thread does: the handler's next look for a cancel finds it.
+    // Cancels the task, as the main thread does: the handler reads it when it next handles its messages.
     //
     pub fn cancel(self: *RecordingTaskContext) void {
         const text = std.fmt.allocPrint(self.allocator, "{{\"type\":\"cancel-tasks\",\"source\":\"{s}\"}}", .{task_source}) catch @panic("could not make a cancel message");

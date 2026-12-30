@@ -96,7 +96,8 @@ const ProgressMessageSender = struct {
 //
 fn isTaskCancelled(callbackContext: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
     const services: *const TaskServices = @ptrCast(@alignCast(callbackContext.?));
-    return services.isCancelled(io, allocator);
+    services.handleMessages(io, allocator, null);
+    return services.isCancelled();
 }
 
 //

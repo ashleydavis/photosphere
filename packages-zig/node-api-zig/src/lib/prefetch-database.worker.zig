@@ -380,7 +380,8 @@ pub fn prefetchDatabaseHandler(
             }
             allocator.free(batch);
         }
-        if (services.isCancelled(io, allocator)) {
+        services.handleMessages(io, allocator, null);
+        if (services.isCancelled()) {
             // The batch was drawn from the walk and is not going to be fetched, so it is left behind.
             // Reporting it is what stops the loop reading a cancelled pass as a finished one.
             filesStillMissing += batch.len;

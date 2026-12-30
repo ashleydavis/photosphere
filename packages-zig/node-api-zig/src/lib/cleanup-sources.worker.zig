@@ -261,7 +261,8 @@ pub fn cleanupSourcesHandler(services: ziggy.task_runner.TaskServices, timers: T
             }
         }
         cursor = page.nextCursor;
-        if (cursor == null or services.isCancelled(io, allocator)) {
+        services.handleMessages(io, allocator, null);
+        if (cursor == null or services.isCancelled()) {
             break;
         }
     }

@@ -661,7 +661,7 @@ const ImportRun = struct {
     // database sooner. Called once per completion, so a slot is refilled the moment one frees.
     //
     fn dispatchChildTasks(self: *ImportRun, log: ILog) !void {
-        if (self.services.isCancelled(self.io, self.allocator)) {
+        if (self.services.isCancelled()) {
             // Nothing more goes to the queue once the import has been cancelled. What is already
             // waiting is abandoned, and awaitAllTasks below stops as soon as the running ones settle.
             return;
@@ -960,11 +960,12 @@ const ImportRun = struct {
     fn writeBatchWhenUnlocked(self: *ImportRun, log: ILog, itemsToProcess: []const IPendingDatabaseUpdate) !bool {
         std.debug.assert(itemsToProcess.len > 0);
 
-        while (!self.services.isCancelled(self.io, self.allocator)) {
+        while (!self.services.isCancelled()) {
             if (try self.processPendingDatabaseUpdates(log, itemsToProcess)) {
                 return true;
             }
             try sleep(self.io, 1000);
+            self.services.handleMessages(self.io, self.allocator, null);
         }
         return false;
     }
@@ -1003,7 +1004,7 @@ const ImportRun = struct {
     fn recordChildTaskOutcome(self: *ImportRun, log: ILog, taskResult: ITaskResult) !void {
         const allocator = self.allocator;
 
-        if (self.services.isCancelled(self.io, self.allocator)) {
+        if (self.services.isCancelled()) {
             return;
         }
 
@@ -1266,14 +1267,16 @@ const ImportRun = struct {
     }
 
     //
-    // Waits while as many files are queued for hashing as can be hashed at once. That keeps the next files ready
+    // Handles the messages that have arrived, so finished child tasks are dealt with before another file is looked for, then
+    // waits while as many files are queued for hashing as can be hashed at once. That keeps the next files ready
     // without the scan running far ahead, so only a bounded number of files copied out of zips or a photo
     // library are on the disk at any moment. The finished child tasks are read while it waits, which is what frees
     // the copies.
     //
     fn waitForRoom(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, timers: Timers, log: ILog) void {
         const self: *ImportRun = @ptrCast(@alignCast(context.?));
-        while (self.filesAwaitingHashCount() >= self.task_context.max_concurrent_child_tasks and !self.services.isCancelled(io, allocator)) {
+        self.services.handleMessages(io, allocator, timers);
+        while (self.filesAwaitingHashCount() >= self.task_context.max_concurrent_child_tasks and !self.services.isCancelled()) {
             // Files only wait while every child task slot is taken, so there is always a task left to finish.
             std.debug.assert(self.childTasksInFlight > 0);
             self.queue.backend.waitForMessage(io, allocator, timers, log);
@@ -1382,7 +1385,8 @@ const ImportRun = struct {
         const allocator = self.allocator;
         // The paths belong to the scanner that pushed the file, and are only valid during this call: the import keeps its own
         // copies of them.
-        if (self.services.isCancelled(self.io, self.allocator)) {
+        self.services.handleMessages(self.io, self.allocator, null);
+        if (self.services.isCancelled()) {
             return;
         }
 
@@ -1767,13 +1771,14 @@ pub fn importAssetsHandler(services: ziggy.task_runner.TaskServices, timers: Tim
     // an uploaded asset with its database write never queued, so the file was uploaded and then
     // not in the database.
     while (run.childTasksInFlight > 0 or run.filesAwaitingHashCount() > 0 or run.assetsAwaitingUploadCount() > 0) {
-        if (services.isCancelled(io, allocator)) {
+        if (services.isCancelled()) {
             break;
         }
         try run.waitAWhile(log, timers, 50);
     }
 
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, timers);
+    if (services.isCancelled()) {
         return try importAssetsResultToJson(allocator);
     }
 

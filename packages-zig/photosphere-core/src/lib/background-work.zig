@@ -825,7 +825,8 @@ fn reportErrorOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator, 
 }
 
 fn isStoppedOfTask(ptr: *anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
-    return servicesOf(ptr).isCancelled(io, allocator);
+    servicesOf(ptr).handleMessages(io, allocator, null);
+    return servicesOf(ptr).isCancelled();
 }
 
 //

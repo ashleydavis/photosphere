@@ -48,13 +48,15 @@ pub fn receiveShareHandler(services: ziggy.task_runner.TaskServices, timers: Tim
 
     // A task cancelled before it began must not wait at all, so the cancel is looked for before the first slice as well as between
     // them.
-    if (services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    if (services.isCancelled()) {
         receiver.cancel();
     }
     // The receive runs in slices, each waiting a short time for a connection (see receiveStep), with a look for cancellation between
     // them. A connection being served is served to its end first.
     while (receiver.receiveStep(allocator, log)) {
-        if (services.isCancelled(io, allocator)) {
+        services.handleMessages(io, allocator, null);
+        if (services.isCancelled()) {
             receiver.cancel();
         }
     }
@@ -101,12 +103,14 @@ pub fn findReceiverHandler(services: ziggy.task_runner.TaskServices, timers: Tim
         allocator.free(found.address);
         allocator.free(found.certFingerprint);
     };
-    while (endpoint == null and !services.isCancelled(io, allocator)) {
+    services.handleMessages(io, allocator, null);
+    while (endpoint == null and !services.isCancelled()) {
         const remaining = deadline - std.Io.Clock.awake.now(io).toMilliseconds();
         if (remaining <= 0) {
             break;
         }
         endpoint = try sender.waitForReceiver(io, @min(remaining, CANCEL_POLL_INTERVAL_MS));
+        services.handleMessages(io, allocator, null);
     }
     const result: IFindReceiverTaskResult = .{
         .endpoint = if (endpoint) |found| .{

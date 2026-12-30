@@ -184,7 +184,8 @@ const MediaScannerCallbacks = struct {
     //
     fn isCancelled(context: ?*anyopaque, io: std.Io, allocator: std.mem.Allocator) bool {
         const self: *MediaScannerCallbacks = @ptrCast(@alignCast(context.?));
-        return self.options.services.isCancelled(io, allocator);
+        self.options.services.handleMessages(io, allocator, null);
+        return self.options.services.isCancelled();
     }
 
     //

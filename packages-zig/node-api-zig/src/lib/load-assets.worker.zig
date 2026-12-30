@@ -138,7 +138,11 @@ pub fn loadAssetsHandler(
     var totalAssets: u64 = 0;
     var batchesSent: u64 = 0;
 
-    while (!services.isCancelled(io, allocator)) {
+    while (true) {
+        services.handleMessages(io, allocator, null);
+        if (services.isCancelled()) {
+            break;
+        }
         //todo: The sort order should be configurable.
         const sortIndex = try metadataCollection.sortIndex("photoDate", .desc);
         const result = try sortIndex.getPage(io, log, nextPageId);

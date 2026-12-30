@@ -262,7 +262,8 @@ fn blockingHandler(services: ziggy.task_runner.TaskServices, timers: Timers, io:
     _ = data;
     blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "started" })) catch @panic("out of memory telling the test a task started");
     defer blocking_queues.events.post(io, 0, comptime ziggy.json.stringifyComptime(.{ .type = "ended" })) catch @panic("out of memory telling the test a task ended");
-    while (!services.isCancelled(io, allocator)) {
+    while (!services.isCancelled()) {
+        services.handleMessages(io, allocator, null);
         if (blocking_queues.release.take(io, allocator, .{ .duration = .{ .raw = .fromMilliseconds(2), .clock = .awake } })) |message| {
             allocator.free(message.text);
         }

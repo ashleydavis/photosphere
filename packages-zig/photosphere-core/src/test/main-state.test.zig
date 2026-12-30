@@ -189,7 +189,8 @@ fn spinTask(services: ziggy.task_runner.TaskServices, timers: ziggy.timers.Timer
     _ = data;
     try services.sendEvent(io, allocator, .{ .spinning = true });
     while (true) {
-        try services.checkCancelled(io, allocator);
+        services.handleMessages(io, allocator, null);
+        try services.checkCancelled();
         try io.sleep(.fromMilliseconds(2), .awake);
     }
 }

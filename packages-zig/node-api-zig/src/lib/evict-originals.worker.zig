@@ -374,7 +374,8 @@ pub fn evictOriginalsHandler(
     var freedBytes: f64 = 0;
 
     for (selectedAssetIds) |assetId| {
-        if (services.isCancelled(io, allocator)) {
+        services.handleMessages(io, allocator, null);
+        if (services.isCancelled()) {
             break;
         }
 
