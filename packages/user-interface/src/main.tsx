@@ -160,6 +160,13 @@ function __Main() {
                     : undefined,
             });
         }
+        else if (importStatus === 'failed') {
+            addToast({
+                message: "The import failed. Some photos are not in the database. Import them again.",
+                color: 'danger',
+                duration: 0,
+            });
+        }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [importStatus]);
 

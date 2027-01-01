@@ -5,6 +5,7 @@
 const std = @import("std");
 const MuteLog = @import("utils-zig").mute_log.MuteLog;
 const ILog = @import("utils-zig").log.ILog;
+const errors = @import("utils-zig").errors;
 const test_timers = @import("test-timers.zig");
 const node_utils = @import("node-utils-zig");
 const node_api = @import("node-api-zig");
@@ -250,6 +251,43 @@ test "addPaths counts an image that cannot be read as failed" {
 
     try std.testing.expectEqual(@as(f64, 0), summary.filesAdded);
     try std.testing.expect(summary.filesFailed >= 1);
+}
+
+// The goal is that an import whose photos do not reach the database is never reported as a success. The method is to put a file where
+// the database keeps its records, so the write fails, then check that addPaths returns an error with the reason.
+test "addPaths returns an error when the import cannot write to the database" {
+    const log = MuteLog.init();
+    const allocator = std.testing.allocator;
+    const test_env = try test_environment.setupEnvironmentWith(std.testing.io, allocator);
+    defer test_env.deinitWith(log, allocator);
+    const io = std.testing.io;
+    defer node_utils.termination.clearTerminationCallbacks();
+    const fixture = try createImportFixture(allocator, io, log, "add-paths-write-failure");
+    defer deinitImportFixture(allocator, io, fixture);
+
+    // The import runs ImageMagick, which only the queue backend the App runs on can give its tasks.
+    var queue: ProductionQueueBackend = undefined;
+    try queue.start(allocator);
+    defer queue.stop(log, allocator);
+
+    try copyTestFile(allocator, io, "test.jpg", fixture.photosDir, "photo.jpg");
+    const recordsDir = try std.fmt.allocPrint(allocator, "{s}/.db/bson", .{fixture.databaseDir});
+    defer allocator.free(recordsDir);
+    const movedDir = try std.fmt.allocPrint(allocator, "{s}/.db/bson-moved", .{fixture.databaseDir});
+    defer allocator.free(movedDir);
+    const cwd = std.Io.Dir.cwd();
+    try cwd.rename(recordsDir, cwd, movedDir, io);
+    try test_files.writeFile(io, recordsDir, "blocked");
+
+    var stderr_capture = std.Io.Writer.Allocating.init(allocator);
+    defer stderr_capture.deinit();
+    console_capture.captureStderr(&stderr_capture.writer);
+    defer console_capture.endConsoleCapture();
+
+    const result = addPaths(allocator, io, log, test_timers.timers(), fixture.uuidGenerator.uuidGenerator(), .{ .databasePath = fixture.databaseDir }, &.{fixture.photosDir}, null, "write-failure-session-1", false, null, null);
+
+    try std.testing.expectError(error.Thrown, result);
+    try std.testing.expect(std.mem.startsWith(u8, errors.errorMessage(error.Thrown), "The import failed: "));
 }
 
 // The Google API key, the import options and the encryption key of the storage descriptor are queued with the task

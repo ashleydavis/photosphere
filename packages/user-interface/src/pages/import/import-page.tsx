@@ -268,6 +268,10 @@ export function ImportPage() {
                         <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>Import complete</Typography>
                     )}
 
+                    {status === 'failed' && (
+                        <Typography data-id="import-status" variant="subtitle1" sx={{ flexGrow: 1 }}>Import failed</Typography>
+                    )}
+
                     {status === 'cancelled' && (
                         <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>Import cancelled</Typography>
                     )}
@@ -384,7 +388,7 @@ export function ImportPage() {
                     nothing is happening but this database has imported something before. That last
                     case is the point of the record: opening a database should answer "what came in?"
                     without the user having to import something first. */}
-                {(status === 'running' || status === 'completed' || status === 'cancelled' || importItems.length > 0) && (
+                {(status === 'running' || status === 'completed' || status === 'failed' || status === 'cancelled' || importItems.length > 0) && (
                     <Box
                         component="section"
                         aria-label="Imported files"
@@ -400,7 +404,7 @@ export function ImportPage() {
 
                         {/* Summary (only when done). Chips in a wrapping row, so the outcome reads at
                             a glance on a mobile instead of as four stacked lines of small text. */}
-                        {(status === 'completed' || status === 'cancelled') && (
+                        {(status === 'completed' || status === 'failed' || status === 'cancelled') && (
                             <Box
                                 sx={{
                                     display: "flex",
@@ -486,7 +490,7 @@ export function ImportPage() {
                         </Box>
 
                         {/* Clear button. Full width at the bottom of a mobile screen, under the thumb. */}
-                        {(status === 'completed' || status === 'cancelled') && (
+                        {(status === 'completed' || status === 'failed' || status === 'cancelled') && (
                             <Box
                                 sx={{
                                     display: "flex",

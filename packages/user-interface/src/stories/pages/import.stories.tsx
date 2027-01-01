@@ -27,4 +27,14 @@ export const stories: IStory[] = [
             </MockProviders>
         ),
     },
+    {
+        id: "import-page/failed",
+        name: "Import (failed)",
+        category: "Pages",
+        render: () => (
+            <MockProviders importContext={mockImportContext({ status: 'failed', importItems: mockInProgressImportItems() })}>
+                <ImportPage />
+            </MockProviders>
+        ),
+    },
 ];

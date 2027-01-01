@@ -11,6 +11,8 @@ const registerTerminationCallback = node_utils.termination.registerTerminationCa
 const unregisterTerminationCallback = node_utils.termination.unregisterTerminationCallback;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
+const TaskStatus = task_queue_zig.types.TaskStatus;
+const errors = utils.errors;
 const Timers = @import("ziggy").timers.Timers;
 const ITaskEventData = task_queue_zig.types.ITaskEventData;
 const IJobTag = task_queue_zig.types.IJobTag;
@@ -238,6 +240,14 @@ pub fn addPaths(
     }
 
     queue.shutdown(io, allocator, log);
+
+    // An import task that fails has left photos out of the database, such as when the last database write fails, so the caller is
+    // given the error rather than a summary that counts those photos as added.
+    if (completion_parsed) |parsed| {
+        if (parsed.value.status == TaskStatus.Failed) {
+            return errors.throwError("The import failed: {s}", .{parsed.value.errorMessage orelse "no reason was given"});
+        }
+    }
 
     state.summary.averageSize = if (state.summary.filesAdded > 0)
         @floor(state.summary.totalSize / state.summary.filesAdded)

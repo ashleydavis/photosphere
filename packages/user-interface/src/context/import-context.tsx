@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { TaskQueue } from "task-queue";
+import { TaskQueue, TaskStatus } from "task-queue";
 import type { IUuidGenerator } from "utils";
 import { usePlatform } from "./platform-context";
 import type { IImportSession, IPlatformContext } from "./platform-context";
@@ -129,7 +129,7 @@ export async function importFiles(deps: IImportOrchestrationDeps, paths?: string
 //
 // Import status lifecycle for the current import session.
 //
-export type ImportStatus = 'idle' | 'running' | 'completed' | 'cancelled';
+export type ImportStatus = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 //
 // Per-item status within the import list.
@@ -323,12 +323,20 @@ export function ImportContextProvider({ children }: IImportContextProviderProps)
             }
         });
 
-        const unsubscribeComplete = platform.onTaskComplete((taskId, _result) => {
+        const unsubscribeComplete = platform.onTaskComplete((taskId, result) => {
             if (statusRef.current !== 'running') {
                 return;
             }
 
             if (sessionRef.current && taskId === sessionRef.current.importAssetsTaskId) {
+                // A failed import has left photos out of the database, so it is never shown as complete.
+                if (result.status === TaskStatus.Failed) {
+                    log.error(`The import failed: ${result.errorMessage}`);
+                    setStatus('failed');
+                    statusRef.current = 'failed';
+                    return;
+                }
+
                 addPathsDoneRef.current = true;
 
                 // Use the functional updater to access the latest items for the completion check.
