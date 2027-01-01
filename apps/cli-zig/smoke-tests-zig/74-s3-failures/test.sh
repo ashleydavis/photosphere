@@ -9,9 +9,7 @@ DESCRIPTION="An unreachable or wrong S3 target fails loudly"
 # flight, so the write path loses its server mid-operation and `psi add` must exit non-zero. It does,
 # as long as the server goes away during the upload, which is what this test now waits for.
 #
-# The commit that follows the upload is a different path and it is still broken: a batch that cannot
-# be written there is dropped, the uploaded files stay in storage unrecorded, and `psi add` exits 0
-# saying "Added 0 files". See the comment on the wait below. Nothing covers that today.
+# Losing the server during the commit that follows the upload is covered by 146-import-s3-write-failure.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/common.sh"
@@ -117,18 +115,13 @@ test_s3_failures() {
     # Wait for the upload to be in flight rather than sleeping a fixed two seconds. The sleep raced
     # the upload and lost about half the time on this machine: 145 MB went up in under two seconds, so
     # the server was taken away during the database commit that follows the upload instead of during
-    # the upload itself. Those are different code paths and only the upload one fails loudly, so the
-    # verdict came down to how fast the machine could push the fixture into a local server.
+    # the upload itself. Those are different code paths, so which of them was tested
+    # came down to how fast the machine could push the fixture into a local server.
     #
     # The fixture is larger than one upload part, so the emulator holds a directory under
     # .minio.sys/multipart for exactly as long as the upload runs: it appears when the first part
     # arrives and is gone once the upload finishes. Waiting for it puts the stop inside the upload
     # every time.
-    #
-    # Losing the endpoint during the commit is NOT covered by this test any more, and it is a real
-    # failure: the batch is dropped, the files stay in storage unrecorded, and `psi add` exits 0
-    # reporting "Added 0 files". Same silent success this test exists to catch, on the other side of
-    # the upload.
     local multipart_dir="$MID_IMPORT_STATE_DIR/data/.minio.sys/multipart"
     local upload_started=false
     local attempt

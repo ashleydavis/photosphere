@@ -973,3 +973,19 @@ generate_png_file() {
 
     return 0
 }
+
+#
+# Makes a directory of small photos that each have content of their own, named photo-1.jpeg upwards. The importer adds a file's content
+# once, so each copy has its number appended after the end of the JPEG data, which changes its hash and not its image.
+# Usage: make_distinct_photos <dir> <count>
+#
+make_distinct_photos() {
+    local photos_dir="$1"
+    local photo_count="$2"
+    mkdir -p "$photos_dir" || exit 1
+    local photo_number
+    for photo_number in $(seq 1 "$photo_count"); do
+        cp "$MULTIPLE_IMAGES_DIR/test-1.jpeg" "$photos_dir/photo-$photo_number.jpeg" || exit 1
+        printf '%s' "$photo_number" >> "$photos_dir/photo-$photo_number.jpeg" || exit 1
+    done
+}

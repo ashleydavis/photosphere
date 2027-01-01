@@ -1497,3 +1497,20 @@ expect_default_database() {
             ;;
     esac
 }
+
+#
+# Makes a directory of copies of a JPEG photo that each have content of their own, named photo-1.jpeg upwards. The importer adds a
+# file's content once, so each copy has its number appended after the end of the JPEG data, which changes its hash and not its image.
+# Usage: make_distinct_photos <photo> <dir> <count>
+#
+make_distinct_photos() {
+    local photo="$1"
+    local photos_dir="$2"
+    local photo_count="$3"
+    mkdir -p "$photos_dir" || exit 1
+    local photo_number
+    for photo_number in $(seq 1 "$photo_count"); do
+        cp "$photo" "$photos_dir/photo-$photo_number.jpeg" || exit 1
+        printf '%s' "$photo_number" >> "$photos_dir/photo-$photo_number.jpeg" || exit 1
+    done
+}
