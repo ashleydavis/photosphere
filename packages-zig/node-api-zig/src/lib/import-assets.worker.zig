@@ -111,6 +111,15 @@ pub const CACHE_FLUSH_SIZE = 100;
 pub const DATABASE_BATCH_SIZE = 250;
 
 //
+// How many photos of a batch are added to the database before their records are saved and the loaded database files are freed.
+//
+// Photos are spread over the database's files at random, so a whole batch loads most of the database. Holding all of it until the
+// batch ended took a write past 6 GB of memory in a database of 67,000 photos. A smaller number holds fewer files at once, and a
+// larger one rewrites each file fewer times.
+//
+pub const DATABASE_RELEASE_SIZE = 25;
+
+//
 // Payload for the import-assets task. Contains the paths to scan plus the configuration
 // needed by downstream hash-file and upload-asset tasks.
 // (The `= null` defaults let std.json parse task data that leaves the optional keys out. The options are kept as
@@ -771,7 +780,7 @@ const ImportRun = struct {
         // Frees the loaded file buffer, the string and hash tables, the sort tree and the merkle tree this batch ends with.
         defer merkleTree.deinit(allocator);
 
-        for (itemsToProcess) |item| {
+        for (itemsToProcess, 1..) |item, itemNumber| {
             const asset_data_parsed = try std.json.parseFromSlice(IAssetDatabaseData, allocator, item.assetDataText, .{});
             defer asset_data_parsed.deinit();
             const assetData = asset_data_parsed.value;
@@ -814,6 +823,12 @@ const ImportRun = struct {
                 // record. The record stays in batchImportedRecords until the batch ends, so its keys and values are
                 // freed once, after the write database.
                 try writeCollection.insertOne(io, log, &assetRecord, null);
+
+                // Only files without unsaved changes can be freed, so the records are saved first.
+                if (itemNumber % DATABASE_RELEASE_SIZE == 0 or itemNumber == itemsToProcess.len) {
+                    try writeDatabase.commit(io, log);
+                    writeDatabase.flushCaches();
+                }
 
                 // Recorded only here, on the far side of the write, so an id in the cache always
                 // means the asset really is in the database rather than that an import once
@@ -906,8 +921,6 @@ const ImportRun = struct {
                 .storage = self.storage,
             };
             try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
-
-            try writeDatabase.commit(io, log);
 
             try stampDatabaseModified(allocator, io, log, self.storage, self.rawStorage);
         }

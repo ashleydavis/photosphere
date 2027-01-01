@@ -16,6 +16,7 @@ const test_files = @import("test-files.zig");
 const test_environment = @import("test-environment.zig");
 const zip_fixture = @import("zip-fixture.zig");
 const BatchSizeLog = @import("batch-size-log.zig").BatchSizeLog;
+const ImportProgressLog = @import("import-progress-log.zig").ImportProgressLog;
 const buildZip = zip_fixture.buildZip;
 const import_assets_worker = node_api.import_assets_worker;
 const importAssetsHandler = import_assets_worker.importAssetsHandler;
@@ -2071,6 +2072,100 @@ test "the database is written each time a full batch is waiting" {
     var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
     defer filesTree.deinit(allocator);
     try std.testing.expectEqual(@as(u64, photoCount), node_api.media_file_database.getFilesImported(filesTree.databaseMetadata));
+}
+
+//
+// Counts the photo records saved in the test's database, reading them from disk.
+//
+fn countSavedRecords(context: *ImportTest) !usize {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const log = utils.mute_log.MuteLog.init();
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    var reopened = try node_api.media_file_database.createMediaFileDatabase(allocator, created.storage, context.uuidGenerator.uuidGenerator(), context.timestampProvider.timestampProvider());
+    defer reopened.deinit();
+    var recordCount: usize = 0;
+    var next: ?[]const u8 = null;
+    while (true) {
+        const page = try reopened.metadataCollection.getAll(io, log, next);
+        recordCount += page.records.len;
+        for (@constCast(page.records)) |*record| {
+            record.deinitFields(allocator);
+        }
+        allocator.free(page.records);
+        if (next) |token| {
+            allocator.free(token);
+        }
+        next = page.next;
+        if (next == null) {
+            return recordCount;
+        }
+    }
+}
+
+//
+// What the test of the release size reads from disk during a write.
+//
+const SavedRecordCounts = struct {
+    // The import being watched.
+    importTest: *ImportTest,
+
+    // The records on disk after the last photo before the first save.
+    beforeSave: usize = 0,
+
+    // The records on disk after the first save.
+    afterSave: usize = 0,
+
+    //
+    // Counts the records on disk on each side of the first save.
+    //
+    fn onFileAdded(context: *anyopaque, fileCount: usize) anyerror!void {
+        const self: *SavedRecordCounts = @ptrCast(@alignCast(context));
+        if (fileCount == import_assets_worker.DATABASE_RELEASE_SIZE - 1) {
+            self.beforeSave = try countSavedRecords(self.importTest);
+        }
+        if (fileCount == import_assets_worker.DATABASE_RELEASE_SIZE) {
+            self.afterSave = try countSavedRecords(self.importTest);
+        }
+    }
+
+    //
+    // Fails the test: this import should log no exception.
+    //
+    fn onException(_: *anyopaque) anyerror!void {
+        return error.ImportLoggedAnException;
+    }
+};
+
+//
+// The goal is that a write does not hold the whole batch in memory. The method is to import one part-filled batch, read the database
+// from disk while the write is still going, and check that the first photos are saved before the rest are added.
+//
+test "a batch is saved a few photos at a time" {
+    var context: ImportTest = undefined;
+    try context.init(utils.mute_log.MuteLog.init(), everyFileNew);
+    defer context.deinit(utils.mute_log.MuteLog.init());
+    const releaseSize = import_assets_worker.DATABASE_RELEASE_SIZE;
+    const photoCount = releaseSize * 2 + 10;
+    try writePhotos(&context, photoCount);
+    var counts: SavedRecordCounts = .{
+        .importTest = &context,
+    };
+    var progressLog: ImportProgressLog = .{
+        .context = &counts,
+        .onFileAdded = SavedRecordCounts.onFileAdded,
+        .onException = SavedRecordCounts.onException,
+    };
+    // The test's database holds a record before the import.
+    const recordsBefore = try countSavedRecords(&context);
+
+    const output_parsed = try context.run(progressLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expectEqual(recordsBefore, counts.beforeSave);
+    try std.testing.expectEqual(recordsBefore + releaseSize, counts.afterSave);
+    try std.testing.expectEqual(recordsBefore + photoCount, try countSavedRecords(&context));
 }
 
 //
