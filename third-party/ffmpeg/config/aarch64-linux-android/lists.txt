@@ -155,6 +155,8 @@ libavcodec libavcodec/ac3_parser.c
 libavcodec libavcodec/adts_parser.c
 libavcodec libavcodec/allcodecs.c
 libavcodec libavcodec/aom_film_grain.c
+libavcodec libavcodec/asv.c
+libavcodec libavcodec/asvdec.c
 libavcodec libavcodec/atsc_a53.c
 libavcodec libavcodec/avcodec.c
 libavcodec libavcodec/avdct.c

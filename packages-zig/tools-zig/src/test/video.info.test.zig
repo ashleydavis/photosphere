@@ -493,6 +493,13 @@ const CONTAINER_CASES = [_]IContainerCase{
         .videoCodec = "mpeg2video",
         .audioCodec = "mp2",
     },
+    .{
+        .fileName = "asv2.avi",
+        .encoderArguments = &.{ "-c:v", "asv2", "-pix_fmt", "yuv420p", "-c:a", "pcm_u8" },
+        .hasAudio = true,
+        .videoCodec = "asv2",
+        .audioCodec = "pcm_u8",
+    },
 };
 
 test "getInfo and extractScreenshot read a video of every container and codec the bundled FFmpeg is built for" {

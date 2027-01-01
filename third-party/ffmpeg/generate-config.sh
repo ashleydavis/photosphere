@@ -180,8 +180,8 @@ ln -sfn "$ZLIB_TARGET_DIR/lib" "$ZLIB_DIR/lib"
 #   any file whose content type is video/, and one in any other container is refused because no demuxer reads it.
 # - Decoders, for the video in those containers: h264 and hevc (every current phone, and the tiles of a HEIC), vp8 and vp9 (WebM),
 #   mpeg4 and h263 (older phones' MP4 and 3GP), mjpeg (cameras' AVI and MOV), mpeg1video and mpeg2video (MPG and VOB), prores
-#   (a Pro iPhone's ProRes), wmv1, wmv2, wmv3 and vc1 (WMV), msmpeg4v1, msmpeg4v2 and msmpeg4v3 (Microsoft's MPEG-4, in older
-#   WMV and AVI) and dvvideo (DV in its own files, AVI and MOV). The WMA decoders wmav1, wmav2 and wmapro are built so a WMV keeps
+#   (a Pro iPhone's ProRes), wmv1, wmv2, wmv3, vc1 and vc1image (WMV), msmpeg4v1, msmpeg4v2 and msmpeg4v3 (Microsoft's MPEG-4, in older
+#   WMV and AVI), dvvideo (DV in its own files, AVI and MOV) and asv2 (ASUS V2, in AVI from ASUS video capture cards). The WMA decoders wmav1, wmav2 and wmapro are built so a WMV keeps
 #   reading as it did before the trim. There is no other audio decoder: ffprobe reports an audio stream and its codec from the container without
 #   one, and the ffmpeg program never decodes the audio of a file it turns into a JPEG. There is no AV1 decoder: FFmpeg's own
 #   decodes only through hardware acceleration, which is not built.
@@ -205,7 +205,7 @@ cd "$WORK_DIR/build"
     --disable-doc --disable-debug --disable-network --disable-avdevice \
     --disable-x86asm --disable-everything \
     --enable-demuxer=mov,matroska,avi,mpegps,mpegvideo,asf,dv \
-    --enable-decoder=h264,hevc,vp8,vp9,mpeg4,h263,mjpeg,mpeg1video,mpeg2video,prores,wmv1,wmv2,wmv3,vc1,msmpeg4v1,msmpeg4v2,msmpeg4v3,dvvideo,wmav1,wmav2,wmapro \
+    --enable-decoder=h264,hevc,vp8,vp9,mpeg4,h263,mjpeg,mpeg1video,mpeg2video,prores,wmv1,wmv2,wmv3,vc1,vc1image,msmpeg4v1,msmpeg4v2,msmpeg4v3,dvvideo,asv2,wmav1,wmav2,wmapro \
     --enable-parser=h264,hevc,vp8,vp9,mpeg4video,h263,mjpeg,mpegvideo,vc1 \
     --enable-encoder=mjpeg \
     --enable-muxer=image2 \
