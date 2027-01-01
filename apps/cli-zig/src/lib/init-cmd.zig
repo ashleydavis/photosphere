@@ -1282,18 +1282,28 @@ const ICleanupContext = struct {
     // The worker pool to shut down.
     workerPool: *WorkerPool,
 
+    // The thread that owns the worker pool. No other thread may use the pool.
+    poolThreadId: std.Thread.Id,
+
     // The session temporary directory to delete on success.
     sessionTempDir: []const u8,
 };
 
 //
-// Termination callback: shuts down the worker pool, then deletes the session temporary directory on
+// Termination callback: stops the workers, then deletes the session temporary directory on
 // success or reports that it was retained on failure.
 //
 fn cleanupOnTermination(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
     const cleanup: *ICleanupContext = @ptrCast(@alignCast(context.?));
-    defer allocator.destroy(cleanup);
-    cleanup.workerPool.stopWorkers(io, allocator);
+    // Ctrl-C is handled on the signal watcher thread while the main thread is still using the pool, so only the main thread stops
+    // the workers. The process ends straight after this, which ends them too.
+    const ownsPool = std.Thread.getCurrentId() == cleanup.poolThreadId;
+    defer if (ownsPool) {
+        allocator.destroy(cleanup);
+    };
+    if (ownsPool) {
+        cleanup.workerPool.stopWorkers(io, allocator);
+    }
     if (exitCode == 0) {
         // Successful exit - clean up temp directory
         std.Io.Dir.cwd().deleteTree(io, cleanup.sessionTempDir) catch |err| {
@@ -1411,11 +1421,13 @@ pub fn initContext(allocator: std.mem.Allocator, io: std.Io, log: ILog, mediaToo
     };
 
     // Register cleanup handler for termination
-    // The termination callbacks are always invoked with the page allocator (see node-utils termination), so the
-    // context they free is allocated with it too.
     const cleanup = try allocator.create(ICleanupContext);
     errdefer allocator.destroy(cleanup);
-    cleanup.* = .{ .workerPool = workerPool, .sessionTempDir = sessionTempDir };
+    cleanup.* = .{
+        .workerPool = workerPool,
+        .poolThreadId = std.Thread.getCurrentId(),
+        .sessionTempDir = sessionTempDir,
+    };
     try registerTerminationCallback(io, .{ .context = cleanup, .function = cleanupOnTermination });
 
     return context;

@@ -309,3 +309,20 @@ test "registering a second callback keeps the handlers set up once, and both cal
     try std.testing.expectEqualStrings("callback 0\ncallback 0\n", outcome.output);
     try std.testing.expectEqual(node_utils.exit_codes.EXIT_SUCCESS, outcome.exitCode);
 }
+
+//
+// Goal: the main thread ending the process while a signal is already ending it leaves the callbacks to the signal. Method: the child
+// calls exit with 7 while its callback is still running for SIGTERM, which would call the callback a second time, with 7.
+//
+test "exit during a signal shutdown does not run the callbacks again" {
+    if (builtin.os.tag == .windows) {
+        // Windows has no signals: Ctrl+C reaches a console process through its console control handler.
+        return error.SkipZigTest;
+    }
+
+    const outcome = try terminateChild(std.testing.allocator, "exit-during-signal", .TERM);
+    defer freeOutcome(std.testing.allocator, outcome);
+
+    try std.testing.expectEqualStrings("callback 0\n", outcome.output);
+    try std.testing.expectEqual(node_utils.exit_codes.EXIT_SUCCESS, outcome.exitCode);
+}

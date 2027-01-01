@@ -48,6 +48,27 @@ pub fn invokeTerminationCallbacks(io: std.Io, allocator: std.mem.Allocator, log:
 }
 
 //
+// Whether a thread has started to end the process. The main thread ends it with `exit` and the signal watcher thread ends it on a
+// signal, and both can happen at once, so the two have to agree on which of them does it.
+//
+var isExitStarted: std.atomic.Value(bool) = .init(false);
+
+//
+// Lets the first thread that ends the process carry on, and holds any other until the process is gone, so the termination callbacks
+// are run by one thread only.
+//
+fn claimExit(io: std.Io) void {
+    if (!isExitStarted.swap(true, .acq_rel)) {
+        return;
+    }
+    while (true) {
+        io.sleep(.fromSeconds(1), .awake) catch |err| {
+            std.debug.panic("Waiting for the process to end failed: {s}", .{@errorName(err)});
+        };
+    }
+}
+
+//
 // Ends the process with the exit code: once the termination handlers are initialized, the exit code is logged first, to the log given.
 //
 fn exitProcess(log: ILog, code: u8) noreturn {
@@ -66,6 +87,7 @@ fn exitProcess(log: ILog, code: u8) noreturn {
 // Invokes the termination callbacks registered with `registerTerminationCallback`.
 //
 pub fn exit(io: std.Io, allocator: std.mem.Allocator, log: ILog, code: u8) noreturn {
+    claimExit(io);
     invokeTerminationCallbacks(io, allocator, log, code) catch |err| {
         log.exception("Error during exit termination callbacks.", err);
         exitProcess(log, EXIT_TERMINATION_CALLBACKS_THREW);
@@ -167,6 +189,7 @@ fn handleConsoleCtrl(ctrlType: std.os.windows.DWORD) callconv(.winapi) std.os.wi
 // Handles a termination signal (SIGTERM or SIGINT).
 //
 fn shutdownOnSignal(io: std.Io, log: ILog, signalName: []const u8, cleanupFailedCode: u8) noreturn {
+    claimExit(io);
     log.verbose(if (std.mem.eql(u8, signalName, "SIGTERM")) "SIGTERM received. Shutting down gracefully..." else "SIGINT received. Shutting down...");
 
     invokeTerminationCallbacks(io, std.heap.smp_allocator, log, EXIT_SUCCESS) catch |err| {
@@ -194,6 +217,7 @@ pub fn shutdownOnUncaughtException(io: std.Io, log: ILog, err: anyerror) noretur
         std.process.exit(1);
     }
 
+    claimExit(io);
     log.exception("Uncaught exception.", err);
 
     var exitCode = EXIT_UNCAUGHT_EXCEPTION;

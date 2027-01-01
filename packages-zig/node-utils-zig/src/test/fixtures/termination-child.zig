@@ -13,7 +13,8 @@ const termination = node_utils.termination;
 // and end at once in an uncaught exception, "Boom". "exit-verbose" writes verbose log messages to stdout and calls exit with 7 straight away instead of waiting
 // for a signal. "exit-fail" writes the exceptions to stdout and calls exit with 7 with a callback that always throws.
 // "uncaught-uninitialized" ends at once in an uncaught exception before registering anything. "register-twice" registers
-// the callback twice (initializing the handlers once).
+// the callback twice (initializing the handlers once). "exit-during-signal" calls exit with 7 while the callback is still running for
+// the signal.
 //
 
 //
@@ -69,10 +70,13 @@ var callbackCalls: usize = 0;
 //
 fn reportExitCode(context: ?*anyopaque, _: std.mem.Allocator, io: std.Io, _: ILog, exitCode: u8) anyerror!void {
     _ = context;
-    callbackCalls += 1;
+    _ = @atomicRmw(usize, &callbackCalls, .Add, 1, .acq_rel);
     var buffer: [32]u8 = undefined;
     const line = try std.fmt.bufPrint(&buffer, "callback {d}\n", .{exitCode});
     try std.Io.File.stdout().writeStreamingAll(io, line);
+    if (std.mem.eql(u8, callbackMode, "exit-during-signal")) {
+        try io.sleep(.fromMilliseconds(500), .awake);
+    }
     const failsAlways = std.mem.eql(u8, callbackMode, "fail-always") or std.mem.eql(u8, callbackMode, "fail-always-logged") or std.mem.eql(u8, callbackMode, "uncaught-fail") or std.mem.eql(u8, callbackMode, "exit-fail");
     if (failsAlways or (std.mem.eql(u8, callbackMode, "fail-once") and callbackCalls == 1)) {
         return utils.errors.throwError("Callback failed", .{});
@@ -121,6 +125,12 @@ pub fn main(init: std.process.Init) !void {
         termination.shutdownOnUncaughtException(io, log, utils.errors.throwError("Boom", .{}));
     }
     try std.Io.File.stdout().writeStreamingAll(io, "ready\n");
+    if (std.mem.eql(u8, callbackMode, "exit-during-signal")) {
+        while (@atomicLoad(usize, &callbackCalls, .acquire) == 0) {
+            try io.sleep(.fromMilliseconds(10), .awake);
+        }
+        termination.exit(io, init.arena.allocator(), log, 7);
+    }
     while (true) {
         try io.sleep(.fromSeconds(3600), .awake);
     }

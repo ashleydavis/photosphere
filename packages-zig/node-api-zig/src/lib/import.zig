@@ -1,14 +1,11 @@
 const std = @import("std");
 const ILog = @import("utils-zig").log.ILog;
 const utils = @import("utils-zig");
-const node_utils = @import("node-utils-zig");
 const api = @import("api-zig");
 const task_queue_zig = @import("ziggy").task_queue;
 const media_file_database = @import("media-file-database.zig");
 const import_assets_worker = @import("import-assets.worker.zig");
 const IUuidGenerator = utils.uuid_generator.IUuidGenerator;
-const registerTerminationCallback = node_utils.termination.registerTerminationCallback;
-const unregisterTerminationCallback = node_utils.termination.unregisterTerminationCallback;
 const IDatabaseDescriptor = api.database_descriptor.IDatabaseDescriptor;
 const TaskQueue = task_queue_zig.task_queue.TaskQueue;
 const TaskStatus = task_queue_zig.types.TaskStatus;
@@ -43,9 +40,6 @@ const AddPathsState = struct {
 
     // Called after each file event.
     onProgress: ?AddPathsProgressCallback,
-
-    // The queue the import runs on, shut down on Ctrl-C.
-    queue: *TaskQueue,
 
     //
     // Counts one task event.
@@ -100,15 +94,6 @@ const AddPathsState = struct {
             onProgress.function(onProgress.context, allocator, log, self.currentlyScanning, &self.summary);
         }
     }
-
-    //
-    // Ctrl-C has to reach the task, not just this process.
-    //
-    fn shutdownOnTermination(context: ?*anyopaque, allocator: std.mem.Allocator, io: std.Io, log: ILog, exitCode: u8) anyerror!void {
-        _ = exitCode;
-        const self: *AddPathsState = @ptrCast(@alignCast(context.?));
-        self.queue.shutdown(io, allocator, log);
-    }
 };
 
 //
@@ -120,8 +105,6 @@ const AddPathsState = struct {
 // between the two is the same code, which is the point of it.
 //
 // Progress is reported via the optional onProgress callback.
-// The queue and the state the callbacks share are allocated with the allocator and are never freed, because
-// the termination callback registered here can run at any time until the process exits.
 //
 pub fn addPaths(
     allocator: std.mem.Allocator,
@@ -154,7 +137,6 @@ pub fn addPaths(
         },
         .currentlyScanning = null,
         .onProgress = onProgress,
-        .queue = queue,
     };
     defer if (state.currentlyScanning) |text| allocator.free(text);
 
@@ -222,15 +204,6 @@ pub fn addPaths(
     descriptor.deinit(allocator);
     job.deinit(allocator);
     taskData.deinit(allocator);
-
-    // Ctrl-C has to reach the task, not just this process: the task is what holds the temporary
-    // directory, and shutting the queue down is what tells it to stop. An media import only ends
-    // this way; a one-shot import ends on its own and never needs it.
-    try registerTerminationCallback(io, .{
-        .context = state,
-        .function = AddPathsState.shutdownOnTermination,
-    });
-    defer unregisterTerminationCallback(state);
 
     var completion_parsed = try queue.awaitTask(io, allocator, timers, log, taskId);
     defer {
