@@ -2169,6 +2169,85 @@ test "a batch is saved a few photos at a time" {
 }
 
 //
+// Counts the files named in the database's file list, reading the list from disk.
+//
+fn countListedFiles(context: *ImportTest) !u64 {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const log = utils.mute_log.MuteLog.init();
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    var filesTree = (try node_api.tree.loadMerkleTree(allocator, io, log, created.storage)).?;
+    defer filesTree.deinit(allocator);
+    const sort = filesTree.sort orelse {
+        return 0;
+    };
+    return sort.leafCount;
+}
+
+//
+// What the test of the save order reads from disk when the first photo is added, which is before any metadata is saved.
+//
+const FirstPhotoCounts = struct {
+    // The import being watched.
+    importTest: *ImportTest,
+
+    // The files in the file list on disk.
+    listedFiles: u64 = 0,
+
+    // The metadata records on disk.
+    savedRecords: usize = 0,
+
+    //
+    // Counts what is on disk when the first photo is added.
+    //
+    fn onFileAdded(context: *anyopaque, fileCount: usize) anyerror!void {
+        const self: *FirstPhotoCounts = @ptrCast(@alignCast(context));
+        if (fileCount == 1) {
+            self.listedFiles = try countListedFiles(self.importTest);
+            self.savedRecords = try countSavedRecords(self.importTest);
+        }
+    }
+
+    //
+    // Fails the test: this import should log no exception.
+    //
+    fn onException(_: *anyopaque) anyerror!void {
+        return error.ImportLoggedAnException;
+    }
+};
+
+//
+// The goal is that metadata is never saved for a photo whose files are missing from the file list. The method is to import one
+// batch, read the database from disk when the first photo is added, and check that the list is complete before any metadata is saved.
+//
+test "the file list is saved before the metadata" {
+    var context: ImportTest = undefined;
+    try context.init(utils.mute_log.MuteLog.init(), everyFileNew);
+    defer context.deinit(utils.mute_log.MuteLog.init());
+    const photoCount = import_assets_worker.DATABASE_RELEASE_SIZE + 5;
+    try writePhotos(&context, photoCount);
+    var counts: FirstPhotoCounts = .{
+        .importTest = &context,
+    };
+    var progressLog: ImportProgressLog = .{
+        .context = &counts,
+        .onFileAdded = FirstPhotoCounts.onFileAdded,
+        .onException = FirstPhotoCounts.onException,
+    };
+    const filesBefore = try countListedFiles(&context);
+    const recordsBefore = try countSavedRecords(&context);
+
+    const output_parsed = try context.run(progressLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expect(counts.listedFiles >= filesBefore + photoCount);
+    try std.testing.expectEqual(try countListedFiles(&context), counts.listedFiles);
+    try std.testing.expectEqual(recordsBefore, counts.savedRecords);
+    try std.testing.expectEqual(recordsBefore + photoCount, try countSavedRecords(&context));
+}
+
+//
 // The goal is that files do not pile up while another program holds the write lock. The method is to hold the lock when the first batch
 // fills, let go of it a while later, and check that the import waited and that no write held more than a batch.
 //

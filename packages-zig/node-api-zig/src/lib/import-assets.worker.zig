@@ -780,11 +780,10 @@ const ImportRun = struct {
         // Frees the loaded file buffer, the string and hash tables, the sort tree and the merkle tree this batch ends with.
         defer merkleTree.deinit(allocator);
 
-        for (itemsToProcess, 1..) |item, itemNumber| {
+        for (itemsToProcess) |item| {
             const asset_data_parsed = try std.json.parseFromSlice(IAssetDatabaseData, allocator, item.assetDataText, .{});
             defer asset_data_parsed.deinit();
             const assetData = asset_data_parsed.value;
-            const logicalPath = item.logicalPath;
 
             merkleTree = try addItem(allocator, &merkleTree, .{
                 .name = try allocator.dupe(u8, assetData.assetPath),
@@ -816,6 +815,33 @@ const ImportRun = struct {
                     .ownsHash = true,
                 });
             }
+        }
+
+        var databaseMetadata = merkleTree.databaseMetadata orelse BsonDocument.empty;
+        if (merkleTree.databaseMetadata == null) {
+            try databaseMetadata.put(allocator, "filesImported", .{
+                .number = 0,
+            });
+        }
+        const filesImported = databaseMetadata.get("filesImported") orelse BsonValue.undefined;
+        try databaseMetadata.put(allocator, "filesImported", .{
+            .number = jsNumber(filesImported) + @as(f64, @floatFromInt(itemsToProcess.len)),
+        });
+        merkleTree.databaseMetadata = databaseMetadata;
+
+        if (!self.data.dryRun) {
+            var saveOperation: SaveMerkleTreeOperation() = .{
+                .merkleTree = &merkleTree,
+                .storage = self.storage,
+            };
+            try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
+        }
+
+        for (itemsToProcess, 1..) |item, itemNumber| {
+            const asset_data_parsed = try std.json.parseFromSlice(IAssetDatabaseData, allocator, item.assetDataText, .{});
+            defer asset_data_parsed.deinit();
+            const assetData = asset_data_parsed.value;
+            const logicalPath = item.logicalPath;
 
             var assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
             if (!self.data.dryRun) {
@@ -903,25 +929,7 @@ const ImportRun = struct {
             });
         }
 
-        var databaseMetadata = merkleTree.databaseMetadata orelse BsonDocument.empty;
-        if (merkleTree.databaseMetadata == null) {
-            try databaseMetadata.put(allocator, "filesImported", .{
-                .number = 0,
-            });
-        }
-        const filesImported = databaseMetadata.get("filesImported") orelse BsonValue.undefined;
-        try databaseMetadata.put(allocator, "filesImported", .{
-            .number = jsNumber(filesImported) + @as(f64, @floatFromInt(itemsToProcess.len)),
-        });
-        merkleTree.databaseMetadata = databaseMetadata;
-
         if (!self.data.dryRun) {
-            var saveOperation: SaveMerkleTreeOperation() = .{
-                .merkleTree = &merkleTree,
-                .storage = self.storage,
-            };
-            try retry(allocator, io, log, &saveOperation, 3, 1_000, 2, 30_000, null);
-
             try stampDatabaseModified(allocator, io, log, self.storage, self.rawStorage);
         }
 
