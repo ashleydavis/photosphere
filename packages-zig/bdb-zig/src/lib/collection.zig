@@ -949,11 +949,23 @@ pub const BsonCollection = struct {
                 // memory on the next rebuild of this tree.
                 const leafHash = try self.allocator.dupe(u8, shardTree.?.merkle.?.hash);
                 errdefer self.allocator.free(leafHash);
+                // A new leaf owns a copy of the shard's name, because flushCaches frees the cache's copy while this tree is
+                // still in use. A leaf the tree already holds keeps the name it has.
+                const collectionTree = try collectionMerkleRef.get(io, log);
+                const isNewLeaf = collectionTree == null or merkle_tree_zig.merkle_tree.findItemInTree(collectionTree.?.sort, shardId) == null;
+                var leafName = shardId;
+                if (isNewLeaf) {
+                    leafName = try self.allocator.dupe(u8, shardId);
+                }
+                errdefer if (isNewLeaf) {
+                    self.allocator.free(leafName);
+                };
                 try collectionMerkleRef.upsert(io, log, .{
-                    .name = shardId,
+                    .name = leafName,
                     .hash = leafHash,
                     .length = shardTree.?.merkle.?.nodeCount,
                     .lastModified = std.Io.Clock.real.now(io).toMilliseconds(),
+                    .ownsName = isNewLeaf,
                     .ownsHash = true,
                 });
             }

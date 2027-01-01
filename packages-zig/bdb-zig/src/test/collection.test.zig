@@ -4,6 +4,7 @@ const bdb = @import("bdb-zig");
 const storage_zig = @import("storage-zig");
 const utils = @import("utils-zig");
 const serialization_zig = @import("serialization-zig");
+const merkle_tree = @import("merkle-tree-zig").merkle_tree;
 const fixtures = @import("fixtures.zig");
 const test_clock = @import("test-clock.zig");
 const sort_index_walk = @import("sort-index-walk.zig");
@@ -1416,4 +1417,61 @@ test "flushCaches drops committed shards and leaf pages but keeps uncommitted sh
 
     const loaded = try getRecord(collection, log, "123e4567-e89b-12d3-a456-426614174000");
     try std.testing.expect(loaded != null);
+}
+
+//
+// The goal is that the collection's merkle tree does not depend on shards that have been freed. The method is to save and flush after
+// each record, with records in more than one shard and two in the same one, then read the saved tree and look for each shard in it.
+//
+test "commits after flushCaches keep the merkle tree naming every shard" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
+    // The record made first is set again at the end, which updates its shard's leaf instead of adding one.
+    const recordIds = [_][]const u8{
+        "123e4567-e89b-12d3-a456-426614174000",
+        "123e4567-e89b-12d3-a456-426614174001",
+        "123e4567-e89b-12d3-a456-426614174002",
+        "123e4567-e89b-12d3-a456-426614174000",
+    };
+    var emails: [recordIds.len][]const u8 = undefined;
+    var emailCount: usize = 0;
+    defer for (emails[0..emailCount]) |email| {
+        allocator.free(email);
+    };
+    for (recordIds) |recordId| {
+        const user = try makeUser(allocator, recordId, "John Doe", 30, "user");
+        emails[emailCount] = user.fields.get("email").?.string;
+        emailCount += 1;
+        try collection.setInternalRecord(io, log, user);
+        try collection.commit(io, log);
+        collection.flushCaches();
+    }
+
+    const reopened = try newCollection(allocator, &storage);
+    defer reopened.deinit();
+    const savedTree = (try (try reopened.merkleTree()).get(io, log)).?;
+    var shardIds: std.StringHashMapUnmanaged(void) = .empty;
+    defer {
+        var names = shardIds.keyIterator();
+        while (names.next()) |shardId| {
+            allocator.free(shardId.*);
+        }
+        shardIds.deinit(allocator);
+    }
+    for (recordIds) |recordId| {
+        const shardId = try reopened.getShardId(recordId);
+        try std.testing.expect(merkle_tree.findItemInTree(savedTree.sort, shardId) != null);
+        if (shardIds.contains(shardId)) {
+            allocator.free(shardId);
+        }
+        else {
+            try shardIds.put(allocator, shardId, {});
+        }
+    }
+    try std.testing.expect(shardIds.count() > 1);
+    try std.testing.expectEqual(@as(u64, shardIds.count()), savedTree.sort.?.leafCount);
 }
