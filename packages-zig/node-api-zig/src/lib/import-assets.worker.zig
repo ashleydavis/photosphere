@@ -843,14 +843,17 @@ const ImportRun = struct {
             const assetData = asset_data_parsed.value;
             const logicalPath = item.logicalPath;
 
-            const assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
+            // Kept before it is used, so that it is freed when the write fails.
+            try batchImportedRecords.ensureUnusedCapacity(allocator, 1);
+            batchImportedRecords.appendAssumeCapacity(try decodeAssetRecord(allocator, assetData.assetRecord));
+            const assetRecord = &batchImportedRecords.items[batchImportedRecords.items.len - 1];
             if (!self.data.dryRun) {
                 // The collection copies the values into its shard but keeps the id and the field names, pointing into this
                 // record. The record stays in batchImportedRecords until the batch ends, so its id and field names are
                 // freed once, after the write database.
                 // Updates a record that is already there, because an earlier write of this batch may have failed after saving the record
                 // and before saving the indexes.
-                _ = try writeCollection.updateOne(io, log, assetRecord.get("_id").?.string, assetRecord, .{
+                _ = try writeCollection.updateOne(io, log, assetRecord.get("_id").?.string, assetRecord.*, .{
                     .upsert = true,
                 });
 
@@ -871,8 +874,7 @@ const ImportRun = struct {
             const message = try std.fmt.allocPrint(allocator, "Added file \"{s}\" to the database with ID \"{s}\".", .{ logicalPath, assetData.assetId });
             defer allocator.free(message);
             log.verbose(message);
-            const micro = recordMicro(assetRecord);
-            try batchImportedRecords.append(allocator, assetRecord);
+            const micro = recordMicro(assetRecord.*);
             self.importedCount += 1;
             try self.recordImportOutcome(log, .{
                 .assetId = assetData.assetId,
@@ -901,7 +903,7 @@ const ImportRun = struct {
             // The size of the file, so whoever counts the imports can add it up without reading
             // the record itself.
             try arrival.put(allocator, "fileSize", .{
-                .integer = @intCast(recordFileSize(assetRecord)),
+                .integer = @intCast(recordFileSize(assetRecord.*)),
             });
             try arrival.put(allocator, "logicalPath", .{
                 .string = logicalPath,
@@ -916,7 +918,7 @@ const ImportRun = struct {
             }
             // (Zig: the upload carries the record encoded, so this sends the decoded record as
             // JSON. The gallery sets its layout fields on it, so it has to be an object.)
-            var assetObject = try bson_json.bsonDocumentToJsonObject(allocator, assetRecord);
+            var assetObject = try bson_json.bsonDocumentToJsonObject(allocator, assetRecord.*);
             // Frees the strings, arrays and nested objects the conversion allocated. The keys borrow the record's field
             // names, so they are left alone. sendEvent serializes the arrival before these defers run.
             defer {
