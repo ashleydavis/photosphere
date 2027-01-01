@@ -750,6 +750,7 @@ pub const BsonCollection = struct {
 
     //
     // Updates a record.
+    // An `_id` among the updates is left out, because the record already holds its id.
     //
     pub fn updateOne(self: *BsonCollection, io: std.Io, log: ILog, id: []const u8, updates: bson.BsonDocument, options: IUpdateOptions) !bool {
         const shardId = try self.getShardId(id);
@@ -780,18 +781,26 @@ pub const BsonCollection = struct {
         // Updates the record fields.
         //
 
+        var fieldUpdates: bson.BsonDocument = .empty;
+        defer fieldUpdates.deinitFields(self.allocator);
+        for (updates.fields.items) |field| {
+            if (!std.mem.eql(u8, field.key, "_id")) {
+                try fieldUpdates.put(self.allocator, field.key, field.value);
+            }
+        }
+
         const timestamp = options.timestamp orelse self.timestampProvider.now(io);
         const updatedRecord: IInternalRecord = .{
             ._id = id,
-            .fields = (try updateFields(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = updates })).document,
-            .metadata = try updateMetadata(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = updates }, existingRecord.?.metadata, @floatFromInt(timestamp)),
+            .fields = (try updateFields(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = fieldUpdates })).document,
+            .metadata = try updateMetadata(self.allocator, .{ .document = existingRecord.?.fields }, .{ .document = fieldUpdates }, existingRecord.?.metadata, @floatFromInt(timestamp)),
             // With nothing to update the two calls hand back the existing documents, which the retired record owns.
-            .ownsDocumentArrays = updates.count() > 0,
+            .ownsDocumentArrays = fieldUpdates.count() > 0,
             // updateFields builds an owned fields tree unless there is nothing to update.
-            .ownsFieldsTree = updates.count() > 0,
+            .ownsFieldsTree = fieldUpdates.count() > 0,
             // updateMetadata builds an owned metadata tree unless there is nothing to update, where it hands back the
             // existing metadata the retired record still owns.
-            .ownsMetadataTree = updates.count() > 0,
+            .ownsMetadataTree = fieldUpdates.count() > 0,
         };
 
         // The sort indexes read the old record, so they are updated before setRecord frees it.

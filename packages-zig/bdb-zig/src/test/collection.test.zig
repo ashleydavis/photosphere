@@ -948,6 +948,31 @@ test "should upsert a record" {
     try std.testing.expect(upserted.eql(expected));
 }
 
+//
+// The goal is that a whole record can be passed to updateOne without its id being stored twice. The method is to upsert a record that
+// holds its id, then read the stored fields and look for the id among them.
+//
+test "an upsert leaves the id out of the fields" {
+    const log = utils.mute_log.MuteLog.init();
+    const allocator = std.testing.allocator;
+    var storage = MemoryStorage.init(allocator);
+    defer storage.deinit(allocator);
+    const collection = try newCollection(allocator, &storage);
+    defer collection.deinit();
+    const id = "123e4567-e89b-12d3-a456-426614174001";
+    var record = try makeExternalUser(allocator, id, "User 1", 30, "user");
+    defer record.deinitFields(allocator);
+    defer allocator.free(record.get("email").?.string);
+
+    try std.testing.expect(try collection.updateOne(io, log, id, record, .{ .upsert = true }));
+
+    const stored = (try getRecord(collection, log, id)).?;
+    try std.testing.expectEqualStrings(id, stored._id);
+    try std.testing.expect(stored.fields.get("_id") == null);
+    try std.testing.expectEqualStrings("User 1", stored.fields.get("name").?.string);
+    try std.testing.expect(stored.metadata.get("fields").?.document.get("_id") == null);
+}
+
 test "should paginate through records" {
     const log = utils.mute_log.MuteLog.init();
     const allocator = std.testing.allocator;

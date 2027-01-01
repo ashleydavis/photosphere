@@ -843,12 +843,16 @@ const ImportRun = struct {
             const assetData = asset_data_parsed.value;
             const logicalPath = item.logicalPath;
 
-            var assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
+            const assetRecord = try decodeAssetRecord(allocator, assetData.assetRecord);
             if (!self.data.dryRun) {
-                // The collection copies the field list into its shard but keeps the keys and values, pointing into this
-                // record. The record stays in batchImportedRecords until the batch ends, so its keys and values are
+                // The collection copies the values into its shard but keeps the id and the field names, pointing into this
+                // record. The record stays in batchImportedRecords until the batch ends, so its id and field names are
                 // freed once, after the write database.
-                try writeCollection.insertOne(io, log, &assetRecord, null);
+                // Updates a record that is already there, because an earlier write of this batch may have failed after saving the record
+                // and before saving the indexes.
+                _ = try writeCollection.updateOne(io, log, assetRecord.get("_id").?.string, assetRecord, .{
+                    .upsert = true,
+                });
 
                 // Only files without unsaved changes can be freed, so the records are saved first.
                 if (itemNumber % DATABASE_RELEASE_SIZE == 0 or itemNumber == itemsToProcess.len) {

@@ -527,6 +527,10 @@ fn uploadOutputs(allocator: std.mem.Allocator, data: std.json.Value) ![]const u8
             .value = .{ .string = assetId },
         },
         .{
+            .key = "hash",
+            .value = .{ .string = data.object.get("expectedHash").?.string },
+        },
+        .{
             .key = "properties",
             .value = .{ .document = properties },
         },
@@ -2245,6 +2249,146 @@ test "the file list is saved before the metadata" {
     try std.testing.expectEqual(try countListedFiles(&context), counts.listedFiles);
     try std.testing.expectEqual(recordsBefore, counts.savedRecords);
     try std.testing.expectEqual(recordsBefore + photoCount, try countSavedRecords(&context));
+}
+
+//
+// Puts a file where one of the database's directories is, part way through a write, so that the write's next save fails. The directory is
+// put back when the import reports the failure.
+//
+const BlockedSave = struct {
+    // The directory that is blocked.
+    blockedDir: []const u8,
+
+    // Where the directory is kept while it is blocked.
+    movedDir: []const u8,
+
+    // How many photos are added before the directory is blocked.
+    blockedAfter: usize,
+
+    // How many exceptions the import logged.
+    exceptionCount: usize = 0,
+
+    //
+    // Blocks the directory once enough photos have been added.
+    //
+    fn onFileAdded(context: *anyopaque, fileCount: usize) anyerror!void {
+        const self: *BlockedSave = @ptrCast(@alignCast(context));
+        if (fileCount == self.blockedAfter) {
+            const cwd = std.Io.Dir.cwd();
+            try cwd.rename(self.blockedDir, cwd, self.movedDir, std.testing.io);
+            try test_files.writeFile(std.testing.io, self.blockedDir, "blocked");
+        }
+    }
+
+    //
+    // Puts the directory back, so the next write can save.
+    //
+    fn onException(context: *anyopaque) anyerror!void {
+        const self: *BlockedSave = @ptrCast(@alignCast(context));
+        self.exceptionCount += 1;
+        const cwd = std.Io.Dir.cwd();
+        try cwd.deleteFile(std.testing.io, self.blockedDir);
+        try cwd.rename(self.movedDir, cwd, self.blockedDir, std.testing.io);
+    }
+};
+
+//
+// The goal is that a write which fails after saving some of its photos is finished by the next one. The method is to make the second
+// save of the first write fail, then check that every photo is in the database once.
+//
+test "a write that failed part way is finished by the next one" {
+    const allocator = std.testing.allocator;
+    var context: ImportTest = undefined;
+    try context.init(utils.mute_log.MuteLog.init(), everyFileNew);
+    defer context.deinit(utils.mute_log.MuteLog.init());
+    const photoCount = import_assets_worker.DATABASE_BATCH_SIZE + 10;
+    try writePhotos(&context, photoCount);
+    const recordsDir = try path.join(allocator, &.{ context.databaseDir, ".db", "bson" });
+    defer allocator.free(recordsDir);
+    const movedDir = try path.join(allocator, &.{ context.databaseDir, ".db", "bson-moved" });
+    defer allocator.free(movedDir);
+    var blockedSave: BlockedSave = .{
+        .blockedDir = recordsDir,
+        .movedDir = movedDir,
+        .blockedAfter = import_assets_worker.DATABASE_RELEASE_SIZE,
+    };
+    var progressLog: ImportProgressLog = .{
+        .context = &blockedSave,
+        .onFileAdded = BlockedSave.onFileAdded,
+        .onException = BlockedSave.onException,
+    };
+    const recordsBefore = try countSavedRecords(&context);
+
+    const output_parsed = try context.run(progressLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), blockedSave.exceptionCount);
+    try std.testing.expectEqual(recordsBefore + photoCount, try countSavedRecords(&context));
+}
+
+//
+// Counts the photos in the database's hash index, reading it from disk.
+//
+fn countIndexedRecords(context: *ImportTest) !usize {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const log = utils.mute_log.MuteLog.init();
+    var created = try test_files.directoryStorage(allocator, io, context.databaseDir);
+    defer created.deinit(allocator);
+    var reopened = try node_api.media_file_database.createMediaFileDatabase(allocator, created.storage, context.uuidGenerator.uuidGenerator(), context.timestampProvider.timestampProvider());
+    defer reopened.deinit();
+    const hashIndex = try reopened.metadataCollection.sortIndex("hash", .asc);
+    var recordCount: usize = 0;
+    var pageId: ?[]const u8 = null;
+    while (true) {
+        const page = try hashIndex.getPage(io, log, pageId);
+        recordCount += page.records.len;
+        for (page.records) |*record| {
+            record.deinitFields(hashIndex.allocator);
+        }
+        hashIndex.allocator.free(page.records);
+        pageId = page.nextPageId;
+        if (pageId == null) {
+            return recordCount;
+        }
+    }
+}
+
+//
+// The goal is that no photo is left out of the indexes when a save stores the photos and then fails to store the indexes. The method is
+// to block the hash index just before a save, then check that the next write puts every photo in the database and in the index once.
+//
+test "a write that failed before its indexes were saved is finished by the next one" {
+    const allocator = std.testing.allocator;
+    var context: ImportTest = undefined;
+    try context.init(utils.mute_log.MuteLog.init(), everyFileNew);
+    defer context.deinit(utils.mute_log.MuteLog.init());
+    const photoCount = import_assets_worker.DATABASE_BATCH_SIZE + 10;
+    try writePhotos(&context, photoCount);
+    const indexDir = try path.join(allocator, &.{ context.databaseDir, ".db", "bson", "indexes", "metadata", "hash_asc" });
+    defer allocator.free(indexDir);
+    const movedDir = try path.join(allocator, &.{ context.databaseDir, ".db", "hash-index-moved" });
+    defer allocator.free(movedDir);
+    var blockedSave: BlockedSave = .{
+        .blockedDir = indexDir,
+        .movedDir = movedDir,
+        // The last photo before the save, so the photos of this group are already in the loaded index.
+        .blockedAfter = import_assets_worker.DATABASE_RELEASE_SIZE * 2 - 1,
+    };
+    var progressLog: ImportProgressLog = .{
+        .context = &blockedSave,
+        .onFileAdded = BlockedSave.onFileAdded,
+        .onException = BlockedSave.onException,
+    };
+    const recordsBefore = try countSavedRecords(&context);
+    const indexedBefore = try countIndexedRecords(&context);
+
+    const output_parsed = try context.run(progressLog.ilog(), try context.makeData(false));
+    defer output_parsed.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), blockedSave.exceptionCount);
+    try std.testing.expectEqual(recordsBefore + photoCount, try countSavedRecords(&context));
+    try std.testing.expectEqual(indexedBefore + photoCount, try countIndexedRecords(&context));
 }
 
 //
